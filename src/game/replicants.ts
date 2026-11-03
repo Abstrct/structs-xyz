@@ -175,8 +175,8 @@ class Replicants {
     // 5. Sweep alpha home.
     const cmdr = wallet.primary;
     const keep = BigInt(Math.round(this.doctrine.sweepAbove * 1e6));
-    if (role === 'productive' && cmdr && cmdr.address !== p.address && p.alpha > keep + 100_000n) {
-      act.send(p, cmdr.address, p.alpha - keep, src);
+    if (role === 'productive' && cmdr?.playerId && cmdr.playerId !== p.playerId && p.alpha > keep + 100_000n) {
+      act.send(p, cmdr.playerId, p.alpha - keep, src);
       return `Sweeping ${(Number(p.alpha - keep) / 1e6).toFixed(2)} alpha home`;
     }
     const underway = [...p.structs.values()].find((s) => !s.built && !s.destroyed);

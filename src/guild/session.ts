@@ -79,6 +79,8 @@ class GuildSession {
   start() {
     if (this.started || typeof window === 'undefined') return;
     this.started = true;
+    // Learn the chain id early, so Guild API answers for another chain are refused (src/guild/api.ts).
+    void import('../wallet/tx').then((m) => m.chainId()).catch(() => { /* asked again on the first signature */ });
     wallet.onChange(() => this.kick());
     store.onCore(() => this.kick());
     onGuilds(() => this.kick());
@@ -183,7 +185,9 @@ class GuildSession {
   async signOut() {
     // Whatever the state: a sign-in may have set the cookie moments ago.
     const g = this.status.guildId;
-    if (g && !this.refused.has(g)) await guildFetch(g, 'auth/logout', { credentials: 'include' }).catch(() => null);
+    // POST only since the v0.22 webapp (a GET logout could be forced cross-site). Local state goes
+    // whatever the guild answers.
+    if (g && !this.refused.has(g)) await guildFetch(g, 'auth/logout', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => null);
     this.drop();
     this.signs.clear();
     this.signsTotal.clear();

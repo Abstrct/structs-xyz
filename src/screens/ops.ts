@@ -431,12 +431,12 @@ export class OpsScreen extends PanelScreen {
   private async mass(what: 'sweep' | 'home' | 'power') {
     if (!wallet.unlocked) { openVault(); return; }
     const cmdr = wallet.primary;
-    if (what === 'sweep' && !(await confirmBox('Sweep all alpha home', `Send every replicant's alpha to your commander (${cmdr?.address || '?'})?`, 'Sweep', 'player'))) return;
+    if (what === 'sweep' && !(await confirmBox('Sweep all alpha home', `Send every replicant's alpha to your commander's vault (${cmdr?.playerId || '?'})?`, 'Sweep', 'player'))) return;
     const players = replicants.roster.map((a) => (a.playerId ? empire.players.get(a.playerId) : undefined)).filter((p): p is NonNullable<typeof p> => !!p);
     let n = 0;
     for (const p of players) {
       try {
-        if (what === 'sweep' && cmdr && p.alpha > 100_000n) { act.send(p, cmdr.address, p.alpha, 'armada'); n++; }
+        if (what === 'sweep' && cmdr?.playerId && cmdr.playerId !== p.playerId && p.alpha > 100_000n) { act.send(p, cmdr.playerId, p.alpha, 'armada'); n++; }
         if (what === 'home' && p.fleet?.status === 'away') { act.fleetMove(p, p.planetId, 'armada'); n++; }
         if (what === 'power') for (const st of p.structs.values()) if (st.built && !st.online && !st.destroyed) { act.activate(p, st, 'armada'); n++; }
       } catch (e) { toast((e as Error).message, 'enemy'); }

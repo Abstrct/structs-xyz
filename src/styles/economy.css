@@ -67,6 +67,8 @@
 .economy .eco-tile.warn .eco-big { color: var(--text-warning); }
 .economy .eco-tile.neutral .eco-big { color: var(--text-neutral-primary); }
 .economy .eco-item .eco-big { font-size: 15px; line-height: 20px; }
+/* Coins still on a signing key of a player (v0.22 retained funds), under its vault. */
+.economy .eco-item .eco-item-sub { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(110, 140, 240, 0.3); }
 .economy .eco-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .economy .eco-id { font-family: var(--font-ticker); font-size: 12px; color: var(--text-body); white-space: nowrap; }
 .economy a.eco-id { color: var(--accent-primary); text-decoration: none; }

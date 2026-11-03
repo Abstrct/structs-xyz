@@ -17,6 +17,8 @@ import { store } from '../chain/store';
 import { empire } from '../game/empire';
 import { goTo } from '../core/nav';
 import { icon } from './icons';
+import { coinAmount, describePlan, funded, fundsOf, retainedCandidates, transferMsg } from '../chain/vault';
+import { formatDecimal, parseAlpha } from '../game/economy';
 
 let open: HTMLElement | null = null;
 let closeOpen: (() => void) | null = null;
@@ -236,37 +238,46 @@ function changePassFlow(body: HTMLElement, back: () => void) {
 
 function renderSend(body: HTMLElement, back: () => void) {
   const from = wallet.active!;
-  const to = h('input', { class: 'input', placeholder: 'to whom? player name, id (1-…) or structs1… address', spellcheck: false }) as HTMLInputElement;
+  const to = h('input', { class: 'input', placeholder: 'to whom? player name, id (1-…), guild (0-…) or structs1… address', spellcheck: false }) as HTMLInputElement;
   const amt = h('input', { class: 'input', placeholder: 'amount in alpha (e.g. 2.5)', inputmode: 'decimal' }) as HTMLInputElement;
   const who = h('div', { class: 't-tiny c-hint' }, '');
   const err = h('div', { class: 't-tiny c-enemy' });
+  // A player or guild id (vault to vault), or a literal address (the coins land on exactly it).
   let resolved = '';
   const resolve = async () => {
     const q = to.value.trim();
     resolved = '';
-    if (isAddress(q)) { resolved = q; const pid = store.byAddress.get(q); who.textContent = pid ? `→ ${store.playerName(pid)} (${pid})` : '→ external address'; return; }
+    if (isAddress(q)) { resolved = q; const pid = store.byAddress.get(q); who.textContent = pid ? `→ the address itself (a key of ${store.playerName(pid)}, not their vault)` : '→ external address'; return; }
+    if (/^0-\d+$/.test(q)) { resolved = q; who.textContent = `→ ${store.guildName(q) || q}’s guild vault`; return; }
     let pid = /^1-\d+$/.test(q) ? q : '';
     if (!pid && q.length > 1) for (const p of store.players.values()) if (p.name && p.name.toLowerCase() === q.toLowerCase()) { pid = p.id; break; }
     const p = pid ? store.players.get(pid) || (await import('../chain/lcd').then((m) => m.lcd.player(pid)).then((r) => r.Player).catch(() => undefined)) : undefined;
-    if (p?.primaryAddress) { resolved = p.primaryAddress; who.textContent = `→ ${p.name || pid} (${pid}) · ${p.primaryAddress.slice(0, 14)}…`; }
+    if (p) { resolved = p.id; who.textContent = `→ ${p.name || pid}’s vault (${pid})`; }
     else who.textContent = q ? 'Unknown recipient' : '';
   };
   to.addEventListener('change', () => void resolve());
   to.addEventListener('blur', () => void resolve());
   body.replaceChildren(
     h('div', { class: 't-label-lg' }, 'Send alpha'),
-    h('div', { class: 't-tiny c-hint' }, `From ${from.label}`, h('span', { class: 'x-only' }, ` · ${from.address}`)),
+    h('div', { class: 't-tiny c-hint' }, `From ${from.playerId ? `${from.label}’s vault` : from.label}`, h('span', { class: 'x-only' }, ` · ${from.playerId || from.address}`)),
     h('div', { class: 't-tiny c-warn' }, 'A send can’t be undone. Only send alpha to players you trust, and check the name before you press Send.'),
     to, who, amt, err,
     h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: back }, 'Back'), h('div', { class: 'grow' }), h('button', { class: 'btn solid', onclick: async () => {
       await resolve();
-      const n = Number(amt.value);
+      const ualpha = parseAlpha(amt.value);
       if (!resolved) { err.textContent = 'Pick a recipient.'; return; }
-      if (!(n > 0)) { err.textContent = 'Enter an amount.'; return; }
-      const ualpha = BigInt(Math.round(n * 1e6)).toString();
-      if (!(await confirmBox('Send alpha', `Send ${n} alpha to ${who.textContent?.replace(/^→ /, '') || resolved}? Transfers cannot be undone.`, 'Send', 'player'))) return;
+      if (ualpha == null || ualpha <= 0n) { err.textContent = 'Enter an amount: 2.5, 250 mg or 1000000 ualpha.'; return; }
+      if (!from.playerId) { err.textContent = 'This key has no player yet: enlist first.'; return; }
+      if (resolved === from.playerId) { err.textContent = 'That is your own vault.'; return; }
+      const pid = from.playerId;
+      const funds = await fundsOf(pid, retainedCandidates(pid, store.players.get(pid)?.primaryAddress || from.address, wallet.accounts.filter((a) => a.playerId === pid).map((a) => a.address))).catch(() => null);
+      if (!funds) { err.textContent = 'Your vault couldn’t be read. Try again in a moment.'; return; }
+      const { msgs, plan } = funded(funds, ualpha, [transferMsg(funds, resolved, ualpha)]);
+      if (plan.missing > 0n) { err.textContent = `Your vault holds ${formatAlpha(coinAmount(funds.coins, 'ualpha').toString())} alpha.`; return; }
+      const shown = `${formatDecimal(ualpha, 6, { maxFrac: 6 })} alpha`;
+      if (!(await confirmBox('Send alpha', `Send ${shown} from your vault to ${who.textContent?.replace(/^→ /, '') || resolved}?${describePlan(plan, (u) => `${formatDecimal(u, 6, { maxFrac: 6 })} alpha`)} Transfers cannot be undone.`, 'Send', 'player'))) return;
       try {
-        txq.enqueue({ typeUrl: '/structs.structs.MsgPlayerSend', value: { from_address: from.address, to_address: resolved, amount: [{ denom: 'ualpha', amount: ualpha }] } }, { account: from.index, label: `Send ${n} alpha`, source: 'you' });
+        txq.enqueue(msgs, { account: from.index, label: `Send ${shown}`, source: 'you' });
         toast('Transfer queued', 'player');
         back();
       } catch (e) { err.textContent = (e as Error).message; }

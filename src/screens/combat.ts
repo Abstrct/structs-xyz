@@ -11,7 +11,7 @@ import { audio } from '../core/audio';
 import { ago, blocksToDuration, clamp, damp, formatInt, hash32, humanize } from '../core/util';
 import { store } from '../chain/store';
 import { commander } from '../chain/commander';
-import { attacksBetween, attacksInTx, inChainOrder, latestAttacks, recentAttacks, summarize, type CombatRecord, type RawAttack } from '../chain/combat';
+import { attacksBetween, attacksInTx, inChainOrder, latestAttacks, missed, recentAttacks, summarize, type CombatRecord, type RawAttack } from '../chain/combat';
 import { battlefieldAt, type Battlefield } from '../chain/history';
 import { currentRoute, replaceRoute, routeUrl } from '../core/nav';
 import { type Ambit, AMBITS, AMBIT_NAME, COMMAND_SHIP_ID, TYPES_BY_ID, weaponLabel, type WeaponSystem } from '../data/catalogue';
@@ -870,7 +870,7 @@ export class CombatScreen implements Screen {
       const tone = toneOf(s.targetPlayerId);
       const tgt = `${s.targetStructType} (${amb(s.targetStructOperatingAmbit)}${s.targetStructLocationType === 'planet' ? ', planetary' : ''})`;
       const res: (HTMLElement | null)[] = [];
-      if (s.evaded) res.push(call('EVADED', 'miss', `Evaded — ${humanize(s.evadedByPlanetaryDefenses ? s.evadedByPlanetaryDefensesCause : s.evadedCause)}`));
+      if (missed(s)) res.push(call(s.evaded ? 'EVADED' : 'INTERCEPTED', 'miss', `Evaded — ${humanize(s.evadedByPlanetaryDefenses ? s.evadedByPlanetaryDefensesCause : s.evadedCause)}`));
       else if (s.blocked) {
         const said = `Blocked by ${s.blockedByStructType} (${s.blockerHealthBefore}→${s.blockerHealthAfter} HP${s.blockerDestroyed ? ', destroyed' : ''})`;
         res.push(call('BLOCKED', 'block', said), sprite(s.blockedByStructTypeId, 'dw-spr sm', said));

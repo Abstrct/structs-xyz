@@ -4,7 +4,7 @@
  * Suggestions as you type; Enter runs the top one (or the highlighted), Tab completes. */
 import '../styles/deck.css';
 import { h, toast, confirmBox } from '../core/dom';
-import { parseAlpha } from '../game/economy';
+import { formatDecimal, parseAlpha } from '../game/economy';
 import { audio } from '../core/audio';
 import { store } from '../chain/store';
 import { wallet } from '../wallet/wallet';
@@ -175,12 +175,13 @@ function suggest(raw: string, nav: (h: string) => void): Cmd[] {
     // Exact units, no float: "2.5", "2.5alpha", "300000ualpha". Never sent without a confirm.
     const ualpha = parseAlpha(rest[0]);
     const who = rest.slice(1).join(' ').replace(/^to\s+/, '');
-    if (ualpha && ualpha > 0n) for (const p of playerByQuery(who)) if (p.primaryAddress) {
-      const shown = `${Number(ualpha) / 1e6} alpha`;
+    if (ualpha && ualpha > 0n) for (const p of playerByQuery(who)) if (/^1-\d+$/.test(p.id)) {
+      const shown = `${formatDecimal(ualpha, 6, { maxFrac: 6 })} alpha`;
       V(`send ${rest[0]} to ${p.name}`, `${shown} → ${p.id}`, async () => {
         const from = me();
-        if (!(await confirmBox('Send alpha', `Send ${shown} (${ualpha} ualpha) from ${from.name} (${from.playerId}) to ${p.name || p.id} (${p.id}, ${p.primaryAddress})? Transfers cannot be undone.`, 'Send', 'player'))) return;
-        act.send(from, p.primaryAddress, ualpha);
+        // Vault to vault (v0.22): it lands in the player's vault, whichever key they sign with.
+        if (!(await confirmBox('Send alpha', `Send ${shown} (${ualpha} ualpha) from ${from.name}'s vault (${from.playerId}) to ${p.name || p.id}'s vault (${p.id})? Transfers cannot be undone.`, 'Send', 'player'))) return;
+        act.send(from, p.id, ualpha);
         toast('Transfer queued', 'player');
       });
     }

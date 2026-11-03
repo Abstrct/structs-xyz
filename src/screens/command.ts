@@ -24,6 +24,8 @@ import { lcd, num, type StructFull } from '../chain/lcd';
 import { structsByIds } from '../chain/reader';
 import { store } from '../chain/store';
 import { blocksToDuration, formatAlpha, hash32 } from '../core/util';
+import { coinAmount, collectMsgs, fundsOf, planFor, retainedCandidates } from '../chain/vault';
+import { formatDecimal, parseAlpha } from '../game/economy';
 import { structPortrait } from '../gfx/hull/portrait';
 import { Planet } from '../gfx/planet';
 import { openVault } from '../ui/vault';
@@ -706,8 +708,18 @@ export class CommandScreen extends PanelScreen {
           s.built && t.canDefend !== false ? verbBtn('Guard…', t.defendChangeCharge, () => { this.mode = { kind: 'defend', struct: s.id }; this.paint(); }, 'secondary', 'Pick a friend to protect') : null,
           s.built && t.movable ? verbBtn('Move…', t.moveCharge, () => { this.mode = { kind: 'move', struct: s.id }; this.paint(); }, 'secondary', 'Then pick an empty slot') : null,
           s.built && t.powerGeneration && t.powerGeneration !== 'noPowerGeneration' ? verbBtn('Burn alpha…', 0, async () => {
-            const n = Number(prompt('Alpha to burn in this generator (it becomes permanent power capacity):', '1'));
-            if (n > 0 && await confirmBox('Burn alpha', `Burn ${n} alpha in ${name(s)}? It cannot be recovered.`, 'Burn', 'enemy')) this.guard(() => act.infuseGenerator(p, s, BigInt(Math.round(n * 1e6))));
+            const typed = prompt('Alpha to burn in this generator (it becomes permanent power capacity):', '1');
+            const u = typed == null ? null : parseAlpha(typed);
+            if (typed != null && (u == null || u <= 0n)) { toast('Type an amount of alpha: 1, 2.5 or 250 mg', 'warn'); return; }
+            if (!u) return;
+            // v0.22 burns from the vault; any shortfall comes from the player's keys in the same transaction.
+            const f = await fundsOf(p.playerId, retainedCandidates(p.playerId, store.players.get(p.playerId)?.primaryAddress || p.address, wallet.accounts.filter((a) => a.playerId === p.playerId).map((a) => a.address))).catch(() => null);
+            if (!f) { toast('Your vault couldn’t be read: try again in a moment', 'warn'); return; }
+            const plan = planFor(f, u);
+            if (plan.missing > 0n) { toast(`Your vault holds ${formatDecimal(coinAmount(f.coins, 'ualpha'), 6, { maxFrac: 3 })} alpha: not enough`, 'warn'); return; }
+            const shown = `${formatDecimal(u, 6, { maxFrac: 6 })} alpha`;
+            const fromKeys = plan.legs.reduce((a, l) => a + l.amount, 0n);
+            if (await confirmBox('Burn alpha', `Burn ${shown} from your vault in ${name(s)}?${fromKeys ? ` ${formatDecimal(fromKeys, 6, { maxFrac: 6 })} alpha is first collected from your keys.` : ''} It cannot be recovered.`, 'Burn', 'enemy')) this.guard(() => act.infuseGenerator(p, s, u, collectMsgs(plan, f.vault.address)));
           }, 'secondary') : null,
           s.id !== p.fleet?.commandStruct ? verbBtn('Scrap', 0, async () => { if (await confirmBox('Scrap it', `Scrap ${name(s)}? It is gone for good.`, 'Scrap', 'enemy')) this.guard(() => act.trash(p, s)); }, 'ghost') : null)));
   }

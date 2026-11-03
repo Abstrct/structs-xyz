@@ -81,7 +81,7 @@ export const HUBS: Hub[] = [
     id: 'lab', label: 'Lab', tagline: 'Code, robots and how the machine works', color: '#7FD88A', track: 'technology',
     items: [
       { action: 'palette', label: 'Command Line', desc: 'Type commands like a programmer: “build extractor”, “sail 2-7”. Shortcut: press the / key.' },
-      { path: '/forge', label: 'Code Lab', desc: 'Every one of the game’s 97 messages as a form. See exactly what a move sends.' },
+      { path: '/forge', label: 'Code Lab', desc: 'Every one of the game’s 101 messages as a form. See exactly what a move sends.' },
       { path: '/ops/replicants', label: 'Robot Helpers', desc: 'Make replicants: extra players that mine and fight for you.', needsKeys: true },
       { path: '/ops/orders', label: 'Robot Rules', desc: 'Standing orders: program what your robots do on their own.', needsKeys: true },
       { path: '/ops/proofs', label: 'Proof Engine', desc: 'Watch your computer solve the hash puzzles that finish builds.' },

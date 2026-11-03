@@ -11,6 +11,7 @@ import { lcd, num } from '../chain/lcd';
 import { sleep } from '../core/util';
 import { guildFetch } from '../guild/transport';
 import { guilds } from '../guild/directory';
+import { joinProxyProofInput } from '../wallet/proofs';
 
 export interface GuildEntry {
   id: string;
@@ -42,7 +43,7 @@ export async function joinGuild(index: number, guildId: string, username: string
   const known = await lcd.address(acct.address).catch(() => null);
   if (known?.playerId && known.playerId !== '1-0') { wallet.setAccount(index, { playerId: known.playerId }); return known.playerId; }
   // A fresh address has proxyNonce 0; the chain checks the nonce it holds.
-  const message = `GUILD${guildId}ADDRESS${acct.address}NONCE0`;
+  const message = joinProxyProofInput(guildId, acct.address);
   const sig = wallet.signMessage(index, message);
   onStep('Asking your guild to let you in');
   const r = await guildCall(guildId, 'auth/signup', {

@@ -7,8 +7,9 @@ import { audio } from '../../core/audio';
 import {
   convertQuote, convertTokenQuote, decPct, formatDecimal, guardFor, parseAlpha, parseDecimal, ratio, redeemQuote, slippageBps,
 } from '../../game/economy';
-import { eco, amountOf, type BankRow, type Mine } from './data';
-import { act, alphaEl, alphaNum, alphaText, amount, btn, chip, disclose, empty, enlistCta, field, kids, M, preview, select, shortAddr, tile, tokenText, type EcoCtx } from './kit';
+import { eco, type BankRow } from './data';
+import { act, alphaEl, alphaNum, alphaText, amount, btn, chip, disclose, empty, enlistCta, field, fromVault, kids, M, preview, select, spendable, tile, tokenText, vaultLine, type EcoCtx } from './kit';
+import { coinAmount, fundsOf, type Funds } from '../../chain/vault';
 import { icon } from '../icons';
 
 const SLIPS = ['0.1', '0.5', '1', '3'];
@@ -19,8 +20,6 @@ function slippage(ctx: EcoCtx): number | null { return slippageBps(ctx.drafts.ge
 const slipText = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, '')}%`;
 const SLIP_BAD = 'Slippage must be a percentage from 0 to 100 with at most two decimals (0.5 means 0.5%)';
 
-/** The chain trades from the player's primary account, which may not be the signing one. */
-const fromNote = (me: Mine) => (me.primaryAddress !== me.address ? ` Funds move in and out of ${me.player.id}'s primary account ${shortAddr(me.primaryAddress)}, not the signing account.` : '');
 
 export function mountBanks(ctx: EcoCtx) {
   const g = eco.galaxy!;
@@ -41,7 +40,7 @@ export function mountBanks(ctx: EcoCtx) {
     h('div', { class: 'eco-tiles' },
       tile('Banks', String(banks.length), `guild banks: ${banks.filter((b) => b.supply > 0n).length} with tokens out`, '', 'bank'),
       tile('Backing', alphaNum(pooled, 2), 'alpha in the banks, backing every guild token', 'player', 'alpha'),
-      ctx.me ? tile('Held', String(ctx.me.primary.filter((c) => c.denom.startsWith('uguild.')).length), 'kinds of guild token you hold', '', 'star') : null),
+      ctx.me ? tile('Held', String(ctx.me.vault.filter((c) => c.denom.startsWith('uguild.')).length), 'kinds of guild token you hold', '', 'star') : null),
     slipBar,
     ctx.me ? null : enlistCta('Trading guild tokens'),
     banks.length ? h('div', { class: 'eco-banks' }, ...banks.map((b) => bankCard(ctx, b))) : empty('No banks', 'No guild banks on chain.'),
@@ -50,7 +49,7 @@ export function mountBanks(ctx: EcoCtx) {
 
 function bankCard(ctx: EcoCtx, b: BankRow) {
   const me = ctx.me;
-  const held = me ? amountOf(me.primary, b.denom) : 0n;
+  const held = me ? spendable(me, b.denom).total : 0n;
   const worth = held > 0n ? redeemQuote(held, b) : null;
   const live = b.supply > 0n && b.collateral > 0n;
   const isOwner = !!me && me.playerId === b.owner;
@@ -87,7 +86,7 @@ function bankCard(ctx: EcoCtx, b: BankRow) {
 
 function convertForm(ctx: EcoCtx, b: BankRow) {
   const me = ctx.me!;
-  const liquid = amountOf(me.primary, 'ualpha');
+  const liquid = spendable(me).total;
   const f = field(ctx, 'cv-v:' + b.guildId, { placeholder: '0', unit: 'alpha', label: 'Alpha in', hint: `Alpha you put in to get ${b.unit}` });
   const go = btn('Convert', () => {
     const a = parseAlpha(f.input.value);
@@ -95,16 +94,17 @@ function convertForm(ctx: EcoCtx, b: BankRow) {
     const bps = slippage(ctx);
     if (!a || !q?.ok || bps == null) return;
     const min = guardFor(q.tokens, bps);
+    const pay = fromVault(me, a, [M('MsgGuildBankConvert', { guildId: b.guildId, amountAlpha: a.toString(), minAmountToken: min.toString() })]);
     void act(ctx, {
       title: `Buy ${b.unit}`, label: `Convert ${alphaText(a, 6)} → ${b.unit}`,
-      text: `${alphaText(a, 6)} (${a} ualpha) goes into ${b.name}'s collateral pool (fee ${alphaText(q.fee, 6)} stays there). You receive ${tokenText(q.tokens, b.unit, 6)} at today's ratio, and with your ${slipText(bps)} slippage guard the trade fails rather than give you under ${tokenText(min, b.unit, 6)}.${fromNote(me)}`,
-      msgs: [M('MsgGuildBankConvert', { guildId: b.guildId, amountAlpha: a.toString(), minAmountToken: min.toString() })],
+      text: `${alphaText(a, 6)} (${a} ualpha) goes into ${b.name}'s collateral pool (fee ${alphaText(q.fee, 6)} stays there). You receive ${tokenText(q.tokens, b.unit, 6)} at today's ratio, and with your ${slipText(bps)} slippage guard the trade fails rather than give you under ${tokenText(min, b.unit, 6)}.${pay.note}`,
+      msgs: pay.msgs,
     });
   }, 'solid mini');
   const pv = preview([f.input], () => {
     const a = parseAlpha(f.input.value);
     if (a == null || a <= 0n) return { lines: ['Alpha to convert'], ok: false };
-    if (a > liquid) return { lines: [`You hold ${alphaText(liquid)}`], ok: false, tone: 'enemy' };
+    if (a > liquid) return { lines: [vaultLine(me)], ok: false, tone: 'enemy' };
     const q = convertQuote(a, b);
     if (!q.ok) return { lines: [q.reason], ok: false, tone: 'enemy' };
     const bps = slippage(ctx);
@@ -128,10 +128,11 @@ function redeemForm(ctx: EcoCtx, b: BankRow, held: bigint) {
     const bps = slippage(ctx);
     if (!t || !q?.ok || bps == null) return;
     const min = guardFor(q.alpha, bps);
+    const pay = fromVault(ctx.me!, t, [M('MsgGuildBankRedeem', { amountToken: { denom: b.denom, amount: t.toString() }, minAmountAlpha: min.toString() })], b.denom);
     void act(ctx, {
       title: `Redeem ${b.unit}`, label: `Redeem ${tokenText(t, b.unit, 6)} → alpha`,
-      text: `Burn ${tokenText(t, b.unit, 6)} for its share of ${b.name}'s collateral: ${alphaText(q.alpha, 6)} to you${q.fee ? ` after a ${alphaText(q.fee, 6)} out fee` : ''}. With your ${slipText(bps)} slippage guard the trade fails rather than pay under ${alphaText(min, 6)}.${fromNote(ctx.me!)}`,
-      msgs: [M('MsgGuildBankRedeem', { amountToken: { denom: b.denom, amount: t.toString() }, minAmountAlpha: min.toString() })],
+      text: `Burn ${tokenText(t, b.unit, 6)} for its share of ${b.name}'s collateral: ${alphaText(q.alpha, 6)} into your vault${q.fee ? ` after a ${alphaText(q.fee, 6)} out fee` : ''}. With your ${slipText(bps)} slippage guard the trade fails rather than pay under ${alphaText(min, 6)}.${pay.note}`,
+      msgs: pay.msgs,
     });
   }, 'solid mini');
   const pv = preview([f.input], () => {
@@ -160,10 +161,11 @@ function swapForm(ctx: EcoCtx, src: BankRow, held: bigint) {
     const bps = slippage(ctx);
     if (!t || !q?.ok || bps == null) return;
     const min = guardFor(q.tokens, bps);
+    const pay = fromVault(ctx.me!, t, [M('MsgGuildBankConvertToken', { amountToken: { denom: src.denom, amount: t.toString() }, guildId: dst.guildId, minAmountToken: min.toString() })], src.denom);
     void act(ctx, {
       title: `Swap ${src.unit} → ${dst.unit}`, label: `Swap ${tokenText(t, src.unit, 6)} → ${dst.unit}`,
-      text: `In one transaction: redeem ${tokenText(t, src.unit, 6)} at ${src.name} (≈ ${alphaText(q.bridge, 6)}), then convert that alpha at ${dst.name} for ${tokenText(q.tokens, dst.unit, 6)}. With your ${slipText(bps)} slippage guard it fails rather than deliver under ${tokenText(min, dst.unit, 6)}.${fromNote(ctx.me!)}`,
-      msgs: [M('MsgGuildBankConvertToken', { amountToken: { denom: src.denom, amount: t.toString() }, guildId: dst.guildId, minAmountToken: min.toString() })],
+      text: `In one transaction: redeem ${tokenText(t, src.unit, 6)} at ${src.name} (≈ ${alphaText(q.bridge, 6)}), then convert that alpha at ${dst.name} for ${tokenText(q.tokens, dst.unit, 6)}. With your ${slipText(bps)} slippage guard it fails rather than deliver under ${tokenText(min, dst.unit, 6)}.${pay.note}`,
+      msgs: pay.msgs,
     });
   }, 'solid mini');
   const pv = preview([f.input, to.sel], () => {
@@ -182,21 +184,26 @@ function swapForm(ctx: EcoCtx, src: BankRow, held: bigint) {
 
 function mintForm(ctx: EcoCtx, b: BankRow) {
   const a = field(ctx, 'mt-a:' + b.guildId, { placeholder: '0', unit: 'alpha', label: 'Alpha in', hint: 'Alpha deposited as collateral' });
-  const t = field(ctx, 'mt-t:' + b.guildId, { placeholder: '0', unit: b.unit, label: `${b.unit} out`, hint: `${b.unit} minted to you` });
+  const t = field(ctx, 'mt-t:' + b.guildId, { placeholder: '0', unit: b.unit, label: `${b.unit} out`, hint: `${b.unit} minted into the guild's vault` });
+  // v0.22: minting spends the guild's vault and issues into it (hand tokens out with a vault send).
+  let gv: Funds | null | undefined;
+  void fundsOf(b.guildId).then((f) => { gv = f; }, () => { gv = null; }).finally(() => a.input.dispatchEvent(new Event('input')));
   const go = btn('Mint', () => {
     const al = parseAlpha(a.input.value), tk = parseDecimal(t.input.value, 6);
     if (!al || !tk) return;
     void act(ctx, {
       title: `Mint ${b.unit}`, label: `Mint ${tokenText(tk, b.unit, 6)} for ${alphaText(al, 6)}`,
-      text: `Guild treasury action: deposit ${alphaText(al, 6)} as collateral and mint ${tokenText(tk, b.unit, 6)} to yourself, at a ratio you set (${formatRatio(al, tk)} alpha per ${b.unit}). Needs the guild's token-mint permission.${fromNote(ctx.me!)}`,
+      text: `Guild treasury action: ${alphaText(al, 6)} of the guild vault's alpha becomes collateral and ${tokenText(tk, b.unit, 6)} are minted into the guild's vault, at a ratio you set (${formatRatio(al, tk)} alpha per ${b.unit}). Needs the guild's token-mint and token-transfer permissions.`,
       msgs: [M('MsgGuildBankMint', { guildId: b.guildId, amountAlpha: al.toString(), amountToken: tk.toString() })],
     });
   }, 'solid mini');
   const pv = preview([a.input, t.input], () => {
     const al = parseAlpha(a.input.value), tk = parseDecimal(t.input.value, 6);
     if (!al || !tk) return { lines: ['Alpha deposited and tokens minted'], ok: false };
-    const liquid = amountOf(ctx.me?.primary, 'ualpha');
-    if (al > liquid) return { lines: [`The primary account holds ${alphaText(liquid)}`], ok: false, tone: 'enemy' };
+    if (gv === undefined) return { lines: ['Reading the guild vault…'], ok: false };
+    if (gv === null) return { lines: ['The guild vault couldn’t be read: try again in a moment'], ok: false, tone: 'warn' };
+    const liquid = coinAmount(gv.coins, 'ualpha');
+    if (al > liquid) return { lines: [`The guild vault holds ${alphaText(liquid)}`], ok: false, tone: 'enemy' };
     const mintR = Number((al * 1_000_000_000n) / tk) / 1e9;
     const cur = ratio(b);
     const dilutes = cur > 0 && mintR < cur;

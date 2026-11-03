@@ -2,7 +2,7 @@
  * infusion yield, guild-bank quotes and energy-market pricing. All amounts are bigint in
  * the chain's base units (ualpha, mW, uguild, blocks) so nothing drifts through a float;
  * numbers only appear for display ratios. Pure: no DOM, no network — tested in
- * scripts/economy.test.ts. Sources are cited from structsd v0.21 (x/structs/keeper). */
+ * scripts/economy.test.ts. Sources are cited from structsd v0.21 (x/structs/keeper); the bank and rank-sale math is checked against v0.22. */
 
 /* ── Units ──────────────────────────────────────────────────────────────── */
 
@@ -210,12 +210,13 @@ export function alphaForPower(mw: bigint, commission: bigint): bigint {
   return keep > 0n ? ceilDiv(mw * DEC, keep) : 0n;
 }
 
-export interface Defusion { validator: string; creationHeight: string; completionTime: string; initial: bigint; balance: bigint }
+/** `delegator`: the address the stake returns to (the player's vault, or a retained signing address). */
+export interface Defusion { validator: string; creationHeight: string; completionTime: string; initial: bigint; balance: bigint; delegator: string }
 /** /cosmos/staking/v1beta1/delegators/{a}/unbonding_delegations → one row per entry. */
-export function defusions(r: { unbonding_responses?: { validator_address: string; entries: { creation_height: string; completion_time: string; initial_balance: string; balance: string }[] }[] }): Defusion[] {
+export function defusions(r: { unbonding_responses?: { delegator_address?: string; validator_address: string; entries: { creation_height: string; completion_time: string; initial_balance: string; balance: string }[] }[] }, delegator = ''): Defusion[] {
   const out: Defusion[] = [];
   for (const u of r.unbonding_responses || []) for (const e of u.entries || [])
-    out.push({ validator: u.validator_address, creationHeight: e.creation_height, completionTime: e.completion_time, initial: big0(e.initial_balance), balance: big0(e.balance) });
+    out.push({ validator: u.validator_address, creationHeight: e.creation_height, completionTime: e.completion_time, initial: big0(e.initial_balance), balance: big0(e.balance), delegator: u.delegator_address || delegator });
   return out.sort((a, b) => a.completionTime.localeCompare(b.completionTime));
 }
 
@@ -338,3 +339,34 @@ export function termsOf(p: { rate: { amount: string }; capacityMinimum: string; 
 
 /** uguild.0-3 → 0-3, anything else null. */
 export const guildOfDenom = (denom: string) => (/^uguild\.(\d+-\d+)$/.exec(denom)?.[1] ?? null);
+
+/* ── Guild rank sales (v0.22: types.CalculateGuildRankPurchasePrice, keeper RankPurchasePrice) ── */
+
+export interface RankSale { entryRank: bigint; basePrice: bigint; stepIncrease: bigint; minimumRank: bigint; joinEnabled: boolean }
+const U64_MAX = (1n << 64n) - 1n;
+
+/** A guild's sale settings from its chain record; null when it sells no ranks (minimum rank 0). */
+export function rankSaleOf(g: { entryRank?: string; rankPurchaseBasePrice?: string; rankPurchaseStepIncrease?: string; rankPurchaseMinimumRank?: string; joinByRankPurchaseEnabled?: boolean }): RankSale | null {
+  const minimumRank = big0(g.rankPurchaseMinimumRank);
+  if (minimumRank <= 0n) return null;
+  return { entryRank: big0(g.entryRank), basePrice: big0(g.rankPurchaseBasePrice), stepIncrease: big0(g.rankPurchaseStepIncrease), minimumRank, joinEnabled: !!g.joinByRankPurchaseEnabled };
+}
+
+/** Price, in base units of the guild's token, to move from `current` to the better (lower) `target`.
+ * `current` null quotes admission (joining starts from the entry rank). Lower ranks are better;
+ * step n above the entry rank costs base + (n−1)·increase, so T(n) = B·n + S·n(n−1)/2. */
+export function rankPrice(s: RankSale, current: bigint | null, target: bigint): Quote<{ price: bigint }> {
+  if (target < s.minimumRank || target > s.entryRank) return { ok: false, reason: `This guild sells ranks ${s.minimumRank}–${s.entryRank}` };
+  if (current == null) {
+    if (!s.joinEnabled) return { ok: false, reason: 'This guild doesn’t sell its way in' };
+    if (target === s.entryRank) return { ok: true, price: 0n };
+    current = s.entryRank;
+  }
+  if (current <= 0n || target <= 0n || s.entryRank <= 0n) return { ok: false, reason: 'Ranks start at 1' };
+  if (target >= current) return { ok: false, reason: 'Pick a better (lower) rank than yours' };
+  const progress = (r: bigint) => (r >= s.entryRank ? 0n : s.entryRank - r);
+  const total = (n: bigint) => s.basePrice * n + (n > 1n ? (n * (n - 1n) * s.stepIncrease) / 2n : 0n);
+  const price = total(progress(target)) - total(progress(current));
+  if (price > U64_MAX) return { ok: false, reason: 'That price is beyond what the chain can charge' };
+  return { ok: true, price };
+}

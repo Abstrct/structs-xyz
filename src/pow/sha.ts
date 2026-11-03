@@ -119,9 +119,19 @@ export function tryNonce(job: HashJob, out: Int32Array = scratch): number {
   return leadingZeros(out);
 }
 
-/** structsd's CalculateDifficulty. */
+/** structsd's CalculateDifficulty (v0.22): 64 − max{k ≤ 63 : range^k ≤ age^63}, in integers.
+ * The chain dropped its float log10 curve because last-bit differences could split validators;
+ * a float here would disagree with it at exactly those ages, so this multiplies instead. */
+const diffMemo = new Map<string, number>();
 export function difficultyAt(age: number, range: number): number {
-  if (age <= 1) return 64;
-  const d = 64 - Math.floor((Math.log10(age) / Math.log10(range)) * 63);
-  return d < 1 ? 1 : d;
+  if (age <= 1 || range <= 1) return 64;
+  const key = `${age}:${range}`;
+  const hit = diffMemo.get(key);
+  if (hit !== undefined) return hit;
+  const top = BigInt(Math.floor(age)) ** 63n, r = BigInt(Math.floor(range));
+  let rk = 1n, e = 0;
+  for (let k = 1; k <= 63; k++) { rk *= r; if (rk > top) break; e = k; }
+  if (diffMemo.size > 4096) diffMemo.clear();
+  diffMemo.set(key, 64 - e);
+  return 64 - e;
 }

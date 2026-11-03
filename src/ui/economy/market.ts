@@ -11,8 +11,8 @@ import {
   agreementCost, agreementProblems, blocksPerDay, capacityChangeProblems, decOf, decPct, durationIncreaseCost, extendProblems, formatDecimal, guildOfDenom,
   parseDecimal, parsePower, ratePerKwDay, rescaledDuration, termsOf, big0, MW_PER_KW,
 } from '../../game/economy';
-import { eco, amountOf, balancesOf, type AgreementRow, type Coin, type Mine, type ProviderRow } from './data';
-import { act, amount, btn, chip, disclose, empty, field, kids, M, powerText, preview, section, select, shortAddr, tile, enlistCta, type EcoCtx } from './kit';
+import { eco, amountOf, balancesOf, type AgreementRow, type Coin, type ProviderRow } from './data';
+import { act, amount, btn, chip, disclose, empty, field, fromVault, kids, M, powerText, preview, section, select, spendable, tile, enlistCta, type EcoCtx } from './kit';
 import { icon } from '../icons';
 
 const POLICY: Record<string, [string, '' | 'player' | 'enemy' | 'warn' | 'neutral']> = { openMarket: ['open', 'player'], guildMarket: ['guild', 'neutral'], closedMarket: ['closed', 'enemy'] };
@@ -31,8 +31,7 @@ function alphaRate(denom: string): [bigint, bigint] | null {
 const inAlpha = (v: bigint, denom: string) => { const r = alphaRate(denom); return r ? (v * r[0]) / r[1] : null; };
 
 function perDay() { return blocksPerDay(eco.galaxy?.blockSeconds ?? 6); }
-/** Collateral comes out of the player's primary account (activePlayer.GetPrimaryAddress()). */
-const payNote = (me: Mine) => (me.primaryAddress !== me.address ? ` It is paid from ${me.player.id}'s primary account ${shortAddr(me.primaryAddress)}, not the signing account.` : '');
+/** Collateral comes out of the player's vault (v0.22), with any shortfall collected from its keys first. */
 const freeOn = (p: ProviderRow) => { const sub = eco.galaxy?.subs.get(p.substationId); return sub ? (sub.capacity > sub.load ? sub.capacity - sub.load : 0n) : null; };
 const dur = (blocks: bigint) => blocksToDuration(Number(blocks) * (eco.galaxy?.blockSeconds ?? 6) / 6);
 
@@ -108,7 +107,7 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
   const pd = perDay();
   const sub = eco.galaxy?.subs.get(p.substationId);
   const avail = sub ? (sub.capacity > sub.load ? sub.capacity - sub.load : 0n) : null;
-  const bal = amountOf(me.primary, p.rate.denom);
+  const bal = spendable(me, p.rate.denom).total;
   const cap = field(ctx, 'rent-c:' + p.id, { placeholder: formatDecimal(t.capMin > MW_PER_KW ? t.capMin : MW_PER_KW, 6), unit: 'kW', label: 'Power', hint: `How much power: ${powerText(t.capMin)} – ${powerText(t.capMax)}` });
   const days = field(ctx, 'rent-d:' + p.id, { placeholder: '1', unit: 'days', label: 'Time', hint: `For how long: ${dur(t.durMin)} – ${dur(t.durMax)}` });
   const blocksOf = () => { const d = parseDecimal(days.input.value, 4); return d == null ? null : (d * pd) / 10_000n; };
@@ -116,10 +115,11 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
     const c = parsePower(cap.input.value), b = blocksOf();
     if (!c || !b) return;
     const cost = agreementCost(c, b, t.rate);
+    const pay = fromVault(me, cost, [M('MsgAgreementOpen', { providerId: p.id, duration: b.toString(), capacity: c.toString() })], p.rate.denom);
     void act(ctx, {
       title: 'Open agreement', label: `Rent ${powerText(c)} from ${p.id} for ${dur(b)}`,
-      text: `Rent ${powerText(c)} from provider ${p.id} for ${b.toLocaleString()} blocks (≈ ${dur(b)}). ${amt(cost, p.rate.denom, 6)} leaves your wallet now as collateral and is paid out to the provider as the blocks pass. The power arrives as a new allocation: connect it to a substation from the Power tab. Closing early forfeits ${decPct(p.consumerPenalty)}% of what remains.${payNote(me)}`,
-      msgs: [M('MsgAgreementOpen', { providerId: p.id, duration: b.toString(), capacity: c.toString() })],
+      text: `Rent ${powerText(c)} from provider ${p.id} for ${b.toLocaleString()} blocks (≈ ${dur(b)}). ${amt(cost, p.rate.denom, 6)} leaves your vault now as collateral and is paid out to the provider as the blocks pass. The power arrives as a new allocation: connect it to a substation from the Power tab. Closing early forfeits ${decPct(p.consumerPenalty)}% of what remains.${pay.note}`,
+      msgs: pay.msgs,
     });
   }, 'solid mini');
   const pv = preview([cap.input, days.input], () => {
@@ -130,7 +130,7 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
     const alpha = inAlpha(cost, p.rate.denom);
     return {
       lines: [`${b.toLocaleString()} blocks · quote ${amt(cost, p.rate.denom, 6)}${alpha != null && p.rate.denom !== 'ualpha' ? ` (≈ ${formatDecimal(alpha, 6, { maxFrac: 3, group: true })} alpha)` : ''}`,
-        `You hold ${amt(bal, p.rate.denom)}`, ...probs],
+        `Your vault and keys hold ${amt(bal, p.rate.denom)}`, ...probs],
       ok: !probs.length, tone: probs.length ? 'enemy' : '',
     };
   }, go);
@@ -188,22 +188,24 @@ function agreementRow(ctx: EcoCtx, a: AgreementRow) {
   const durF = disclose(ctx, 'ag-d:' + a.id, 'Extend', () => {
     const f = field(ctx, 'ag-dv:' + a.id, { placeholder: '1', unit: 'days', label: 'Add', hint: 'Days to add to this rental' });
     const blocks = () => { const d = parseDecimal(f.input.value, 4); return d == null ? null : (d * perDay()) / 10_000n; };
-    const bal = amountOf(ctx.me?.primary, denom);
+    const bal = spendable(ctx.me, denom).total;
     const probsOf = (b: bigint) => (p ? extendProblems(termsOf(p), a.startBlock, a.endBlock, b) : [`Provider ${a.providerId} is gone`]);
     const go = btn('Extend', () => {
       const b = blocks();
       if (!b || probsOf(b).length) return;
+      const extend = [M('MsgAgreementDurationIncrease', { agreementId: a.id, durationIncrease: b.toString() })];
+      const pay = ctx.me ? fromVault(ctx.me, durationIncreaseCost(a.capacity, b, rate), extend, denom) : { msgs: extend, note: '' };
       void act(ctx, {
         title: 'Extend agreement', label: `Extend ${a.id} by ${dur(b)}`,
-        text: `Add ${b.toLocaleString()} blocks (≈ ${dur(b)}) to ${a.id} at ${powerText(a.capacity)}: ${amt(durationIncreaseCost(a.capacity, b, rate), denom, 6)} more collateral leaves your wallet now.${ctx.me ? payNote(ctx.me) : ''}`,
-        msgs: [M('MsgAgreementDurationIncrease', { agreementId: a.id, durationIncrease: b.toString() })],
+        text: `Add ${b.toLocaleString()} blocks (≈ ${dur(b)}) to ${a.id} at ${powerText(a.capacity)}: ${amt(durationIncreaseCost(a.capacity, b, rate), denom, 6)} more collateral leaves your vault now.${pay.note}`,
+        msgs: pay.msgs,
       });
     }, 'solid mini');
     const pv = preview([f.input], () => {
       const b = blocks();
       if (b == null || b <= 0n) return { lines: ['Days to add'], ok: false };
       const cost = durationIncreaseCost(a.capacity, b, rate);
-      const probs = [...probsOf(b), ...(cost > bal ? [`Not enough balance: the primary account holds ${amt(bal, denom, 6)}`] : [])];
+      const probs = [...probsOf(b), ...(cost > bal ? [`Not enough: your vault and keys hold ${amt(bal, denom, 6)}`] : [])];
       return { lines: [`${b.toLocaleString()} blocks · ${amt(cost, denom, 6)}`, ...probs], ok: !probs.length, tone: probs.length ? 'enemy' : '' };
     }, go);
     return h('div', { class: 'eco-form inline' }, f.el, pv, go);
@@ -286,8 +288,9 @@ function myProviders(ctx: EcoCtx) {
         h('div', { class: 'row wrap eco-row-acts' },
           btn('Withdraw', () => void act(ctx, {
             title: 'Withdraw earnings', label: `Withdraw ${p.id} earnings`,
-            text: `Sweep provider ${p.id}'s earnings to ${me.address}: at least ${earned != null ? amt(earned, p.rate.denom, 6) : 'what the earnings pool holds'}, plus whatever has accrued from running agreements since the last checkpoint (the chain sweeps that first).`,
-            msgs: [M('MsgProviderWithdrawBalance', { providerId: p.id, destinationAddress: me.address })],
+            text: `Sweep provider ${p.id}'s earnings into its owner's vault: at least ${earned != null ? amt(earned, p.rate.denom, 6) : 'what the earnings pool holds'}, plus whatever has accrued from running agreements since the last checkpoint (the chain sweeps that first).`,
+            // v0.22: an empty destination pays the owner's vault, where the rest of the game spends from.
+            msgs: [M('MsgProviderWithdrawBalance', { providerId: p.id })],
           }), earned ? 'solid mini' : 'mini'),
           pol.el, cmin.button, cmax.button, dmin.button, dmax.button,
           btn('Delete', () => void act(ctx, {

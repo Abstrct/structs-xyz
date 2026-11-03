@@ -31,6 +31,7 @@ interface Group { label: string; full: string; re: RegExp; ico: string; strip: s
 const GROUPS: Group[] = [
   { label: 'Units', full: 'Your ships and buildings', re: /^MsgStruct/, ico: 'build', strip: 'Struct ' }, { label: 'Fleet', full: 'Your fleet', re: /^MsgFleet/, ico: 'ship', strip: 'Fleet ' },
   { label: 'Planet', full: 'Your planet', re: /^MsgPlanet/, ico: 'planet', strip: 'Planet ' }, { label: 'Commander', full: 'You, the commander', re: /^MsgPlayer/, ico: 'base', strip: 'Player ' },
+  { label: 'Vaults', full: 'Alpha between player and guild vaults', re: /^MsgVault/, ico: 'alpha', strip: 'Vault ' },
   { label: 'Guild bank', full: 'Guild bank: tokens and their alpha', re: /^MsgGuildBank/, ico: 'bank', strip: 'Guild Bank ' }, { label: 'Team members', full: 'Joining and leaving a guild', re: /^MsgGuildMembership/, ico: 'team', strip: 'Guild Membership ' },
   { label: 'Guild', full: 'Running a guild', re: /^MsgGuild/, ico: 'flag', strip: 'Guild ' },
   { label: 'Power plants', full: 'Energy: reactors', re: /^MsgReactor/, ico: 'power', strip: 'Reactor ' }, { label: 'Power hubs', full: 'Energy: substations', re: /^MsgSubstation/, ico: 'grid', strip: 'Substation ' },
@@ -45,7 +46,7 @@ const chainName = (g: Group) => g.re.source.replace(/^\^/, '') + '…';
 const FIRST = 'MsgStructAttack';
 const EVERYDAY = 'Everyday';
 
-const START_HERE = ['MsgStructAttack', 'MsgStructBuildInitiate', 'MsgFleetMove', 'MsgPlanetExplore', 'MsgStructDefenseSet', 'MsgPlayerSend'];
+const START_HERE = ['MsgStructAttack', 'MsgStructBuildInitiate', 'MsgFleetMove', 'MsgPlanetExplore', 'MsgStructDefenseSet', 'MsgVaultSend'];
 
 const human = (n: string) => n.replace(/^Msg/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 
@@ -57,9 +58,10 @@ const PLAIN: Record<string, string> = {
   MsgStructActivate: 'Switch on', MsgStructDeactivate: 'Switch off', MsgStructDeactivateBatch: 'Switch off many', MsgStructTrash: 'Scrap',
   MsgStructGeneratorInfuse: 'Fuel a generator', MsgStructOreMinerComplete: 'Finish mining', MsgStructOreRefineryComplete: 'Finish refining',
   MsgFleetMove: 'Fly', MsgPlanetExplore: 'Explore', MsgPlanetRaidComplete: 'Finish a raid', MsgPlanetUpdateName: 'Name it',
-  MsgPlayerSend: 'Send alpha', MsgPlayerUpdateName: 'Your name', MsgPlayerUpdatePfp: 'Your picture', MsgPlayerUpdatePfpClientRenderAttributes: 'Your face',
+  MsgPlayerSend: 'Send from an address', MsgVaultSend: 'Send alpha', MsgPlayerUpdateName: 'Your name', MsgPlayerUpdatePfp: 'Your picture', MsgPlayerUpdatePfpClientRenderAttributes: 'Your face',
   MsgPlayerUpdatePrimaryAddress: 'Main key', MsgPlayerUpdateGuildRank: 'Set a rank',
   MsgGuildCreate: 'Start a guild', MsgGuildUpdateName: 'Name it', MsgGuildUpdatePfp: 'Its picture', MsgGuildUpdateOwnerId: 'New leader', MsgGuildUpdateEndpoint: 'Its web address',
+  MsgGuildRankPurchase: 'Buy a rank', MsgGuildMembershipJoinByRankPurchase: 'Buy your way in', MsgGuildUpdateRankPurchase: 'Rank prices',
   MsgGuildMembershipJoin: 'Join', MsgGuildMembershipRequest: 'Ask to join', MsgGuildMembershipInvite: 'Invite', MsgGuildMembershipKick: 'Remove a member',
   MsgGuildMembershipInviteApprove: 'Accept an invite', MsgGuildMembershipInviteDeny: 'Turn down an invite', MsgGuildMembershipInviteRevoke: 'Take back an invite',
   MsgGuildMembershipRequestApprove: 'Let them in', MsgGuildMembershipRequestDeny: 'Say no', MsgGuildMembershipRequestRevoke: 'Take back a request',
@@ -87,20 +89,24 @@ const LABELS: Record<string, string> = {
   delegator_address: 'Your address', validator_address: 'Validator', name: 'Name', playerName: 'Name', pfp: 'Picture', endpoint: 'Web address',
   permissions: 'Permissions', permission: 'Permission', objectId: 'Object', power: 'Power', capacity: 'Capacity', duration: 'Duration',
   proof: 'Proof', nonce: 'Nonce', rate: 'Price', accessPolicy: 'Who can rent', owner: 'Owner', controller: 'Controller', guildRank: 'Rank', rank: 'Rank',
+  ownerId: 'From vault', recipientOwnerId: 'To vault', targetRank: 'Rank to reach', maxPrice: 'Most you pay', expectedRank: 'Your rank now', expectedGuildId: 'Your guild now',
 };
 /** The same field can mean something else in one message. */
 const LABELS_BY_MSG: Record<string, Record<string, string>> = {
   MsgFleetMove: { destinationLocationId: 'Fly to' },
   MsgStructBuildInitiate: { playerId: 'Builder', operatingAmbit: 'Build on layer' },
   MsgStructMove: { ambit: 'To layer', slot: 'To slot' },
+  MsgPlayerSend: { from_address: 'From (a vault or key)' },
 };
 function labelFor(msg: string, f: FieldSpec): string {
   return LABELS_BY_MSG[msg]?.[f.name] || LABELS[f.name] || humanize(f.name.replace(/_?[iI]ds?$/, '')) || f.name;
 }
 /** A box that must be filled for the move to make sense (the proto marks none, so: the ids, the
  * amounts and the names a move acts on; pictures, web addresses and other extras are optional). */
-const OPTIONAL = new Set(['pfp', 'endpoint', 'pfpClientRenderAttributes', 'playerPfp', 'playerPfpClientRenderAttributes', 'controller', 'owner', 'entrySubstationId', 'migrationSubstationId', 'proofPubKey', 'proofSignature']);
-const NEEDED_NUMBERS = new Set(['structTypeId', 'amountAlpha', 'amountToken', 'power', 'capacity', 'duration', 'capacityIncrease', 'capacityDecrease', 'durationIncrease']);
+const OPTIONAL = new Set(['pfp', 'endpoint', 'pfpClientRenderAttributes', 'playerPfp', 'playerPfpClientRenderAttributes', 'controller', 'owner', 'entrySubstationId', 'migrationSubstationId', 'proofPubKey', 'proofSignature',
+  // v0.22: an empty owner selects the signer's own vault; an empty delegator, that vault's position.
+  'ownerId', 'delegator_address', 'expectedGuildId']);
+const NEEDED_NUMBERS = new Set(['structTypeId', 'amountAlpha', 'amountToken', 'power', 'capacity', 'duration', 'capacityIncrease', 'capacityDecrease', 'durationIncrease', 'targetRank', 'maxPrice']);
 function isRequired(f: FieldSpec): boolean {
   if (OPTIONAL.has(f.name) || f.kind === 'bool' || f.kind === 'enum' || f.kind === 'msg') return false;
   if (f.kind === 'string' || f.kind === 'coin' || f.kind === 'dec') return true;
@@ -122,7 +128,8 @@ function exampleFor(msg: string, f: FieldSpec): string {
     case 'defenderStructId': return armed[0]?.id || '5-1204';
     case 'protectedStructId': return armed[1]?.id || mine[1]?.id || '5-1205';
     case 'weaponSystem': return 'primaryWeapon';
-    case 'playerId': case 'objectId': return me?.playerId || someone?.id || '1-404';
+    case 'playerId': case 'objectId': case 'ownerId': return me?.playerId || someone?.id || '1-404';
+    case 'recipientOwnerId': return someone?.id || pick(1)?.id || '1-7';
     case 'planetId': return me?.planetId || someone?.planetId || '2-1';
     case 'destinationLocationId': return someone?.planetId || pick(1)?.planetId || '2-7';
     case 'fleetId': return me?.fleetId || someone?.fleetId || '9-1';
@@ -278,7 +285,7 @@ export class ForgeScreen extends PanelScreen {
     // The same message as a function call: the shape of code a curious player already knows.
     const code = h('code', { class: 'fg-code-line' });
     const status = h('div', { class: 't-tiny fg-status' });
-    const fields = spec.fields.filter((f) => !(f.name === 'creator' || f.name === 'authority'));
+    const fields = spec.fields.filter((f) => !(f.name === 'creator' || f.name === 'authority' || f.deprecated));
     /** The boxes still empty that the move needs, in plain words. */
     const missing = () => fields.filter((f) => isRequired(f) && isEmpty(values[f.name]));
     const setters = new Map<string, (v: string) => void>();
@@ -532,17 +539,22 @@ function chargeFor(msg: string, values: Record<string, unknown>, p?: { structs: 
   }
 }
 
-/** structsd tx structs <kebab-rpc> <positional args…> — for players who live in a terminal. */
+/** Selectors the v0.22 CLI takes as flags, not positional arguments (vault-send's owners stay positional). */
+const CLI_FLAGS: Record<string, string> = { ownerId: '--owner-id', delegator_address: '--delegator-address', expectedGuildId: '--expected-guild-id' };
+
+/** structsd tx structs <kebab-rpc> <positional args…> [--flags] — for players who live in a terminal. */
 function cliFor(spec: MsgSpec, values: Record<string, unknown>): string {
   const kebab = spec.rpc.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
-  const args = spec.fields.filter((f) => f.name !== 'creator').map((f) => {
-    const v = values[f.name];
-    if (v == null || v === '') return `<${f.name}>`;
+  const text = (v: unknown) => {
     if (Array.isArray(v)) return v.map((x) => (typeof x === 'object' ? `${(x as { amount: string }).amount}${(x as { denom: string }).denom}` : String(x))).join(',');
-    if (typeof v === 'object') return `${(v as { amount: string }).amount}${(v as { denom: string }).denom}`;
+    if (typeof v === 'object' && v) return `${(v as { amount: string }).amount}${(v as { denom: string }).denom}`;
     return String(v);
-  });
-  return `structsd tx structs ${kebab} ${args.join(' ')} --from <key> --gas auto --fees 0ualpha -y`;
+  };
+  const flag = (f: FieldSpec) => spec.rpc !== 'VaultSend' && CLI_FLAGS[f.name];
+  const fields = spec.fields.filter((f) => f.name !== 'creator' && !f.deprecated);
+  const args = fields.filter((f) => !flag(f)).map((f) => (values[f.name] == null || values[f.name] === '' ? `<${f.name}>` : text(values[f.name])));
+  const flags = fields.filter((f) => flag(f) && values[f.name] != null && values[f.name] !== '').map((f) => `${flag(f)} ${text(values[f.name])}`);
+  return `structsd tx structs ${kebab} ${[...args, ...flags].join(' ')} --from <key> --gas auto --fees 0ualpha -y`;
 }
 
 /** A message written as a call: structAttack({ operatingStructId: "5-12", … }); blanks show as ?. */

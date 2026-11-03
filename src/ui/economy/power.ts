@@ -169,13 +169,14 @@ function brownoutCard(ctx: EcoCtx, m: Mine) {
 function subLabel(s: SubRow) {
   const owner = store.players.get(s.owner);
   const gid = owner?.guildId;
-  return `${s.id}${s.name ? ' “' + s.name + '”' : ''} · ${gid ? guildLabel(gid).tag : s.owner} · ${powerText(s.share)}/conn · ${s.connections} conn`;
+  return `${s.id}${s.name ? ' “' + s.name + '”' : ''} · ${gid ? guildLabel(gid).tag : s.owner} · ${powerText(s.share)}/conn · ${s.connections} conn${s.closing ? ' · closing' : ''}`;
 }
 
 function substationCard(ctx: EcoCtx, m: Mine) {
   const g = eco.galaxy;
   const sub = m.player.substationId ? g?.subs.get(m.player.substationId) : undefined;
-  const subs = [...(g?.subs.values() || [])].sort((a, b) => (b.share > a.share ? 1 : b.share < a.share ? -1 : 0));
+  // A closing substation (deletion draining) refuses new connections: it is never offered.
+  const subs = [...(g?.subs.values() || [])].filter((x) => !x.closing).sort((a, b) => (b.share > a.share ? 1 : b.share < a.share ? -1 : 0));
   const can = !!ctx.me;
   const connectForm = () => {
     const guildEntry = m.player.guildId ? g?.guilds.get(m.player.guildId)?.entrySubstationId : '';
@@ -367,7 +368,7 @@ function disclosePower(ctx: EcoCtx, a: AllocRow) {
 
 function discloseConnect(ctx: EcoCtx, a: AllocRow, subs: SubRow[]) {
   return disclose(ctx, 'cn:' + a.id, 'Connect', () => {
-    const s = select(ctx, 'cn-v:' + a.id, subs.map((x) => [x.id, subLabel(x)]), { label: 'Feed', value: ctx.me?.player.substationId, hint: 'The substation this allocation feeds' });
+    const s = select(ctx, 'cn-v:' + a.id, subs.filter((x) => !x.closing).map((x) => [x.id, subLabel(x)]), { label: 'Feed', value: ctx.me?.player.substationId, hint: 'The substation this allocation feeds' });
     const go = btn('Connect', () => void act(ctx, {
       title: 'Connect allocation', label: `Connect ${a.id} → ${s.sel.value}`,
       text: `${a.id} starts feeding ${powerText(a.power)} into substation ${s.sel.value}, raising every connected player's share. Needs connection permission on the substation.`,
@@ -413,7 +414,7 @@ function mySubstations(ctx: EcoCtx, m: Mine) {
   };
   const cf = can ? disclose(ctx, 'sub-create', 'New', createForm) : null;
   if (cf) cf.button.title = 'New substation';
-  const others = [...g.subs.values()];
+  const others = [...g.subs.values()].filter((x) => !x.closing);
   return section('My substations', owned.length ? 'Substations you own' : 'Own a substation to share power with your replicants or sell it on the market.', [
     cf ? h('div', { class: 'row' }, cf.button) : null, cf?.holder,
     ...owned.map((s) => {

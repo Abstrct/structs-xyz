@@ -19,11 +19,10 @@ import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
 import { gridHealth } from '../game/economy';
 import { eco } from '../ui/economy/data';
-import { alphaNum, alphaText, amount, blank, lockedNote, powerText, section, tile, type EcoCtx } from '../ui/economy/kit';
+import { alphaNum, alphaText, amount, blank, lockedNote, powerText, section, spendable, tile, type EcoCtx } from '../ui/economy/kit';
 import { cache } from '../cache/idb';
 import { icon } from '../ui/icons';
 import { keepFocus } from '../ui/keepFocus';
-import { amountOf } from '../ui/economy/data';
 import { mountPower } from '../ui/economy/power';
 import { mountFuel } from '../ui/economy/fuel';
 import { mountMarket } from '../ui/economy/market';
@@ -193,7 +192,7 @@ export class EconomyScreen extends PanelScreen {
     const sel = h('select', { class: 'input eco-select', 'aria-label': 'Act as', title: 'Acting as' }, ...players.map((a) => h('option', { value: a.address, selected: a.address === this.actor }, `${a.label} · ${a.playerId}`))) as HTMLSelectElement;
     sel.addEventListener('change', () => { this.actor = sel.value; audio.play('select'); this.paint(); });
     const gh = me ? gridHealth(me.grid) : null;
-    const alpha = me ? amountOf(me.primary, 'ualpha') : 0n;
+    const alpha = me ? spendable(me).total : 0n;
     this.actorBox.replaceChildren(...[
       h('span', { class: 'dct-chip-ico', title: 'Acting as', html: icon('base', 18) }), sel,
       me && gh ? h('span', { class: 'eco-actor-sum t-tiny', title: `${powerText(gh.headroom)} free · ${alphaText(alpha, 1)}` },

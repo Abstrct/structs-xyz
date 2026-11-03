@@ -31,7 +31,9 @@ export function jobRow(j: TxJob, compact = false): HTMLElement {
     if (!compact) { acts.append(h('button', { class: 'btn ghost mini', title: 'Earlier', 'aria-label': 'Earlier', 'data-k': k('up'), onclick: () => txq.move(j.id, -1) }, '↑'), h('button', { class: 'btn ghost mini', title: 'Later', 'aria-label': 'Later', 'data-k': k('down'), onclick: () => txq.move(j.id, 1) }, '↓')); }
     acts.append(h('button', { class: 'btn ghost mini', title: 'Cancel', 'aria-label': `Cancel ${j.label}`, 'data-k': k('cancel'), onclick: () => { txq.cancel(j.id); audio.play('deny'); } }, '×'));
   }
-  if (j.status === 'failed' || j.status === 'cancelled') acts.append(h('button', { class: 'btn ghost mini', title: 'Try again', 'aria-label': `Try ${j.label} again`, 'data-k': k('retry'), onclick: () => { txq.retry(j.id); audio.play('select'); } }, '↻'));
+  // A send that may have landed is never offered again; neither is one prepared for an older chain.
+  if (j.status === 'failed' && j.unknown) acts.append(h('span', { class: 'chip warn', title: 'It may have landed: check your balances before doing it again. It is kept here as a record.' }, '?'));
+  else if ((j.status === 'failed' || j.status === 'cancelled') && txq.canRetry(j)) acts.append(h('button', { class: 'btn ghost mini', title: 'Try again', 'aria-label': `Try ${j.label} again`, 'data-k': k('retry'), onclick: () => { txq.retry(j.id); audio.play('select'); } }, '↻'));
   return h('div', { class: `job ${j.status}` },
     h('i', { class: 'ic' }),
     h('div', { class: 'col', style: 'gap:3px; min-width:0' },

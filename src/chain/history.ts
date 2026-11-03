@@ -5,6 +5,7 @@
  * needs (Planet, Fleet, Struct with StructAttributes) by field number, from structsd's proto files.
  * The node keeps state for about the last million blocks; older heights fail and callers fall back. */
 import { RPC_WS_URL } from './live';
+import { readFields } from '../wallet/proto';
 
 const ENV = (import.meta as { env?: Record<string, string | undefined> }).env || {};
 /** The RPC's HTTP side: the same host and port as the WebSocket. */
@@ -190,4 +191,22 @@ export async function battlefieldAt(height: number, where: { planetId?: string; 
   await Promise.all([...new Set(structs.map((s) => s.typeId))].map((t) => structTypeMaxAt(t, height).then((m) => { maxes.set(t, m); }, () => { /* the catalogue's then */ })));
   for (const s of structs) s.maxHealth = maxes.get(s.typeId) || 0;
   return { height, planetId, structs, missing };
+}
+
+/** An account's number and sequence as committed at `height` (cosmos.auth Query/Account), or null
+ * for an account type this doesn't know. Pinned to a height, so it can't come from a lagging node:
+ * a node that hasn't committed `height` refuses the query instead of answering older state. */
+export async function accountAt(address: string, height: number): Promise<{ accountNumber: bigint; sequence: bigint } | null> {
+  const any = readFields(await queryAt('/cosmos.auth.v1beta1.Query/Account', address, height)).get(1)?.[0];
+  if (!(any instanceof Uint8Array)) return null;
+  const f = readFields(any);
+  const type = new TextDecoder().decode(f.get(1)?.[0] as Uint8Array);
+  let acct = f.get(2)?.[0] as Uint8Array | undefined;
+  // Vesting accounts wrap BaseVestingAccount, which wraps the BaseAccount (field 1 each).
+  if (acct && /vesting/i.test(type)) for (let i = 0; i < 2 && acct; i++) acct = readFields(acct).get(1)?.[0] as Uint8Array | undefined;
+  else if (!type.endsWith('.BaseAccount')) return null;
+  if (!acct) return null;
+  const b = readFields(acct);
+  const n = (k: number) => { const v = b.get(k)?.[0]; return typeof v === 'bigint' ? v : 0n; };
+  return { accountNumber: n(3), sequence: n(4) };
 }

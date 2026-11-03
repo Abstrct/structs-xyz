@@ -10,6 +10,7 @@ import { icon } from '../icons';
 import { formatPower } from '../../core/util';
 import { decimalProblem, formatDecimal } from '../../game/economy';
 import type { Mine } from './data';
+import { coinAmount, describePlan, funded } from '../../chain/vault';
 
 export interface EcoCtx {
   host: HTMLElement;
@@ -154,6 +155,32 @@ export async function act(ctx: EcoCtx, a: Act): Promise<boolean> {
 }
 
 export const M = (name: string, value: Record<string, unknown>) => ({ typeUrl: `/structs.structs.${name}`, value });
+
+/** What a player can spend of `denom`: its vault, plus coins on its retained signing addresses that
+ * a spend collects in the same transaction. `known` is false while the vault (or a retained address)
+ * couldn't be read: unknown, never zero. */
+export function spendable(me: Mine | null | undefined, denom = 'ualpha'): { vault: bigint; retained: bigint; total: bigint; known: boolean } {
+  const f = me?.funds;
+  if (!f) return { vault: 0n, retained: 0n, total: 0n, known: false };
+  const vault = coinAmount(f.coins, denom), retained = f.retained.reduce((a, r) => a + coinAmount(r.coins, denom), 0n);
+  return { vault, retained, total: vault + retained, known: f.retainedComplete };
+}
+
+/** A spend from the player's vault, with any shortfall collected first in the same transaction.
+ * `note` says so in words for the confirm box. */
+export function fromVault(me: Mine, need: bigint, spend: Msg[], denom = 'ualpha'): { msgs: Msg[]; note: string; missing: bigint } {
+  if (!me.funds) return { msgs: spend, note: ` Paid from ${me.playerId}'s vault.`, missing: 0n };
+  const { msgs, plan } = funded(me.funds, need, spend, denom);
+  const fmt = (u: bigint) => (denom === 'ualpha' ? alphaText(u, 6) : `${u} ${denom}`);
+  return { msgs, note: ` Paid from ${me.playerId}'s vault.${describePlan(plan, fmt)}`, missing: plan.missing };
+}
+
+/** The vault line under a form: what it holds and what the keys add. */
+export function vaultLine(me: Mine, denom = 'ualpha', fmt: (u: bigint) => string = (u) => alphaText(u)): string {
+  const s = spendable(me, denom);
+  if (!me.funds) return 'Vault unreadable: try again in a moment';
+  return `Vault ${fmt(s.vault)}${s.retained ? ` + ${fmt(s.retained)} on your keys` : ''}${s.known ? '' : ' (a key couldn’t be read)'}`;
+}
 
 /** The polite locked-vault line (the screen still reads; only signing waits). */
 export function lockedNote(): HTMLElement | null {

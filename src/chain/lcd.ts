@@ -66,13 +66,31 @@ export interface StructAttributes {
 export interface RawGuild {
   id: string; index: string; endpoint: string; creator: string; owner: string; joinInfusionMinimum: string; primaryReactorId: string;
   entrySubstationId: string; entryRank: string; name: string; pfp: string;
+  /** v0.22 rank sales, in base units of the guild's token. Minimum rank 0 means no sales. */
+  rankPurchaseBasePrice?: string; rankPurchaseStepIncrease?: string; rankPurchaseMinimumRank?: string; joinByRankPurchaseEnabled?: boolean;
 }
 
 export interface RawReactor { id: string; validator: string; guildId: string; defaultCommission: string; owner: string }
-export interface RawSubstation { id: string; owner: string; creator: string; name: string; pfp: string }
+export interface RawSubstation { id: string; owner: string; creator: string; name: string; pfp: string; deletion_pending?: boolean; deletion_migration_substation_id?: string }
 export interface RawAllocation { id: string; type: string; sourceObjectId: string; index: string; destinationId: string; controller: string }
 export interface RawProvider { id: string; substationId: string; rate: { denom: string; amount: string }; accessPolicy: string; capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string; owner: string }
-export interface RawInfusion { destinationType: string; destinationId: string; fuel: string; power: string; commission: string; playerId: string; address: string; ratio: string; defusing: string }
+/** `ownerId` (v0.22) is the asset owner, a player or a guild; empty means the legacy `playerId`.
+ * `generatorDisabled`: burned fuel kept, but the generator makes no power now. */
+export interface RawInfusion { destinationType: string; destinationId: string; fuel: string; power: string; commission: string; playerId: string; address: string; ratio: string; defusing: string; ownerId?: string; generatorDisabled?: boolean }
+export const infusionOwner = (i: RawInfusion) => i.ownerId || i.playerId;
+/** A player (1-N) or guild (0-N) vault: its deterministic bank address, which exists before it is provisioned. */
+export interface RawVault { ownerId: string; address: string; provisioned: boolean }
+export interface RawAddress { address: string; playerId: string; permissions: string; proofNonce?: string }
+export interface StakeShare {
+  reactorId: string; validatorAddress: string; validatorTokens: string; stakeDenominator: string; capBps: string; capActive: boolean;
+  /** Empty when the cap is off (or 100%), else the most new stake the reactor admits. */
+  externalDepositHeadroom: string; bondedRedelegationHeadroom: string; commissionRepairPending?: boolean;
+}
+export interface OwnerDiversity {
+  stored: { ownerId: string; power: string; squaredPower: string; appliedBonus: string };
+  liveBonus: string; usableBonus: string; livePortfolioComplete: boolean; maxBonusBps: string; targetExtraReactors: string;
+  initialized: boolean; storedCapacity: string; usablePrimaryCapacity: string; infusionInventoryComplete: boolean;
+}
 
 export interface PlayerFull { Player: RawPlayer; gridAttributes?: Grid; playerInventory?: { rocks?: { denom: string; amount: string } } }
 export interface PlanetFull { Planet: RawPlanet; gridAttributes?: Grid; planetAttributes?: PlanetAttributes }
@@ -86,7 +104,18 @@ export const lcd = {
   fleet: (id: string) => get<{ Fleet: RawFleet }>(`/structs/fleet/${encodeURIComponent(id)}`).then((r) => r.Fleet),
   struct: (id: string) => get<StructFull>(`/structs/struct/${encodeURIComponent(id)}`),
   guild: (id: string) => get<{ Guild: RawGuild }>(`/structs/guild/${encodeURIComponent(id)}`).then((r) => r.Guild),
-  address: (addr: string) => get<{ playerId: string }>(`/structs/address/${encodeURIComponent(addr)}`),
+  address: (addr: string) => get<RawAddress>(`/structs/address/${encodeURIComponent(addr)}`),
+  vault: (ownerId: string) => get<RawVault>(`/structs/vault/${encodeURIComponent(ownerId)}`),
+  stakeShare: (reactorId: string) => get<StakeShare>(`/structs/reactor/${encodeURIComponent(reactorId)}/stake-share`),
+  diversity: (ownerId: string) => get<OwnerDiversity>(`/structs/owner/${encodeURIComponent(ownerId)}/reactor-diversity`),
+  /** Every address registered to a player (its primary and any linked keys). */
+  /** One page of address_by_player. On v0.22 it filters the whole address store, so pages are
+   * often empty with a next key: follow it (src/chain/vault.ts registeredAddresses). */
+  addressPage: (playerId: string, key = '') => get<{ address?: RawAddress[]; pagination?: { next_key: string | null } }>(`/structs/address_by_player/${encodeURIComponent(playerId)}?pagination.limit=1000${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`)
+    .then((r) => ({ rows: r.address || [], next: r.pagination?.next_key || '' })),
+  /** Coins an address can move now (vesting and locked coins excluded). */
+  spendable: (addr: string) => get<{ balances?: { denom: string; amount: string }[] }>(`/cosmos/bank/v1beta1/spendable_balances/${encodeURIComponent(addr)}?pagination.limit=200`).then((r) => r.balances || []),
+  unbonding: (addr: string) => get<{ unbonding_responses?: { delegator_address: string; validator_address: string; entries: { creation_height: string; completion_time: string; initial_balance: string; balance: string }[] }[] }>(`/cosmos/staking/v1beta1/delegators/${encodeURIComponent(addr)}/unbonding_delegations`),
   planetsByPlayer: (id: string) => get<{ Planet: RawPlanet[] }>(`/structs/planet_by_player/${encodeURIComponent(id)}`).then((r) => r.Planet || []),
   /** Any entity with its grid attributes: reactor, substation, allocation, provider… */
   entity: <T>(kind: string, id: string) => get<T>(`/structs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`),

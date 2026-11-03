@@ -5,6 +5,9 @@ import { txq, type TxJob } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
 import { empire, type OwnedStruct, type PlayerState } from './empire';
 import { typeOf, type StructType, type WeaponSystem } from '../data/catalogue';
+import { isOwnerId, vaultAddressNow } from '../chain/vault';
+import type { Msg } from '../wallet/encode';
+import { formatDecimal } from './economy';
 
 const M = (name: string, value: Record<string, unknown>) => ({ typeUrl: `/structs.structs.${name}`, value });
 
@@ -35,14 +38,24 @@ export const act = {
     const cost = weapon === 'primaryWeapon' ? t.primaryWeaponCharge : t.secondaryWeaponCharge;
     return q(p, 'MsgStructAttack', { operatingStructId: s.id, targetStructId: targets, weaponSystem: weapon }, `${name(s)} fires on ${targets.join(', ')}`, cost, source);
   },
-  infuseGenerator: (p: PlayerState, s: OwnedStruct, ualpha: bigint) => q(p, 'MsgStructGeneratorInfuse', { structId: s.id, infuseAmount: `${ualpha}ualpha` }, `Burn ${Number(ualpha) / 1e6} alpha in ${name(s)}`),
+  /** Burns alpha from the player's vault (v0.22). `collect` are shortfall legs from its keys, signed with it. */
+  infuseGenerator: (p: PlayerState, s: OwnedStruct, ualpha: bigint, collect: Msg[] = []) => txq.enqueue([...collect, M('MsgStructGeneratorInfuse', { structId: s.id, infuseAmount: `${ualpha}ualpha` })],
+    { account: p.account, playerId: p.playerId, label: `Burn ${alphaWords(ualpha)} in ${name(s)}`, source: 'you' }),
   trash: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructTrash', { structId: s.id }, `Scrap ${name(s)}`, s.type?.buildCharge ?? 8),
   fleetMove: (p: PlayerState, destination: string, source?: string) => q(p, 'MsgFleetMove', { fleetId: p.fleetId, destinationLocationId: destination }, destination === p.planetId ? 'Fleet returns home' : `Fleet sails for ${destination}`, undefined, source),
   explore: (p: PlayerState, source?: string) => q(p, 'MsgPlanetExplore', { playerId: p.playerId }, 'Explore a new planet', undefined, source),
   renamePlanet: (p: PlayerState, nm: string) => q(p, 'MsgPlanetUpdateName', { planetId: p.planetId, name: nm }, `Name planet “${nm}”`),
   renamePlayer: (p: PlayerState, nm: string) => q(p, 'MsgPlayerUpdateName', { playerId: p.playerId, name: nm }, `Rename to “${nm}”`),
   setPortrait: (p: PlayerState, attrs: Record<string, number>, source?: string) => q(p, 'MsgPlayerUpdatePfpClientRenderAttributes', { playerId: p.playerId, pfpClientRenderAttributes: JSON.stringify(attrs) }, 'New portrait', undefined, source),
-  send: (p: PlayerState, to: string, ualpha: bigint, source?: string) => q(p, 'MsgPlayerSend', { from_address: p.address, to_address: to, amount: [{ denom: 'ualpha', amount: ualpha.toString() }] }, `Send ${Number(ualpha) / 1e6} alpha`, undefined, source),
+  /** Alpha out of the player's vault: to a player or guild id, vault to vault; to an address, from the
+   * vault to exactly that address (its vault address must have been read: src/chain/vault.ts). */
+  send(p: PlayerState, to: string, ualpha: bigint, source?: string) {
+    const amount = [{ denom: 'ualpha', amount: ualpha.toString() }];
+    if (isOwnerId(to)) return q(p, 'MsgVaultSend', { ownerId: p.playerId, recipientOwnerId: to, amount }, `Send ${alphaWords(ualpha)} to ${to}`, undefined, source);
+    const vault = vaultAddressNow(p.playerId);
+    if (!vault) throw new Error(`${p.playerId}'s vault hasn't been read yet: try again in a moment`);
+    return q(p, 'MsgPlayerSend', { from_address: vault, to_address: to, amount }, `Send ${alphaWords(ualpha)}`, undefined, source);
+  },
 };
 
 /** Why the chain would refuse a build for this player right now (BuildInitiateReadiness and
@@ -85,6 +98,8 @@ export async function exploreConfirmed(p: PlayerState, source?: string): Promise
   }
   return act.explore(p, source);
 }
+
+const alphaWords = (ualpha: bigint) => `${formatDecimal(ualpha, 6, { maxFrac: 6 })} alpha`;
 
 export const name = (s: OwnedStruct) => `${s.type?.type || 'Struct'} ${s.id}`;
 

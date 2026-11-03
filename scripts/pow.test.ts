@@ -23,6 +23,9 @@ for (const prefix of ['5-12BUILD3007073NONCE', '9-3297@2-50363RAID3001000NONCE',
 }
 const j = makeJob('a'); setNonce(j, 42); ok(nonceString(j) === '42'.padStart(NONCE_WIDTH, '0'), 'nonce digits written exactly');
 ok(difficultyAt(1, 200) === 64 && difficultyAt(200, 200) === 1 && difficultyAt(100, 200) === 64 - Math.floor(Math.log10(100) / Math.log10(200) * 63), 'difficulty curve');
+// v0.22 integer form: exact at the boundaries where float log10 truncation could slip a whole zero.
+ok(difficultyAt(10, 1000) === 43 && difficultyAt(1000, 1000) === 1 && difficultyAt(999, 1000) === 2 && difficultyAt(5000, 1) === 64, 'difficulty in integers');
+ok(difficultyAt(31_623, 1_000_000_000) === 64 - 31, 'difficulty: 31623^63 < 1e9^32, so 31 steps');
 
 // Speed sample.
 const job = makeJob('5-431197BUILD3005708NONCE');

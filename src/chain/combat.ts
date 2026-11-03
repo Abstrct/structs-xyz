@@ -167,13 +167,17 @@ export async function attacksInTx(hash: string): Promise<CombatRecord[]> {
   return recordsOf(body.tx_response);
 }
 
+/** A shot that never reached its target: evaded by the unit, or (v0.22) intercepted by planetary
+ * defenses, which sets only evadedByPlanetaryDefenses and leaves `evaded` false. */
+export const missed = (s: { evaded?: boolean; evadedByPlanetaryDefenses?: boolean }) => !!(s.evaded || s.evadedByPlanetaryDefenses);
+
 /** One line for a list: who hit what, and how it went. */
 export function summarize(a: RawAttack, name: (playerId: string) => string): { title: string; result: string; tone: 'kill' | 'hit' | 'miss' } {
   const shots = a.eventAttackShotDetail || [];
   const first = shots[0];
   const target = first ? `${first.targetStructType} of ${name(first.targetPlayerId)}` : 'nothing';
   let dmg = 0, kills = 0, evaded = 0, blocked = 0;
-  for (const s of shots) { dmg += Number(s.damage || 0); if (s.targetDestroyed) kills++; if (s.evaded) evaded++; if (s.blocked) blocked++; }
+  for (const s of shots) { dmg += Number(s.damage || 0); if (s.targetDestroyed) kills++; if (missed(s)) evaded++; if (s.blocked) blocked++; }
   const bits: string[] = [];
   if (dmg) bits.push(`${dmg} damage`);
   if (evaded) bits.push(evaded === shots.length ? 'evaded' : `${evaded} evaded`);

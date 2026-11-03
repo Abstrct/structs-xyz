@@ -4,19 +4,24 @@ import { Writer, any, coin } from './proto';
 import { encodeAny, type Msg } from './encode';
 import { signBytes, toB64, type KeyPair } from './keys';
 import { LCD_URL } from '../chain/lcd';
+import { setExpectedChain } from '../guild/api';
 
 export const FEE_DENOM = 'ualpha';
 export const DEFAULT_GAS = 500_000;
 /** Simulated gas × this, so a block's state moving under us doesn't run the tx out of gas. */
 export const GAS_MULTIPLIER = 1.6;
+/** Blocks a signed transaction stays valid (TxBody.timeout_height = height + this). Past it, a tx
+ * the chain never included can never be: that is what lets the queue call it dropped. */
+export const TX_LIFETIME_BLOCKS = 60;
 
-export interface SignerData { chainId: string; accountNumber: bigint; sequence: bigint }
+export interface SignerData { chainId: string; accountNumber: bigint; sequence: bigint; timeoutHeight?: bigint }
 export interface Fee { amount: { denom: string; amount: string }[]; gas: number }
 
-export function txBody(msgs: Msg[], memo = ''): Uint8Array {
+export function txBody(msgs: Msg[], memo = '', timeoutHeight?: bigint): Uint8Array {
   const w = new Writer();
   for (const m of msgs) w.msg(1, encodeAny(m), true);
   w.string(2, memo);
+  w.uint(3, timeoutHeight ?? 0n);
   return w.finish();
 }
 
@@ -42,7 +47,7 @@ export function txRaw(body: Uint8Array, auth: Uint8Array, sigs: Uint8Array[]): U
 }
 
 export function signTx(key: KeyPair, msgs: Msg[], signer: SignerData, fee: Fee, memo = ''): Uint8Array {
-  const body = txBody(msgs, memo);
+  const body = txBody(msgs, memo, signer.timeoutHeight);
   const auth = authInfo(key.pubKey, signer.sequence, fee);
   const sig = signBytes(key.privKey, signDoc(body, auth, signer.chainId, signer.accountNumber));
   return txRaw(body, auth, [sig]);
@@ -116,7 +121,7 @@ async function lcdJson<T>(path: string, init?: RequestInit, timeoutMs = 20000): 
 let chainIdP: Promise<string> | null = null;
 export function chainId(): Promise<string> {
   if (!chainIdP) chainIdP = lcdJson<{ default_node_info: { network: string } }>('/cosmos/base/tendermint/v1beta1/node_info')
-    .then((r) => r.default_node_info.network).catch((e) => { chainIdP = null; throw e; });
+    .then((r) => { const id = r.default_node_info.network; setExpectedChain(id); return id; }).catch((e) => { chainIdP = null; throw e; });
   return chainIdP;
 }
 

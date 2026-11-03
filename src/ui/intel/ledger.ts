@@ -8,7 +8,7 @@ import { store } from '../../chain/store';
 import { commander } from '../../chain/commander';
 import { lcd } from '../../chain/lcd';
 import { wallet } from '../../wallet/wallet';
-import { balances } from '../../wallet/tx';
+import { vaultOf } from '../../chain/vault';
 import { formatAlpha, formatInt } from '../../core/util';
 import { grass, type GrassEvent } from '../../grass/grass';
 import { amountText } from '../../grass/describe';
@@ -51,13 +51,14 @@ export function mountLedger(ctx: IntelCtx) {
           h('div', { class: 'row wrap', style: 'gap:8px' }, h('span', { class: 't-display' }, pl.name || pl.id), playerLink(ctx, pl.id, pl.id)),
           h('div', { class: 't-tiny c-hint' }, short(pl.primaryAddress, 14), ' · ', pl.guildId ? store.guildName(pl.guildId) : 'no guild'),
           pid === (wallet.active?.playerId || '') ? h('span', { class: 'chip player' }, 'Your commander') : h('span', { class: 'chip' }, 'Pinned commander')));
-      const rows = await balances(pl.primaryAddress).catch(() => [] as { denom: string; amount: string }[]);
+      // v0.22: the player's coins are in its vault (playerInventory.rocks is the vault's spendable alpha).
+      const rows = await vaultOf(pid).then((v) => lcd.spendable(v.address)).catch(() => null);
       if (!ctx.alive()) return;
-      const alpha = rows.find((r) => r.denom === 'ualpha')?.amount || p.playerInventory?.rocks?.amount || '0';
+      const alpha = rows?.find((r) => r.denom === 'ualpha')?.amount || p.playerInventory?.rocks?.amount || '0';
       bal.replaceChildren(
-        tile('Alpha Matter', formatAlpha(alpha), 'in the wallet', 'player'),
+        tile('Alpha Matter', formatAlpha(alpha), rows ? 'in the vault' : 'in the vault (the full list couldn’t be read)', 'player'),
         tile('Ore in the hold', formatInt(p.gridAttributes?.ore || 0), 'raidable until refined', Number(p.gridAttributes?.ore || 0) ? 'warn' : ''),
-        ...rows.filter((r) => r.denom !== 'ualpha').slice(0, 6).map((r) => tile(r.denom.startsWith('uguild.') ? 'Guild ' + r.denom.slice(7) : r.denom, amountText(r.amount, r.denom))));
+        ...(rows || []).filter((r) => r.denom !== 'ualpha').slice(0, 6).map((r) => tile(r.denom.startsWith('uguild.') ? 'Guild ' + r.denom.slice(7) : r.denom, amountText(r.amount, r.denom))));
     } catch (e) { if (ctx.alive()) head.replaceChildren(errorBox(e)); }
   })();
 

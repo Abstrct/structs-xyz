@@ -8,7 +8,22 @@
 import { guildFetch, GuildBlockedError, noteUnauthorized } from './transport';
 import { cached } from '../cache/idb';
 
-export interface Envelope<T> { success: boolean; errors: Record<string, string> | unknown[]; data: T; total?: number; meta?: { height?: number } }
+/** `meta` (v0.22 guild webapps, structs.api_readiness): which chain and protocol the rows describe,
+ * how far the indexer is, and whether they are good enough to sign from (`transaction_ready`). */
+export interface ApiMeta {
+  height?: number | string; chain_id?: string; protocol?: string; api_contract?: string; cache_epoch?: string;
+  data_ready?: boolean; transaction_ready?: boolean; indexed_height?: number | string; observed_tip?: number | string;
+}
+export interface Envelope<T> { success: boolean; errors: Record<string, string> | unknown[]; data: T; total?: number; meta?: ApiMeta }
+
+/** The chain this client signs for (src/wallet/tx.ts reads it from the LCD); set once known. */
+let expectedChain: string | null = null;
+export function setExpectedChain(id: string) { expectedChain = id; }
+/** A response that names another chain is refused, never borrowed: it would be another world's rows. */
+export function metaProblem(meta: ApiMeta | undefined): string | null {
+  if (meta?.chain_id && expectedChain && meta.chain_id !== expectedChain) return `The guild answered for chain ${meta.chain_id}, not ${expectedChain}`;
+  return null;
+}
 
 export type GuildApiErrorCode = 'http' | 'server' | 'network' | 'blocked';
 export class GuildApiError extends Error {
@@ -124,6 +139,8 @@ export class GuildApi {
       const e = errs(b);
       throw new GuildApiError(Object.values(e).join('; ') || `Guild API ${res.status}`, res.status >= 500 ? 'server' : 'http', res.status, e);
     }
+    const wrong = metaProblem(b.meta);
+    if (wrong) throw new GuildApiError(wrong, 'server', res.status);
     return b;
   }
 
@@ -133,7 +150,8 @@ export class GuildApi {
 
   /** A cached GET: shared across tabs of the app via IndexedDB, stale-while-revalidate. */
   cachedGet<T>(path: string, ttlMs: number, q?: Record<string, string | number | boolean | undefined | null>, onUpdate?: (v: T) => void): Promise<T> {
-    return cached(`${this.guildId}:${path}${qs(q)}`, ttlMs, () => this.get<T>(path, q), { ns: 'guild-api', staleWhileRevalidate: true, onUpdate });
+    // The namespace names the protocol: rows cached from a v0.21 indexer are never served as v0.22's.
+    return cached(`${this.guildId}:${path}${qs(q)}`, ttlMs, () => this.get<T>(path, q), { ns: 'guild-api-v022', staleWhileRevalidate: true, onUpdate });
   }
 
   /** One page (1-based) of a `/page/{n}` route. */

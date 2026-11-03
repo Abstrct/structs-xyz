@@ -94,6 +94,8 @@ export function validateMsg(m: Msg): string[] {
   const errs: string[] = [];
   const known = new Set(spec.fields.map((f) => f.name));
   for (const k of Object.keys(m.value)) if (!known.has(k)) errs.push(`${name} has no field "${k}"`);
+  // Kept on the wire for old transactions; the chain refuses any non-empty value (MsgGuildCreate's charter proof).
+  for (const f of spec.fields) if (f.deprecated && m.value[f.name] != null && m.value[f.name] !== '' && m.value[f.name] !== false) errs.push(`${name}.${f.name} is retired: leave it empty`);
   try { encodeMsg(m); } catch (e) { errs.push((e as Error).message); }
   if (!m.value.creator && known.has('creator')) errs.push(`${name} needs a creator (the signing address)`);
   return errs;

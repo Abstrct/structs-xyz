@@ -12,11 +12,14 @@ import { wallet } from '../../wallet/wallet';
 import { txq } from '../../wallet/queue';
 import { safeEach } from '../../core/util';
 import { big0, decOf, defusions, type BankPool, type Defusion, type GridIn } from '../../game/economy';
+import { fundsOf, retainedCandidates, type Funds } from '../../chain/vault';
+import { infusionOwner } from '../../chain/lcd';
 
 export interface Coin { denom: string; amount: string }
 export interface Validator { address: string; moniker: string; status: string; jailed: boolean; tokens: bigint; commission: bigint; website: string }
 export interface ReactorRow { id: string; validator: string; guildId: string; owner: string; defaultCommission: bigint; fuel: bigint; capacity: bigint; val: Validator | null }
-export interface SubRow { id: string; owner: string; name: string; capacity: bigint; load: bigint; connections: bigint; share: bigint }
+/** `closing`: a large deletion is draining it (v0.22 deletion_pending): it takes no new connections. */
+export interface SubRow { id: string; owner: string; name: string; capacity: bigint; load: bigint; connections: bigint; share: bigint; closing: boolean }
 export interface AllocRow { id: string; type: string; sourceObjectId: string; destinationId: string; controller: string; creator: string; power: bigint }
 export interface ProviderRow {
   id: string; substationId: string; rate: Coin; accessPolicy: string; owner: string; creator: string;
@@ -35,12 +38,17 @@ export interface Galaxy {
 }
 
 /** One wallet account that has a player. Several accounts may share a player, so this is keyed
- * by address. `balances` are the signing account's; `primary` are the player's primary address's,
- * which is what the chain debits for bank trades and agreement collateral (GetPrimaryAccount). */
+ * by address. Since v0.22 the chain spends a player's funds from its vault (sends, infusions,
+ * generator fuel, bank trades, agreement collateral): `vault` is what that vault can spend now.
+ * `balances` are the signing key's own coins; with `funds.retained` they can be collected into
+ * the vault in the same transaction as a spend (src/chain/vault.ts). */
 export interface Mine {
   playerId: string; account: number; address: string; label: string;
   player: RawPlayer; grid: GridIn; raw: Grid; balances: Coin[]; defusions: Defusion[]; loadedAt: number;
-  primaryAddress: string; primary: Coin[];
+  primaryAddress: string;
+  /** The vault read, or null when it couldn't be read: unknown, never zero. */
+  funds: Funds | null;
+  vault: Coin[];
 }
 
 async function getJson<T>(path: string, timeoutMs = 20000): Promise<T> {
@@ -135,7 +143,7 @@ async function loadGalaxy(): Promise<Galaxy> {
   const subMap = new Map<string, SubRow>();
   subs.forEach((s, i) => {
     const g = sGrids[i];
-    subMap.set(s.id, { id: s.id, owner: s.owner, name: s.name, capacity: big0(g.capacity), load: big0(g.load), connections: big0(g.connectionCount), share: big0(g.connectionCapacity) });
+    subMap.set(s.id, { id: s.id, owner: s.owner, name: s.name, capacity: big0(g.capacity), load: big0(g.load), connections: big0(g.connectionCount), share: big0(g.connectionCapacity), closing: !!s.deletion_pending });
   });
 
   const guildMap = new Map<string, RawGuild>(guildList.map((g) => [g.id, g]));
@@ -173,22 +181,26 @@ async function loadGalaxy(): Promise<Galaxy> {
   };
 }
 
-async function loadMine(playerId: string, account: number, address: string, label: string): Promise<Mine> {
-  const [pf, bals, unb] = await Promise.all([
+async function loadMine(playerId: string, account: number, address: string, label: string, infusions: RawInfusion[] = []): Promise<Mine> {
+  const [pf, bals] = await Promise.all([
     lcd.player(playerId) as Promise<PlayerFull>,
     balancesOf(address).catch(() => [] as Coin[]),
-    getJson<Parameters<typeof defusions>[0]>(`/cosmos/staking/v1beta1/delegators/${encodeURIComponent(address)}/unbonding_delegations`).catch(() => ({})),
   ]);
   const g = pf.gridAttributes || {};
+  const primaryAddress = pf.Player.primaryAddress || address;
+  const keys = wallet.accounts.filter((a) => a.playerId === playerId).map((a) => a.address);
+  const funds = await fundsOf(playerId, retainedCandidates(playerId, primaryAddress, keys, infusions)).catch((e) => { console.warn('[economy] vault read failed', playerId, e); return null; });
+  // Stake comes back to whichever address held it: the vault, or a retained signing address.
+  const holders = [...new Set([...(funds ? [funds.vault.address] : []), primaryAddress, ...keys, ...infusions.filter((i) => infusionOwner(i) === playerId).map((i) => i.address)])];
   // The chain's online test adds the substation's per-connection share (capacitySecondary), not
   // the player's own connectionCapacity record (which stays 0): read it from the substation.
-  const primaryAddress = pf.Player.primaryAddress || address;
-  const [sub, primary] = await Promise.all([
+  const [sub, unb] = await Promise.all([
     pf.Player.substationId ? gridOf('substation', pf.Player.substationId) : Promise.resolve({} as Grid),
-    primaryAddress === address ? Promise.resolve(bals) : balancesOf(primaryAddress).catch(() => [] as Coin[]),
+    Promise.all(holders.map((a) => lcd.unbonding(a).then((r) => defusions(r, a)).catch(() => [] as Defusion[]))),
   ]);
   return {
-    playerId, account, address, label, player: pf.Player, raw: g, balances: bals, defusions: defusions(unb), loadedAt: Date.now(), primaryAddress, primary,
+    playerId, account, address, label, player: pf.Player, raw: g, balances: bals, loadedAt: Date.now(), primaryAddress, funds, vault: funds?.coins ?? [],
+    defusions: unb.flat().sort((a, b) => a.completionTime.localeCompare(b.completionTime)),
     grid: { capacity: big0(g.capacity), load: big0(g.load), structsLoad: big0(g.structsLoad), connectionCapacity: big0(sub.connectionCapacity) },
   };
 }
@@ -289,7 +301,7 @@ class EconomyData {
       const p = (async () => {
         try {
           if (a.playerId) {
-            const m = await loadMine(a.playerId, a.index, a.address, a.label);
+            const m = await loadMine(a.playerId, a.index, a.address, a.label, this.galaxy?.infusions);
             this.mine.set(a.address, m);
             this.wallets.set(a.address, m.balances);
           } else { this.mine.delete(a.address); this.wallets.set(a.address, await balancesOf(a.address)); }
@@ -308,7 +320,7 @@ class EconomyData {
     if (own) { if (!this.minePlayer(playerId)) await this.loadMine(); return this.minePlayer(playerId); }
     try {
       const pf = await lcd.player(playerId);
-      return await loadMine(playerId, -1, pf.Player.primaryAddress, pf.Player.name || playerId);
+      return await loadMine(playerId, -1, pf.Player.primaryAddress, pf.Player.name || playerId, this.galaxy?.infusions);
     } catch { return null; }
   }
 
@@ -332,7 +344,8 @@ class EconomyData {
   /** Outgoing allocations of an object, in the chain's cascade order. */
   allocsFrom(id: string) { return (this.galaxy?.allocs ?? []).filter((a) => a.sourceObjectId === id); }
   allocsInto(id: string) { return (this.galaxy?.allocs ?? []).filter((a) => a.destinationId === id); }
-  infusionsOf(address: string) { return (this.galaxy?.infusions ?? []).filter((i) => i.address === address); }
+  /** A player's or guild's positions: at its vault and (legacy) at its retained addresses. */
+  infusionsOf(ownerId: string) { return (this.galaxy?.infusions ?? []).filter((i) => infusionOwner(i) === ownerId); }
   /** Players connected to a substation (needs the store's player roster). */
   connected(subId: string): RawPlayer[] { const out: RawPlayer[] = []; for (const p of store.players.values()) if (p.substationId === subId) out.push(p); return out; }
   /** Display name for a denom: alpha, a guild's token, or the raw denom. */

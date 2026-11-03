@@ -11,7 +11,11 @@ import { h, toast, confirmBox, portrait } from '../core/dom';
 import { audio } from '../core/audio';
 import { PanelScreen } from './panelScreen';
 import { store } from '../chain/store';
-import { LCD_URL } from '../chain/lcd';
+import { LCD_URL, lcd, type RawGuild, type RawPlayer } from '../chain/lcd';
+import { coinAmount, describePlan, forgetRegistered, funded, fundsOf, registeredAddresses, retainedCandidates, type Funds } from '../chain/vault';
+import { formatDecimal, parseDecimal, rankPrice, rankSaleOf } from '../game/economy';
+import { addressRegisterProofInput } from '../wallet/proofs';
+import { chainId } from '../wallet/tx';
 import { wallet } from '../wallet/wallet';
 import { txq } from '../wallet/queue';
 import { empire } from '../game/empire';
@@ -26,7 +30,7 @@ import { keepFocus } from '../ui/keepFocus';
 /** Roster tiles per page: a page of faces, console style; the filter finds anyone. */
 const PAGE = 24;
 
-/** structsd v0.21 permission bits (x/structs/types/permissions.go). */
+/** structsd permission bits (x/structs/types/permissions.go; unchanged in v0.22). */
 export const PERMS: [number, string, string][] = [
   [1, 'Play', 'Struct actions: build, attack, move, defend…'], [2, 'Admin', 'Grant and revoke permissions'], [4, 'Update', 'Change settings'], [8, 'Delete', 'Delete the object'],
   [16, 'Transfer', 'Send tokens'], [32, 'Infuse', 'Infuse reactors'], [64, 'Migrate', 'Move infusions'], [128, 'Defuse', 'Withdraw infusions'],
@@ -215,6 +219,7 @@ export class GuildScreen extends PanelScreen {
             } }, 'Accept') : null,
             !isReq && me?.id === a.playerId ? h('button', { class: 'btn mini danger', onclick: () => this.q('MsgGuildMembershipInviteDeny', { guildId: g.id, playerId: a.playerId }, 'Decline invite') }, 'Decline') : null);
         })) : null,
+      this.rankSales(g, me, mine),
       mine ? h('div', { class: 'ops-bar' }, h('span', { class: 'dct-chip-ico', title: 'Invite a player', html: icon('send', 18) }), invite, h('button', { class: 'btn mini', onclick: () => {
         const v = invite.value.trim();
         const pid = /^1-\d+$/.test(v) ? v : [...store.players.values()].find((p) => p.name?.toLowerCase() === v.toLowerCase())?.id;
@@ -244,6 +249,77 @@ export class GuildScreen extends PanelScreen {
       !shown.length ? h('div', { class: 'pane-empty dct-empty', title: 'No member matches the filter' }, 'No match') : null));
   }
 
+  /** v0.22 rank sales: members buy a better rank, outsiders buy their way in (when the guild allows
+   * it), the owner sets the prices. Paid in the guild's token from the player's vault; the expected
+   * rank (or guild) and a ceiling of exactly the quote make a stale quote fail without paying. */
+  private rankSales(g: RawGuild, me: RawPlayer | undefined, mine: boolean): HTMLElement | null {
+    const sale = rankSaleOf(g);
+    const isOwner = !!me && g.owner === me.id;
+    const canBuy = !!sale && !!me && (mine || sale.joinEnabled);
+    if (!canBuy && !isOwner) return null;
+    const tag = guildLabel(g.id).tag, denom = `uguild.${g.id}`;
+    const tokens = (u: bigint) => `${formatDecimal(u, 6, { maxFrac: 6 })} ${tag}`;
+    const box = h('div', { class: 'panel dct-desk dct-ranksale' },
+      h('div', { class: 't-label-lg', title: `Ranks for sale: lower is senior. ${sale ? `This guild sells ranks ${sale.entryRank} up to ${sale.minimumRank}${sale.joinEnabled ? ', and lets players buy their way in' : ''}, paid in ${tag} from your vault.` : 'Sales are off.'}` },
+        h('span', { html: icon('rank', 16) }), sale ? ' Ranks for sale' : ' Rank sales · off'));
+    if (canBuy && sale && me) {
+      const current = mine ? BigInt(me.guildRank || sale.entryRank.toString()) : null;
+      const best = sale.minimumRank, top = current == null ? sale.entryRank : (current - 1n < sale.entryRank ? current - 1n : sale.entryRank);
+      const opts: bigint[] = [];
+      for (let r = top; r >= best && opts.length < 200; r--) opts.push(r);
+      if (!opts.length) box.appendChild(h('div', { class: 't-tiny c-hint', title: 'Your rank is already the best this guild sells' }, 'Top rank already'));
+      else {
+        const pick = h('select', { class: 'input mini-select', 'aria-label': 'Rank to buy' }, ...opts.map((r) => h('option', { value: r.toString() }, `rank ${r}`))) as HTMLSelectElement;
+        const line = h('span', { class: 't-tiny c-hint' });
+        const buy = h('button', { class: 'btn mini solid' }, mine ? 'Buy' : 'Buy in') as HTMLButtonElement;
+        let funds: Funds | null | undefined;
+        const quote = () => rankPrice(sale, current, BigInt(pick.value));
+        const show = () => {
+          const q = quote();
+          if (!q.ok) { line.textContent = q.reason; buy.disabled = true; return; }
+          const have = funds ? coinAmount(funds.coins, denom) + funds.retained.reduce((a, r) => a + coinAmount(r.coins, denom), 0n) : null;
+          line.textContent = `${tokens(q.price)}${have == null ? (funds === null ? ' · vault unreadable' : '') : ` · you hold ${tokens(have)}`}`;
+          buy.disabled = funds === undefined || (have != null && have < q.price);
+        };
+        pick.addEventListener('change', show);
+        const pid = me.id;
+        void fundsOf(pid, retainedCandidates(pid, me.primaryAddress, wallet.accounts.filter((a) => a.playerId === pid).map((a) => a.address))).then((f) => { funds = f; }, () => { funds = null; }).finally(show);
+        buy.addEventListener('click', async () => {
+          const q = quote();
+          if (!q.ok || !funds) return;
+          const target = pick.value;
+          const msg = mine
+            ? { typeUrl: '/structs.structs.MsgGuildRankPurchase', value: { guildId: g.id, targetRank: target, maxPrice: q.price.toString(), expectedRank: current!.toString() } }
+            : { typeUrl: '/structs.structs.MsgGuildMembershipJoinByRankPurchase', value: { guildId: g.id, targetRank: target, maxPrice: q.price.toString(), expectedGuildId: me.guildId || '' } };
+          const { msgs, plan } = funded(funds, q.price, [msg], denom);
+          const what = mine ? `Buy guild rank ${target} (you are ${current})` : `Join ${this.name(g.id)} at rank ${target}${me.guildId ? `, leaving ${store.guildName(me.guildId)}` : ''}`;
+          if (!(await confirmBox(mine ? 'Buy a rank' : 'Buy your way in', `${what} for ${tokens(q.price)} from your vault.${describePlan(plan, tokens)} If the price or your rank changes first, it fails without paying.`, 'Buy', 'player'))) return;
+          if (wallet.state !== 'unlocked') { openVault(); return; }
+          try { txq.enqueue(msgs, { label: mine ? `Buy rank ${target}` : `Buy into ${this.name(g.id)}`, source: 'you' }); audio.play('confirm'); toast('Queued', 'player'); }
+          catch (e) { audio.play('deny'); toast((e as Error).message, 'enemy'); }
+        });
+        box.appendChild(h('div', { class: 'row wrap' }, pick, buy, line));
+      }
+    }
+    if (isOwner) {
+      const num = (v: string, ph: string, label: string) => h('input', { class: 'input mini-select', inputmode: 'decimal', value: v, placeholder: ph, 'aria-label': label, title: label }) as HTMLInputElement;
+      const base = num(sale ? formatDecimal(sale.basePrice, 6) : '', `first step (${tag})`, `Price of the first step above the entry rank, in ${tag}`);
+      const step = num(sale ? formatDecimal(sale.stepIncrease, 6) : '', `each step adds (${tag})`, `Each further step costs this much more, in ${tag}`);
+      const min = num(sale ? sale.minimumRank.toString() : '', 'best rank sold (0: off)', 'The best (lowest) rank for sale; 0 turns sales off');
+      const join = h('input', { type: 'checkbox', checked: !!sale?.joinEnabled, 'aria-label': 'Players can buy their way in' }) as HTMLInputElement;
+      box.appendChild(h('div', { class: 'row wrap', title: `Owner: set the prices. Step n above entry rank ${g.entryRank} costs first + (n − 1) × each.` }, base, step, min,
+        h('label', { class: 'perm', title: 'Players outside the guild can buy their way in at a rank you sell' }, join, h('span', { class: 't-tiny' }, 'buy-in')),
+        h('button', { class: 'btn mini', onclick: () => {
+          const b = parseDecimal(base.value || '0', 6), st = parseDecimal(step.value || '0', 6), m = /^\d+$/.test(min.value.trim()) ? BigInt(min.value.trim()) : null;
+          if (b == null || st == null || m == null) { toast('Prices are token amounts; the rank is a whole number', 'warn'); return; }
+          if (m > BigInt(g.entryRank || '0')) { toast(`The best rank sold can’t be worse than the entry rank ${g.entryRank}`, 'warn'); return; }
+          if (m === 0n && join.checked) { toast('Buy-in needs ranks for sale', 'warn'); return; }
+          this.q('MsgGuildUpdateRankPurchase', { guildId: g.id, basePrice: b.toString(), stepIncrease: st.toString(), minimumRank: m.toString(), joinByRankPurchaseEnabled: join.checked }, m === 0n ? 'Stop selling ranks' : `Rank prices: ${tokens(b)} + ${tokens(st)}/step`);
+        } }, 'Set')));
+    }
+    return box;
+  }
+
   /** Addresses that act as this player — the commander's own key, plus any linked "field keys". */
   private addressPanel(pid: string, addrs: { address: string; permissions: string }[]) {
     const linkable = wallet.accounts.filter((a) => !a.playerId && !addrs.some((x) => x.address === a.address));
@@ -255,15 +331,20 @@ export class GuildScreen extends PanelScreen {
       h('div', { class: 't-tiny c-hint x-only' }, 'Keys that act as this player. Link another key from your vault with only the permissions it needs — a field key for automation can play and hash but never move your alpha.'),
       ...addrs.map((a) => h('div', { class: 'rep' }, h('div', { class: 'col grow', style: 'gap:2px; min-width:0' },
         h('span', { class: 'mono t-tiny' }, a.address), h('div', { class: 'row wrap t-tiny c-hint' }, ...(Number(a.permissions) === PERM_ALL ? [h('span', { class: 'chip warn' }, 'everything')] : PERMS.filter(([b]) => Number(a.permissions) & b).map(([, l]) => h('span', { class: 'chip' }, l))))),
-        a.address !== wallet.active?.address ? h('button', { class: 'btn mini danger', onclick: async () => { if (await confirmBox('Unlink address', `Stop ${a.address} acting as ${pid}?`, 'Unlink')) this.q('MsgAddressRevoke', { address: a.address }, `Unlink ${a.address.slice(0, 14)}…`); } }, 'Unlink') : h('span', { class: 'chip player' }, 'this key'))),
+        a.address !== wallet.active?.address ? h('button', { class: 'btn mini danger', onclick: async () => { if (await confirmBox('Unlink address', `Stop ${a.address} acting as ${pid}?`, 'Unlink')) forgetRegistered(pid), this.q('MsgAddressRevoke', { address: a.address }, `Unlink ${a.address.slice(0, 14)}…`); } }, 'Unlink') : h('span', { class: 'chip player' }, 'this key'))),
       linkable.length ? h('div', { class: 'row wrap' }, pick, preset, h('button', { class: 'btn mini solid', onclick: async () => {
         if (wallet.state !== 'unlocked') { openVault(); return; }
         const idx = Number(pick.value);
         const acct = wallet.account(idx);
         if (!acct) return;
         if (!(await confirmBox('Link address', `Let ${acct.label} (${acct.address}) act as ${pid} with: ${preset.selectedOptions[0]?.textContent}?`, 'Link', 'player'))) return;
-        // The new key proves itself: it signs PLAYER<id>ADDRESS<its address>, the chain checks it.
-        const proof = wallet.signMessage(idx, `PLAYER${pid}ADDRESS${acct.address}`);
+        // The new key consents (v0.22): it signs CHAIN<id>|REGISTERADDRESSPLAYER<pid>ADDRESS<addr>NONCE<n>,
+        // with the nonce the chain keeps for that address (it outlives a revoke, so an old proof can't be replayed).
+        let consent: string;
+        try { consent = addressRegisterProofInput(await chainId(), pid, acct.address, (await lcd.address(acct.address)).proofNonce ?? '0'); }
+        catch (e) { toast(`Couldn’t read the key’s registration nonce: ${(e as Error).message}`, 'warn'); return; }
+        const proof = wallet.signMessage(idx, consent);
+        forgetRegistered(pid);
         this.q('MsgAddressRegister', { playerId: pid, address: acct.address, proofPubKey: proof.pubkey, proofSignature: proof.signature, permissions: preset.value }, `Link ${acct.label} to ${pid}`);
       } }, 'Link')) : h('div', { class: 'pane-empty dct-empty', title: 'To link a key, add an account in the vault first (Ops → Replicants creates them; an unregistered one can be linked instead of born).' }, 'No spare keys'));
   }
@@ -284,7 +365,8 @@ export class GuildScreen extends PanelScreen {
     // A newer paint (another tab, another guild) owns the body now.
     if (token !== this.paintToken || this.view !== 'perms') return;
     let addrs: { address: string; permissions: string }[] = [];
-    try { addrs = (await getJson<{ address: { address: string; permissions: string }[] }>(`/structs/address_by_player/${me.id}?pagination.limit=10000`)).address || []; } catch { /* none */ }
+    // address_by_player walks the whole address store on v0.22: follow every page (cached a few minutes).
+    try { addrs = await registeredAddresses(me.id); } catch { /* none */ }
     if (token !== this.paintToken || this.view !== 'perms') return;
     const grantee = h('input', { class: 'input mini-select', placeholder: 'player id to grant' }) as HTMLInputElement;
     const checks = PERMS.map(([bit, label, hint]) => {

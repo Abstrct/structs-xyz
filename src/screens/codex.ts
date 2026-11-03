@@ -19,7 +19,7 @@ import {
 } from '../data/catalogue';
 import { getHullModel, hullFxMaterial, type Faction, type HullModel } from '../gfx/hull/model';
 import { structPortrait } from '../gfx/hull/portrait';
-import { latestAttacks } from '../chain/combat';
+import { latestAttacks, missed } from '../chain/combat';
 import { currentRoute, replaceRoute, setPageMeta } from '../core/nav';
 import { bakeEpoch, createNebulaSky, createStarfield, tickSpace } from '../gfx/space';
 import { encodeBattle, fits, layout, unitId } from '../sim/fleets';
@@ -643,7 +643,7 @@ export class CodexScreen implements Screen {
         for (const s of a.eventAttackShotDetail || []) {
           if (Number(s.targetStructTypeId) !== t.id) continue;
           last = last || r.hash;
-          if (s.evaded) evaded++; else hit++;
+          if (missed(s)) evaded++; else hit++;
           if (s.targetDestroyed) lost++;
         }
       }

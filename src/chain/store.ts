@@ -6,6 +6,7 @@ import { LCD_URL, lcd, type RawFleet, type RawGuild, type RawPlanet, type RawPla
 import { live, type ChainTxEvent, type LiveTx } from './live';
 import { idIndex, safeEach } from '../core/util';
 import { typeOf } from '../data/catalogue';
+import { missed } from './combat';
 
 export interface PlanetLite { id: string; index: number; owner: string; active: boolean; structs: number; maxOre: number; name: string }
 
@@ -295,7 +296,7 @@ class Store {
           for (const s of shots) {
             dmg += Number(s.damage || 0);
             if (s.targetDestroyed) destroyed++;
-            if (s.evaded) evaded++;
+            if (missed(s)) evaded++;
             if (s.blocked) blocked++;
           }
           const target = shots[0];

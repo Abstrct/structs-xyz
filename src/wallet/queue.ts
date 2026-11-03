@@ -9,15 +9,26 @@
  *              and re-signs.
  *   hashes     computed before broadcast (sha256 of the tx bytes), so a reload mid-flight can
  *              find out whether the tx landed instead of sending it twice.
+ *   lifetime   every tx carries timeout_height = tip + 60. The bytes, chain, account number and
+ *              expiry are stored before broadcast. A tx not found is "dropped" only once that
+ *              height has passed and the account's sequence slot is still unused: then it can
+ *              never land, and the move may be signed again. A used slot, or a record without an
+ *              expiry, is an unknown outcome: it is never re-sent.
+ *   versions   a job prepared for an older chain protocol (PROTO_REF) and never signed is refused,
+ *              not signed: v0.22 reads some old shapes differently (spends moved to vaults).
+ *   storage    an unreadable saved queue is set aside under QUARANTINE, never silently dropped.
  *   gas        simulated, ×1.6; a simulation that fails for a reason that time fixes (charge,
  *              proof) waits and retries, anything else fails the job with the chain's reason.
  * Jobs persist in localStorage (messages only — never keys). */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { wallet, WalletLockedError } from './wallet';
-import { account, broadcast, ChainTxError, stripCosmosTail, chainId, DEFAULT_GAS, FEE_DENOM, GAS_MULTIPLIER, getTx, humanError, signTx, simulate, type TxResult } from './tx';
+import { account, broadcast, ChainTxError, stripCosmosTail, chainId, DEFAULT_GAS, FEE_DENOM, GAS_MULTIPLIER, getTx, humanError, signTx, simulate, TX_LIFETIME_BLOCKS, type TxResult } from './tx';
 import { msgName, validateMsg, type Msg } from './encode';
-import { toHex } from './keys';
+import { toB64, toHex } from './keys';
+import { PROTO_REF } from './schema.gen';
 import { live } from '../chain/live';
+import { lcd } from '../chain/lcd';
+import { accountAt } from '../chain/history';
 import { safeEach } from '../core/util';
 import { leader } from '../core/leader';
 
@@ -56,6 +67,20 @@ export interface TxJob {
   pendingSince?: number;
   /** Events the chain emitted for this tx, once included (type + JSON payloads). */
   events?: { type: string; data: unknown }[];
+  /** The chain protocol the job was prepared for (schema PROTO_REF). */
+  proto?: string;
+  /** The signed identity, written before broadcast: chain, account number, expiry and the exact bytes. */
+  chainId?: string;
+  accountNumber?: string;
+  timeoutHeight?: string;
+  txBytes?: string;
+  /** Hashes of earlier signings proven dropped (expired with their sequence slot unused). */
+  dropped?: string[];
+  /** Failed with an unknown outcome: it may have landed. Never re-sent, not even by Retry. */
+  unknown?: boolean;
+  /** Not before (ms epoch) for the next inclusion lookup of a pending job (back-off on read failures). */
+  checkAfter?: number;
+  checkFails?: number;
 }
 
 export interface EnqueueOpts {
@@ -83,6 +108,7 @@ class TxQueue {
   private running = false;
   private kick: (() => void) | null = null;
   chargeOf: ChargeOf = () => null;
+  private frozen = false;
 
   constructor() {
     if (typeof window === 'undefined') return;
@@ -156,7 +182,7 @@ class TxQueue {
       id: now.toString(36) + Math.random().toString(36).slice(2, 7),
       account: idx, label: o.label || list.map((m) => humanMsg(m.typeUrl)).join(' + '),
       msgs: list, memo: o.memo, lane: o.lane ?? 'immediate', chargeCost: o.chargeCost, playerId: o.playerId ?? acct?.playerId,
-      source: o.source ?? 'you', status: 'queued', attempts: 0, maxAttempts: o.maxAttempts ?? 4, createdAt: now, updatedAt: now,
+      source: o.source ?? 'you', status: 'queued', attempts: 0, maxAttempts: o.maxAttempts ?? 4, createdAt: now, updatedAt: now, proto: PROTO_REF,
     };
     job.signer = acct?.address;
     this.op({ op: 'add', job, front: !!o.front });
@@ -193,9 +219,12 @@ class TxQueue {
 
   retry(id: string) {
     const j = this.jobs.find((x) => x.id === id);
-    if (!j || !['failed', 'cancelled'].includes(j.status)) return;
+    if (!j || !this.canRetry(j)) return;
     this.op({ op: 'retry', id });
   }
+
+  /** Failed or cancelled, of known outcome, and prepared for the chain protocol this client speaks. */
+  canRetry(j: TxJob) { return ['failed', 'cancelled'].includes(j.status) && !j.unknown && j.proto === PROTO_REF; }
 
   move(id: string, delta: number) { this.op({ op: 'move', id, delta }); }
 
@@ -227,6 +256,12 @@ class TxQueue {
   private async step(): Promise<boolean> {
     // Another tab signs; this one only shows the queue.
     if (!leader.isLeader) return false;
+    // Saved records couldn't be set aside: signing now could never be recorded, and a reload would
+    // sign the same moves again. Nothing signs until storage is sorted out.
+    if (this.frozen) {
+      for (const j of this.jobs) if (j.status === 'queued' && j.waitReason !== FROZEN) this.set(j, { status: 'waiting', waitReason: FROZEN });
+      return false;
+    }
     if (this.paused || !wallet.unlocked) {
       for (const j of this.jobs) if (j.status === 'queued' && !wallet.unlocked) this.set(j, { status: 'waiting', waitReason: 'wallet locked' });
       return false;
@@ -238,6 +273,8 @@ class TxQueue {
       // Queued for a key that has since left the vault (forgotten, replaced): never sign it with another.
       const acct = wallet.account(j.account);
       if (j.signer && acct && acct.address !== j.signer) { this.fail(j, 'Queued for a key that is no longer this account — not signing it'); continue; }
+      // However it got here (an older tab's inbox, a retry), a move prepared for another protocol never signs.
+      if (j.proto !== PROTO_REF) { this.fail(j, `Prepared for an older chain version (${j.proto || 'before v0.22'}): not sent. Make the move again.`); continue; }
       const why = this.blockedBy(j);
       if (why) { if (j.waitReason !== why || j.status !== 'waiting') this.set(j, { status: 'waiting', waitReason: why }); continue; }
       await this.send(j);
@@ -280,10 +317,14 @@ class TxQueue {
       }
       const fee0 = { amount: [{ denom: FEE_DENOM, amount: '0' }], gas: DEFAULT_GAS };
       let gas = DEFAULT_GAS;
+      // The live feed's height only while it is fresh: after a sleep or a blocked socket it lags, and
+      // an expiry computed from it would already be past.
+      const tip = live.height && Date.now() - live.lastBlockAt < 15_000 ? live.height : (await lcd.latestHeight()).height;
+      const timeoutHeight = BigInt(tip + TX_LIFETIME_BLOCKS);
       // Proofs are judged at the inclusion height, but simulation runs a block behind and would
       // refuse a proof that is valid next block. Their gas is small and fixed; skip the dry run.
       if (!j.msgs.some((m) => PROOF_MSGS.has(msgName(m.typeUrl)))) try {
-        const used = await simulate(signTx(key, j.msgs, { chainId: cid, ...s }, fee0, j.memo));
+        const used = await simulate(signTx(key, j.msgs, { chainId: cid, ...s, timeoutHeight }, fee0, j.memo));
         gas = Math.max(200_000, Math.ceil(used * GAS_MULTIPLIER));
       } catch (e) {
         const msg = (e as Error).message || '';
@@ -292,9 +333,15 @@ class TxQueue {
         // The ante handler or the message itself refused: the same reason the real tx would fail with.
         throw new ChainTxError(-2, 'simulate', stripCosmosTail(msg.replace(/^.*?message index: \d+: /, '').replace(/: unknown request$/, '')));
       }
-      const bytes = signTx(key, j.msgs, { chainId: cid, ...s }, { ...fee0, gas }, j.memo);
+      const bytes = signTx(key, j.msgs, { chainId: cid, ...s, timeoutHeight }, { ...fee0, gas }, j.memo);
       const hash = toHex(sha256(bytes)).toUpperCase();
-      this.set(j, { hash, signedSeq: s.sequence.toString() });
+      // The broadcasting marker. Before it, a refusal leaves the move provably unsent; so check here
+      // that the vault still holds this job's key (it may have been forgotten or replaced meanwhile).
+      const still = wallet.account(j.account);
+      if (!still || still.address !== key.address || (j.signer && j.signer !== key.address)) throw new ChainTxError(-3, 'client', 'The signing key changed before sending: not sent');
+      this.set(j, { hash, signedSeq: s.sequence.toString(), chainId: cid, accountNumber: s.accountNumber.toString(), timeoutHeight: timeoutHeight.toString(), txBytes: toB64(bytes), checkAfter: undefined, checkFails: 0 });
+      // The marker must be on disk before the bytes leave, or a reload would sign this move again.
+      if (!this.saved && storageWorks()) throw new ChainTxError(-4, 'client', 'Couldn’t save the transaction before sending (storage full?): not sent');
       const prev = this.sentAt.get(j.account);
       const same = prev && (live.height ? prev.height === live.height : Date.now() - prev.at < 7000);
       this.sentAt.set(j.account, { height: live.height, at: same ? prev!.at : Date.now(), n: same ? prev!.n + 1 : 1 });
@@ -329,8 +376,8 @@ class TxQueue {
     }
   }
 
-  private fail(j: TxJob, error: string, code?: number) {
-    this.set(j, { status: 'failed', error, code });
+  private fail(j: TxJob, error: string, code?: number, unknown = false) {
+    this.set(j, { status: 'failed', error, code, ...(unknown ? { unknown: true } : {}) });
     safeEach(this.doneL, (f) => f(j));
   }
 
@@ -340,24 +387,10 @@ class TxQueue {
     this.checking = true;
     try {
       for (const j of this.jobs.filter((x) => x.status === 'pending' && x.hash)) {
+        if (j.checkAfter && j.checkAfter > Date.now()) continue;
         let r: TxResult | null = null;
-        try { r = await getTx(j.hash!); } catch { continue; }
-        if (!r) {
-          // Not found for 90 s. Re-sign only if its sequence is still unused — otherwise something
-          // signed at that number landed (perhaps this very move under another hash) and a re-send
-          // could do it twice.
-          if (Date.now() - (j.pendingSince ?? j.updatedAt) > 90_000) {
-            this.seq.delete(j.account);
-            const addr = wallet.account(j.account)?.address;
-            if (!addr) { this.fail(j, 'Its account left this vault; outcome unknown'); continue; }
-            const a = await account(addr).catch(() => null);
-            if (!a) continue;
-            if (j.signedSeq != null && a.sequence > BigInt(j.signedSeq)) this.fail(j, 'Not found, but its slot in the account sequence was used — it may have landed; not re-sending');
-            else if (j.attempts < j.maxAttempts) this.set(j, { status: 'queued', hash: undefined, signedSeq: undefined });
-            else this.fail(j, 'Dropped from the mempool');
-          }
-          continue;
-        }
+        try { r = await getTx(j.hash!); } catch { this.later(j); continue; }
+        if (!r) { await this.notFound(j); continue; }
         const events = r.events.filter((e) => e.type.startsWith('structs.structs.')).map((e) => {
           const a = e.attributes.find((x) => x.key !== 'msg_index');
           let data: unknown = a?.value;
@@ -380,38 +413,125 @@ class TxQueue {
     }
   }
 
+  /** A pending tx the chain doesn't know. Before its expiry it can still land: wait. After it, read
+   * the account: an unused sequence slot proves it never landed (and now never can); a used one
+   * means something signed at that number landed, perhaps this very move: unknown, never re-sent. */
+  private async notFound(j: TxJob) {
+    const addr = j.signer || wallet.account(j.account)?.address;
+    if (!j.timeoutHeight || j.signedSeq == null || !j.accountNumber) {
+      // Signed by an older client, without an expiry: nothing proves it can't still land.
+      if (Date.now() - (j.pendingSince ?? j.updatedAt) > 90_000) this.fail(j, 'Not found, and it was signed without an expiry: its outcome stays unknown, so it is not re-sent', undefined, true);
+      return;
+    }
+    if (!addr) { this.fail(j, 'Its signing key left this vault: outcome unknown, not re-sending', undefined, true); return; }
+    const tip = await lcd.latestHeight().then((t) => t.height, () => 0);
+    if (!tip) { this.later(j); return; }
+    // The account as committed at the first height after expiry: pinned, so a lagging node can't
+    // answer with older state (it refuses a height it hasn't reached).
+    const after = Number(j.timeoutHeight) + 1;
+    if (tip <= after) return;
+    const a = await accountAt(addr, after).catch(() => undefined);
+    if (a === null) { this.fail(j, 'Not found, and its account type can’t be read at a height: outcome unknown, not re-sending', undefined, true); return; }
+    if (!a) { this.later(j); return; }
+    // One more lookup after the expiry: a lagging node may only now have it.
+    const again = await getTx(j.hash!).catch(() => undefined);
+    if (again === undefined) { this.later(j); return; }
+    if (again) return;   // it landed after all: the next pass records it
+    this.seq.delete(j.account);
+    if (a.accountNumber.toString() !== j.accountNumber) { this.fail(j, 'Its account changed on chain since it was signed: outcome unknown, not re-sending', undefined, true); return; }
+    if (a.sequence > BigInt(j.signedSeq)) { this.fail(j, 'Not found, but its slot in the account sequence was used: it may have landed. Not re-sending', undefined, true); return; }
+    const dropped = [...(j.dropped || []), j.hash!];
+    const clear = { hash: undefined, signedSeq: undefined, txBytes: undefined, timeoutHeight: undefined, dropped, checkAfter: undefined, checkFails: 0 };
+    if (j.attempts < j.maxAttempts) this.set(j, { status: 'queued', ...clear });
+    else { this.set(j, clear); this.fail(j, 'Expired without landing: not sent'); }
+  }
+
+  /** Back off a lookup that couldn't be read: 10 blocks, doubling to 600 (active sends keep priority). */
+  private later(j: TxJob) {
+    const n = (j.checkFails ?? 0) + 1;
+    j.checkFails = n;
+    j.checkAfter = Date.now() + Math.min(600, 10 * 2 ** Math.min(6, n - 1)) * 6000;
+  }
+
   private set(j: TxJob, patch: Partial<TxJob>) {
     Object.assign(j, patch, { updatedAt: Date.now() });
     this.emit();
   }
 
+  /** Whether the last save reached storage. */
+  private saved = true;
   private save() {
     // Only the signer writes the shared queue; other tabs hand it changes through the inbox.
     if (!leader.isLeader && leader.supported) return;
+    // Unreadable records couldn't be set aside: never write over them.
+    if (this.frozen) { this.saved = false; return; }
+    this.saved = false;
     try {
       const done = this.jobs.filter((j) => ['success', 'failed', 'cancelled'].includes(j.status));
       const keep = new Set(done.slice(-KEEP_DONE));
       this.jobs = this.jobs.filter((j) => !['success', 'failed', 'cancelled'].includes(j.status) || keep.has(j));
       localStorage.setItem(KEY, JSON.stringify(this.jobs));
+      this.saved = true;
     } catch { /* storage full or blocked: the queue still works this session */ }
   }
 
   private load() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(KEY) || '[]') as TxJob[];
+    let text: string | null = null;
+    try { text = localStorage.getItem(KEY); } catch { this.jobs = []; return; }
+    let raw: unknown;
+    try { raw = JSON.parse(text || '[]'); } catch { raw = null; }
+    if (!Array.isArray(raw)) { if (!quarantine(text || '')) this.frozen = true; this.jobs = []; return; }
+    const jobs = raw.filter(isJob), bad = raw.filter((j) => !isJob(j));
+    // Records this client can't read are kept aside unchanged: they may be sends of unknown outcome.
+    if (bad.length && !quarantine(JSON.stringify(bad))) this.frozen = true;
+    for (const j of jobs) {
       // A tab closed mid-sign: if the hash was computed it may have landed — check it; else re-queue.
-      for (const j of raw) {
-        if (j.status === 'signing') { j.status = j.hash ? 'pending' : 'queued'; j.updatedAt = Date.now(); }
-        if (j.status === 'pending') j.pendingSince = Date.now();
+      if (j.status === 'signing') { j.status = j.hash ? 'pending' : 'queued'; j.updatedAt = Date.now(); }
+      if (j.status === 'pending') j.pendingSince = Date.now();
+      // Prepared for an older protocol and never signed: refused, never signed as it stands.
+      if ((j.status === 'queued' || j.status === 'waiting') && !j.hash && j.proto !== PROTO_REF) {
+        Object.assign(j, { status: 'failed', error: `Prepared for an older chain version (${j.proto || 'before v0.22'}): not sent. Make the move again.`, updatedAt: Date.now() });
       }
-      this.jobs = raw;
-    } catch { this.jobs = []; }
+    }
+    this.jobs = jobs;
   }
 }
 
 class RetryNow extends Error {}
 
 const INBOX = 'structs.txq.inbox';
+const FROZEN = 'saved queue unreadable: signing paused';
+
+/** Whether this browser keeps the queue at all (private modes may refuse every write: then a reload
+ * starts empty and can't sign anything twice). */
+let works: boolean | null = null;
+function storageWorks(): boolean {
+  if (works == null) try { localStorage.setItem('structs.txq.probe', '1'); localStorage.removeItem('structs.txq.probe'); works = true; } catch { works = false; }
+  return works;
+}
+/** Saved queue records this client couldn't read, kept as found (never cleared, not even by logout). */
+export const QUARANTINE = 'structs.txq.quarantine.v1';
+
+function isJob(j: unknown): j is TxJob {
+  const x = j as TxJob | null;
+  return !!x && typeof x === 'object' && typeof x.id === 'string' && typeof x.account === 'number' && Array.isArray(x.msgs) && typeof x.status === 'string';
+}
+
+/** Copy unreadable records aside; true once the copy is verified (only then may the queue be rewritten). */
+function quarantine(text: string): boolean {
+  if (!text) return true;
+  try {
+    let kept: { at: number; text: string }[] = [];
+    try { kept = JSON.parse(localStorage.getItem(QUARANTINE) || '[]'); } catch { /* the quarantine itself is unreadable: never overwrite it */ return false; }
+    if (!kept.some((k) => k.text === text)) {
+      kept.push({ at: Date.now(), text });
+      localStorage.setItem(QUARANTINE, JSON.stringify(kept));
+    }
+    const ok = (JSON.parse(localStorage.getItem(QUARANTINE) || '[]') as { text: string }[]).some((k) => k.text === text);
+    if (ok) console.warn('[txq] set aside unreadable queue records under', QUARANTINE);
+    return ok;
+  } catch { return false; }
+}
 type QueueOp = { op: 'add'; job: TxJob; front: boolean } | { op: 'cancel'; id: string } | { op: 'retry'; id: string } | { op: 'move'; id: string; delta: number } | { op: 'clear' };
 
 /** The queue's changes as data, so a tab that doesn't sign can hand them to the one that does. */
@@ -423,7 +543,7 @@ function applyOp(jobs: TxJob[], o: QueueOp) {
   if (i < 0) return;
   const j = jobs[i];
   if (o.op === 'cancel' && ['queued', 'waiting'].includes(j.status)) Object.assign(j, { status: 'cancelled', error: 'Cancelled', updatedAt: now });
-  if (o.op === 'retry' && ['failed', 'cancelled'].includes(j.status)) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, updatedAt: now });
+  if (o.op === 'retry' && ['failed', 'cancelled'].includes(j.status) && !j.unknown && j.proto === PROTO_REF) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, updatedAt: now });
   if (o.op === 'move') { const k = i + o.delta; if (k >= 0 && k < jobs.length) [jobs[i], jobs[k]] = [jobs[k], jobs[i]]; }
 }
 
