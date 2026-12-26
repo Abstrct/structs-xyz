@@ -11,7 +11,7 @@ import { guilds, guildsNow, onGuilds, guildLabel, type GuildEntry } from '../../
 import { wallet } from '../../wallet/wallet';
 import { txq } from '../../wallet/queue';
 import { safeEach } from '../../core/util';
-import { big0, decOf, defusions, type BankPool, type Defusion, type GridIn } from '../../game/economy';
+import { big0, decOf, defusions, substationUsable, type BankPool, type Defusion, type GridIn } from '../../game/economy';
 import { fundsOf, retainedCandidates, type Funds } from '../../chain/vault';
 import { infusionOwner } from '../../chain/lcd';
 
@@ -19,12 +19,19 @@ export interface Coin { denom: string; amount: string }
 export interface Validator { address: string; moniker: string; status: string; jailed: boolean; tokens: bigint; commission: bigint; website: string }
 export interface ReactorRow { id: string; validator: string; guildId: string; owner: string; defaultCommission: bigint; fuel: bigint; capacity: bigint; val: Validator | null }
 /** `closing`: a large deletion is draining it (v0.22 deletion_pending): it takes no new connections. */
-export interface SubRow { id: string; owner: string; name: string; capacity: bigint; load: bigint; connections: bigint; share: bigint; closing: boolean }
+export interface SubRow { id: string; owner: string; name: string; capacity: bigint; load: bigint; connections: bigint; share: bigint; closing: boolean;
+  /** Power allocated in; `capacity` is the 90% of it the substation can use. */
+  raw: bigint;
+  /** The most one connection may draw (0: no limit). */
+  max: bigint }
 export interface AllocRow { id: string; type: string; sourceObjectId: string; destinationId: string; controller: string; creator: string; power: bigint }
 export interface ProviderRow {
   id: string; substationId: string; rate: Coin; accessPolicy: string; owner: string; creator: string;
   capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string;
   providerPenalty: bigint; consumerPenalty: bigint; load: bigint;
+  rateCapacity: string;
+  /** Being retired, or on hold for repair: it takes no new, longer or resized rentals. */
+  shut: '' | 'closing' | 'on hold';
 }
 export interface AgreementRow { id: string; providerId: string; allocationId: string; capacity: bigint; startBlock: bigint; endBlock: bigint; creator: string; owner: string }
 export interface BankRow extends BankPool { guildId: string; address: string; denom: string; name: string; tag: string; unit: string; owner: string }
@@ -78,14 +85,14 @@ export async function balancesOf(address: string): Promise<Coin[]> {
 }
 export const amountOf = (coins: Coin[] | undefined, denom: string) => big0(coins?.find((c) => c.denom === denom)?.amount);
 
-/** Seconds per block over the last 1,000 blocks (≈5.3 s on this testnet); 6 if unreadable. */
+/** Seconds per block over the last 1,000 blocks (≈1.6 s on this testnet); that if unreadable. */
 async function measureBlockTime(): Promise<{ seconds: number; height: number }> {
   try {
     const top = await lcd.latestHeight();
     const back = await getJson<{ block: { header: { time: string } } }>(`/cosmos/base/tendermint/v1beta1/blocks/${top.height - 1000}`);
     const s = (Date.parse(top.time) - Date.parse(back.block.header.time)) / 1000 / 1000;
-    return { seconds: s > 0.5 && s < 60 ? s : 6, height: top.height };
-  } catch { return { seconds: 6, height: live.height || 0 }; }
+    return { seconds: s > 0.3 && s < 60 ? s : 1.6, height: top.height };
+  } catch { return { seconds: 1.6, height: live.height || 0 }; }
 }
 
 /** A guild bank's name, tag and token unit: from the guild's own guild.json when it is known, else the chain's. */
@@ -135,7 +142,7 @@ async function loadGalaxy(): Promise<Galaxy> {
   };
   const [rGrids, sGrids, aGrids, pGrids] = await Promise.all([
     gridsOf('reactor', reactors, ['fuel', 'capacity']),
-    gridsOf('substation', subs, ['capacity', 'load', 'connectionCount', 'connectionCapacity']),
+    gridsOf('substation', subs, ['capacity', 'load', 'connectionCount', 'connectionCapacity', 'connectionCapacityMaximum']),
     gridsOf('allocation', allocs, ['power']),
     gridsOf('provider', providers, ['load']),
   ]);
@@ -143,7 +150,7 @@ async function loadGalaxy(): Promise<Galaxy> {
   const subMap = new Map<string, SubRow>();
   subs.forEach((s, i) => {
     const g = sGrids[i];
-    subMap.set(s.id, { id: s.id, owner: s.owner, name: s.name, capacity: big0(g.capacity), load: big0(g.load), connections: big0(g.connectionCount), share: big0(g.connectionCapacity), closing: !!s.deletion_pending });
+    subMap.set(s.id, { id: s.id, owner: s.owner, name: s.name, raw: big0(g.capacity), capacity: substationUsable(big0(g.capacity)), load: big0(g.load), connections: big0(g.connectionCount), share: big0(g.connectionCapacity), max: big0(g.connectionCapacityMaximum), closing: !!s.deletion_pending });
   });
 
   const guildMap = new Map<string, RawGuild>(guildList.map((g) => [g.id, g]));
@@ -173,7 +180,7 @@ async function loadGalaxy(): Promise<Galaxy> {
     providers: providers.map((p, i) => ({
       id: p.id, substationId: p.substationId, rate: p.rate, accessPolicy: p.accessPolicy, owner: p.owner, creator: p.creator,
       capacityMinimum: p.capacityMinimum, capacityMaximum: p.capacityMaximum, durationMinimum: p.durationMinimum, durationMaximum: p.durationMaximum,
-      providerPenalty: decOf(p.providerCancellationPenalty), consumerPenalty: decOf(p.consumerCancellationPenalty), load: big0(pGrids[i].load),
+      providerPenalty: decOf(p.providerCancellationPenalty), consumerPenalty: decOf(p.consumerCancellationPenalty), load: big0(pGrids[i].load), rateCapacity: p.rateCapacity || '1', shut: p.closing ? 'closing' : p.reserveSetAside ? 'on hold' : '',
     })),
     agreements: agreements.map((a) => ({ id: a.id, providerId: a.providerId, allocationId: a.allocationId, capacity: big0(a.capacity), startBlock: big0(a.startBlock), endBlock: big0(a.endBlock), creator: a.creator, owner: a.owner })),
     infusions, banks, guilds: guildMap,

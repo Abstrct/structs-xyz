@@ -15,6 +15,7 @@ import { h, hideTooltip, showTooltip, toast } from '../core/dom';
 import { audio } from '../core/audio';
 import { clamp, damp, easeInOutCubic, formatAlpha, formatInt, formatPower, hash32, idIndex, idType, mulberry } from '../core/util';
 import { lcd, big, gridRecord, type Grid, type RawAllocation, type RawInfusion, type RawProvider, type RawReactor, type RawSubstation } from '../chain/lcd';
+import { substationUsable } from '../game/economy';
 import { gridsFor } from '../chain/reader';
 import { store } from '../chain/store';
 import { live } from '../chain/live';
@@ -58,7 +59,7 @@ const artUniforms = (): ArtUniforms => ({
 /** A substation's look from its grid record. One never read keeps the plain guild look; capacity 0 is offline. */
 function stationLook(g: Grid, guild: number) {
   if (g.capacity == null) return { light: guild, mode: 3, level: 0.8, glow: 1.2, gem: 0.8, strain: 0 };
-  const cap = big(g.capacity), load = big(g.load), conns = Number(g.connectionCount || 0);
+  const cap = substationUsable(big(g.capacity)), load = big(g.load), conns = Number(g.connectionCount || 0);
   const strain = cap > 0n ? clamp(Number((load * 1000n) / cap) / 1000, 0, 1) : 0;
   const offline = cap <= 0n;
   return {
@@ -1425,7 +1426,7 @@ export class GridScreen implements Screen {
     const d = this.data;
     if (!d) return;
     let cap = 0n, load = 0n, fuel = 0n, conns = 0;
-    for (const s of d.subs) { const g = d.grids.get(s.id) || {}; cap += big(g.capacity); load += big(g.load); conns += Number(g.connectionCount || 0); }
+    for (const s of d.subs) { const g = d.grids.get(s.id) || {}; cap += substationUsable(big(g.capacity)); load += big(g.load); conns += Number(g.connectionCount || 0); }
     for (const r of d.reactors) fuel += big(d.grids.get(r.id)?.fuel);
     // A tile: a picture and a number; the picture's name is the tile's title (and its accessible label).
     // Where nothing hovers (the TV, phones, a pad) the tile also carries its word, small, under the number.
@@ -1482,15 +1483,16 @@ export class GridScreen implements Screen {
       const conns = Number(g.connectionCount || 0);
       const inflow = d.allocs.filter((a) => a.destinationId === id);
       const sells = d.providers.filter((p) => p.substationId === id);
+      const usable = substationUsable(big(g.capacity)), spare = usable > big(g.load) ? usable - big(g.load) : 0n;
       body = h('div', { class: 'panel-body col', style: 'gap:8px' },
         h('div', { class: 't-display c-player' }, s.name || 'Substation ' + s.id),
         h('div', { class: 'dw-who', title: 'Owner' }, ico('base', 15, 'c-hint'), link(s.owner)),
         h('div', { class: 'kv dw-kv' },
-          ...fact('charge', 'Power', formatPower(g.capacity), K_FLOW), ...fact('gauge', 'In use', formatPower(g.load)), ...fact('team', 'Players', formatInt(conns), 'var(--accent-primary)'),
+          ...fact('charge', 'Power', formatPower(usable.toString()), K_FLOW), ...fact('gauge', 'In use', formatPower(g.load)), ...fact('team', 'Players', formatInt(conns), 'var(--accent-primary)'),
           ...fact('market', 'Sellers', String(sells.length), K_RENT), ...fact('send', 'Power flows in', String(inflow.length), K_FLOW)),
         // Each player's share as the sum it is: power ÷ players = each.
-        h('div', { class: 'dw-share', title: 'Each connected player draws the same share: capacity ÷ connections. More connections dilute it.' },
-          ico('charge', 14), formatPower(g.capacity), h('span', { class: 'c-hint' }, '÷'), ico('team', 14), formatInt(conns), h('span', { class: 'c-hint' }, '='), h('b', null, formatPower(g.connectionCapacity))),
+        h('div', { class: 'dw-share', title: `Each connected player gets the same share of the power left over: (power − in use) ÷ players${big(g.connectionCapacityMaximum) > 0n ? `, up to the owner’s limit of ${formatPower(g.connectionCapacityMaximum)}` : ''}. Power is nine tenths of what flows in (${formatPower(g.capacity)}); the rest is lost on the way.` },
+          ico('charge', 14), formatPower(spare.toString()), h('span', { class: 'c-hint' }, '÷'), ico('team', 14), formatInt(conns), h('span', { class: 'c-hint' }, '='), h('b', null, formatPower(g.connectionCapacity)), big(g.connectionCapacityMaximum) > 0n && conns && spare / BigInt(conns) > big(g.connectionCapacityMaximum) ? h('span', { class: 'c-hint' }, '(limit)') : null),
         inflow.length ? h('div', { class: 'col', style: 'gap:2px' }, h('div', { class: 'dw-sec', title: 'Fed by: the power flowing in' }, ico('send', 15), h('span', { class: 't-label' }, 'Fed by')),
           ...inflow.map((a) => h('div', { class: 'spread t-tiny', title: a.type }, h('span', { class: 'row', style: 'gap:6px; min-width:0' }, h('i', { class: 'swatch', style: `background:${a.type === 'providerAgreement' ? K_RENT : K_FLOW}` }), h('span', { class: 'dw-ell' }, a.sourceObjectId.startsWith('1-') ? store.playerName(a.sourceObjectId) : a.sourceObjectId)), h('span', { class: 'num c-neutral' }, formatPower(d.grids.get(a.id)?.power))))) : null);
     } else {
@@ -1670,7 +1672,7 @@ export class GridScreen implements Screen {
       h('div', { class: 't-label dw-tt ' + (n.kind === 'reactor' ? 'c-neutral' : 'c-player') }, ico(n.kind === 'reactor' ? 'star' : n.kind === 'player' ? 'team' : 'station', 14), n.kind === 'player' ? 'You' : id),
       n.kind === 'reactor'
         ? h('div', { class: 'dw-tt-row' }, ico('fuel', 13, 'dw-fuel'), formatAlpha(n.grid.fuel), ico('charge', 13, 'c-neutral'), formatPower(n.grid.capacity), r ? h('span', { class: 'c-hint' }, store.guildName(r.guildId)) : null)
-        : h('div', { class: 'dw-tt-row' }, ico('charge', 13, 'c-neutral'), formatPower(n.grid.capacity), ico('team', 13, 'c-player'), formatInt(Number(n.grid.connectionCount || 0)))), n.kind === 'reactor' ? 'neutral' : 'player');
+        : h('div', { class: 'dw-tt-row' }, ico('charge', 13, 'c-neutral'), formatPower(substationUsable(big(n.grid.capacity)).toString()), ico('team', 13, 'c-player'), formatInt(Number(n.grid.connectionCount || 0)))), n.kind === 'reactor' ? 'neutral' : 'player');
   }
 
   /* ── Frame ────────────────────────────────────────────────────────────── */

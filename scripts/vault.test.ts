@@ -16,7 +16,7 @@ let fails = 0;
 const ok = (cond: unknown, msg: string) => { if (!cond) { fails++; console.error('FAIL', msg); } else console.log('ok  ', msg); };
 const A = 'structs1vjtmfykv3w55l9x0ham5mpjduwkayu7pwuj447', K = 'structs1003uad2sg9ey3jxte3nvdekxwa6r2gkrqkddea', V = 'structs15hmv434p2pm64kqgdfl09g4y7q7j9kp5dm8tth';
 
-ok(PROTO_REF === 'v0.22.0', `schema generated from structsd ${PROTO_REF}`);
+ok(PROTO_REF === 'v0.24.0', `schema generated from structsd ${PROTO_REF}`);
 for (const m of ['MsgVaultSend', 'MsgGuildRankPurchase', 'MsgGuildMembershipJoinByRankPurchase', 'MsgGuildUpdateRankPurchase']) ok(MSGS[m], `${m} is in the schema`);
 ok(MSGS.MsgReactorInfuse.fields.some((f) => f.name === 'ownerId'), 'reactor messages take an owner selector');
 
@@ -44,7 +44,7 @@ ok(collectMsgs(planFunding(1n, 5n, []), V).length === 0, 'no legs, no messages')
 ok(spend.typeUrl === '/structs.structs.MsgVaultSend' && spend.value.ownerId === '1-11' && spend.value.recipientOwnerId === '1-12' && JSON.stringify(spend.value.amount) === '[{"denom":"ualpha","amount":"3000000"}]', 'a player gets MsgVaultSend with ownerId, recipientOwnerId and a coin list');
 ok(transferMsg(funds, '0-5', 1n).value.recipientOwnerId === '0-5', 'a guild id is a vault too');
 const lit = transferMsg(funds, K, 7n);
-ok(lit.typeUrl === '/structs.structs.MsgPlayerSend' && lit.value.from_address === V && lit.value.to_address === K, 'a literal address gets exactly that address, from the vault (never the signing key)');
+ok(lit.typeUrl === '/structs.structs.MsgPlayerSend' && lit.value.from_address === V && lit.value.fromOwnerId === '1-11' && lit.value.to_address === K, 'a literal address gets exactly that address, from the vault (never the signing key)');
 // The owner selectors survive encoding (field 2 and 3 are the owner ids).
 const vs = readFields(encodeMsg({ typeUrl: '/structs.structs.MsgVaultSend', value: { creator: A, ...spend.value } }));
 ok(new TextDecoder().decode(vs.get(2)![0] as Uint8Array) === '1-11' && new TextDecoder().decode(vs.get(3)![0] as Uint8Array) === '1-12', 'ownerId and recipientOwnerId are on the wire');

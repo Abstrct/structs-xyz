@@ -71,14 +71,28 @@ export class ChainTxError extends Error {
 /** Drop the SDK's source-location and gas tail ("[cosmos/cosmos-sdk@…/baseapp.go:1052] with gas used: 'N'"). */
 export function stripCosmosTail(s: string): string { return s.replace(/\s*\[cosmos\/cosmos-sdk[^\]]*\].*$/s, '').replace(/\s*with gas used:.*$/s, '').trim(); }
 
+/** The chain's one-word reasons (daily steps, Fleet Depots, providers), in plain words. */
+const REASONS: Record<string, string> = {
+  solved_today: 'Today’s step is already done: switch it on again after midnight UTC', under_raid: 'A raider is at your planet: beat it first',
+  no_ore: 'No ore for that', bound_elsewhere: 'Another rig of yours holds today’s step', activation_block: 'Just switched on: next block',
+  price_limit: 'The price moved past your limit', price_changed: 'The price changed',
+};
+
 /** Raw chain logs into something a commander can act on. */
 export function humanError(code: number, codespace: string, log: string): string {
   const l = log || '';
+  // v0.24 reports the module's own codes; these say more than their text does.
+  if (/work failure/i.test(l)) {
+    const at = /not_open until height (\d+)/.exec(l);
+    return at ? `The puzzle opens at block ${at[1]}` : /no_open_job/.test(l) ? 'That puzzle is closed: checking for a new one' : 'Puzzle answer not accepted: checking the puzzle again';
+  }
+  const said = Object.entries(REASONS).find(([k]) => new RegExp(`\\b${k}\\b`).test(l));
+  if (said) return said[1];
   if (codespace === 'structs-ante' || code >= 2000) {
     const ante: Record<number, string> = {
       2010: 'This address is not registered to a player', 2011: 'Missing permission for that action',
       2020: 'Only one charged action per transaction', 2021: 'Charge already used this block — next block', 2022: 'Battery drained this block — next block',
-      2030: 'One proof per object per transaction', 2031: 'Proof already tried this block — next block', 2033: 'That object is throttled this block',
+      2030: 'One proof per object per transaction', 2031: 'Proof already tried this block — next block', 2033: 'That object is throttled this block', 2034: 'That isn’t a struct or fleet id',
       2040: 'Too many messages from this player this block', 2041: 'Too many transactions from this address this block — next block', 2050: 'Free transactions must carry a zero fee',
     };
     if (ante[code]) return ante[code];
@@ -89,7 +103,6 @@ export function humanError(code: number, codespace: string, log: string): string
   if (code === 13) return 'Fee too low for this node';
   if (code === 19) return 'Already submitted (tx in mempool)';
   if (/cannot handle new load requirements/i.test(l)) return 'Not enough free power for that (or you already have the most you can build)';
-  if (/work failure/i.test(l)) return 'Puzzle answer not accepted (the clock moved): solving again';
   if (/insufficient charge|not enough charge|charge \(\d+\) is (less|lower)/i.test(l)) return 'Not enough charge yet: wait a few blocks';
   if (/permission/i.test(l)) return 'You lack permission for that object';
   if (/proof|difficulty|hash/i.test(l) && /invalid|insufficient|does not/i.test(l)) return 'Puzzle answer not accepted yet: keep solving';

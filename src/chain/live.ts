@@ -3,7 +3,7 @@
  * (structs.structs.Event*) with JSON payloads. No replay: anything missed
  * while disconnected is gone, so the connection state is always surfaced and
  * the stores re-read REST on reconnect. */
-import { safeEach } from '../core/util';
+import { blockClock, safeEach } from '../core/util';
 
 export const RPC_WS_URL = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_RPC_WS_URL) || 'wss://public.testnet.structs.network:26657/websocket';
 
@@ -20,12 +20,26 @@ export interface LiveBlock { height: number; time: string; txCount: number; rece
 
 type Listener<T> = (v: T) => void;
 
+/** A typed event's payload: its single field's value, or an object of its fields when it has several
+ * (EventWork's action and job). */
+export function eventData(attributes: { key: string; value: string }[] | undefined): any {
+  const own = (attributes || []).filter((a) => a.key !== 'msg_index');
+  const read = (v: string) => { try { return JSON.parse(v); } catch { return v; } };
+  if (!own.length) return null;
+  return own.length === 1 ? read(own[0].value) : Object.fromEntries(own.map((a) => [a.key, read(a.value)]));
+}
+
 class LiveFeed {
   state: LinkState = 'connecting';
   height = 0;
   lastBlockAt = 0;
   /** Running estimate of seconds per block. */
-  blockTime = 6;
+  blockTime = 1.6;
+  /** The latest block's own time (ms), and when it arrived here. */
+  private stamp = { chain: 0, at: 0 };
+  /** The chain's clock now (ms): the last block's time plus what has passed since. Daily steps are
+   * due by it, not by this computer's clock. */
+  now(): number { return this.stamp.chain ? this.stamp.chain + (Date.now() - this.stamp.at) : Date.now(); }
   private ws: WebSocket | null = null;
   private backoff = 1000;
   private started = false;
@@ -107,10 +121,12 @@ class LiveFeed {
       this.backoff = 1000;
       if (this.lastBlockAt && height === this.height + 1) {
         const dt = (now - this.lastBlockAt) / 1000;
-        if (dt > 0.05 && dt < 30) this.blockTime = this.blockTime * 0.8 + dt * 0.2;
+        if (dt > 0.05 && dt < 30) blockClock.seconds = this.blockTime = this.blockTime * 0.95 + dt * 0.05;
       }
       this.height = Math.max(this.height, height);
       this.lastBlockAt = now;
+      const t = Date.parse(header.time);
+      if (Number.isFinite(t)) this.stamp = { chain: t, at: now };
       const b: LiveBlock = { height, time: header.time, txCount: (data.value?.block?.data?.txs || []).length, receivedAt: now };
       safeEach(this.blockL, (f) => f(b));
     } else if (data.type === 'tendermint/event/Tx') {
@@ -127,10 +143,7 @@ class LiveFeed {
           continue;
         }
         if (!String(e.type).startsWith('structs.structs.')) continue;
-        const attr = (e.attributes || []).find((a: { key: string; value: string }) => a.key !== 'msg_index');
-        let payload: any = null;
-        if (attr) { try { payload = JSON.parse(attr.value); } catch { payload = attr.value; } }
-        events.push({ type: e.type.slice('structs.structs.'.length), data: payload });
+        events.push({ type: e.type.slice('structs.structs.'.length), data: eventData(e.attributes) });
       }
       const hashes = msg.result?.events?.['tx.hash'];
       const tx: LiveTx = { height: Number(tr.height), hash: Array.isArray(hashes) ? hashes[0] : '', events, signer, action, time: Date.now() };

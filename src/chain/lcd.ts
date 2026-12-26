@@ -41,17 +41,22 @@ export interface RawPlayer {
 export interface Grid {
   ore?: string; fuel?: string; capacity?: string; load?: string; structsLoad?: string; power?: string;
   connectionCapacity?: string; connectionCount?: string; lastAction?: string; nonce?: string; ready?: string;
+  /** Substations (v0.23): the most power one connection may draw, in mW; 0 is no limit. */
+  connectionCapacityMaximum?: string;
 }
 export interface RawPlanet {
   id: string; maxOre: string; creator: string; owner: string; space: string[]; air: string[]; land: string[]; water: string[];
   spaceSlots: string; airSlots: string; landSlots: string; waterSlots: string; status: string; name: string;
   locationListStart: string; locationListLast: string; locationListExtra: string; locationListCount: string;
+  /** v0.23: 127, 999 or 44 (0 before one was assigned). */
+  sector?: string;
 }
 export interface PlanetAttributes {
   planetaryShield?: string; repairNetworkQuantity?: string; defensiveCannonQuantity?: string; coordinatedGlobalShieldNetworkQuantity?: string;
   lowOrbitBallisticsInterceptorNetworkQuantity?: string; advancedLowOrbitBallisticsInterceptorNetworkQuantity?: string;
   lowOrbitBallisticsInterceptorNetworkSuccessRateNumerator?: string; lowOrbitBallisticsInterceptorNetworkSuccessRateDenominator?: string;
   orbitalJammingStationQuantity?: string; advancedOrbitalJammingStationQuantity?: string; blockStartRaid?: string; blockRaiderArrived?: string;
+  /** When today's mining or refining step was switched on (0: none running). A sign of life, not a clock. */
   blockStartOreMine?: string; blockStartOreRefine?: string; oreMiningActiveQuantity?: string; oreRefiningActiveQuantity?: string;
 }
 export interface RawFleet {
@@ -62,6 +67,8 @@ export interface RawStruct { id: string; index: string; type: string; creator: s
 export interface StructAttributes {
   health?: string; status?: string; blockStartBuild?: string; protectedStructIndex?: string;
   isMaterialized?: boolean; isBuilt?: boolean; isOnline?: boolean; isHidden?: boolean; isDestroyed?: boolean; isLocked?: boolean;
+  /** v0.24 Fleet Depot: bought from one (it stays set), sold to one (the struct is gone). */
+  isShippedIn?: boolean; isShippedOut?: boolean;
 }
 export interface RawGuild {
   id: string; index: string; endpoint: string; creator: string; owner: string; joinInfusionMinimum: string; primaryReactorId: string;
@@ -73,7 +80,11 @@ export interface RawGuild {
 export interface RawReactor { id: string; validator: string; guildId: string; defaultCommission: string; owner: string }
 export interface RawSubstation { id: string; owner: string; creator: string; name: string; pfp: string; deletion_pending?: boolean; deletion_migration_substation_id?: string }
 export interface RawAllocation { id: string; type: string; sourceObjectId: string; index: string; destinationId: string; controller: string }
-export interface RawProvider { id: string; substationId: string; rate: { denom: string; amount: string }; accessPolicy: string; capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string; owner: string }
+export interface RawProvider { id: string; substationId: string; rate: { denom: string; amount: string }; accessPolicy: string; capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string; owner: string;
+  /** v0.24: the mW one `rate` payment buys for a block ('0' or missing: 1). */
+  rateCapacity?: string;
+  /** Being retired (settling its rentals 32 at a time), or on hold for repair: no new business. */
+  closing?: boolean; reserveSetAside?: boolean }
 /** `ownerId` (v0.22) is the asset owner, a player or a guild; empty means the legacy `playerId`.
  * `generatorDisabled`: burned fuel kept, but the generator makes no power now. */
 export interface RawInfusion { destinationType: string; destinationId: string; fuel: string; power: string; commission: string; playerId: string; address: string; ratio: string; defusing: string; ownerId?: string; generatorDisabled?: boolean }
@@ -96,6 +107,31 @@ export interface PlayerFull { Player: RawPlayer; gridAttributes?: Grid; playerIn
 export interface PlanetFull { Planet: RawPlanet; gridAttributes?: Grid; planetAttributes?: PlanetAttributes }
 export interface StructFull { Struct: RawStruct; structAttributes?: StructAttributes; gridAttributes?: Grid; structDefenders?: string[] }
 
+/* ── Work (v0.24) ── a challenge is 32 bytes, base64 here; see src/pow/work.ts ─────────── */
+
+/** /structs/work/build/{struct} and /structs/work/raid/{fleet}: a timed job. `waiting` can be hashed
+ * but not yet submitted; `queued` and `closed` have no challenge. */
+export interface WorkView {
+  category: string; objectId: string; planetId: string; status: 'waiting' | 'eligible' | 'queued' | 'closed' | 'invalid';
+  challenge: string; height: string; startHeight: string; firstLegalHeight: string; workRange: string; displayedShield: string;
+  requiredBits: number; work: string; limit: string;
+}
+/** The day the chain is in: every step switched on in it is due by `deadline` (unix seconds). */
+export interface ProductionWindow {
+  height: string; day: string; deadline: string; work: string; limit: string; requiredBits: number;
+  rules: { work: string; windowSeconds: number; mineSteps: number; refineSteps: number };
+}
+/** One extractor (`kind` 1) or refinery (2): its run of daily steps and today's job, if it is on. */
+export interface ProductionView {
+  playerId: string; structId: string; planetId: string; kind: number; required: number; progress: number; solvedToday: boolean; online: boolean;
+  attempt: string; job: { day: string; startHeight: string; step: number; work: string; challenge: string } | null; nextStep: number;
+  /** '' when it can be switched on; else solved_today, no_ore, active, building, bound_elsewhere, invalid_location… */
+  activationBlocker: string;
+  /** '' when a proof can land; else inactive, under_raid, no_ore, activation_block, invalid_challenge. */
+  submissionBlocker: string;
+  underRaid: boolean; hasOre: boolean; firstLegalHeight: string;
+}
+
 /* ── Queries ────────────────────────────────────────────────────────────── */
 
 export const lcd = {
@@ -109,8 +145,11 @@ export const lcd = {
   stakeShare: (reactorId: string) => get<StakeShare>(`/structs/reactor/${encodeURIComponent(reactorId)}/stake-share`),
   diversity: (ownerId: string) => get<OwnerDiversity>(`/structs/owner/${encodeURIComponent(ownerId)}/reactor-diversity`),
   /** Every address registered to a player (its primary and any linked keys). */
-  /** One page of address_by_player. On v0.22 it filters the whole address store, so pages are
-   * often empty with a next key: follow it (src/chain/vault.ts registeredAddresses). */
+  /** One extractor's or refinery's daily step, with the window it is in. */
+  production: (structId: string) => get<{ window: ProductionWindow; production: ProductionView }>(`/structs/production/struct/${encodeURIComponent(structId)}`),
+  buildWork: (structId: string) => get<WorkView>(`/structs/work/build/${encodeURIComponent(structId)}`),
+  raidWork: (fleetId: string) => get<WorkView>(`/structs/work/raid/${encodeURIComponent(fleetId)}`),
+  /** One page of a player's registered addresses (v0.24 pages through that player's alone). */
   addressPage: (playerId: string, key = '') => get<{ address?: RawAddress[]; pagination?: { next_key: string | null } }>(`/structs/address_by_player/${encodeURIComponent(playerId)}?pagination.limit=1000${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`)
     .then((r) => ({ rows: r.address || [], next: r.pagination?.next_key || '' })),
   /** Coins an address can move now (vesting and locked coins excluded). */

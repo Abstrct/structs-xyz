@@ -45,14 +45,14 @@ The client is built so a curious thirteen-year-old can find their way in and kee
 - **Expert mode, off by default**: the game reads plainly until you ask for more. With it off, these step back:
   - chain links and the block height in the top bar;
   - raw event names (`tm.event=Tx`, `EventAttack`), transaction hashes and block numbers;
-  - data sources ("testnet LCD at block…", `structsd v0.22`, GRASS and the indexer);
+  - data sources ("testnet LCD at block…", `structsd v0.24`, GRASS and the indexer);
   - the validator status and fee on reactor cards;
   - market penalties, slippage dials and proof-engine tuning;
   - field keys, HD indexes, crew and signer panels;
   - finer battle stats.
 
   Plain stand-ins fill the gaps:
-  - mining clocks read "puzzle easy in 3h" rather than "51.4d · D1";
+  - mining reads "Step 2 of 3 is being solved. Due in 5h" rather than bits and heights;
   - battles count turns rather than block heights;
   - reactors are "working" or "stopped".
 
@@ -106,10 +106,10 @@ This section uses each feature's full name. In the game's hubs they appear in pl
 
 - **Vault** (<kbd>V</kbd>): enlisting is a name and a guild. Enlist makes a fresh 24-word phrase and seals it with a device key, a non-extractable AES-256-GCM key in IndexedDB, so there's no passphrase and no word check. You're in the game at once while the guild's signer creates your player in the background; the signup resumes after a reload, then a planet is claimed. The vault shows the phrase any time (copy, or download as .txt) and can move it to a passphrase seal (PBKDF2-SHA256 600k → AES-256-GCM) that locks itself after a quiet spell. You can also import a phrase from the webapp or desktop. Accounts are HD keys on `m/44'/118'/0'/0/i`: index 0 is the commander, the rest are replicants. Send alpha, switch who you act as.
 - **Command Deck** (`/command`): your commander's vitals (charge battery, alpha, ore at risk, power, shield, rank), the planet and fleet slot boards with every struct, and what each can do right now. Click a struct to power it, stealth it, guard, move, burn alpha in a generator, scrap it, or fire (arm a weapon, click the enemy structs your fleet can reach). Click an empty slot to build (only the types that fit). Fleet orders: sail by planet id or commander name, return home, the **Target board** (the galaxy's fattest, softest holds, scored live). An **Advisor** lists your next moves, most urgent first, each with its one-click fix. `/command/<playerId>` watches anyone's deck, read-only.
-- **Proof of work**: the engine finds every proof your empire owes (builds, mining, refining, raids), grinds them on Web Workers (a midstate SHA-256, ~3 MH/s a thread) and on the GPU through WebGPU (~3 GH/s on an Apple GPU, every proof re-checked on the CPU), keeps the best proof found so far, and submits it the block the chain's falling bar meets it.
+- **Proof of work**: the engine finds every proof your empire owes (builds, raids, and the day's mining and refining steps), searches on Web Workers and on the GPU through WebGPU (~3.7 GH/s on an Apple GPU, every hit re-checked on the CPU), keeps the best score found so far, and submits it the first block the chain would take it. It never switches a rig on by itself: that is the player's move, or a standing order's.
 - **Transaction queue** (<kbd>Q</kbd> for the dock, `/ops/queue` for all of it): every write goes through one queue. Up to four txs per account per block (a node takes five free txs per address), struct actions wait for their player's charge and for the previous action to land, sequences are tracked locally and re-read on mismatch, hashes are computed before broadcast so a reload or a timeout never double-sends, and landed moves are narrated from their chain events (kills, damage, ore mined, alpha refined, raids won).
 - **Replicants** (`/ops/replicants`): more players from your own phrase, born into your guild, each with a role (productive, bait, raider) and standing orders: explore, power up, build the loadout, sweep alpha home, rally. Armada mass actions; doctrine and commander autopilot under **Orders**.
-- **The Forge** (`/forge`): every one of the 101 messages the deployed chain (structsd v0.22.0) accepts, as a form generated from structsd's own proto, with its doc comments, smart pickers (your structs, players, addresses), a dry run against the chain, copy as `structsd` CLI, and one button to queue it.
+- **The Forge** (`/forge`): every one of the 110 messages the deployed chain (structsd v0.24.0) accepts, as a form generated from structsd's own proto, with its doc comments, smart pickers (your structs, players, addresses), a dry run against the chain, copy as `structsd` CLI, and one button to queue it.
 - **Economy** (`/economy`): **Power** (supply against draw, headroom, a brownout what-if that walks the chain's own cascade order, substations, connections and every allocation verb), **Fuel** (all reactors with validator status, your infusions, infuse / defuse / migrate with capacity previews, defusions with countdowns and cancel), **Market** (energy offers by alpha per kW·day, rent with a quote and balance check, your agreements and providers, become a provider), **Banks** (every guild token's ratio, collateral and supply; convert, redeem and swap with slippage guards), **Transfers** (any account to any address, exact units).
 - **Comms** (<kbd>C</kbd> for the dock, `/comms` full screen): Matrix chat on your guild's homeserver. Chat signs you in by itself, behind the scenes, as soon as your wallet is open: your wallet signs your guild's login, and your guild's API hands back the chat session. There's no chat password, window or redirect. An access token from another Matrix app still works too. `#sn-corp`, `#help` and `#infrastructure` are joined and pinned for every player, as in the desktop app. Pinned, direct, guild and galaxy channels; unread and mention badges; replies, edits, reactions (game glyphs), pins, search, the room directory, DMs to any commander, members with presence, slash commands, `@` completion. Chain ids in messages become links. Every planet and fleet has a channel (`Planet channel` on the deck and the planet map). Battles can be posted as challenges.
 - **Intel** (`/intel`): the guild data layer. **Activity** is the GRASS event stream live (public, no wallet), with the previous visit's feed kept in IndexedDB; **Guilds** (dossiers: profile, power, bank, roster), **Raids**, **Leaderboards**, **Stats** (charts), **Ledger** — public views from the chain and GRASS, members' views from the Guild API once you sign in.
@@ -253,13 +253,25 @@ Numbers arrive as strings (uint64). They're normalized once at the boundary: ene
 
 ## Signing
 
-Transactions are built by hand: a small protobuf writer (`src/wallet/proto.ts`), every structs Msg encoded from a schema generated out of structsd's own `tx.proto` at the deployed tag (`node scripts/gen-msgs.mjs v0.22.0` → `src/wallet/schema.gen.ts`), `SIGN_MODE_DIRECT` sign docs, secp256k1 from @noble/curves, keys from @scure/bip32/bip39. `pnpm test` proves it byte for byte: for 19 message types, re-encoding a real testnet transaction's JSON reproduces the exact bytes the chain accepted, and the SignDoc built from them verifies against the signer's real signature. Fees are `0ualpha` (the chain requires it); gas is simulated ×1.6 except for proofs, which skip the dry run because simulation runs a block behind the height that judges them. Struct cards on the planet map show live orders for your own structs, and the `structsd` CLI equivalents for everyone else's.
+Transactions are built by hand: a small protobuf writer (`src/wallet/proto.ts`), every structs Msg encoded from a schema generated out of structsd's own `tx.proto` at the deployed tag (`node scripts/gen-msgs.mjs v0.24.0` → `src/wallet/schema.gen.ts`), `SIGN_MODE_DIRECT` sign docs, secp256k1 from @noble/curves, keys from @scure/bip32/bip39. `pnpm test` proves it byte for byte: for 19 message types, re-encoding a real testnet transaction's JSON reproduces the exact bytes the chain accepted, and the SignDoc built from them verifies against the signer's real signature. Fees are `0ualpha` (the chain requires it); gas is simulated ×1.6 except for proofs, which skip the dry run because simulation runs a block behind the height that judges them. Struct cards on the planet map show live orders for your own structs, and the `structsd` CLI equivalents for everyone else's.
 
-`pnpm test:wire` (with a sibling `structs-webapp` checkout) also encodes the v0.22 messages with the reference webapp's generated codecs and checks the bytes match ours.
+`pnpm test:wire` (with a sibling `structs-webapp` checkout) also encodes the v0.22–v0.24 messages with the reference webapp's generated codecs and checks the bytes match ours.
+
+### Structs v0.24 (daily steps, new proofs)
+
+The testnet runs structsd v0.24.0 (`structstestnet-111`, active from block 4,796,000), and the client follows its [migration guide](https://structs.ai/develop/client/migration.html). What changed since v0.22:
+
+- **Proofs.** The chain hands out a 32-byte challenge. A proof is `sha256(challenge ‖ nonce as 8 bytes, big-endian)`; its score is the first 8 bytes as a number, and lower is better. It passes at or under `floor((2^64 − 1) / work)`. It stays good as long as its challenge does, so an answer can be found early and sent when the puzzle opens. `src/pow/work.ts` holds the rules; `scripts/work.test.ts` checks them against the chain's own vectors and real proofs from the testnet.
+- **Mining and refining are daily steps.** An extractor lifts one ore in three steps, a refinery makes one alpha in six, one step per UTC day at a fixed work of 600M. Each day the rig is switched on (charge and power), its step is solved and sent, and it goes dark. At midnight UTC every rig goes dark, which no event announces, so the client applies it by block time. A missed day loses the run. Reads: `/structs/production/struct/{id}` and `/structs/production/window`. `src/game/steps.ts` puts it in words.
+- **Builds and raids are timed.** They ask for fewer bits as they age, and open at 31. The chain gives the start and range at `/structs/work/build/{structId}` and `/structs/work/raid/{fleetId}`; a higher shield makes a raid's range longer.
+- **Power.** A substation passes on nine tenths of what flows in. Its owner can cap each player's share (`MsgSubstationUpdateConnectionCapacityMaximum`).
+- **Energy market.** A provider's rate buys `rateCapacity` milliwatts, in whole multiples only. A shrunk agreement refunds what is left less the cancellation penalty. A provider can be closing, with rentals still to settle.
+- **Blocks** land about every 1.6 s, so waits are worked out from the measured block time.
+- **Fleet Depots** (guild shops for ships) have messages in the Code Lab but no screen of their own: none has traded yet.
 
 ### Structs v0.22 (vaults)
 
-The testnet runs structsd v0.22.0 (`structstestnet-111`, active from block 3,353,000), and the client follows its [migration guide](https://structs.ai/develop/client/migration.html):
+Still in force:
 
 - **Vaults hold the money.** Every player (`1-N`) and guild (`0-N`) has a vault, a chain-controlled account nobody signs with (`/structs/vault/{ownerId}`). The chain spends a player's funds from it: sends, reactor infusions, generator fuel, guild bank trades and agreement collateral. Refined alpha and provider earnings land in it. `playerInventory.rocks` is its spendable alpha. `src/chain/vault.ts` reads it, plus any coins still on the player's signing keys ("retained").
 - **Sends.** To a player or guild it is `MsgVaultSend` (vault to vault). To a literal `structs1…` address it is `MsgPlayerSend` from the vault to exactly that address. When the vault is short, the same transaction first moves only the shortfall from a retained key into the vault (`MsgPlayerSend`, key → vault), then spends. Nothing is collected in the background, and the group is simulated as one before it is signed.
@@ -267,7 +279,6 @@ The testnet runs structsd v0.22.0 (`structstestnet-111`, active from block 3,353
 - **Keys.** Linking a key signs `CHAIN<chain>|REGISTERADDRESSPLAYER<player>ADDRESS<addr>NONCE<n>`, with the nonce from `/structs/address/{addr}` (`proofNonce`), so an old proof can't be replayed after a revoke.
 - **Rank sales.** The Guild Hall prices `MsgGuildRankPurchase` and `MsgGuildMembershipJoinByRankPurchase` with the chain's exact integer curve. A stale quote fails without paying. The owner sets the prices with `MsgGuildUpdateRankPurchase`.
 - **No replays.** Every transaction carries `timeout_height` = tip + 60. Its bytes, chain, account number and expiry are saved before broadcast. A transaction that isn't found counts as dropped only when its account, read over RPC `abci_query` at the first height after the expiry (a node can't answer that from older state), still has that sequence slot unused. A used slot, or a record with no expiry, is shown as an unknown outcome and is never re-sent. Queued moves prepared for v0.21 are refused rather than signed, however they arrive. Unreadable saved queue records are set aside under `structs.txq.quarantine.v1`; if they can't be, signing pauses. A move isn't broadcast until its record has been saved.
-- **Proof of work** uses the chain's integer difficulty curve, checked against structsd's Go `CalculateDifficulty` on 43,824 ages.
 - **Combat.** A shot stopped by planetary defenses counts as a miss (`evadedByPlanetaryDefenses`; v0.22 leaves `evaded` false for those).
 - **Guild API.** Logout is `POST`. A response whose `meta.chain_id` names another chain is refused, and cached rows are kept per protocol.
 
@@ -337,7 +348,7 @@ Orders follow the reference client's charge gating. If your battery can't cover 
 src/
   main.ts              router (/galaxy, /planet/2-1, /player/1-1, /combat/<tx>, /grid, /sim, /sim/daily, /codex/9, /command, /ops, /forge, /guild, /economy, /intel, /comms, /academy), top bar, boot
   wallet/              keys, vault (sealed phrase), protobuf writer, Msg encoder + generated schema, tx build/sign/broadcast, the queue
-  pow/                 SHA-256 midstate hasher, Web Worker, WebGPU engine, the proof engine (discovery, scheduling, submission)
+  pow/                 the proof rules (work), one-block SHA-256 hasher, Web Worker, WebGPU engine, the proof engine (discovery, scheduling, submission)
   game/                empire (your players, live), actions (every verb), replicants (foundry + standing orders), advisor, alerts, targets, onboarding, service record, academy (lesson progress)
   ui/                  vault, ops dock, ⌘K palette, target board, channel opener, hubs (top-bar menus), guide (screen cards, glossary words), welcome, manual, icons; comms/ (panel, timeline, composer, channels, dock); intel/; economy/
   chat/                Matrix client (session, sync, rooms, sends), message model and formatting, guild helpers
@@ -356,7 +367,8 @@ scripts/combat.test.ts parsing a real attack transaction (fixture), same-block o
 scripts/history.test.ts decoding real abci_query replies (planet, raiding fleet, guarded Command Ship) captured at block 2,215,158
 scripts/parity.test.ts lockstep parity with the original simulator JS
 scripts/wallet.test.ts encodings and signatures against real signed testnet txs (fixtures/signed-txs.json)
-scripts/pow.test.ts    midstate SHA-256 vs a reference, nonce editing, the difficulty curve
+scripts/pow.test.ts    the SHA-256 hasher vs a reference and the chain's vectors, the proof engine's plans
+scripts/work.test.ts   proof rules, daily steps and real testnet proofs
 scripts/gpu.test.ts    the WebGPU kernel's CPU mirror, nonce layout, readback decoding
 scripts/game.test.ts   event routing for your empire, buildable types
 scripts/data.test.ts   NATS framing against real GRASS frames, the cache, Guild API sign-in (mocked guild)

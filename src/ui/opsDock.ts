@@ -5,6 +5,7 @@ import { h, copyText, toast, banner } from '../core/dom';
 import { audio } from '../core/audio';
 import { txq, type TxJob } from '../wallet/queue';
 import { pow, type PowTask } from '../pow/pow';
+import { OPENING_BITS } from '../pow/work';
 import { wallet } from '../wallet/wallet';
 import { live } from '../chain/live';
 import { ago, formatInt } from '../core/util';
@@ -45,42 +46,48 @@ export function jobRow(j: TxJob, compact = false): HTMLElement {
 }
 
 export function taskRow(t: PowTask): HTMLElement {
-  const need = pow.required(t);
-  const best = t.best?.zeros ?? 0;
-  const show = Math.max(need, best, 6);
-  const zeros = h('div', { class: 'zeros', title: `best proof ${best} zeros · chain needs ${need} next block` },
-    ...Array.from({ length: Math.min(show, 24) }, (_, i) => h('i', { class: (i < best ? 'got' : '') + (i < need ? ' need' : '') })));
-  const startIn = need > pow.settings.startAt ? pow.blocksUntil(t, pow.settings.startAt) : 0;
-  const meetIn = best >= need ? 0 : best ? pow.blocksUntil(t, best) : null;
-  const eta = need > best && need <= pow.settings.startAt + 2 ? pow.etaSeconds(need, t.rate || pow.rate) : 0;
+  // Eight cells, four zero bits each: lit is the best score in hand, outlined is what the chain asks
+  // (a timed job before its gate: what it will ask when it opens).
+  const need = Math.min(OPENING_BITS, pow.required(t)), best = pow.bits(t), solved = pow.solved(t);
+  const cells = Math.ceil(need / 4);
+  const zeros = h('div', { class: 'zeros', title: `best score ${best} zero bits · the chain asks for ${need}` },
+    ...Array.from({ length: cells }, (_, i) => h('i', { class: (solved || i < Math.floor(best / 4) ? 'got' : '') + ' need' })));
+  const next = live.height + 1;
+  const opensIn = t.work ? 0 : pow.blocksUntil(t);
+  const left = pow.secondsLeft(t);
+  const waits = !!t.holdUntil && live.height < t.holdUntil;
+  const heldWhy = t.held === 'under_raid' ? 'A raider is at your planet: the answer is kept and goes out once they are gone.' : t.held === 'no_ore' ? 'No ore for this step right now: the answer is kept until there is some.' : t.held === 'offline' ? 'You are out of power, so the chain can’t take this. The answer is kept and goes out once the power is back.' : t.held ? 'The chain can’t take this step: switch the machine off and on again.' : '';
+  const eta = solved || t.status !== 'hashing' ? 0 : pow.eta(t, t.rate || pow.rate);
   // In plain words: where the puzzle stands. The card shows the short form (a clock and a time, or
   // a word); the sentence is on hover, and the numbers behind it are expert mode's.
-  const held = !!t.holdUntil && live.height < t.holdUntil;
-  const plain = t.status === 'done' ? 'Done ✓' : t.status === 'submitting' ? 'Solved! Sending it now.'
-    : held ? (pow.settings.autoSubmit ? `Not accepted yet (see below). Trying again in about ${fmtSecs((t.holdUntil! - live.height) * live.blockTime)}.` : 'Not accepted yet (see below). Auto-submit is off, so it waits for you.')
-    : best >= need ? (pow.settings.autoSubmit ? 'Solved! It goes out with the next block.' : 'Solved, but auto-submit is off: switch it on in the Proof Engine.')
-    : startIn ? `The puzzle gets easy enough to start in about ${fmtSecs(startIn * live.blockTime)}.` : t.status === 'hashing' ? 'Your computer is guessing answers…' : 'Waiting its turn.';
+  const plain = t.status === 'done' ? (t.won || !t.error ? 'Done ✓' : t.error) : t.status === 'submitting' ? 'Solved! Sending it now.'
+    : heldWhy && solved ? heldWhy
+    : waits ? (pow.settings.autoSubmit ? `Not accepted yet (see below). Trying again in about ${fmtSecs((t.holdUntil! - live.height) * live.blockTime)}.` : 'Not accepted yet (see below). Auto-submit is off, so it waits for you.')
+    : solved ? (!pow.settings.autoSubmit ? 'Solved, but auto-submit is off: switch it on in the Proof Engine.' : opensIn ? `Solved early! It goes out when the puzzle opens, in about ${fmtSecs(opensIn * live.blockTime)}.` : 'Solved! It goes out with the next block.')
+    : t.status === 'hashing' ? 'Your computer is guessing answers…' : opensIn ? `The puzzle opens in about ${fmtSecs(opensIn * live.blockTime)}, then gets easier.` : 'Waiting its turn.';
   const clock = (s: number) => h('span', { class: 'dc-num' }, h('span', { html: icon('clock', 13) }), fmtSecs(s));
   const short = t.status === 'done' || t.status === 'submitting' ? null
-    : held ? (pow.settings.autoSubmit ? clock((t.holdUntil! - live.height) * live.blockTime) : h('span', { class: 'c-warn' }, 'Auto-submit off'))
-    : best >= need ? (pow.settings.autoSubmit ? h('span', { class: 'c-player' }, '✓ Solved') : h('span', { class: 'c-warn' }, 'Auto-submit off'))
-    : startIn ? clock(startIn * live.blockTime) : null;
-  return h('div', { class: `task ${t.status}${best >= need ? ' ready' : ''}`, title: plain },
+    : solved && t.held ? h('span', { class: 'c-warn' }, t.held === 'under_raid' ? 'Raider in the way' : t.held === 'no_ore' ? 'No ore' : t.held === 'offline' ? 'No power' : 'Restart it')
+    : waits ? (pow.settings.autoSubmit ? clock((t.holdUntil! - live.height) * live.blockTime) : h('span', { class: 'c-warn' }, 'Auto-submit off'))
+    : solved && !opensIn ? (pow.settings.autoSubmit ? h('span', { class: 'c-player' }, '✓ Solved') : h('span', { class: 'c-warn' }, 'Auto-submit off'))
+    : opensIn ? clock(opensIn * live.blockTime) : eta && eta < 1e7 ? clock(eta) : null;
+  return h('div', { class: `task ${t.status}${solved ? ' ready' : ''}`, title: plain },
     h('div', { class: 'spread' }, h('span', { class: 't-label ' + (t.kind === 'raid' ? 'c-enemy' : 'c-player') }, t.label),
-      h('span', { class: 'chip ' + (t.status === 'hashing' ? 'neutral' : t.status === 'submitting' ? 'player' : t.status === 'done' ? 'player' : '') }, t.status === 'idle' ? (need > pow.settings.startAt ? 'waiting' : 'queued') : t.status === 'hashing' ? 'solving' : t.status === 'submitting' ? 'sending' : t.status)),
+      h('span', { class: 'chip ' + (t.status === 'hashing' ? 'neutral' : t.status === 'submitting' ? 'player' : t.status === 'done' ? 'player' : '') }, t.status === 'idle' ? (solved ? 'solved' : opensIn ? 'waiting' : 'queued') : t.status === 'hashing' ? 'solving' : t.status === 'submitting' ? 'sending' : t.status)),
     zeros,
     short ? h('div', { class: 't-tiny c-hint s-only' }, short) : null,
     h('div', { class: 'row t-tiny c-hint wrap x-only' },
-      h('span', null, `need ${need}`), h('span', null, `best ${best}`),
+      h('span', null, `need ${pow.required(t)} bits`), h('span', null, `best ${best}`),
       t.rate ? h('span', { class: 'c-secondary' }, fmtRate(t.rate)) : null,
       pow.gpu.task === t.id ? h('span', { class: 'chip neutral' }, 'GPU') : null,
       t.workers ? h('span', null, `${t.workers} thr`) : null,
-      startIn ? h('span', null, `hashing opens in ${startIn} blk (~${fmtSecs(startIn * live.blockTime)})`) : null,
-      meetIn ? h('span', null, `best proof valid in ${meetIn} blk`) : null,
-      best >= need ? h('span', { class: 'c-player' }, 'proof valid — submitting') : null,
+      opensIn ? h('span', null, `opens at #${next + opensIn} (${opensIn} blk, ~${fmtSecs(opensIn * live.blockTime)})`) : null,
+      t.work ? h('span', null, `${Number(t.work / 1_000_000n)}M guesses expected`) : null,
+      left < Infinity && left > 0 ? h('span', null, `due in ${fmtSecs(left)}`) : null,
+      t.held ? h('span', { class: 'c-warn' }, t.held.replace(/_/g, ' ')) : null,
       eta && eta < 1e7 ? h('span', null, `luck ≈ ${fmtSecs(eta)}`) : null),
     t.best ? h('div', { class: 'hash-tape x-only' }, t.best.hash) : null,
-    t.error ? h('div', { class: 't-tiny c-enemy' }, t.error) : null);
+    t.error && !t.won ? h('div', { class: 't-tiny c-enemy' }, t.error) : null);
 }
 
 /** Hashes per second, in the unit that reads best. */
@@ -180,8 +187,18 @@ export function narrateJobs() {
     const mined = get('EventOreMine')[0];
     if (mined) { audio.play('charge'); toast(`⛏ +${mined.amount} ore mined — refine it before raiders come`, 'player', 4200); return; }
     const refined = get('EventAlphaRefine')[0];
-    if (refined) { audio.stinger('alpha', 0.5); toast(`+${(Number(refined.amount) / 1e6).toFixed(2)} alpha refined`, 'player', 4200); return; }
+    if (refined) { audio.stinger('alpha', 0.5); toast(`+${refined.amount} alpha refined`, 'player', 4200); return; }
+    // A daily step that paid nothing yet: say how far the run has got (the last step's ore or alpha is above).
+    const step = get('EventProduction').find((x) => x.action === 'credited');
+    if (step && !step.payout) {
+      const v = step.production || {}, mine = Number(v.kind) === 1;
+      audio.play('charge'); toast(`${mine ? '⛏ Mining' : 'Refining'} step ${step.creditedStep}/${v.required} done. Switch it on again after midnight UTC.`, 'player', 5200); return;
+    }
     const hash = get('EventHashSuccess')[0];
+    // A finished rig comes up switched off (v0.24): its first step waits for the player.
+    if (hash && hash.category === 'build' && /Build (Ore Extractor|Ore Refinery)\b/.test(j.label)) {
+      audio.play('shield'); banner('BUILT', 'SWITCH IT ON FOR TODAY’S STEP', 'player', 2400); return;
+    }
     if (hash && hash.category === 'build') { audio.play('shield'); banner('ONLINE', `${j.label.replace(/ · proof.*$/, '').toUpperCase()}`, 'player', 1600); return; }
     audio.play('confirm');
     toast(j.source === 'pow' ? `Proof accepted · ${j.label}` : `✓ ${j.label}`, 'player', 2600);

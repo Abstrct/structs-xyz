@@ -154,13 +154,12 @@ export function moveDestinations(f: Field, structId: string): Slot[] {
 export function asOwned(s: StructFull): OwnedStruct {
   const a = s.structAttributes || {};
   const st = Number(a.status || 0);
-  const x = a as Record<string, unknown>;
   return {
     id: s.Struct.id, typeId: Number(s.Struct.type), type: typeOf(s.Struct.type),
     locationType: s.Struct.locationType, locationId: s.Struct.locationId, ambit: s.Struct.operatingAmbit, slot: Number(s.Struct.slot || 0),
     health: Number(a.health || 0), status: st,
     materialized: !!(st & 1), built: !!a.isBuilt, online: !!a.isOnline, hidden: !!a.isHidden, destroyed: !!a.isDestroyed, locked: !!(st & 64),
-    blockStartBuild: Number(a.blockStartBuild || 0), blockStartOreMine: Number(x.blockStartOreMine || 0), blockStartOreRefine: Number(x.blockStartOreRefine || 0),
+    blockStartBuild: Number(a.blockStartBuild || 0),
     defenders: s.structDefenders || [], protectedStructIndex: Number(a.protectedStructIndex || 0), ore: Number(s.gridAttributes?.ore || 0),
   };
 }

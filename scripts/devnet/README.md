@@ -10,9 +10,9 @@ stream is dialled.
 Without touching your checkout of the chain repo:
 
 ```bash
-git -C ../structs worktree add /tmp/structs-v0.21.0 v0.21.0
-(cd /tmp/structs-v0.21.0 && go build -o /tmp/bin/structsd ./cmd/structsd)   # a few minutes the first time
-git -C ../structs worktree remove /tmp/structs-v0.21.0
+git -C ../structs worktree add /tmp/structs-v0.24.0 v0.24.0
+(cd /tmp/structs-v0.24.0 && go build -o /tmp/bin/structsd ./cmd/structsd)   # a few minutes the first time
+git -C ../structs worktree remove /tmp/structs-v0.24.0
 ```
 
 (`/cosmos/base/tendermint/v1beta1/node_info` on the testnet says which tag to build.)
@@ -31,11 +31,13 @@ pnpm devnet stop
   `guildCharterDifficultyRange 2`, `guildCharterReactorAge 5`), LCD on with unsafe CORS, RPC
   `cors_allowed_origins ["*"]`, `timeout_commit` = `$BLOCK_TIME` (default 1s).
 - `bootstrap` follows `tests/test_chain.sh`: alice (genesis validator) makes an allocation and a
-  substation and founds guild `0-1` through the reactor's proof-free charter; a fresh test mnemonic
+  substation and founds guild `0-1` (two alpha, paid from her vault); a fresh test mnemonic
   (`.home/test-mnemonic.txt`) gets HD index 0 and 1 funded by bob, delegated (the staking hook
   creates the player) and joined to the guild; index 2 is funded but never a player; alice explores
   a planet to be a target.
-- Faster clock for the long proofs (mining is range 14000, refining 28000): stop, set
+- Mining and refining go one step a day. `DAY_SECONDS=100 pnpm devnet` makes the chain's day 100 s, so a
+  whole mining run takes five minutes (`STEP_WORK` sets a step's work, 600M by default).
+- Faster clock for builds (a refinery opens about 350 blocks in): stop, set
   `timeout_commit = "150ms"` in `.home/config/config.toml`, start (~3–5 blocks/s).
 
 ## 3. Client

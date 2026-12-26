@@ -16,15 +16,18 @@ import { openVault } from '../ui/vault';
 import { openChannel } from '../ui/channel';
 import { audio } from '../core/audio';
 import { currentRoute, setPageMeta } from '../core/nav';
-import { ago, blocksToDuration, clamp, damp, easeInOutCubic, formatAlpha, formatInt, formatPower, hash32, idIndex, powAgeFor, powDifficulty } from '../core/util';
-import { lcd, num, big, statusText, type Grid, type PlanetAttributes, type RawFleet, type RawPlanet, type RawPlayer, type StructFull } from '../chain/lcd';
+import { ago, blocksToDuration, clamp, damp, easeInOutCubic, formatAlpha, formatInt, formatPower, hash32, idIndex } from '../core/util';
+import { firstLegal, raidRange, timedBits } from '../pow/work';
+import { stepText } from '../game/steps';
+import { lcd, num, big, statusText, type Grid, type PlanetAttributes, type ProductionView, type ProductionWindow, type RawFleet, type RawPlanet, type RawPlayer, type StructFull } from '../chain/lcd';
 import { structsByIds } from '../chain/reader';
 import { live } from '../chain/live';
 import { store } from '../chain/store';
 import { commander } from '../chain/commander';
 import {
   type Ambit, AMBIT_NAME, AMBITS, COMMAND_SHIP_ID, controlName, DEFENSE_HINT, DEFENSE_NAME, PASSIVE_NAME, reachLabel,
-  roleOf, TYPES_BY_ID, type StructType, type WeaponSystem, hasWeapon, weaponField, weaponLabel,
+  roleOf, typeOf, TYPES_BY_ID, type StructType, type WeaponSystem, hasWeapon, weaponField, weaponLabel,
+  rigKind,
 } from '../data/catalogue';
 import { createNebulaSky, createStarfield, tickSpace } from '../gfx/space';
 import { structPortrait } from '../gfx/hull/portrait';
@@ -46,6 +49,8 @@ interface PlanetData {
   owner: RawPlayer | null; ownerGrid: Grid; alpha: string;
   fleet: RawFleet | null; raiders: RawFleet[];
   structs: Map<string, StructFull>;
+  /** The daily step of each extractor and refinery standing here. */
+  steps: { window: ProductionWindow; production: ProductionView }[];
 }
 
 function xFor(side: SideV, slot: number, command: boolean, column: 'fleet' | 'planet') {
@@ -358,12 +363,14 @@ export class PlanetScreen implements Screen {
     // The owner's secondary capacity is their substation's per-connection share.
     const subId = ownerFull?.Player?.substationId;
     const sub = subId ? await lcd.entity<{ gridAttributes?: Grid }>('substation', subId).catch(() => null) : null;
+    const rigs = [...structs.values()].filter((s) => s.Struct.locationId === this.planetId && s.structAttributes?.isBuilt && !s.structAttributes.isDestroyed && rigKind(typeOf(s.Struct.type)));
+    const steps = (await Promise.all(rigs.map((s) => lcd.production(s.Struct.id).catch(() => null)))).filter((x): x is NonNullable<typeof x> => !!x);
     if (token !== this.loadToken || seq < this.appliedSeq) return;
     this.appliedSeq = seq;
     this.data = {
       planet, grid: pf.gridAttributes || {}, attrs: pf.planetAttributes || {},
       owner: ownerFull?.Player || null, ownerGrid: { ...(ownerFull?.gridAttributes || {}), connectionCapacity: sub?.gridAttributes?.connectionCapacity || '0' }, alpha: ownerFull?.playerInventory?.rocks?.amount || '0',
-      fleet, raiders: raiderFull, structs,
+      fleet, raiders: raiderFull, structs, steps,
     };
     // A quiet refresh only re-syncs, unless structs arrived or left (a new raider, a build).
     const changed = !this.view || this.flipNow() !== this.flip || [...structs.keys()].some((id) => !this.view!.units.has(id)) || [...this.view.units.keys()].some((id) => !structs.has(id));
@@ -635,7 +642,7 @@ export class PlanetScreen implements Screen {
     const shield = num(a.planetaryShield);
     const interceptors = num(a.lowOrbitBallisticsInterceptorNetworkQuantity) + num(a.advancedLowOrbitBallisticsInterceptorNetworkQuantity);
     const cannons = num(a.defensiveCannonQuantity);
-    const mining = num(a.blockStartOreMine), refining = num(a.blockStartOreRefine), raidStart = num(a.blockStartRaid);
+    const raidStart = num(a.blockStartRaid);
     const height = this.height;
     const owner = d.owner;
     const guild = owner ? store.guildName(owner.guildId) : '—';
@@ -644,22 +651,22 @@ export class PlanetScreen implements Screen {
     const newHome = spent && owner?.planetId && owner.planetId !== this.planetId ? owner.planetId : null;
 
     const progress = (since: number) => (height ? `${blocksToDuration(height - since)} ago` : `block #${formatInt(since)}`);
-    /* A proof clock as a vital: dim "—" while idle; plain, the wait until its puzzle is easy (✓ once it
-     * is); Expert, its age and the difficulty the chain will ask for, -D 3 being cheap. */
-    const clock = (ico: string, label: string, hint: string, since: number, range: number, tone: string, idle = 'idle') => {
-      if (!since) return vital(ico, '—', `${label}: ${idle}`, hint, 'dim dcb-clock');
+    /* A timed puzzle as a vital: how long until it opens, ✓ once it has; Expert, what it asks for now. */
+    const clock = (ico: string, label: string, hint: string, since: number, range: number, tone: string) => {
       if (!height) return vital(ico, 'since ' + progress(since), label, hint, tone + ' dcb-clock');
-      const age = height - since, d = powDifficulty(age, range), cheapAt = powAgeFor(3, range) - age;
-      const readout = `${blocksToDuration(age)} · D${d}` + (cheapAt > 0 ? ` → D3 in ${blocksToDuration(cheapAt)}` : ' · cheap');
-      // Expert mode's readout is long: there the clock takes a whole row (dc-base.css), and the tip repeats it.
-      return vital(ico, h('span', null, h('span', { class: 'x-only' }, readout), h('span', { class: 's-only' }, cheapAt > 0 ? blocksToDuration(cheapAt) : '✓')),
-        `${label}: ${cheapAt > 0 ? `easy in ${blocksToDuration(cheapAt)}` : 'ready to finish'}`,
-        `${hint} Age ${readout}. Proof-of-work difficulty decays with age: 64 − ⌊log10(age)/log10(${formatInt(range)})·63⌋. Started block #${formatInt(since)}.`, tone + ' dcb-clock');
+      const opens = firstLegal(since, range), wait = opens - height, bits = timedBits(since, height + 1, range);
+      const readout = opens ? (wait > 0 ? `opens in ${blocksToDuration(wait)} · #${opens}` : `open · ${bits} bits`) : 'shut';
+      return vital(ico, h('span', null, h('span', { class: 'x-only' }, readout), h('span', { class: 's-only' }, !opens ? '—' : wait > 0 ? blocksToDuration(wait) : '✓')),
+        `${label}: ${!opens ? 'shut' : wait > 0 ? `opens in ${blocksToDuration(wait)}` : 'open'}`,
+        `${hint} ${readout[0].toUpperCase() + readout.slice(1)}. It opens asking for 31 zero bits, then falls to 4 at ${formatInt(range)} blocks old. Started ${progress(since)}, block #${formatInt(since)}.`, tone + ' dcb-clock');
     };
-    const extractor = TYPES_BY_ID[14], refinery = TYPES_BY_ID[15];
-    // With a raider at the head of the queue the chain pauses the ore clocks (PauseOreClocksForRaid).
-    const raidPaused = d.raiders.length > 0 && num(a.blockRaiderArrived) > 0;
-    const paused = (ico: string, label: string) => vital(ico, '❚❚', `${label}: paused by raid`, 'Ore clocks pause while a raider heads the queue; their age resumes after the raid.', 'c-enemy dcb-clock');
+    /* A rig's daily steps: 2/3 ✓ (done today), 1/3 … (being solved), 1/3 ▸ (waiting to be switched on). */
+    const rig = (kind: 1 | 2, ico: string, label: string, hint: string) => {
+      const v = d.steps.find((x) => x.production.kind === kind);
+      if (!v) return vital(ico, '—', `${label}: none`, hint, 'dim dcb-clock');
+      const x = stepText(v.production, v.window);
+      return vital(ico, x.short, `${label}: ${x.short}`, `${hint} ${x.words}`, `${x.tone || 'dim'} dcb-clock`);
+    };
     const used = AMBITS.map((x) => (p[x] || []).filter(Boolean).length).reduce((s, n) => s + n, 0);
     // On a phone the dossier folds to its header (tap to open) so the map gets the screen.
     const wasOpen = this.els.left ? !this.els.left.classList.contains('collapsed') : false;
@@ -672,16 +679,16 @@ export class PlanetScreen implements Screen {
         spent ? tip(h('div', { class: 't-tiny c-warn', tabindex: 0 }, 'Spent: its ore ran out.'), 'Spent: its ore ran out', 'The world and every struct on it went with it.', 'neutral') : null,
         newHome ? pill('base', `Home ${newHome} ▸`, 'Their current home', () => this.navigate('/planet/' + newHome)) : null,
         // The world's ore as cells: what is left to mine, out of what it started with.
-        vital('mine', `${ore}/${maxOre}`, 'Unmined ore', ore <= 1 && !spent ? 'Nearly exhausted. When the last ore goes, the world and everything on it go with it.' : 'Each mining run lifts one ore into the commander’s hold, where raiders can take it.',
+        vital('mine', `${ore}/${maxOre}`, 'Unmined ore', ore <= 1 && !spent ? 'Nearly mined out. The structs here stay until their commander explores a new planet.' : 'Each mining run (three daily steps) lifts one ore into the commander’s hold, where raiders can take it.',
           'dcb-ore ' + (ore <= 1 && !spent ? 'c-warn hot' : 'c-neutral'), h('span', { class: 'ore-cells' }, Array.from({ length: Math.max(maxOre, 1) }, (_, i) => h('i', { class: i < ore ? 'on' : '' })))),
         h('div', { class: 'dcb-vitals dossier-kv' },
           vital('shield', formatInt(shield), 'Shield', 'Base 25 plus every defensive struct online. The higher it is, the harder the raid puzzle.', 'c-secondary'),
           vital('target', String(cannons), 'Defense cannons', 'Planetary cannons that fire back at raiders.', cannons ? 'c-player' : 'dim'),
           vital('air', interceptors ? `${interceptors} · ${num(a.lowOrbitBallisticsInterceptorNetworkSuccessRateNumerator)}/${num(a.lowOrbitBallisticsInterceptorNetworkSuccessRateDenominator) || 1}` : '0', 'Interceptors', 'Low-orbit ballistic interceptors: how many, and their success rate.', 'x-only'),
           vital('build', `${used}/16`, 'Slots used', 'Planetary slots built on, of 16.'),
-          raidPaused && mining ? paused('mine', 'Mining') : clock('mine', 'Mining', 'Each run lifts one ore into the hold.', num(a.oreMiningActiveQuantity) ? mining : 0, extractor.oreMiningDifficulty || 14000, 'c-neutral'),
-          raidPaused && refining ? paused('alpha', 'Refining') : clock('alpha', 'Refining', 'Each run turns one ore into alpha.', num(a.oreRefiningActiveQuantity) ? refining : 0, refinery.oreRefiningDifficulty || 28000, 'c-player'),
-          raidStart ? clock('battle', 'Raid clock', 'The raider’s puzzle: when it is solved, the raid takes the ore.', raidStart, Math.max(2, shield), 'c-enemy') : vital('battle', '—', 'Raid clock: not raidable', 'No raid is under way here.', 'dim'),
+          rig(1, 'mine', 'Mining', 'Three daily steps lift one ore into the hold.'),
+          rig(2, 'alpha', 'Refining', 'Six daily steps turn one ore into alpha.'),
+          raidStart ? clock('battle', 'Raid clock', 'The raider’s puzzle: when it is solved, the raid takes the ore.', raidStart, raidRange(shield), 'c-enemy') : vital('battle', '—', 'Raid clock: not raidable', 'No raid is under way here.', 'dim'),
         ),
         h('div', { class: 'divider' }),
         owner ? this.commanderBlock(owner, guild, !!fleetAway) : h('div', { class: 't-body c-hint' }, 'No commander holds this world.'),
@@ -838,7 +845,7 @@ export class PlanetScreen implements Screen {
             vital('ship', fleetAway ? 'Away' : '', fleetAway ? 'Fleet away' : 'Fleet home', fleetAway ? 'Out of orbit, so it isn’t defending this world.' : 'On station, guarding this world.', 'lamp ' + (fleetAway ? 'c-warn' : 'c-player'))))),
       h('div', { class: 'dcb-vitals' },
         vital('charge', charge, 'Charge', 'Blocks since this commander’s last action. Builds need 8, attacks 3–5.', 'wide c-player', bar),
-        vital('power', `${formatPower(load.toString())} / ${formatPower(cap.toString())}`, 'Power', 'Load / capacity.', 'wide'),
+        vital('power', `${formatPower(load.toString())} / ${formatPower((cap + big(g.connectionCapacity)).toString())}`, 'Power', 'Load / capacity, their substation’s share included.', 'wide'),
         vital('ore', String(storedOre), 'Ore in hold', storedOre ? 'Stealable: raiders can take ore until it is refined.' : 'Nothing to steal.', 'wide ' + (storedOre ? 'c-warn hot' : '')),
         vital('alpha', formatAlpha(this.data!.alpha), 'Alpha Matter', 'Refined alpha. Raiders can’t take it.', 'wide c-player')),
       h('div', { class: 'row x-only', style: 'gap:6px' },
@@ -945,10 +952,9 @@ export class PlanetScreen implements Screen {
     if (weapons.length) cmds.push(`# fire on another struct with ${weaponLabel(t, weapons[0])}\nstructsd tx structs struct-attack --from [key] --gas auto --gas-adjustment 1.5 -- ${st.id} [target-struct-id] ${weapons[0]}`);
     cmds.push(`# attack this ${t.type} from one of your structs\nstructsd tx structs struct-attack --from [key] --gas auto --gas-adjustment 1.5 -- [your-struct-id] ${st.id} primaryWeapon`);
     if (t.canDefend) cmds.push(`# assign this struct to guard another\nstructsd tx structs struct-defense-set --from [key] --gas auto --gas-adjustment 1.5 -- ${st.id} [protected-struct-id]`);
-    // Proof-of-work completions wait for cheap difficulty (-D 3), as structs.ai recommends.
-    if (!at.isBuilt) cmds.unshift(`# finish construction once its proof is cheap\nstructsd tx structs struct-build-compute -D 3 --from [key] --gas auto --gas-adjustment 1.5 -y -- ${st.id}`);
-    if (at.isBuilt && t.planetaryMining !== 'noPlanetaryMining') cmds.unshift(`# lift one ore when the mining proof is cheap (~17 h after the cycle starts)\nstructsd tx structs struct-ore-mine-compute -D 3 --from [key] --gas auto --gas-adjustment 1.5 -y -- ${st.id}`);
-    if (at.isBuilt && t.planetaryRefinery !== 'noPlanetaryRefinery') cmds.unshift(`# refine one ore into Alpha Matter (~34 h at -D 3)\nstructsd tx structs struct-ore-refine-compute -D 3 --from [key] --gas auto --gas-adjustment 1.5 -y -- ${st.id}`);
+    if (!at.isBuilt) cmds.unshift(`# solve its puzzle and finish construction\nstructsd tx structs struct-build-compute --from [key] --gas auto --gas-adjustment 1.5 -y -- ${st.id}`);
+    if (at.isBuilt && t.planetaryMining !== 'noPlanetaryMining') cmds.unshift(`# today’s mining step (switch it on first; 3 daily steps lift one ore)\nstructsd tx structs struct-ore-mine-compute --from [key] --gas auto --gas-adjustment 1.5 -y -- ${st.id}`);
+    if (at.isBuilt && t.planetaryRefinery !== 'noPlanetaryRefinery') cmds.unshift(`# today’s refining step (switch it on first; 6 daily steps make one alpha)\nstructsd tx structs struct-ore-refine-compute --from [key] --gas auto --gas-adjustment 1.5 -y -- ${st.id}`);
     if (at.isBuilt) cmds.push(`# power it ${at.isOnline ? 'down' : 'up'}\nstructsd tx structs struct-${at.isOnline ? 'deactivate' : 'activate'} --from [key] --gas auto --gas-adjustment 1.5 -- ${st.id}`);
     cmds.push(`# read it\nstructsd query structs struct ${st.id}`);
     const pre = h('pre', { class: 'cli' }, cmds.join('\n\n'));
@@ -967,8 +973,8 @@ export class PlanetScreen implements Screen {
           (s.structDefenders || []).length ? h('div', { class: 't-tiny c-hint' }, `Guarded by ${s.structDefenders!.length} struct${s.structDefenders!.length > 1 ? 's' : ''}`) : null,
           !at.isBuilt && num(at.blockStartBuild) ? (() => {
             const since = num(at.blockStartBuild), age = this.height ? this.height - since : 0;
-            const d = powDifficulty(age, t.buildDifficulty), cheap = powAgeFor(3, t.buildDifficulty) - age;
-            const full = `Under construction since block #${formatInt(since)}${this.height ? ` (${blocksToDuration(age)} ago) · proof difficulty D${d}${cheap > 0 ? `, D3 in ${blocksToDuration(cheap)}` : ', cheap now'}` : ''} — it stands when its proof-of-work lands.`;
+            const wait = firstLegal(since, t.buildDifficulty) - this.height;
+            const full = `Under construction since block #${formatInt(since)}${this.height ? ` (${blocksToDuration(age)} ago) · the puzzle ${wait > 0 ? `opens in ${blocksToDuration(wait)}` : `is open and asks for ${timedBits(since, this.height + 1, t.buildDifficulty)} zero bits`}` : ''}. It stands when its proof-of-work lands.`;
             return h('div', { class: 't-tiny c-warn', title: full }, h('span', { class: 's-only' }, '▸ Being built'), h('span', { class: 'x-only' }, full));
           })() : null,
         )),

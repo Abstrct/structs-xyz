@@ -4,7 +4,7 @@
 import {
   parseDecimal, formatDecimal, parseAlpha, parsePower, decOf, decPct, gridHealth, connectionShare, cascadeOrder, brownout, pausePlan, whatIf,
   infusionYield, alphaForPower, defusions, convertQuote, redeemQuote, convertTokenQuote, guardFor, slippageBps, ratio, agreementCost,
-  durationIncreaseCost, rescaledDuration, blocksPerDay, ratePerKwDay, agreementProblems, termsOf, guildOfDenom, alphaLadder, ceilDiv,
+  durationIncreaseCost, rescaledDuration, resizeRefund, substationUsable, blocksPerDay, ratePerKwDay, agreementProblems, termsOf, guildOfDenom, alphaLadder, ceilDiv,
   decimalProblem, capacityChangeProblems, extendProblems,
   type BankPool, type DrawItem,
 } from '../src/game/economy';
@@ -84,6 +84,10 @@ eq(g194.state, 'spare', 'lots of headroom is spare');
 check(Math.abs(g194.marginPct - 11.41) < 0.01, `margin ${g194.marginPct}`);
 // chain: substation 4-1 shares 29,614,860,000 mW among 3,659 connections → 8,093,703 each.
 eq(connectionShare(29_614_860_000n, 0n, 3659n), 8_093_703n, 'connection share matches the chain');
+eq(connectionShare(substationUsable(41_614_860_000n), 0n, 5089n), 7_359_672n, 'a substation shares 90% of what it is given (4-1 on 2026-12-26)');
+eq(substationUsable(19n), 17n, 'usable capacity rounds down');
+eq(connectionShare(1_000n, 0n, 2n, 300n), 300n, 'the owner’s ceiling per connection (v0.23)');
+eq(connectionShare(1_000n, 0n, 10n, 300n), 100n, 'a ceiling is not a floor');
 eq(connectionShare(10n, 20n, 3n), 0n, 'over-allocated substation shares nothing');
 eq(connectionShare(10n, 0n, 0n), 0n, 'no connections');
 const edge = gridHealth({ capacity: 1_000_000n, load: 0n, structsLoad: 1_000_000n, connectionCapacity: 0n });
@@ -190,11 +194,23 @@ check(Math.abs(ratio(oh) - 20_990_008 / 1_111_001_633_249) < 1e-9, 'ratio is alp
 /* ── Energy market ──────────────────────────────────────────────────────── */
 eq(agreementCost(1_000_000n, 100n, 1n), 100_000_000n, 'collateral = capacity × duration × rate');
 eq(durationIncreaseCost(2_000_000n, 50n, 3n), 300_000_000n, 'extension cost');
+// The chain's own examples (v0.24.0.md, Provider pricing in whole increments).
+eq(agreementCost(2_000_000n, 50_000n, 1n, 1_000_000n), 100_000n, '2 kW for 50,000 blocks at 1 per kW·block');
+for (const [pen, fee, back] of [[0n, 0n, 9n], [250_000_000_000_000_000n, 3n, 6n], [1_000_000_000_000_000_000n, 9n, 0n]] as const) {
+  const r = resizeRefund(19n, 1n, 10n, 1n, 1n, pen);
+  check(rescaledDuration(19n, 1n, 10n) === 1n && r.cut === 9n && r.fee === fee && r.refund === back, `resizing 19 prepaid blocks to ten increments at ${pen / 10_000_000_000_000_000n}%: ${fee} kept, ${back} back`);
+}
+eq(resizeRefund(1_000n, 2_000_000n, 4_000_000n, 1n, 1_000_000n, 10n ** 18n).cut, 0n, 'an exact resize costs nothing');
 eq(rescaledDuration(1_000n, 2_000_000n, 4_000_000n), 500n, 'doubling capacity halves the time left');
 eq(rescaledDuration(999n, 3n, 2n), 1498n, 'rescaling floors');
 eq(blocksPerDay(5.3), 16_302n, 'blocks per day at 5.3 s');
-eq(blocksPerDay(0), 14_400n, 'unknown block time falls back to 6 s');
+eq(blocksPerDay(0), 54_000n, 'unknown block time falls back to 1.6 s');
 eq(ratePerKwDay(1n, 16_302n), 16_302_000_000n, 'price of a kW·day at rate 1');
+eq(ratePerKwDay(1n, 54_000n, 1_000_000n), 54_000n, 'price of a kW·day sold by the kW');
+{
+  const byKw = termsOf({ rate: { amount: '1' }, rateCapacity: '1000000', capacityMinimum: '1000000', capacityMaximum: '9000000', durationMinimum: '100', durationMaximum: '1000000' });
+  check(agreementProblems(byKw, 1_500_000n, 1_000n, null, 'openMarket', null).some((x) => /steps of 1 kW/.test(x)) && !agreementProblems(byKw, 2_000_000n, 1_000n, null, 'openMarket', 2_000n).length, 'power is sold in whole steps, and priced by them');
+}
 // chain: provider 10-3's terms.
 const t3 = termsOf({ rate: { amount: '1' }, capacityMinimum: '1000000', capacityMaximum: '12906666', durationMinimum: '100', durationMaximum: '1000000' });
 eq(agreementProblems(t3, 2_000_000n, 1_000n, 5_000_000n, 'openMarket', 10n ** 12n).length, 0, 'valid terms pass');

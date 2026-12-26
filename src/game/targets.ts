@@ -73,7 +73,7 @@ export async function targets(force = false): Promise<Target[]> {
     const planet = store.planets.get(p.planetId);
     const idle = h && last.get(pid) ? h - last.get(pid)! : 0;
     // Ore is the prize; shield is the work; defenders and an awake owner are the risk.
-    const score = o * 10 / Math.max(1, Math.log10(Math.max(10, sh)) * 2) / (1 + (planet?.structs ?? 0) * 0.15) * (idle > 600 ? 1.5 : 1);
+    const score = o * 10 / Math.max(1, Math.log10(Math.max(10, sh)) * 2) / (1 + (planet?.structs ?? 0) * 0.15) * (idle > 2250 ? 1.5 : 1);
     list.push({ playerId: pid, name: p.name || pid, guildId: p.guildId, planetId: p.planetId, ore: o, shield: sh, structs: planet?.structs ?? 0, idle, score });
   }
   list.sort((a, b) => b.score - a.score);

@@ -100,6 +100,13 @@ export const TYPES_BY_ID: Record<number, StructType> = Object.fromEntries(STRUCT
 export const COMMAND_SHIP_ID = 1;
 export const typeOf = (id: number | string) => TYPES_BY_ID[Number(id)];
 
+/** 'mine' for an extractor, 'refine' for a refinery: the rigs that run one daily step at a time. */
+export function rigKind(t: StructType | undefined): 'mine' | 'refine' | null {
+  if (t?.planetaryMining && !/^no/.test(t.planetaryMining)) return 'mine';
+  return t?.planetaryRefinery && !/^no/.test(t.planetaryRefinery) ? 'refine' : null;
+}
+export const RIG_TYPES = new Set(STRUCT_TYPES.filter((t) => rigKind(t)).map((t) => t.id));
+
 export type WeaponSystem = 'primaryWeapon' | 'secondaryWeapon';
 export const WEAPON_SYSTEMS: WeaponSystem[] = ['primaryWeapon', 'secondaryWeapon'];
 

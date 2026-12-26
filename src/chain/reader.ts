@@ -81,11 +81,11 @@ export function structFromRow(r: StructRow, work: WorkRow[] = []): StructFull {
     },
     structAttributes: {
       health: s(r.health), status: String(st),
-      // The guild keeps a clock only while it runs (api_work): building, mining, refining.
+      // The guild lists a build's clock only while it runs. (Mining and refining have no clock since
+      // v0.24: a rig runs one daily step, read from the chain in src/game/empire.ts.)
       blockStartBuild: clock('BUILD'),
-      ...({ blockStartOreMine: clock('MINE'), blockStartOreRefine: clock('REFINE') } as object),
       protectedStructIndex: r.protected_struct_id ? String(idIndex(r.protected_struct_id)) : '0',
-      isMaterialized: !!(st & 1), isBuilt: !!(st & 2), isOnline: !!(st & 4), isHidden: !!(st & 16), isDestroyed: !!(st & 32) || !!r.is_destroyed, isLocked: !!(st & 64),
+      isMaterialized: !!(st & 1), isBuilt: !!(st & 2), isOnline: !!(st & 4), isHidden: !!(st & 16), isDestroyed: !!(st & 32) || !!r.is_destroyed, isLocked: !!(st & 64), isShippedIn: !!(st & 128), isShippedOut: !!(st & 256),
     },
     gridAttributes: { fuel: s(r.fuel) },
     structDefenders: idList(r.defending_struct_ids),
@@ -172,7 +172,7 @@ export async function structsByIds(ids: Iterable<string>, owners: Iterable<strin
 /** Grid attribute names as the guild stores them (`structs.grid.attribute_type`). */
 type GridField = keyof Grid;
 /** Object type names → the id's leading digit. */
-const OBJECT_TYPES: Record<string, number> = { guild: 0, player: 1, planet: 2, reactor: 3, substation: 4, struct: 5, allocation: 6, infusion: 7, address: 8, fleet: 9, provider: 10, agreement: 11 };
+const OBJECT_TYPES: Record<string, number> = { guild: 0, player: 1, planet: 2, reactor: 3, substation: 4, struct: 5, allocation: 6, infusion: 7, address: 8, fleet: 9, provider: 10, agreement: 11, fleetDepot: 12 };
 
 /** Grid attributes for every object of a type, as LCD-shaped Grid records keyed by object id:
  * one paged Guild API read per attribute instead of one LCD read per object. Null without a

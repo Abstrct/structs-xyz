@@ -71,12 +71,12 @@ console.log(await settle('/Update Name/'));
 console.log('name on chain:', (await lcd(`/structs/player/${pid}`)).Player.name);
 
 if (waitProof) {
-  step('Proof engine: wait for the Ore Extractor build proof (needs the chain clock to bring the bar down to ~7 zeros: ~375 blocks)');
+  step('Proof engine: wait for the Ore Extractor build proof (it opens at 31 bits)');
   const t0 = Date.now();
   // Poll from here: one long-running eval would outlive fetch's 300 s header timeout.
   for (;;) {
     const s = await ev(`(()=>{ const j=[...window.__structs.txq.jobs].reverse().find(j=>/Build Ore Extractor .* proof/.test(j.label)); const t=[...window.__structs.pow.tasks.values()].find(t=>t.kind==='build');
-      return { h: window.__structs.live.height, job: j && { label: j.label, status: j.status, height: j.height, hash: j.hash, error: j.error }, task: t && { status: t.status, best: t.best && t.best.zeros, need: window.__structs.pow.required(t), rate: Math.round(window.__structs.pow.rate) } }; })()`);
+      return { h: window.__structs.live.height, job: j && { label: j.label, status: j.status, height: j.height, hash: j.hash, error: j.error }, task: t && { status: t.status, best: window.__structs.pow.bits(t), need: window.__structs.pow.required(t), rate: Math.round(window.__structs.pow.rate) } }; })()`);
     if (s.job && ['success', 'failed'].includes(s.job.status)) { console.log(s.job); break; }
     console.log(JSON.stringify(s));
     if (Date.now() - t0 > 30 * 60_000) throw new Error('no proof within 30 min');

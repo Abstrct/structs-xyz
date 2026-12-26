@@ -28,8 +28,9 @@ import { indexedHeight } from './reader';
 import { grass, type GrassEvent } from '../grass/grass';
 import { idIndex, safeEach } from '../core/util';
 import type { GuildApi } from '../guild/api';
+import { RIG_TYPES } from '../data/catalogue';
 
-export const GRID_ATTRS = ['ore', 'fuel', 'capacity', 'load', 'structsLoad', 'power', 'connectionCapacity', 'connectionCount', 'allocationPointerStart', 'allocationPointerEnd', 'proxyNonce', 'lastAction', 'nonce', 'ready', 'checkpointBlock'] as const;
+export const GRID_ATTRS = ['ore', 'fuel', 'capacity', 'load', 'structsLoad', 'power', 'connectionCapacity', 'connectionCount', 'allocationPointerStart', 'allocationPointerEnd', 'proxyNonce', 'lastAction', 'nonce', 'ready', 'checkpointBlock', 'connectionCapacityMaximum'] as const;
 /** Struct attributes 0–5 (6, typeCount, lives on player ids and isn't kept). */
 export const STRUCT_ATTRS = ['health', 'status', 'blockStartBuild', 'blockStartOreMine', 'blockStartOreRefine', 'protectedStructIndex'] as const;
 export const PLANET_ATTRS = ['planetaryShield', 'repairNetworkQuantity', 'defensiveCannonQuantity', 'coordinatedGlobalShieldNetworkQuantity',
@@ -39,7 +40,7 @@ export const PLANET_ATTRS = ['planetaryShield', 'repairNetworkQuantity', 'defens
   'blockStartOreMine', 'blockStartOreRefine', 'oreMiningActiveQuantity', 'oreRefiningActiveQuantity'] as const;
 const S_HEALTH = 0, S_STATUS = 1, S_BUILD = 2, S_MINE = 3, S_REFINE = 4, S_PROTECTED = 5;
 const P_SHIELD = 0, P_RAID = 10, P_MINE = 12, P_REFINE = 13;
-const BUILT = 2;
+const BUILT = 2, ONLINE = 4, SOLD = 256;
 
 const REFRESH_MS = 10 * 60_000;
 const TRUST_MS = 20 * 60_000;
@@ -108,6 +109,23 @@ export class Snapshot {
     g[i] = v;
     return true;
   }
+  dropStruct(id: string): boolean {
+    const r = this.structs.get(id);
+    if (!r) return false;
+    this.at.get(r.locationId)?.delete(id);
+    this.sattrs.delete(id);
+    return this.structs.delete(id);
+  }
+  /** The chain's day turned: every extractor and refinery still running went dark with it, and no
+   * event says so. `rigs` are their type ids. */
+  lapse(rigs: Set<number>) {
+    for (const r of this.structs.values()) {
+      if (!rigs.has(r.type)) continue;
+      const a = this.sattrs.get(r.id);
+      if (a) a[S_STATUS] = Math.floor(a[S_STATUS]) & ~ONLINE;
+    }
+    for (const a of this.pattrs.values()) for (let i = P_MINE; i <= P_REFINE + 2; i++) a[i] = 0;
+  }
   /** An attribute record by its chain id ("<attr>-<objectType>-<index>[-<sub>]"). */
   putAttribute(store: 'struct' | 'planet' | 'grid', attributeId: string, value: unknown): boolean {
     const m = /^(\d+)-(\d+)-(\d+)/.exec(attributeId);
@@ -134,7 +152,7 @@ export class Snapshot {
         health: String(a[S_HEALTH]), status: String(st), blockStartBuild: String(a[S_BUILD]),
         ...({ blockStartOreMine: String(a[S_MINE]), blockStartOreRefine: String(a[S_REFINE]) } as object),
         protectedStructIndex: String(a[S_PROTECTED]),
-        isMaterialized: !!(st & 1), isBuilt: !!(st & 2), isOnline: !!(st & 4), isHidden: !!(st & 16), isDestroyed: !!(st & 32), isLocked: !!(st & 64),
+        isMaterialized: !!(st & 1), isBuilt: !!(st & 2), isOnline: !!(st & 4), isHidden: !!(st & 16), isDestroyed: !!(st & 32), isLocked: !!(st & 64), isShippedIn: !!(st & 128), isShippedOut: !!(st & SOLD),
       },
       gridAttributes: g,
       structDefenders: [...(this.guards.get(idIndex(id)) ?? [])].filter((d) => this.structs.has(d)).sort((x, y) => idIndex(x) - idIndex(y)),
@@ -184,6 +202,7 @@ export class Snapshot {
         const r = this.setStructAttr(sid, S_STATUS, now);
         // The chain clears the build clock when a build completes and never says so.
         if (now & BUILT && !(was & BUILT)) this.setStructAttr(sid, S_BUILD, 0);
+        if (now & SOLD) this.dropStruct(sid);
         return this.count(r);
       }
       case 'struct_health': return sid ? this.count(this.setStructAttr(sid, S_HEALTH, n(d.health))) : false;
@@ -236,6 +255,8 @@ export class Snapshot {
           changed = true;
           break;
         }
+        // Sold to a Fleet Depot: gone at once, its slot free (a destroyed one leaves a wreck).
+        case 'EventFleetDepotShipOut': changed = this.dropStruct(String(rec('eventFleetDepotShipOutDetail').structId ?? '')) || changed; break;
         case 'EventStructAttribute': { const r = rec('structAttributeRecord'); changed = this.putAttribute('struct', String(r.attributeId ?? ''), r.value) || changed; break; }
         case 'EventPlanetAttribute': { const r = rec('planetAttributeRecord'); changed = this.putAttribute('planet', String(r.attributeId ?? ''), r.value) || changed; break; }
         case 'EventGrid': { const r = rec('gridRecord'); changed = this.putAttribute('grid', String(r.attributeId ?? ''), r.value) || changed; break; }
@@ -368,6 +389,8 @@ class Galaxy {
   /** Failed walks in a row, and when the next may start. */
   private failures = 0;
   private nextTry = 0;
+  /** Daily resets seen: a walk that spans one holds rows from the day before. */
+  private resets = 0;
   /** Guild clock minus this browser's (ms), for stamping walks the way the indexer stamps rows. */
   private skew = 0;
 
@@ -401,6 +424,16 @@ class Galaxy {
     // GRASS only where the app runs it (a devnet turns it off): subscribing would dial it.
     if (ENV.VITE_GRASS_URL !== 'off') grass.on(undefined, (e) => this.feed({ kind: 'grass', e, at: Date.now() }));
     live.onTx((tx) => this.feed({ kind: 'chain', tx, at: Date.now() }));
+    // The daily reset (midnight UTC, by block time) is announced by no event: apply it, and walk again.
+    let day = 0;
+    live.onBlock((b) => {
+      const d = Math.floor(Date.parse(b.time) / 86_400_000);
+      if (day && d > day) {
+        this.resets++;
+        if (this.snap) { this.snap.lapse(RIG_TYPES); this.takenAt = Math.min(this.takenAt, Date.now() - REFRESH_MS); this.emit(); }
+      }
+      if (d > 0) day = d;
+    });
     // Neither feed replays what it missed while down: a drop distrusts the copy, and coming back
     // walks again (while a screen still wants it).
     live.onState((st) => {
@@ -447,6 +480,7 @@ class Galaxy {
   private async walk() {
     this.pending = [];
     this.overflowed = false;
+    const resets = this.resets;
     // A drop from here on is a gap in the new copy too.
     this.broken = false;
     const api = session.api();
@@ -476,10 +510,12 @@ class Galaxy {
         next = s;
       }
       if (this.overflowed) throw new Error('too much happened during the walk to replay');
+      if (this.resets !== resets) next.lapse(RIG_TYPES);
       // What happened during the walk, onto the new copy, before anyone reads it.
       for (const f of this.pending || []) apply(next, f);
       this.snap = next;
-      this.takenAt = Date.now();
+      // Rows from before the reset may still be in there: due again at once.
+      this.takenAt = this.resets === resets ? Date.now() : Date.now() - REFRESH_MS;
       this.error = '';
       this.failures = 0;
       this.emit();

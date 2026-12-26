@@ -26,7 +26,7 @@ import { account, broadcast, ChainTxError, stripCosmosTail, chainId, DEFAULT_GAS
 import { msgName, validateMsg, type Msg } from './encode';
 import { toB64, toHex } from './keys';
 import { PROTO_REF } from './schema.gen';
-import { live } from '../chain/live';
+import { eventData, live } from '../chain/live';
 import { lcd } from '../chain/lcd';
 import { accountAt } from '../chain/history';
 import { safeEach } from '../core/util';
@@ -289,8 +289,8 @@ class TxQueue {
     const earlier = this.jobs.slice(0, this.jobs.indexOf(j));
     if (earlier.some((x) => x.account === j.account && x.status === 'signing')) return 'signing';
     const sent = this.sentAt.get(j.account);
-    // Without a live height (socket down) a block is about 6 s; wait that long instead.
-    if (sent && sent.n >= PER_BLOCK && (live.height ? sent.height >= live.height : Date.now() - sent.at < 7000)) return 'next block';
+    // Without a live height (socket down), wait a little longer than a few blocks take instead.
+    if (sent && sent.n >= PER_BLOCK && (live.height ? sent.height >= live.height : Date.now() - sent.at < SLOW_BLOCK_MS)) return 'next block';
     if (j.lane === 'action') {
       if (earlier.some((x) => x.account === j.account && x.lane === 'action' && ['queued', 'waiting', 'signing'].includes(x.status))) return 'behind another action';
       if (this.jobs.some((x) => x !== j && x.account === j.account && x.lane === 'action' && x.status === 'pending')) return 'previous action landing';
@@ -343,7 +343,7 @@ class TxQueue {
       // The marker must be on disk before the bytes leave, or a reload would sign this move again.
       if (!this.saved && storageWorks()) throw new ChainTxError(-4, 'client', 'Couldn’t save the transaction before sending (storage full?): not sent');
       const prev = this.sentAt.get(j.account);
-      const same = prev && (live.height ? prev.height === live.height : Date.now() - prev.at < 7000);
+      const same = prev && (live.height ? prev.height === live.height : Date.now() - prev.at < SLOW_BLOCK_MS);
       this.sentAt.set(j.account, { height: live.height, at: same ? prev!.at : Date.now(), n: same ? prev!.n + 1 : 1 });
       sent = true;
       await broadcast(bytes);
@@ -392,10 +392,7 @@ class TxQueue {
         try { r = await getTx(j.hash!); } catch { this.later(j); continue; }
         if (!r) { await this.notFound(j); continue; }
         const events = r.events.filter((e) => e.type.startsWith('structs.structs.')).map((e) => {
-          const a = e.attributes.find((x) => x.key !== 'msg_index');
-          let data: unknown = a?.value;
-          try { data = JSON.parse(String(a?.value)); } catch { /* raw */ }
-          return { type: e.type.slice('structs.structs.'.length), data };
+          return { type: e.type.slice('structs.structs.'.length), data: eventData(e.attributes) };
         });
         if (r.code === 0) {
           this.set(j, { status: 'success', height: r.height, gasUsed: r.gasUsed, events });
@@ -450,7 +447,7 @@ class TxQueue {
   private later(j: TxJob) {
     const n = (j.checkFails ?? 0) + 1;
     j.checkFails = n;
-    j.checkAfter = Date.now() + Math.min(600, 10 * 2 ** Math.min(6, n - 1)) * 6000;
+    j.checkAfter = Date.now() + Math.min(600, 10 * 2 ** Math.min(6, n - 1)) * live.blockTime * 1000;
   }
 
   private set(j: TxJob, patch: Partial<TxJob>) {
@@ -548,6 +545,8 @@ function applyOp(jobs: TxJob[], o: QueueOp) {
 }
 
 const PER_BLOCK = 4;
+/** Longer than a block takes when it's slow (they average about 1.6 s). */
+const SLOW_BLOCK_MS = 7000;
 
 /** Messages judged on proof-of-work (ante ProofMessages). */
 const PROOF_MSGS = new Set(['MsgStructBuildComplete', 'MsgStructOreMinerComplete', 'MsgStructOreRefineryComplete', 'MsgPlanetRaidComplete']);

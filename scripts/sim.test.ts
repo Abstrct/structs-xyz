@@ -2,7 +2,7 @@
 import { Chain } from '../src/sim/chain';
 import { Ai } from '../src/sim/ai';
 import { BattleSession, DECIDE_AT, OVERTIME_AT, QUIET_BLOCKS, type Outcome } from '../src/screens/battle/session';
-import { formatAlpha, formatPower, powAgeFor, powDifficulty } from '../src/core/util';
+import { formatAlpha, formatPower } from '../src/core/util';
 import { layout, chainSetup, validate, YOU, CPU, type Preset, encodeBattle, decodeBattle, unitsFromChainFleet, mirrorUnits, encodeReplay, decodeReplay, dailyScenario } from '../src/sim/fleets';
 import { TYPES_BY_ID } from '../src/data/catalogue';
 import { betterDaily, describeDaily, dailyStreak } from '../src/screens/battle/record';
@@ -82,17 +82,6 @@ for (const p of presets) {
   }
   console.log(`${p.padEnd(10)} hard-vs-difficult`, results, 'avg blocks', Math.round(blocksTotal / 6));
 }
-// 2b. Proof-of-work decay matches hashing.md's worked examples.
-check(powDifficulty(1, 200) === 64 && powDifficulty(200, 200) === 1, 'CMD ship build: D64 fresh, D1 at age 200');
-check(powDifficulty(14000, 14000) === 1, 'mine: D1 at age 14,000');
-{
-  const hours = powAgeFor(3, 14000) * 6 / 3600;
-  check(hours > 16 && hours < 18.5, 'mine reaches D3 in ~17 h: ' + hours.toFixed(1));
-  const refine = powAgeFor(3, 28000) * 6 / 3600;
-  check(refine > 32 && refine < 36, 'refine reaches D3 in ~34 h: ' + refine.toFixed(1));
-  check(powDifficulty(powAgeFor(3, 14000), 14000) <= 3 && powDifficulty(powAgeFor(3, 14000) - 1, 14000) > 3, 'powAgeFor is the first block at D3');
-}
-
 // 3. A full session: block clock, both computers (spectate), stalemate rules, tallies.
 for (const p of ['easy', 'hard', 'random'] as Preset[]) {
   const seed = 'session:' + p;

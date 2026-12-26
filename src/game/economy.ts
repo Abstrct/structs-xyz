@@ -130,10 +130,15 @@ export function gridHealth(g: GridIn, keepBuilds = 2n): GridHealth {
   return { supply, demand, headroom, allocatable, online: headroom >= 0n, marginPct, state, spare };
 }
 
-/** Substation share per connection: (capacity − load) / connections (keeper/grid_context.go). */
-export function connectionShare(capacity: bigint, load: bigint, connections: bigint): bigint {
+/** What a substation can hand on of the power allocated into it: 90%, rounded down
+ * (types.SubstationUsableCapacity). */
+export const substationUsable = (incoming: bigint) => (incoming / 10n) * 9n + ((incoming % 10n) * 9n) / 10n;
+/** Substation share per connection: (usable capacity − load) / connections, and never more than the
+ * owner's `max` when one is set (keeper/grid_context.go; the maximum is v0.23's). */
+export function connectionShare(capacity: bigint, load: bigint, connections: bigint, max = 0n): bigint {
   if (connections <= 0n || load >= capacity) return 0n;
-  return (capacity - load) / connections;
+  const share = (capacity - load) / connections;
+  return max > 0n && share > max ? max : share;
 }
 
 /* ── Brownout (keeper/grid_context.go GridCascade) ──────────────────────── */
@@ -182,11 +187,11 @@ export function pausePlan(deficit: bigint, items: DrawItem[]): { plan: DrawItem[
 /** "If my own capacity fell by `drop`": which allocations the cascade eats, then whether the
  * structs still fit, and what to switch off if not. Allocations that fed the player's own
  * substation take their power out of it too, shrinking everyone's share — the player's included. */
-export function whatIf(g: GridIn, drop: bigint, allocs: OutAlloc[], items: DrawItem[], sub?: { id: string; capacity: bigint; load: bigint; connections: bigint } | null) {
+export function whatIf(g: GridIn, drop: bigint, allocs: OutAlloc[], items: DrawItem[], sub?: { id: string; capacity: bigint; load: bigint; connections: bigint; raw?: bigint; max?: bigint } | null) {
   const capacity = maxBig(0n, g.capacity - drop);
   const cascade = brownout(capacity, g.load, allocs);
   const subLoss = sub ? cascade.victims.filter((v) => v.destinationId === sub.id).reduce((a, v) => a + v.power, 0n) : 0n;
-  const share = sub && subLoss > 0n ? connectionShare(maxBig(0n, sub.capacity - subLoss), sub.load, sub.connections) : g.connectionCapacity;
+  const share = sub && subLoss > 0n ? connectionShare(sub.raw != null ? substationUsable(maxBig(0n, sub.raw - subLoss)) : maxBig(0n, sub.capacity - subLoss), sub.load, sub.connections, sub.max) : g.connectionCapacity;
   const after = gridHealth({ ...g, capacity, load: cascade.loadAfter, connectionCapacity: share });
   const deficit = after.headroom < 0n ? -after.headroom : 0n;
   return { capacity, cascade, subLoss, share, after, deficit, pause: pausePlan(deficit, items) };
@@ -277,18 +282,31 @@ export const ratio = (b: BankPool) => (b.supply > 0n ? Number((b.collateral * 1_
 
 /* ── Energy market (keeper/msg_server_agreement_*.go) ───────────────────── */
 
-export interface Terms { rate: bigint; capMin: bigint; capMax: bigint; durMin: bigint; durMax: bigint }
+/** `unit`: the mW one `rate` payment buys for one block (v0.24 rateCapacity; 1 for older providers).
+ * Power is sold in whole units only. */
+export interface Terms { rate: bigint; unit: bigint; capMin: bigint; capMax: bigint; durMin: bigint; durMax: bigint }
 
-/** Collateral to open: duration × capacity × rate (rate is per mW per block). */
-export const agreementCost = (capacityMw: bigint, durationBlocks: bigint, rate: bigint) => capacityMw * durationBlocks * rate;
+/** Collateral to open: (capacity ÷ unit) × duration × rate. */
+export const agreementCost = (capacityMw: bigint, durationBlocks: bigint, rate: bigint, unit = 1n) => (capacityMw / unit) * durationBlocks * rate;
 /** Extending costs the same rate on the existing capacity. */
-export const durationIncreaseCost = (capacityMw: bigint, extraBlocks: bigint, rate: bigint) => capacityMw * extraBlocks * rate;
-/** Capacity changes keep the collateral and re-price the remaining span: remaining × old / new. */
+export const durationIncreaseCost = agreementCost;
+/** Capacity changes re-price what's left into whole blocks: remaining × old / new, rounded down. */
 export const rescaledDuration = (remaining: bigint, capacity: bigint, newCapacity: bigint) => (newCapacity > 0n ? (remaining * capacity) / newCapacity : 0n);
 
-export const blocksPerDay = (blockSeconds: number) => BigInt(Math.max(1, Math.round(86_400 / (blockSeconds > 0 ? blockSeconds : 6))));
+/** What a resize hands back (v0.24): the part of the time left that no longer makes a whole block is
+ * a partial cancellation, charged the consumer penalty (rounded up) and otherwise refunded. */
+export function resizeRefund(remaining: bigint, capacity: bigint, newCapacity: bigint, rate: bigint, unit: bigint, consumerPenalty: bigint): { cut: bigint; fee: bigint; refund: bigint } {
+  const kept = agreementCost(newCapacity, rescaledDuration(remaining, capacity, newCapacity), rate, unit);
+  const cut = maxBig(0n, agreementCost(capacity, remaining, rate, unit) - kept);
+  const fee = ceilDiv(cut * consumerPenalty, DEC);
+  return { cut, fee: fee > cut ? cut : fee, refund: cut - (fee > cut ? cut : fee) };
+}
+
+export const blocksPerDay = (blockSeconds: number) => BigInt(Math.max(1, Math.round(86_400 / (blockSeconds > 0 ? blockSeconds : 1.6))));
 /** Price of one kW for one day, in the rate denom's base units. */
-export const ratePerKwDay = (rate: bigint, perDay: bigint) => rate * MW_PER_KW * perDay;
+export const ratePerKwDay = (rate: bigint, perDay: bigint, unit = 1n) => (rate * MW_PER_KW * perDay) / unit;
+
+const unitProblem = (t: Terms) => `Sold in steps of ${formatDecimal(t.unit, 6, { maxFrac: 6 })} kW`;
 
 /** Every reason the chain would refuse MsgAgreementOpen for these terms (AgreementVerify, CanOpenAgreement). */
 export function agreementProblems(t: Terms, capacity: bigint, duration: bigint, available: bigint | null, policy: string, balance: bigint | null): string[] {
@@ -297,11 +315,12 @@ export function agreementProblems(t: Terms, capacity: bigint, duration: bigint, 
   if (capacity <= 0n) out.push('Enter a capacity');
   else if (capacity < t.capMin) out.push('Below the provider’s minimum capacity');
   else if (capacity > t.capMax) out.push('Above the provider’s maximum capacity');
+  if (capacity > 0n && capacity % t.unit) out.push(unitProblem(t));
   if (duration <= 0n) out.push('Enter a duration');
   else if (duration < t.durMin) out.push('Shorter than the provider’s minimum duration');
   else if (duration > t.durMax) out.push('Longer than the provider’s maximum duration');
   if (available != null && capacity > available) out.push('More than the provider’s substation has free');
-  if (balance != null && capacity > 0n && duration > 0n && agreementCost(capacity, duration, t.rate) > balance) out.push('Not enough balance for the collateral');
+  if (balance != null && capacity > 0n && duration > 0n && agreementCost(capacity, duration, t.rate, t.unit) > balance) out.push('Not enough balance for the collateral');
   return out;
 }
 
@@ -314,6 +333,7 @@ export function capacityChangeProblems(t: Terms, capacity: bigint, newCapacity: 
   if (newCapacity === capacity) return ['That is the current capacity'];
   if (newCapacity < t.capMin) out.push('Below the provider’s minimum capacity');
   else if (newCapacity > t.capMax) out.push('Above the provider’s maximum capacity');
+  if (newCapacity % t.unit) out.push(unitProblem(t));
   const nd = rescaledDuration(remaining, capacity, newCapacity);
   if (nd < t.durMin) out.push('The time left would shrink below the provider’s minimum duration');
   else if (nd > t.durMax) out.push('The time left would stretch past the provider’s maximum duration');
@@ -333,8 +353,8 @@ export function extendProblems(t: Terms, startBlock: bigint, endBlock: bigint, e
 }
 
 /** A provider's terms from the LCD row. */
-export function termsOf(p: { rate: { amount: string }; capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string }): Terms {
-  return { rate: big0(p.rate.amount), capMin: big0(p.capacityMinimum), capMax: big0(p.capacityMaximum), durMin: big0(p.durationMinimum), durMax: big0(p.durationMaximum) };
+export function termsOf(p: { rate: { amount: string }; capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string; rateCapacity?: string }): Terms {
+  return { rate: big0(p.rate.amount), unit: big0(p.rateCapacity) || 1n, capMin: big0(p.capacityMinimum), capMax: big0(p.capacityMaximum), durMin: big0(p.durationMinimum), durMax: big0(p.durationMaximum) };
 }
 
 /** uguild.0-3 → 0-3, anything else null. */

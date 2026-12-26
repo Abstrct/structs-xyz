@@ -1,0 +1,145 @@
+[
+ {
+  "kind": "mine",
+  "activated": {
+   "window": {
+    "chainId": "structstestnet-111",
+    "version": 1,
+    "height": "4944540",
+    "day": "20813",
+    "deadline": "1798329600",
+    "work": "600000000",
+    "limit": "30744573456",
+    "rules": {
+     "work": "600000000",
+     "windowSeconds": 86400,
+     "mineSteps": 3,
+     "refineSteps": 6
+    },
+    "requiredBits": 29
+   },
+   "production": {
+    "playerId": "1-6969",
+    "structId": "5-1192371",
+    "planetId": "2-131367",
+    "kind": 1,
+    "required": 3,
+    "progress": 0,
+    "solvedToday": false,
+    "online": true,
+    "solvedDay": "0",
+    "hasSolved": false,
+    "attempt": "1",
+    "job": {
+     "day": "20813",
+     "startHeight": "4944540",
+     "startSeconds": "1798316202",
+     "startNanos": 903648365,
+     "draw": "500000",
+     "step": 1,
+     "work": "600000000",
+     "header": "V08SihcP87l/mea1u8W0SXYzh18WIFo2qKZXrZeXE6A=",
+     "challenge": "Q0XCcDUB9UeTgJ624FX72aQIL9O+Avvz7sZ7EbOdJXA=",
+     "version": 1
+    },
+    "nextStep": 1,
+    "activationBlocker": "active",
+    "submissionBlocker": "activation_block",
+    "underRaid": false,
+    "hasOre": true,
+    "powerChecked": false,
+    "firstLegalHeight": "4944541"
+   },
+   "creditedStep": 0,
+   "payout": false,
+   "action": "activated"
+  },
+  "proof": "000000000fc5f52947259bb5193716c6f3583d5de681fc5dc298e443528a6f2b",
+  "nonce": "7106618450",
+  "height": "4944546"
+ },
+ {
+  "kind": "refine",
+  "activated": {
+   "window": {
+    "chainId": "structstestnet-111",
+    "version": 1,
+    "height": "4929622",
+    "day": "20813",
+    "deadline": "1798329600",
+    "work": "600000000",
+    "limit": "30744573456",
+    "rules": {
+     "work": "600000000",
+     "windowSeconds": 86400,
+     "mineSteps": 3,
+     "refineSteps": 6
+    },
+    "requiredBits": 29
+   },
+   "production": {
+    "playerId": "1-5738",
+    "structId": "5-1176329",
+    "planetId": "2-59445",
+    "kind": 2,
+    "required": 6,
+    "progress": 0,
+    "solvedToday": false,
+    "online": true,
+    "solvedDay": "0",
+    "hasSolved": false,
+    "attempt": "1",
+    "job": {
+     "day": "20813",
+     "startHeight": "4929622",
+     "startSeconds": "1798292775",
+     "startNanos": 985517535,
+     "draw": "500000",
+     "step": 1,
+     "work": "600000000",
+     "header": "MIL3Iy+p1aa9PwyTYdtIfrplB6NhJtfk0pPoIQM2ylc=",
+     "challenge": "WqnV1Hvdu2u82aLTlu341onopqmmcMuSvZvaiCiQTyY=",
+     "version": 1
+    },
+    "nextStep": 1,
+    "activationBlocker": "active",
+    "submissionBlocker": "activation_block",
+    "underRaid": false,
+    "hasOre": true,
+    "powerChecked": false,
+    "firstLegalHeight": "4929623"
+   },
+   "creditedStep": 0,
+   "payout": false,
+   "action": "activated"
+  },
+  "proof": "00000003a9030aeb48fe5a3b666d35d4befee5e9c5a2353c08841d9f759aed86",
+  "nonce": "9819980528",
+  "height": "4929632"
+ },
+ null,
+ [
+  {
+   "kind": "raid",
+   "fleetId": "9-15312",
+   "proof": "000371ef773b36408f5b0ee1633882bbd5ab3a016fa2df1bdda92568c7dbd597",
+   "nonce": "5503273155",
+   "height": "4829447",
+   "done": [
+    {
+     "eventHashSuccessDetail": {
+      "callerAddress": "structs1pj25t3fmmmyyw404l7v3xncdtmyxxptm8e2u2c",
+      "category": "raid",
+      "difficulty": "3",
+      "objectId": "9-15312",
+      "planetId": "2-60936",
+      "proofVersion": 1,
+      "requiredBits": 14,
+      "work": "16384",
+      "limit": "1125899906842623"
+     }
+    }
+   ]
+  }
+ ]
+]

@@ -1,5 +1,5 @@
-/* The energy market: providers sell a substation's spare power for a rate per milliwatt per
- * block; an agreement locks capacity × duration × rate as collateral up front and delivers the
+/* The energy market: providers sell a substation's spare power for a rate per block, for every
+ * whole step of power (their rate capacity); an agreement locks steps × duration × rate as collateral up front and delivers the
  * power as an allocation you connect to your own substation. Cheapest power first, priced per
  * kW·day (guild tokens converted at their bank's ratio). Provider-side tools sit below. */
 import { h } from '../../core/dom';
@@ -9,7 +9,7 @@ import { guildLabel } from '../../guild/directory';
 import { blocksToDuration } from '../../core/util';
 import {
   agreementCost, agreementProblems, blocksPerDay, capacityChangeProblems, decOf, decPct, durationIncreaseCost, extendProblems, formatDecimal, guildOfDenom,
-  parseDecimal, parsePower, ratePerKwDay, rescaledDuration, termsOf, big0, MW_PER_KW,
+  parseDecimal, parsePower, ratePerKwDay, rescaledDuration, resizeRefund, termsOf, big0, MW_PER_KW,
 } from '../../game/economy';
 import { eco, amountOf, balancesOf, type AgreementRow, type Coin, type ProviderRow } from './data';
 import { act, amount, btn, chip, disclose, empty, field, fromVault, kids, M, powerText, preview, section, select, spendable, tile, enlistCta, type EcoCtx } from './kit';
@@ -30,10 +30,10 @@ function alphaRate(denom: string): [bigint, bigint] | null {
 }
 const inAlpha = (v: bigint, denom: string) => { const r = alphaRate(denom); return r ? (v * r[0]) / r[1] : null; };
 
-function perDay() { return blocksPerDay(eco.galaxy?.blockSeconds ?? 6); }
+function perDay() { return blocksPerDay(eco.galaxy?.blockSeconds ?? 1.6); }
 /** Collateral comes out of the player's vault (v0.22), with any shortfall collected from its keys first. */
 const freeOn = (p: ProviderRow) => { const sub = eco.galaxy?.subs.get(p.substationId); return sub ? (sub.capacity > sub.load ? sub.capacity - sub.load : 0n) : null; };
-const dur = (blocks: bigint) => blocksToDuration(Number(blocks) * (eco.galaxy?.blockSeconds ?? 6) / 6);
+const dur = (blocks: bigint) => blocksToDuration(Number(blocks), eco.galaxy?.blockSeconds);
 
 export function mountMarket(ctx: EcoCtx) {
   const g = eco.galaxy!;
@@ -42,9 +42,9 @@ export function mountMarket(ctx: EcoCtx) {
   const myGuild = ctx.me?.player.guildId;
   const rows = g.providers
     .filter((p) => filter === 'all' || (filter === 'open' && p.accessPolicy === 'openMarket') || (filter === 'guild' && p.accessPolicy === 'guildMarket' && !!myGuild && guildOf(p) === myGuild))
-    .map((p) => ({ p, price: inAlpha(ratePerKwDay(big0(p.rate.amount), pd), p.rate.denom) }))
+    .map((p) => ({ p, price: inAlpha(ratePerKwDay(big0(p.rate.amount), pd, termsOf(p).unit), p.rate.denom) }))
     .sort((a, b) => (a.price == null ? 1 : b.price == null ? -1 : a.price < b.price ? -1 : a.price > b.price ? 1 : 0));
-  const best = rows.find((r) => r.price != null && r.p.accessPolicy !== 'closedMarket');
+  const best = rows.find((r) => r.price != null && r.p.accessPolicy !== 'closedMarket' && !r.p.shut);
   const free = g.providers.reduce((a, p) => { const s = g.subs.get(p.substationId); return a + (s && s.capacity > s.load ? s.capacity - s.load : 0n); }, 0n);
 
   const filters = h('div', { class: 'row wrap eco-filters' }, ...(['all', 'open', 'guild'] as const).map((f) => h('button', {
@@ -77,11 +77,11 @@ function offerCard(ctx: EcoCtx, p: ProviderRow, price: bigint | null) {
   const sub = g.subs.get(p.substationId);
   const avail = sub ? (sub.capacity > sub.load ? sub.capacity - sub.load : 0n) : null;
   const t = termsOf(p);
-  const [pol, tone] = POLICY[p.accessPolicy] || [p.accessPolicy, ''];
+  const [pol, tone] = p.shut ? [p.shut, 'enemy'] : POLICY[p.accessPolicy] || [p.accessPolicy, ''];
   const owner = store.players.get(p.owner);
   const mine = ctx.me?.playerId === p.owner;
-  const rent = ctx.me && !mine && p.accessPolicy !== 'closedMarket' ? disclose(ctx, 'rent:' + p.id, 'Rent', () => rentForm(ctx, p), 'solid mini') : null;
-  const terms = `Capacity ${powerText(t.capMin)} – ${powerText(t.capMax)} · duration ${dur(t.durMin)} – ${dur(t.durMax)} · sold ${powerText(p.load)} · cancel penalties: provider ${decPct(p.providerPenalty)}%, you ${decPct(p.consumerPenalty)}%`;
+  const rent = ctx.me && !mine && p.accessPolicy !== 'closedMarket' && !p.shut ? disclose(ctx, 'rent:' + p.id, 'Rent', () => rentForm(ctx, p), 'solid mini') : null;
+  const terms = `Capacity ${powerText(t.capMin)} – ${powerText(t.capMax)}${t.unit > 1n ? ` in steps of ${powerText(t.unit)}` : ''} · duration ${dur(t.durMin)} – ${dur(t.durMax)} · sold ${powerText(p.load)} · cancel penalties: provider ${decPct(p.providerPenalty)}%, you ${decPct(p.consumerPenalty)}%`;
   // A shop card: the seller, the price big, and what is free now. The terms are its hover (and Expert mode).
   return h('div', { class: 'eco-card offer' + (mine ? ' home' : ''), title: terms },
     h('div', { class: 'spread' },
@@ -89,11 +89,11 @@ function offerCard(ctx: EcoCtx, p: ProviderRow, price: bigint | null) {
         h('span', { class: 't-label-lg eco-ell', title: `${owner?.name || p.owner}${guildOf(p) ? ' · ' + guildLabel(guildOf(p)).name : ''} · offer ${p.id} on substation ${p.substationId}` }, owner?.name || p.owner),
         h('span', { class: 't-tiny c-hint x-only' }, `${p.id} · ${p.substationId}${guildOf(p) ? ' · ' + guildLabel(guildOf(p)).name : ''}`)),
       // Who may rent, as a badge: open (a tick), guild only (the team), closed (a lock).
-      h('span', { class: 'dct-policy ' + tone, title: POLICY_HINT[p.accessPolicy] || pol, 'aria-label': pol, html: icon(p.accessPolicy === 'openMarket' ? 'check' : p.accessPolicy === 'guildMarket' ? 'team' : 'lock', 15) })),
+      h('span', { class: 'dct-policy ' + tone, title: p.shut ? `No new rentals: this offer is ${p.shut}` : POLICY_HINT[p.accessPolicy] || pol, 'aria-label': pol, html: icon(p.shut ? 'lock' : p.accessPolicy === 'openMarket' ? 'check' : p.accessPolicy === 'guildMarket' ? 'team' : 'lock', 15) })),
     h('div', { class: 'eco-price', title: 'Alpha per kilowatt per day' },
       h('span', { class: 'eco-big c-player' }, h('span', { class: 'eco-tile-ico k-alpha', html: icon('alpha', 20) }), price != null ? formatDecimal(price, 6, { maxFrac: 3, group: true }) : '?'),
       // The token price is a detail beside an alpha price, but the only price when there is none.
-      p.rate.denom !== 'ualpha' ? h('span', { class: 't-tiny c-hint' + (price != null ? ' x-only' : '') }, `paid in ${eco.denomLabel(p.rate.denom)}: ${amt(ratePerKwDay(t.rate, perDay()), p.rate.denom)} per kW·day`) : null),
+      p.rate.denom !== 'ualpha' ? h('span', { class: 't-tiny c-hint' + (price != null ? ' x-only' : '') }, `paid in ${eco.denomLabel(p.rate.denom)}: ${amt(ratePerKwDay(t.rate, perDay(), t.unit), p.rate.denom)} per kW·day`) : null),
     h('div', { class: 'dct-stats' },
       amount('power', avail == null ? '—' : powerText(avail), 'Free now', avail === 0n ? 'c-enemy' : ''),
       h('span', { class: 'x-only' }, amount('power', `${powerText(t.capMin)} – ${powerText(t.capMax)}`, 'Capacity')),
@@ -108,13 +108,13 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
   const sub = eco.galaxy?.subs.get(p.substationId);
   const avail = sub ? (sub.capacity > sub.load ? sub.capacity - sub.load : 0n) : null;
   const bal = spendable(me, p.rate.denom).total;
-  const cap = field(ctx, 'rent-c:' + p.id, { placeholder: formatDecimal(t.capMin > MW_PER_KW ? t.capMin : MW_PER_KW, 6), unit: 'kW', label: 'Power', hint: `How much power: ${powerText(t.capMin)} – ${powerText(t.capMax)}` });
+  const cap = field(ctx, 'rent-c:' + p.id, { placeholder: formatDecimal(t.capMin > MW_PER_KW ? t.capMin : MW_PER_KW, 6), unit: 'kW', label: 'Power', hint: `How much power: ${powerText(t.capMin)} – ${powerText(t.capMax)}${t.unit > 1n ? `, in steps of ${powerText(t.unit)}` : ''}` });
   const days = field(ctx, 'rent-d:' + p.id, { placeholder: '1', unit: 'days', label: 'Time', hint: `For how long: ${dur(t.durMin)} – ${dur(t.durMax)}` });
   const blocksOf = () => { const d = parseDecimal(days.input.value, 4); return d == null ? null : (d * pd) / 10_000n; };
   const go = btn('Rent it', () => {
     const c = parsePower(cap.input.value), b = blocksOf();
     if (!c || !b) return;
-    const cost = agreementCost(c, b, t.rate);
+    const cost = agreementCost(c, b, t.rate, t.unit);
     const pay = fromVault(me, cost, [M('MsgAgreementOpen', { providerId: p.id, duration: b.toString(), capacity: c.toString() })], p.rate.denom);
     void act(ctx, {
       title: 'Open agreement', label: `Rent ${powerText(c)} from ${p.id} for ${dur(b)}`,
@@ -126,7 +126,7 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
     const c = parsePower(cap.input.value), b = blocksOf();
     if (c == null || b == null) return { lines: ['Capacity (kW) and duration (days)'], ok: false };
     const probs = agreementProblems(t, c, b, avail, p.accessPolicy, bal);
-    const cost = agreementCost(c, b, t.rate);
+    const cost = agreementCost(c, b, t.rate, t.unit);
     const alpha = inAlpha(cost, p.rate.denom);
     return {
       lines: [`${b.toLocaleString()} blocks · quote ${amt(cost, p.rate.denom, 6)}${alpha != null && p.rate.denom !== 'ualpha' ? ` (≈ ${formatDecimal(alpha, 6, { maxFrac: 3, group: true })} alpha)` : ''}`,
@@ -155,7 +155,8 @@ function agreementRow(ctx: EcoCtx, a: AgreementRow) {
   const denom = p?.rate.denom || 'ualpha';
   const h0 = BigInt(Math.max(g.height, 0));
   const remaining = a.endBlock > h0 ? a.endBlock - h0 : 0n;
-  const held = remaining * a.capacity * rate;
+  const unit = p ? termsOf(p).unit : 1n;
+  const held = agreementCost(a.capacity, remaining, rate, unit);
   const alloc = g.allocs.find((x) => x.id === a.allocationId);
   // "End", not "Close": the forms' own ✕ sits beside it, and this one costs a penalty.
   const close = btn('End', () => void act(ctx, {
@@ -165,6 +166,8 @@ function agreementRow(ctx: EcoCtx, a: AgreementRow) {
   }), 'ghost mini danger');
   const capF = disclose(ctx, 'ag-c:' + a.id, 'Resize', () => {
     const f = field(ctx, 'ag-cv:' + a.id, { placeholder: formatDecimal(a.capacity, 6), unit: 'kW', label: 'New power', hint: 'New capacity for this rental' });
+    /** What no longer makes a whole block comes back, less the cancellation penalty (v0.24). */
+    const back = (c: bigint) => { const r = resizeRefund(remaining, a.capacity, c, rate, unit, p?.consumerPenalty ?? 0n); return r.cut ? ` The part that doesn’t fill a block is cancelled: about ${amt(r.refund, denom, 6)} back${r.fee ? `, after a ${amt(r.fee, denom, 6)} penalty` : ''}.` : ''; };
     const go = btn('Apply', () => {
       const c = parsePower(f.input.value);
       if (!c || c === a.capacity || (p && capacityChangeProblems(termsOf(p), a.capacity, c, remaining, freeOn(p)).length)) return;
@@ -172,7 +175,7 @@ function agreementRow(ctx: EcoCtx, a: AgreementRow) {
       const nd = rescaledDuration(remaining, a.capacity, c);
       void act(ctx, {
         title: up ? 'Increase capacity' : 'Decrease capacity', label: `${a.id} → ${powerText(c)}`,
-        text: `${a.id} goes from ${powerText(a.capacity)} to ${powerText(c)}. No new collateral: the ${remaining.toLocaleString()} blocks left re-price to about ${nd.toLocaleString()} blocks (≈ ${dur(nd)}).`,
+        text: `${a.id} goes from ${powerText(a.capacity)} to ${powerText(c)}. No new collateral: the ${remaining.toLocaleString()} blocks left re-price to about ${nd.toLocaleString()} whole blocks (≈ ${dur(nd)}).${back(c)}`,
         msgs: [M(up ? 'MsgAgreementCapacityIncrease' : 'MsgAgreementCapacityDecrease', { agreementId: a.id, [up ? 'capacityIncrease' : 'capacityDecrease']: (up ? c - a.capacity : a.capacity - c).toString() })],
       });
     }, 'solid mini');
@@ -181,7 +184,7 @@ function agreementRow(ctx: EcoCtx, a: AgreementRow) {
       if (c == null || c <= 0n) return { lines: ['New capacity'], ok: false };
       if (!p) return { lines: [`Provider ${a.providerId} is gone`], ok: false, tone: 'enemy' };
       const probs = capacityChangeProblems(termsOf(p), a.capacity, c, remaining, freeOn(p));
-      return { lines: [`Time left becomes ≈ ${dur(rescaledDuration(remaining, a.capacity, c))} (estimate)`, ...probs], ok: !probs.length, tone: probs.length ? 'enemy' : '' };
+      return { lines: [`Time left becomes ≈ ${dur(rescaledDuration(remaining, a.capacity, c))} (estimate)`, back(c).trim(), ...probs], ok: !probs.length, tone: probs.length ? 'enemy' : '' };
     }, go);
     return h('div', { class: 'eco-form inline' }, f.el, pv, go);
   });
@@ -194,17 +197,17 @@ function agreementRow(ctx: EcoCtx, a: AgreementRow) {
       const b = blocks();
       if (!b || probsOf(b).length) return;
       const extend = [M('MsgAgreementDurationIncrease', { agreementId: a.id, durationIncrease: b.toString() })];
-      const pay = ctx.me ? fromVault(ctx.me, durationIncreaseCost(a.capacity, b, rate), extend, denom) : { msgs: extend, note: '' };
+      const pay = ctx.me ? fromVault(ctx.me, durationIncreaseCost(a.capacity, b, rate, unit), extend, denom) : { msgs: extend, note: '' };
       void act(ctx, {
         title: 'Extend agreement', label: `Extend ${a.id} by ${dur(b)}`,
-        text: `Add ${b.toLocaleString()} blocks (≈ ${dur(b)}) to ${a.id} at ${powerText(a.capacity)}: ${amt(durationIncreaseCost(a.capacity, b, rate), denom, 6)} more collateral leaves your vault now.${pay.note}`,
+        text: `Add ${b.toLocaleString()} blocks (≈ ${dur(b)}) to ${a.id} at ${powerText(a.capacity)}: ${amt(durationIncreaseCost(a.capacity, b, rate, unit), denom, 6)} more collateral leaves your vault now.${pay.note}`,
         msgs: pay.msgs,
       });
     }, 'solid mini');
     const pv = preview([f.input], () => {
       const b = blocks();
       if (b == null || b <= 0n) return { lines: ['Days to add'], ok: false };
-      const cost = durationIncreaseCost(a.capacity, b, rate);
+      const cost = durationIncreaseCost(a.capacity, b, rate, unit);
       const probs = [...probsOf(b), ...(cost > bal ? [`Not enough: your vault and keys hold ${amt(bal, denom, 6)}`] : [])];
       return { lines: [`${b.toLocaleString()} blocks · ${amt(cost, denom, 6)}`, ...probs], ok: !probs.length, tone: probs.length ? 'enemy' : '' };
     }, go);
@@ -216,7 +219,7 @@ function agreementRow(ctx: EcoCtx, a: AgreementRow) {
       remaining > 0n ? amount('clock', dur(remaining), `Time left (ends at block ${a.endBlock})`) : chip('expired', 'warn'),
       amount('lock', `≈ ${amt(held, denom)}`, 'Collateral left'),
       alloc ? (alloc.destinationId ? amount('send', alloc.destinationId, `Allocation ${alloc.id} feeds substation ${alloc.destinationId}`) : h('span', { title: `${alloc.id} is not connected: connect it on the Power tab` }, chip('not connected', 'warn'))) : null),
-    h('div', { class: 'row wrap eco-row-acts' }, capF.button, durF.button, Object.assign(close, { title: 'End this rental early: the provider keeps a penalty' })), capF.holder, durF.holder);
+    h('div', { class: 'row wrap eco-row-acts' }, p?.shut ? null : capF.button, p?.shut ? null : durF.button, Object.assign(close, { title: 'End this rental early: the provider keeps a penalty' })), capF.holder, durF.holder);
 }
 
 /* ── Provider side ──────────────────────────────────────────────────────── */
@@ -279,12 +282,12 @@ function myProviders(ctx: EcoCtx) {
           .then((ok) => { if (!ok) pol.sel.value = p.accessPolicy; });
       });
       return h('div', { class: 'eco-item' },
-        h('div', { class: 'spread' }, h('span', { class: 'eco-id' }, `${p.id} · sells ${p.substationId}`), chip((POLICY[p.accessPolicy] || [p.accessPolicy])[0], (POLICY[p.accessPolicy] || ['', ''])[1])),
+        h('div', { class: 'spread' }, h('span', { class: 'eco-id' }, `${p.id} · sells ${p.substationId}`), p.shut ? h('span', { title: p.shut === 'closing' ? 'Being retired: rentals settle 32 at a time. Press Delete again until it is gone.' : 'The chain is holding its revenue: its records need repair' }, chip(p.shut, 'enemy')) : chip((POLICY[p.accessPolicy] || [p.accessPolicy])[0], (POLICY[p.accessPolicy] || ['', ''])[1])),
         h('div', { class: 'eco-tiles' },
           tile('Earned', earned == null ? '…' : amt(earned, p.rate.denom), 'swept so far · more accrues each block', earned ? 'player' : '', 'star'),
           tile('Escrow', escrow == null ? '…' : amt(escrow, p.rate.denom), 'consumers’ collateral', '', 'lock'),
           tile('Rentals', String(ags.length), `agreements running: ${powerText(p.load)}`, '', 'queue'),
-          tile('Rate', amt(ratePerKwDay(t.rate, perDay()), p.rate.denom), 'per kW·day', '', 'market')),
+          tile('Rate', amt(ratePerKwDay(t.rate, perDay(), t.unit), p.rate.denom), `per kW·day · sold in steps of ${powerText(t.unit)}`, '', 'market')),
         h('div', { class: 'row wrap eco-row-acts' },
           btn('Withdraw', () => void act(ctx, {
             title: 'Withdraw earnings', label: `Withdraw ${p.id} earnings`,
@@ -295,7 +298,7 @@ function myProviders(ctx: EcoCtx) {
           pol.el, cmin.button, cmax.button, dmin.button, dmax.button,
           btn('Delete', () => void act(ctx, {
             title: 'Delete provider', tone: 'enemy', ok: 'Delete', label: `Delete ${p.id}`,
-            text: `Retire provider ${p.id}.${ags.length ? ` Its ${ags.length} running agreement${ags.length > 1 ? 's end' : ' ends'} and consumers are refunded with the ${decPct(p.providerPenalty)}% provider penalty.` : ''} Withdraw earnings first.`,
+            text: `Retire provider ${p.id}.${ags.length ? ` Its ${ags.length} running agreement${ags.length > 1 ? 's end' : ' ends'} and consumers are refunded with the ${decPct(p.providerPenalty)}% provider penalty.${ags.length > 32 ? ' The chain settles 32 at a time: press Delete again until it is gone.' : ''}` : ''} What it still holds is paid into its owner’s vault. This can’t be undone.`,
             msgs: [M('MsgProviderDelete', { providerId: p.id })],
           }), 'ghost mini danger')),
         cmin.holder, cmax.holder, dmin.holder, dmax.holder,
@@ -312,7 +315,9 @@ function becomeProvider(ctx: EcoCtx) {
     const sub = select(ctx, 'pn:sub', owned.map((s) => [s.id, `${s.id} · ${powerText(s.capacity - s.load > 0n ? s.capacity - s.load : 0n)} free`]), { label: 'Substation', hint: 'The substation whose spare power you sell' });
     const denoms: [string, string][] = [['ualpha', 'alpha (ualpha)'], ...g.banks.filter((b) => b.supply > 0n).map((b): [string, string] => [b.denom, `${b.unit} (${b.denom})`])];
     const denom = select(ctx, 'pn:denom', denoms, { label: 'Paid in', value: me.player.guildId ? `uguild.${me.player.guildId}` : 'ualpha' });
-    const rate = field(ctx, 'pn:rate', { placeholder: '1', mode: 'numeric', unit: 'per mW·block', label: 'Rate', hint: 'Rate in base units of the coin, per milliwatt per block' });
+    // v0.24: one payment of the rate buys `step` of power for a block; it never changes afterwards.
+    const rate = field(ctx, 'pn:rate', { placeholder: '1', mode: 'numeric', unit: 'per step·block', label: 'Rate', hint: 'Base units of the coin (a millionth of one), per step of power, per block' });
+    const step = field(ctx, 'pn:step', { placeholder: '1', unit: 'kW', label: 'Step', hint: 'How much power one payment buys. Renters take whole steps. It can’t be changed later' });
     const pol = select(ctx, 'pn:pol', [['openMarket', 'Open market'], ['guildMarket', 'Guild market'], ['closedMarket', 'Closed (set up first)']], { label: 'Access', hint: 'Who may rent' });
     const pp = field(ctx, 'pn:pp', { placeholder: '0', unit: '%', label: 'Your penalty', hint: 'What you forfeit if you cancel a rental early' });
     const cp = field(ctx, 'pn:cp', { placeholder: '0', unit: '%', label: 'Their penalty', hint: 'What a renter forfeits if they cancel early' });
@@ -325,34 +330,37 @@ function becomeProvider(ctx: EcoCtx) {
     const frac = (v: string) => { const x = parseDecimal(v || '0', 16); return x == null || x > 10n ** 18n ? null : formatDecimal(x, 18) || '0'; };
     const read = () => ({
       r: /^\d+$/.test(rate.input.value.trim()) ? BigInt(rate.input.value.trim()) : null,
+      u: parsePower(step.input.value || '1'),
       p1: frac(pp.input.value), p2: frac(cp.input.value),
       c1: parsePower(cmin.input.value || '1'), c2: parsePower(cmax.input.value || '1000'), d1: days(dmin.input.value || '0.1'), d2: days(dmax.input.value || '30'),
     });
     const go = btn('Create provider', () => {
       const v = read();
-      if (!v.r || v.p1 == null || v.p2 == null || !v.c1 || !v.c2 || !v.d1 || !v.d2) return;
+      if (!v.r || !v.u || v.p1 == null || v.p2 == null || !v.c1 || !v.c2 || !v.d1 || !v.d2) return;
       void act(ctx, {
-        title: 'Create provider', label: `Sell ${sub.sel.value} at ${v.r} ${denom.sel.value}/mW·block`,
-        text: `Offer substation ${sub.sel.value}'s spare power at ${v.r} ${denom.sel.value} per mW per block (${amt(ratePerKwDay(v.r, perDay()), denom.sel.value)} per kW·day), ${POLICY[pol.sel.value]?.[0]} access, ${powerText(v.c1)}–${powerText(v.c2)} for ${dur(v.d1)}–${dur(v.d2)}. Cancel penalties: yours ${decPct(decOf(v.p1))}%, consumers' ${decPct(decOf(v.p2))}%.`,
+        title: 'Create provider', label: `Sell ${sub.sel.value} at ${v.r} ${denom.sel.value} per ${powerText(v.u)}·block`,
+        text: `Offer substation ${sub.sel.value}'s spare power at ${v.r} ${denom.sel.value} per ${powerText(v.u)} per block (${amt(ratePerKwDay(v.r, perDay(), v.u), denom.sel.value)} per kW·day), ${POLICY[pol.sel.value]?.[0]} access, ${powerText(v.c1)}–${powerText(v.c2)} for ${dur(v.d1)}–${dur(v.d2)}. Cancel penalties: yours ${decPct(decOf(v.p1))}%, consumers' ${decPct(decOf(v.p2))}%.`,
         msgs: [M('MsgProviderCreate', {
           substationId: sub.sel.value, rate: { denom: denom.sel.value, amount: v.r.toString() }, accessPolicy: pol.sel.value,
           providerCancellationPenalty: v.p1, consumerCancellationPenalty: v.p2,
-          capacityMinimum: v.c1.toString(), capacityMaximum: v.c2.toString(), durationMinimum: v.d1.toString(), durationMaximum: v.d2.toString(),
+          capacityMinimum: v.c1.toString(), capacityMaximum: v.c2.toString(), durationMinimum: v.d1.toString(), durationMaximum: v.d2.toString(), rateCapacity: v.u.toString(),
         })],
       });
     }, 'solid mini');
-    const pv = preview([sub.sel, denom.sel, rate.input, pp.input, cp.input, cmin.input, cmax.input, dmin.input, dmax.input], () => {
+    const pv = preview([sub.sel, denom.sel, rate.input, step.input, pp.input, cp.input, cmin.input, cmax.input, dmin.input, dmax.input], () => {
       if (!owned.length) return { lines: ['You need a substation of your own to sell from (Power tab).'], ok: false, tone: 'warn' };
       const v = read();
       const errs: string[] = [];
-      if (!v.r || v.r <= 0n) errs.push('Rate: a whole number ≥ 1 (base units per mW per block)');
+      if (!v.r || v.r <= 0n) errs.push('Rate: a whole number ≥ 1 (base units per step per block)');
+      if (!v.u || v.u <= 0n) errs.push('Step: a power, like 1 kW');
+      else if (v.c1 && v.c2 && v.c2 - (v.c2 % v.u) < v.c1) errs.push('No whole step fits the capacity range');
       if (v.p1 == null || v.p2 == null) errs.push('Penalties are percentages from 0 to 100');
       if (!v.c1 || !v.c2 || v.c1 > v.c2) errs.push('Capacity range: min ≤ max');
       if (!v.d1 || !v.d2 || v.d1 > v.d2) errs.push('Duration range: min ≤ max');
-      const priced = v.r ? inAlpha(ratePerKwDay(v.r, perDay()), denom.sel.value) : null;
-      return { lines: [v.r ? `${amt(ratePerKwDay(v.r, perDay()), denom.sel.value)} per kW·day${priced != null && denom.sel.value !== 'ualpha' ? ` ≈ ${formatDecimal(priced, 6, { maxFrac: 3, group: true })} alpha` : ''}` : '', ...errs], ok: !errs.length, tone: errs.length ? 'enemy' : '' };
+      const priced = v.r && v.u ? inAlpha(ratePerKwDay(v.r, perDay(), v.u), denom.sel.value) : null;
+      return { lines: [v.r && v.u ? `${amt(ratePerKwDay(v.r, perDay(), v.u), denom.sel.value)} per kW·day${priced != null && denom.sel.value !== 'ualpha' ? ` ≈ ${formatDecimal(priced, 6, { maxFrac: 3, group: true })} alpha` : ''}` : '', ...errs], ok: !errs.length, tone: errs.length ? 'enemy' : '' };
     }, go);
-    return h('div', { class: 'eco-form' }, h('div', { class: 'eco-form-grid' }, sub.el, denom.el, rate.el, pol.el, pp.el, cp.el, cmin.el, cmax.el, dmin.el, dmax.el), pv, h('div', { class: 'row' }, go));
+    return h('div', { class: 'eco-form' }, h('div', { class: 'eco-form-grid' }, sub.el, denom.el, rate.el, step.el, pol.el, pp.el, cp.el, cmin.el, cmax.el, dmin.el, dmax.el), pv, h('div', { class: 'row' }, go));
   }, 'mini');
   return section('Sell power', owned.length ? `You own ${owned.length} substation${owned.length > 1 ? 's' : ''}: list one on the market.` : 'Selling needs a substation of your own (create one on the Power tab).', [h('div', { class: 'row' }, f.button), f.holder], { icon: 'market' });
 }

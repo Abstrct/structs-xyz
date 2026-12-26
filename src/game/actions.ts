@@ -54,12 +54,12 @@ export const act = {
     if (isOwnerId(to)) return q(p, 'MsgVaultSend', { ownerId: p.playerId, recipientOwnerId: to, amount }, `Send ${alphaWords(ualpha)} to ${to}`, undefined, source);
     const vault = vaultAddressNow(p.playerId);
     if (!vault) throw new Error(`${p.playerId}'s vault hasn't been read yet: try again in a moment`);
-    return q(p, 'MsgPlayerSend', { from_address: vault, to_address: to, amount }, `Send ${alphaWords(ualpha)}`, undefined, source);
+    return q(p, 'MsgPlayerSend', { from_address: vault, to_address: to, amount, fromOwnerId: p.playerId }, `Send ${alphaWords(ualpha)}`, undefined, source);
   },
 };
 
 /** Why the chain would refuse a build for this player right now (BuildInitiateReadiness and
- * MsgStructBuildInitiate in v0.21), or null when it would take it. */
+ * MsgStructBuildInitiate), or null when it would take it. */
 export function buildBlock(p: PlayerState, t?: StructType): string | null {
   if (!p.online) return 'Not enough power: you can’t build until your machines use less power than you have';
   const f = p.fleet;

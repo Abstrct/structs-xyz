@@ -19,6 +19,7 @@ import { advise, type Advice } from '../game/advisor';
 import { MISSIONS, progress } from '../game/missions';
 import { record, RANKS } from '../game/record';
 import { pow, type PowTask } from '../pow/pow';
+import { firstLegal, raidRange } from '../pow/work';
 import { live } from '../chain/live';
 import { lcd, num, type StructFull } from '../chain/lcd';
 import { structsByIds } from '../chain/reader';
@@ -36,7 +37,8 @@ import { keepFocus } from '../ui/keepFocus';
 import { openTargets } from '../ui/targets';
 import { openChannel } from '../ui/channel';
 import { kids, taskRow, jobRow, fmtRate } from '../ui/opsDock';
-import { AMBITS, AMBIT_NAME, typeOf, hasWeapon, weaponLabel, reachLabel, canTargetAmbit, type Ambit, type StructType, type WeaponSystem } from '../data/catalogue';
+import { stepText } from '../game/steps';
+import { AMBITS, AMBIT_NAME, rigKind, typeOf, hasWeapon, weaponLabel, reachLabel, canTargetAmbit, type Ambit, type StructType, type WeaponSystem } from '../data/catalogue';
 
 type Mode = { kind: 'none' } | { kind: 'build'; where: 'planet' | 'fleet'; ambit: Ambit; slot: number }
   | { kind: 'move'; struct: string } | { kind: 'defend'; struct: string } | { kind: 'attack'; struct: string; weapon: WeaponSystem; picks: string[] };
@@ -424,7 +426,7 @@ export class CommandScreen extends PanelScreen {
       // What to do next comes first: it is the one thing a new commander most needs.
       this.advisor(p),
       h('div', { class: 'dcb-vitals' },
-        vital('charge', ch > 9999 ? '9999+' : String(ch), 'Charge', `Blocks since ${mine ? 'your' : 'their'} last action, one about every 6 seconds. Every move costs 1–8.`, 'wide ' + (ch >= 8 ? 'c-player' : 'c-warn'), battery),
+        vital('charge', ch > 9999 ? '9999+' : String(ch), 'Charge', `Blocks since ${mine ? 'your' : 'their'} last action, one every second or two. Every move costs 1–8.`, 'wide ' + (ch >= 8 ? 'c-player' : 'c-warn'), battery),
         vital('alpha', formatAlpha(p.alpha.toString()), 'Alpha', 'Refined alpha in the wallet. Raiders can’t take it.', 'wide c-player'),
         vital('ore', String(p.ore), 'Ore held', p.ore ? 'Raiders can steal stored ore. Refine it into alpha.' : 'Nothing at risk.', p.ore ? 'c-enemy hot' : ''),
         vital('mine', String(ore), 'Ore in ground', 'Ore left in the planet to mine.'),
@@ -546,7 +548,7 @@ export class CommandScreen extends PanelScreen {
       h('div', { class: 'sprite' }, img),
       h('div', { class: 'pips' }, ...Array.from({ length: t?.maxHealth || 0 }, (_, i) => h('i', { class: i < s.health ? '' : 'lost' }))),
       h('div', { class: 'nm t-tiny x-only' }, t?.classAbbreviation || t?.type || s.id),
-      !s.built ? h('div', { class: 'cd-prog' }, h('i', { style: `width:${task ? Math.min(100, ((task.best?.zeros || 0) / Math.max(1, pow.required(task))) * 100) : 4}%` })) : null,
+      !s.built ? h('div', { class: 'cd-prog' }, h('i', { style: `width:${task ? Math.max(4, pow.solved(task) ? 100 : Math.min(95, (pow.bits(task) / Math.max(1, Math.min(31, pow.required(task)))) * 100)) : 4}%` })) : null,
       s.defenders.length ? h('span', { class: 'cd-badge shield', title: `${s.defenders.length} defender(s)` }) : null,
       s.protectedStructIndex ? h('span', { class: 'cd-badge guard', title: 'Guarding another struct' }) : null,
       pending ? h('span', { class: 'cd-badge pend', title: pending.label }) : null);
@@ -563,7 +565,7 @@ export class CommandScreen extends PanelScreen {
       h('div', { class: 't-tiny c-hint' }, `${s.ambit} slot ${s.slot + 1} · ${s.built ? (s.online ? 'switched on' : 'switched off') : 'being built'}${s.hidden ? ' · hidden' : ''}`),
       t ? h('div', { class: 't-tiny c-hint' }, roleLine(t)) : null,
       h('div', { class: 't-tiny' }, `Health ${s.health}/${t?.maxHealth ?? '?'}`),
-      task ? h('div', { class: 't-tiny c-secondary' }, h('span', { class: 's-only' }, 'Your computer is solving the puzzle to finish it'), h('span', { class: 'x-only' }, `Proof: best ${task.best?.zeros ?? 0} / need ${pow.required(task)} zeros`)) : null);
+      task ? h('div', { class: 't-tiny c-secondary' }, h('span', { class: 's-only' }, 'Your computer is solving the puzzle to finish it'), h('span', { class: 'x-only' }, `Proof: best ${pow.bits(task)} / need ${pow.required(task)} bits`)) : null);
   }
 
   private pick(s: OwnedStruct) {
@@ -593,6 +595,7 @@ export class CommandScreen extends PanelScreen {
     };
     const tgt = p.target;
     const raid = tgt ? num(tgt.planetAttributes?.blockStartRaid) : 0;
+    const opens = firstLegal(raid, raidRange(num(tgt?.planetAttributes?.planetaryShield)));
     const enemies = this.enemyBoard(p);
     const cmd = empire.commands(p.playerId);
     return h('section', { class: 'cd-board panel ' + (away ? 'enemy' : '') },
@@ -601,7 +604,7 @@ export class CommandScreen extends PanelScreen {
       h('div', { class: 'panel-body col' },
         away && tgt ? h('div', { class: 'dcb-vitals' },
           vital('shield', tgt.planetAttributes?.planetaryShield || '0', 'Their shield', 'The higher it is, the harder the raid puzzle.', 'c-secondary'),
-          raid ? vital('clock', live.height > raid ? blocksToDuration(live.height - raid) : '#' + raid, 'Raid clock', `The raid puzzle started ${live.height > raid ? blocksToDuration(live.height - raid) + ' ago, at ' : 'at '}block #${raid}; it gets easier every block.`, 'c-enemy') : null) : null,
+          raid ? vital('clock', opens > live.height ? blocksToDuration(opens - live.height) : '✓', 'Raid puzzle', opens > live.height ? `The puzzle opens in about ${blocksToDuration(opens - live.height)}, at block #${opens}, then gets easier.` : 'The puzzle is open, and easier every few blocks.', 'c-enemy') : null) : null,
         cmd ? h('div', { class: 'row dcb-sail' }, dest, h('button', { class: 'btn danger', title: 'Sail there. A raid starts when you arrive.', onclick: go }, face('a'), 'Sail'), pill('target', 'Targets', 'Find planets worth raiding', () => openTargets(this.navigate))) : null,
         away ? h('div', { class: 'row' }, cmd ? pill('base', 'Home', 'Return home', () => this.guard(() => act.fleetMove(p, p.planetId)), 'btn') : null, pill('eye', 'Watch', 'Watch the target planet', () => this.navigate('/planet/' + f.locationId))) : null,
         enemies));
@@ -697,6 +700,7 @@ export class CommandScreen extends PanelScreen {
           vital('power', formatDraw(t.passiveDraw), 'Draw', 'Power it uses while switched on.'),
           ...weapons.map((w) => vital('target', `${w === 'primaryWeapon' ? t.primaryWeaponDamage : t.secondaryWeaponDamage}`, weaponLabel(t, w), `Reaches ${reachLabel(t, w)}; damage per hit.`, 'wide c-enemy', h('span', { class: 't-tiny c-hint dcb-sub' }, `${weaponLabel(t, w)} · ${reachLabel(t, w)}`))),
           s.defenders.length ? vital('shield', `×${s.defenders.length}`, 'Defended by', s.defenders.join(', '), 'c-secondary') : null),
+        rigKind(t) && s.built && p.steps.get(s.id) ? this.stepLine(p, s) : null,
         task ? taskRow(task) : null,
         actionBlock(p) ? h('div', { class: 't-tiny c-enemy' }, actionBlock(p)!) : null,
         h('div', { class: 'cd-verbs' + (actionBlock(p) ? ' blocked' : '') },
@@ -764,6 +768,14 @@ export class CommandScreen extends PanelScreen {
       this.open.missions ? h('div', { class: 'cd-mission-list' }, ...MISSIONS.map((m) => h('span', { class: 'chip ' + (m.done(p) ? 'player' : m === next ? 'warn' : ''), title: m.brief }, m.title))) : null);
   }
 
+  /** A rig's run of daily steps: a pip each, and where today's stands. */
+  private stepLine(p: PlayerState, s: OwnedStruct) {
+    const v = p.steps.get(s.id)!, x = stepText(v, p.day);
+    return h('div', { class: 'cd-steps', title: x.words },
+      h('div', { class: 'pips' }, ...Array.from({ length: v.required }, (_, i) => h('i', { class: i < v.progress ? '' : 'lost' }))),
+      h('span', { class: 't-tiny ' + (x.tone || 'c-hint') }, x.words));
+  }
+
   /* ── Work: proofs and this player's queue ─────────────────────────── */
 
   private paintWork(p: PlayerState) {
@@ -771,7 +783,7 @@ export class CommandScreen extends PanelScreen {
     const jobs = txq.jobs.filter((j) => j.playerId === p.playerId).slice(-6).reverse();
     const state = pow.rate ? 'solving · ' + fmtRate(pow.rate) : pow.settings.enabled ? 'idle' : 'paused';
     this.els.work.replaceChildren(
-      head('hash', 'Puzzles', 'Puzzles & moves: your computer solves a puzzle (proof of work) to finish each build, mining run, refining run and raid. Your queued moves are listed here too.',
+      head('hash', 'Puzzles', 'Puzzles & moves: your computer solves a puzzle (proof of work) to finish each build, daily mining or refining step, and raid. Your queued moves are listed here too.',
         pow.rate || !pow.settings.enabled ? h('span', { class: 'chip ' + (pow.rate ? 'player' : 'warn'), title: state }, pow.rate ? fmtRate(pow.rate) : 'paused') : null),
       h('div', { class: 'panel-body col cd-worklist scroll' },
         ...(tasks.length ? tasks.map(taskRow) : jobs.length ? [] : [tip(h('div', { class: 'dcb-empty' }, h('span', { html: icon('check', 36) }), h('span', { class: 't-label' }, 'Nothing to solve')), 'Nothing to solve', 'Nothing to solve right now. Builds, mining and raids give your computer puzzles to solve.')]),

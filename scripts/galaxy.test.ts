@@ -12,6 +12,7 @@ const mem = () => { const m = new Map<string, string>(); return { getItem: (k: s
 (globalThis as Record<string, unknown>).sessionStorage = mem();
 
 const { Snapshot, plausible, galaxy } = await import('../src/chain/galaxy');
+const { RIG_TYPES } = await import('../src/data/catalogue');
 const { parseGrass } = await import('../src/grass/grass');
 const { live } = await import('../src/chain/live');
 const { structsByIds, gridsFor, planetAttributeAll } = await import('../src/chain/reader');
@@ -63,6 +64,19 @@ s.applyGrass(P('block_raid_start', { block_start_raid: 98 }, 102));
 ok(s.planetAttrs('2-3').planetaryShield === '140' && s.planetAttrs('2-3').blockStartRaid === '98', 'shield and raid clock (the clock from the frame, not its height)');
 s.applyGrass(P('struct_block_ore_mine_start', { block: 101, planet_id: '2-3' }));
 ok(s.planetAttrs('2-3').blockStartOreMine === '101', 'the planet’s mining clock');
+{
+  // v0.24: the daily reset switches every rig off without a word; a sold ship is simply gone.
+  const x = new Snapshot();
+  const put = (id: string, type: number, status: number) => { x.putStruct({ id, type, owner: '1-7', locationType: 'planet', locationId: '2-3', ambit: 'land', slot: 0 }); x.putAttribute('struct', `1-${id}`, status); };
+  put('5-14', 14, 7); put('5-15', 15, 3); put('5-19', 19, 7); put('5-9', 9, 7);
+  x.putAttribute('planet', '12-2-3', 900); x.putAttribute('planet', '14-2-3', 1); x.putAttribute('planet', '0-2-3', 50);
+  x.lapse(RIG_TYPES);
+  const on = (id: string) => x.structFull(id)!.structAttributes!.isOnline;
+  ok(!on('5-14') && x.structFull('5-14')!.structAttributes!.isBuilt && on('5-19') && x.planetAttrs('2-3').blockStartOreMine === '0' && x.planetAttrs('2-3').oreMiningActiveQuantity === '0' && x.planetAttrs('2-3').planetaryShield === '50', 'the daily reset darkens extractors and refineries only, and clears their planet’s marks');
+  x.applyChain({ height: 5, hash: '', time: 0, events: [{ type: 'EventFleetDepotShipOut', data: { structId: '5-9', statusBefore: '7' } }] });
+  ok(!x.structs.has('5-9') && !x.structsAt('2-3').includes('5-9'), 'a ship sold to a Fleet Depot leaves its slot at once');
+  ok(x.putAttribute('grid', '15-4-1', '20000') && x.gridOf('4-1').connectionCapacityMaximum === '20000', 'a substation’s ceiling is grid attribute 15');
+}
 const G = (o: Record<string, unknown>) => frame({ subject: 'structs.grid.substation.4-1', category: 'load', object_id: '4-1', object_type: 'substation', attribute_type: 'load', updated_at: '2026-10-14T00:05:00Z', ...o });
 ok(s.applyGrass(G({ value_p: 2500000, value: 2500 })) && s.gridOf('4-1').load === '2500000', 'a grid frame patches its chain-precision value');
 ok(!s.applyGrass(G({ value: 3000 })) && s.gridOf('4-1').load === '2500000', 'never the display figure');

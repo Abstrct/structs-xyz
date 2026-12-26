@@ -13,6 +13,7 @@ import { MSGS, ENUMS, NESTED, PROTO_REF, type FieldSpec, type MsgSpec } from '..
 import { encodeMsg, typeUrlOf, validateMsg, type Msg } from '../wallet/encode';
 import { wallet } from '../wallet/wallet';
 import { txq } from '../wallet/queue';
+import { typeOf } from '../data/catalogue';
 import { empire } from '../game/empire';
 import { chainId, simulate, signTx, account, DEFAULT_GAS, FEE_DENOM, stripCosmosTail } from '../wallet/tx';
 import { openVault } from '../ui/vault';
@@ -29,7 +30,7 @@ interface Group { label: string; full: string; re: RegExp; ico: string; strip: s
 /* Each group named in plain words; the chain's own name for it (the message type prefix) is its
  * hover, and shows beside the word in Expert mode. */
 const GROUPS: Group[] = [
-  { label: 'Units', full: 'Your ships and buildings', re: /^MsgStruct/, ico: 'build', strip: 'Struct ' }, { label: 'Fleet', full: 'Your fleet', re: /^MsgFleet/, ico: 'ship', strip: 'Fleet ' },
+  { label: 'Units', full: 'Your ships and buildings', re: /^MsgStruct/, ico: 'build', strip: 'Struct ' }, { label: 'Ship market', full: 'Fleet Depots: guild shops for ships', re: /^MsgFleetDepot/, ico: 'ship', strip: 'Fleet Depot ' }, { label: 'Fleet', full: 'Your fleet', re: /^MsgFleet/, ico: 'ship', strip: 'Fleet ' },
   { label: 'Planet', full: 'Your planet', re: /^MsgPlanet/, ico: 'planet', strip: 'Planet ' }, { label: 'Commander', full: 'You, the commander', re: /^MsgPlayer/, ico: 'base', strip: 'Player ' },
   { label: 'Vaults', full: 'Alpha between player and guild vaults', re: /^MsgVault/, ico: 'alpha', strip: 'Vault ' },
   { label: 'Guild bank', full: 'Guild bank: tokens and their alpha', re: /^MsgGuildBank/, ico: 'bank', strip: 'Guild Bank ' }, { label: 'Team members', full: 'Joining and leaving a guild', re: /^MsgGuildMembership/, ico: 'team', strip: 'Guild Membership ' },
@@ -57,6 +58,9 @@ const PLAIN: Record<string, string> = {
   MsgStructDefenseSet: 'Guard', MsgStructDefenseClear: 'Unguard', MsgStructMove: 'Move', MsgStructStealthActivate: 'Stealth on', MsgStructStealthDeactivate: 'Stealth off',
   MsgStructActivate: 'Switch on', MsgStructDeactivate: 'Switch off', MsgStructDeactivateBatch: 'Switch off many', MsgStructTrash: 'Scrap',
   MsgStructGeneratorInfuse: 'Fuel a generator', MsgStructOreMinerComplete: 'Finish mining', MsgStructOreRefineryComplete: 'Finish refining',
+  MsgFleetDepotBuy: 'Buy a ship', MsgFleetDepotSell: 'Sell a ship', MsgFleetDepotUpdateListing: 'Set prices', MsgFleetDepotSabotage: 'Sabotage a dark depot',
+  MsgSubstationFleetDepotConnect: 'Plug a depot in', MsgSubstationFleetDepotDisconnect: 'Unplug a depot', MsgSubstationUpdateConnectionCapacityMaximum: 'Limit each player',
+  MsgProviderRecoverBalance: 'Collect what’s left', MsgVaultIBCTransfer: 'Send to another chain',
   MsgFleetMove: 'Fly', MsgPlanetExplore: 'Explore', MsgPlanetRaidComplete: 'Finish a raid', MsgPlanetUpdateName: 'Name it',
   MsgPlayerSend: 'Send from an address', MsgVaultSend: 'Send alpha', MsgPlayerUpdateName: 'Your name', MsgPlayerUpdatePfp: 'Your picture', MsgPlayerUpdatePfpClientRenderAttributes: 'Your face',
   MsgPlayerUpdatePrimaryAddress: 'Main key', MsgPlayerUpdateGuildRank: 'Set a rank',
@@ -90,6 +94,9 @@ const LABELS: Record<string, string> = {
   permissions: 'Permissions', permission: 'Permission', objectId: 'Object', power: 'Power', capacity: 'Capacity', duration: 'Duration',
   proof: 'Proof', nonce: 'Nonce', rate: 'Price', accessPolicy: 'Who can rent', owner: 'Owner', controller: 'Controller', guildRank: 'Rank', rank: 'Rank',
   ownerId: 'From vault', recipientOwnerId: 'To vault', targetRank: 'Rank to reach', maxPrice: 'Most you pay', expectedRank: 'Your rank now', expectedGuildId: 'Your guild now',
+  depotId: 'Depot', typeId: 'Ship type', recipientDepotId: 'To depot', quantity: 'How many', maximumTotal: 'Most you pay', minimumTotal: 'Least you take', deliveryMode: 'Delivery (fleet or depot)',
+  bid: 'Depot pays', ask: 'Depot asks', maximum: 'Most in stock', referenceHeight: 'Proof block', denom: 'Paid in', rateCapacity: 'Power per payment (mW)', batchSize: 'Rentals per go',
+  connectionCapacityMaximum: 'Most each (mW)', fromOwnerId: 'Vault owner', priorityDenoms: 'Coins to save first', sourceChannel: 'Channel', receiver: 'Send to',
 };
 /** The same field can mean something else in one message. */
 const LABELS_BY_MSG: Record<string, Record<string, string>> = {
@@ -105,8 +112,8 @@ function labelFor(msg: string, f: FieldSpec): string {
  * amounts and the names a move acts on; pictures, web addresses and other extras are optional). */
 const OPTIONAL = new Set(['pfp', 'endpoint', 'pfpClientRenderAttributes', 'playerPfp', 'playerPfpClientRenderAttributes', 'controller', 'owner', 'entrySubstationId', 'migrationSubstationId', 'proofPubKey', 'proofSignature',
   // v0.22: an empty owner selects the signer's own vault; an empty delegator, that vault's position.
-  'ownerId', 'delegator_address', 'expectedGuildId']);
-const NEEDED_NUMBERS = new Set(['structTypeId', 'amountAlpha', 'amountToken', 'power', 'capacity', 'duration', 'capacityIncrease', 'capacityDecrease', 'durationIncrease', 'targetRank', 'maxPrice']);
+  'ownerId', 'delegator_address', 'expectedGuildId', 'fromOwnerId', 'priorityDenoms', 'packetMemo', 'recipientDepotId']);
+const NEEDED_NUMBERS = new Set(['structTypeId', 'amountAlpha', 'amountToken', 'power', 'capacity', 'duration', 'capacityIncrease', 'capacityDecrease', 'durationIncrease', 'targetRank', 'maxPrice', 'typeId', 'quantity', 'maximumTotal', 'referenceHeight']);
 function isRequired(f: FieldSpec): boolean {
   if (OPTIONAL.has(f.name) || f.kind === 'bool' || f.kind === 'enum' || f.kind === 'msg') return false;
   if (f.kind === 'string' || f.kind === 'coin' || f.kind === 'dec') return true;
@@ -129,6 +136,10 @@ function exampleFor(msg: string, f: FieldSpec): string {
     case 'protectedStructId': return armed[1]?.id || mine[1]?.id || '5-1205';
     case 'weaponSystem': return 'primaryWeapon';
     case 'playerId': case 'objectId': case 'ownerId': return me?.playerId || someone?.id || '1-404';
+    case 'depotId': case 'recipientDepotId': return '12-1';
+    case 'typeId': return '9';
+    case 'deliveryMode': return 'fleet';
+    case 'denom': return `uguild.${me?.guildId || '0-1'}`;
     case 'recipientOwnerId': return someone?.id || pick(1)?.id || '1-7';
     case 'planetId': return me?.planetId || someone?.planetId || '2-1';
     case 'destinationLocationId': return someone?.planetId || pick(1)?.planetId || '2-7';
@@ -526,7 +537,7 @@ function optionsFor(f: FieldSpec): [string, string][] {
 function chargeFor(msg: string, values: Record<string, unknown>, p?: { structs: Map<string, { type?: { activateCharge: number; buildCharge: number; defendChangeCharge: number; moveCharge: number; stealthActivateCharge: number; primaryWeaponCharge: number; secondaryWeaponCharge: number } }> }): number | undefined {
   const sid = String(values.structId || values.operatingStructId || values.defenderStructId || '');
   const t = p?.structs.get(sid)?.type;
-  if (msg === 'MsgStructBuildInitiate') return 8;
+  if (msg === 'MsgStructBuildInitiate') return typeOf(Number(values.structTypeId))?.buildCharge;
   if (!t) return undefined;
   switch (msg) {
     case 'MsgStructActivate': return t.activateCharge;
@@ -540,7 +551,10 @@ function chargeFor(msg: string, values: Record<string, unknown>, p?: { structs: 
 }
 
 /** Selectors the v0.22 CLI takes as flags, not positional arguments (vault-send's owners stay positional). */
-const CLI_FLAGS: Record<string, string> = { ownerId: '--owner-id', delegator_address: '--delegator-address', expectedGuildId: '--expected-guild-id' };
+const CLI_FLAGS: Record<string, string> = { ownerId: '--owner-id', delegator_address: '--delegator-address', expectedGuildId: '--expected-guild-id',
+  fromOwnerId: '--from-owner-id', priorityDenoms: '--priority-denoms', rateCapacity: '--rate-capacity', batchSize: '--batch-size',
+  timeoutHeight: '--packet-timeout-height', timeoutRevision: '--packet-timeout-revision', timeoutTimestamp: '--packet-timeout-timestamp', packetMemo: '--packet-memo' };
+const AMBIT_WORDS = ['none', 'water', 'land', 'air', 'space'];
 
 /** structsd tx structs <kebab-rpc> <positional args…> [--flags] — for players who live in a terminal. */
 function cliFor(spec: MsgSpec, values: Record<string, unknown>): string {
@@ -550,7 +564,14 @@ function cliFor(spec: MsgSpec, values: Record<string, unknown>): string {
     if (typeof v === 'object' && v) return `${(v as { amount: string }).amount}${(v as { denom: string }).denom}`;
     return String(v);
   };
-  const flag = (f: FieldSpec) => spec.rpc !== 'VaultSend' && CLI_FLAGS[f.name];
+  // Two commands for one message: a ship for your fleet, or stock for a depot you run.
+  if (spec.rpc === 'FleetDepotBuy') {
+    const v = (k: string) => (values[k] == null || values[k] === '' ? `<${k}>` : text(values[k]));
+    const head = `${v('depotId')} ${v('typeId')} ${v('denom')} ${v('maximumTotal')}`;
+    const tail = values.deliveryMode === 'depot' ? `fleet-depot-import ${head} ${v('recipientDepotId')} ${v('quantity')}` : `fleet-depot-buy ${head} ${AMBIT_WORDS[Number(values.operatingAmbit)] ?? v('operatingAmbit')} ${v('slot')}`;
+    return `structsd tx structs ${tail} --from <key> --gas auto --fees 0ualpha -y`;
+  }
+  const flag = (f: FieldSpec) => !(f.name === 'ownerId' && /^Vault/.test(spec.rpc)) && CLI_FLAGS[f.name];
   const fields = spec.fields.filter((f) => f.name !== 'creator' && !f.deprecated);
   const args = fields.filter((f) => !flag(f)).map((f) => (values[f.name] == null || values[f.name] === '' ? `<${f.name}>` : text(values[f.name])));
   const flags = fields.filter((f) => flag(f) && values[f.name] != null && values[f.name] !== '').map((f) => `${flag(f)} ${text(values[f.name])}`);

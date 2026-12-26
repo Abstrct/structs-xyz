@@ -114,7 +114,7 @@ ok(state() === 'open' && host.logins.length === before, 'a cookie the browser al
 const sf = structFromRow(STRUCT_ROWS[1] as never, WORK as never);
 ok(sf.Struct.operatingAmbit === 'space' && sf.Struct.slot === '1' && sf.Struct.type === '3', 'a guild row keeps the LCD’s struct fields (strings, as the LCD sends them)');
 ok(sf.structAttributes?.isMaterialized && !sf.structAttributes.isBuilt && sf.structAttributes.blockStartBuild === '95' && sf.structAttributes.protectedStructIndex === '1', 'status bits become the LCD’s flags; the build clock comes from the guild’s work list; protecting 5-1 is index 1');
-ok(JSON.stringify(structFromRow(STRUCT_ROWS[0] as never, WORK as never).structDefenders) === '["5-2"]' && (structFromRow(STRUCT_ROWS[0] as never, WORK as never).structAttributes as Record<string, unknown>).blockStartOreMine === '90', 'defenders arrive as jsonb text, the mining clock from work');
+ok(JSON.stringify(structFromRow(STRUCT_ROWS[0] as never, WORK as never).structDefenders) === '["5-2"]', 'defenders arrive as jsonb text');
 live.height = 100;
 calls.length = 0;
 const got = await structsByIds(['5-1', '5-2', '5-9'], ['1-77'], undefined, { fresh: true });

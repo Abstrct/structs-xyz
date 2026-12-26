@@ -1000,7 +1000,7 @@ export class GalaxyScreen implements Screen {
         ...(store.coreLoaded ? [
           store.maxPlanetIndex ? stat('explore', formatInt(store.maxPlanetIndex), 'Worlds discovered') : null,
           stat('team', formatInt(store.players.size), 'Commanders'),
-          live.height ? h('span', { class: 'x-only x-contents' }, stat('clock', formatInt(live.height), 'Block (a new one every ~6 s)')) : null,
+          live.height ? h('span', { class: 'x-only x-contents' }, stat('clock', formatInt(live.height), `Block (a new one every ~${live.blockTime.toFixed(1)} s)`)) : null,
         ].filter((x): x is HTMLSpanElement => !!x) : []));
     };
     paint();

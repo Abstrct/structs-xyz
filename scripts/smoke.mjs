@@ -47,7 +47,7 @@ const ROUTES = [
   { hash: '/command', online: /enlist/i, offline: /enlist/i },
   // An idle engine shows one line ("Starts when you build"); a busy one its hashrate.
   { hash: '/ops/proofs', online: /hashrate|starts when you build/i, offline: /hashrate|starts when you build/i },
-  { hash: '/forge/MsgStructAttack', online: /struct attack/i, offline: /struct attack/i },
+  { hash: '/forge/MsgStructAttack', online: /struct ?attack/i, offline: /struct ?attack/i },
   { hash: '/intel/activity', online: /activity/i, offline: /activity/i },
   { hash: '/guild/0-5', online: /roster/i, offline: /registry|roster/i },
   { hash: '/comms', online: /channel/i, offline: /channel/i },

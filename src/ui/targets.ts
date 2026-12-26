@@ -26,7 +26,7 @@ export function openTargets(navigate: (hash: string) => void) {
       h('div', { class: 'row' }, h('span', { class: 't-label-lg c-enemy' }, t.name), h('span', { class: 'chip' }, store.guildTag(t.guildId))),
       h('div', { class: 'row t-tiny c-hint wrap' },
         h('span', { class: 'c-warn' }, `${t.ore} ore in hold`), h('span', null, `shield ${t.shield}`), h('span', null, `${t.structs} machines`),
-        t.idle ? h('span', null, t.idle > 600 ? `away for ${blocksToDuration(t.idle)}` : 'playing now') : null)),
+        t.idle ? h('span', null, t.idle > 2250 ? `away for ${blocksToDuration(t.idle)}` : 'playing now') : null)),
     h('div', { class: 'row' },
       h('button', { class: 'btn ghost mini', title: 'Look at the planet first', onclick: () => { back.remove(); navigate('/planet/' + t.planetId); } }, 'Look'),
       me ? h('button', { class: 'btn danger mini', onclick: () => {

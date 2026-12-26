@@ -12,7 +12,7 @@ import { live } from '../chain/live';
 import { empire, type PlayerState } from './empire';
 import { act, buildBlock, reservedSlots } from './actions';
 import { explore, joinGuild, planetSpent } from './onboard';
-import { typeOf, type StructType } from '../data/catalogue';
+import { rigKind, typeOf, type StructType } from '../data/catalogue';
 import { safeEach } from '../core/util';
 import { leader } from '../core/leader';
 import { num } from '../chain/lcd';
@@ -59,7 +59,7 @@ class Replicants {
     try { Object.assign(this.doctrine, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* defaults */ }
     if (typeof window === 'undefined') return;
     // A refused move benches that player for a while, so the same mistake isn't queued every tick.
-    txq.onSettled((j) => { if (j.status === 'failed' && (j.source === 'replicant' || j.source === 'autopilot')) this.benched.set(j.account, live.height + 15); });
+    txq.onSettled((j) => { if (j.status === 'failed' && (j.source === 'replicant' || j.source === 'autopilot')) this.benched.set(j.account, live.height + 60); });
     live.onBlock((b) => { if (b.height - this.lastRun >= 2) { this.lastRun = b.height; void this.tick(); } });
   }
 
@@ -181,8 +181,9 @@ class Replicants {
     }
     const underway = [...p.structs.values()].find((s) => !s.built && !s.destroyed);
     if (underway) return `Building ${underway.type?.type || 'a struct'} (the proof engine is on it)`;
-    const mining = [...p.structs.values()].some((s) => s.built && s.online && s.type?.planetaryMining !== 'noPlanetaryMining');
-    return mining ? (role === 'bait' ? 'Mining · ore piles up as bait' : 'Mining and refining') : 'Waiting for power';
+    const steps = [...p.steps.values()];
+    if (steps.some((v) => v.online)) return role === 'bait' ? 'Mining · ore piles up as bait' : 'Working on today’s steps';
+    return steps.length && steps.every((v) => v.solvedToday || v.activationBlocker === 'no_ore') ? 'Today’s steps are done' : 'Waiting for power';
   }
 
   private power(p: PlayerState, src: string): string | null {
@@ -190,11 +191,13 @@ class Replicants {
     let load = p.load + p.structsLoad;
     for (const s of p.structs.values()) {
       if (!s.built || s.online || s.destroyed || !s.type) continue;
+      // An extractor or refinery runs one step a day: only when today's is still to do (and known to be).
+      if (rigKind(s.type) && (!p.steps.has(s.id) || p.steps.get(s.id)!.activationBlocker)) continue;
       const draw = BigInt(s.type.passiveDraw);
       if (load + draw > cap) continue;
       act.activate(p, s, src);
       load += draw;
-      return `Powering up ${s.type.type}`;
+      return rigKind(s.type) ? `Today’s step: ${s.type.type}` : `Powering up ${s.type.type}`;
     }
     return null;
   }

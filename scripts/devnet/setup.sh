@@ -19,6 +19,9 @@ P2P_PORT="${P2P_PORT:-36656}"
 API_PORT="${API_PORT:-31317}"
 GRPC_PORT="${GRPC_PORT:-39090}"
 BLOCK_TIME="${BLOCK_TIME:-1s}"
+# The production day: mining and refining go one step a day, so a short one shows whole runs.
+DAY_SECONDS="${DAY_SECONDS:-86400}"
+STEP_WORK="${STEP_WORK:-600000000}"
 NODE="tcp://127.0.0.1:${RPC_PORT}"
 KR=(--home "$H" --keyring-backend test)
 TXF=(--home "$H" --keyring-backend test --chain-id "$CHAIN_ID" --node "$NODE" --gas auto --gas-adjustment 1.5 --output json --yes)
@@ -57,6 +60,7 @@ tx() {
   sleep 1.2   # one tx per address per block (structs ante 2041)
 }
 addr() { "$STRUCTSD" keys show "$1" -a "${KR[@]}"; }
+vault_of() { "$STRUCTSD" query structs vault "$1" "${Q[@]}" | jq -r .address; }
 player_of() { "$STRUCTSD" query structs address "$1" "${Q[@]}" | jq -r '.playerId // empty'; }
 
 cmd_init() {
@@ -77,9 +81,9 @@ cmd_init() {
   "$STRUCTSD" keys add tp1 --recover --index 1 --source "$H/test-mnemonic.txt" "${KR[@]}" >/dev/null 2>&1
   "$STRUCTSD" keys add tp2 --recover --index 2 --source "$H/test-mnemonic.txt" "${KR[@]}" >/dev/null 2>&1
 
-  # Genesis: the repo's config.yml overrides (ualpha everywhere, dev-sized guild charter).
+  # Genesis: the repo's config.yml overrides (ualpha everywhere, dev-sized guild charter), and the production day.
   local g="$H/config/genesis.json"
-  jq '
+  jq --argjson day "$DAY_SECONDS" --arg work "$STEP_WORK" '
     .app_state.staking.params.bond_denom = "ualpha"
     | .app_state.crisis.constant_fee.denom = "ualpha"
     | .app_state.gov.params.min_deposit = [{denom:"ualpha",amount:"10000000"}]
@@ -91,6 +95,7 @@ cmd_init() {
     | .app_state.slashing.params.min_signed_per_window = "0.05"
     | .app_state.structs.params.guildCharterDifficultyRange = "2"
     | .app_state.structs.params.guildCharterReactorAge = "5"
+    | .app_state.structs.params.production = {work: $work, windowSeconds: $day, mineSteps: 3, refineSteps: 6}
     | .app_state.bank.denom_metadata = [{name:"alpha",description:"Alpha Matter",base:"ualpha",display:"alpha",symbol:"ALPHA",
         denom_units:[{denom:"ualpha",exponent:0},{denom:"malpha",exponent:3},{denom:"alpha",exponent:6}]}]
   ' "$g" > "$g.tmp" && mv "$g.tmp" "$g"
@@ -147,13 +152,13 @@ cmd_stop() {
 
 cmd_bootstrap() {
   wait_height 2
-  local alice bob val p1 cap alloc sub reactor eligible guild
+  local alice bob val p1 cap alloc sub reactor guild
   alice=$(addr alice); bob=$(addr bob)
   val=$("$STRUCTSD" query staking validators "${Q[@]}" | jq -r '.validators[0].operator_address')
   p1=$(player_of "$alice"); [ -n "$p1" ] || die "alice has no player (genesis validator should)"
   log "alice = player $p1"
 
-  # Alice: allocation → substation → guild (the reactor's proof-free charter, per tests/test_chain.sh).
+  # Alice: allocation → substation → guild (paid from her vault, per tests/test_chain.sh).
   if [ "$("$STRUCTSD" query structs player "$p1" "${Q[@]}" | jq -r '.Player.guildId // ""')" = "" ]; then
     alloc=$("$STRUCTSD" query structs allocation-all "${Q[@]}" | jq -r --arg p "$p1" '[(.Allocation // [])[] | select(.sourceObjectId==$p)] | last | .id // empty')
     if [ -z "$alloc" ]; then
@@ -167,8 +172,8 @@ cmd_bootstrap() {
       sub=$("$STRUCTSD" query structs allocation "$alloc" "${Q[@]}" | jq -r '.Allocation.destinationId')
     fi
     reactor=$("$STRUCTSD" query structs reactor-all "${Q[@]}" | jq -r '.Reactor[0].id')
-    eligible=$("$STRUCTSD" query structs reactor-all "${Q[@]}" | jq -r '.Reactor[0].guildCharterEligibleHeight // 0')
-    wait_height "$eligible"
+    # Founding costs two alpha from the founder's vault (v0.22).
+    tx bank send "$bob" "$(vault_of "$p1")" 5000000ualpha --from bob
     tx structs guild-create "$reactor" "devnet.local" "$sub" --from alice
   fi
   reactor=$("$STRUCTSD" query structs reactor-all "${Q[@]}" | jq -r '.Reactor[0].id')

@@ -50,7 +50,7 @@ window.e2e = {
   },
   powView() {
     const p = window.__structs.pow;
-    return { rate: Math.round(p.rate), gpu: p.gpu, tasks: [...p.tasks.values()].map((t) => ({ id: t.id, status: t.status, best: t.best && t.best.zeros, req: p.required(t), hashes: t.hashes, workers: t.workers, err: t.error, job: t.jobId })) };
+    return { rate: Math.round(p.rate), gpu: p.gpu, tasks: [...p.tasks.values()].map((t) => ({ id: t.id, status: t.status, best: p.bits(t), req: p.required(t), hashes: t.hashes, workers: t.workers, err: t.error, job: t.jobId })) };
   },
 };
 'helpers ready';

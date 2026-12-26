@@ -244,7 +244,7 @@ function buildTopbar() {
     const ok = liveState === 'live';
     conn.className = 'tb-conn ' + (ok ? 'ok' : liveState === 'connecting' ? 'warn' : 'bad');
     conn.title = (ok ? 'Connected to the galaxy' : liveState === 'connecting' ? 'Connecting to the galaxy…' : 'Can’t reach the galaxy right now')
-      + (height ? ` · block ${height.toLocaleString('en-US')} (a new one every ~6 s)` : '')
+      + (height ? ` · block ${height.toLocaleString('en-US')} (a new one every ~${live.blockTime.toFixed(1)} s)` : '')
       + ` · event stream ${grassState === 'live' ? 'live' : grassState === 'down' ? 'down' : 'connecting'} · click for system health`;
   };
   live.onState((st) => {

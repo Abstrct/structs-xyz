@@ -28,7 +28,7 @@ const HOW: Record<string, string> = {
   '/ops/proofs': 'The puzzle solver: how hard your computer works (CPU threads, plus the graphics card through WebGPU) and every puzzle in progress.',
   '/ops/replicants': 'Make robot helpers: more players from your own key, each with a job.',
   '/ops/orders': 'The rules your robot helpers follow, shown as the program they run, plus your commander’s autopilot.',
-  '/forge': 'Build any of the game’s 101 messages by hand and see it written as code, with a dry run to test it.',
+  '/forge': 'Build any of the game’s 110 messages by hand and see it written as code, with a dry run to test it.',
 };
 
 let tabNow: Tab = 'start';

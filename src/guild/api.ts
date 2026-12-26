@@ -8,7 +8,7 @@
 import { guildFetch, GuildBlockedError, noteUnauthorized } from './transport';
 import { cached } from '../cache/idb';
 
-/** `meta` (v0.22 guild webapps, structs.api_readiness): which chain and protocol the rows describe,
+/** `meta` (structs.api_readiness): which chain and protocol the rows describe,
  * how far the indexer is, and whether they are good enough to sign from (`transaction_ready`). */
 export interface ApiMeta {
   height?: number | string; chain_id?: string; protocol?: string; api_contract?: string; cache_epoch?: string;
@@ -77,11 +77,19 @@ export interface StructStatusCounts { materialized: number; built: number; onlin
 export interface FleetRow { id: string; owner: string; map: string; location_type: string; location_id: string; status: string; location_list_forward: string; location_list_backward: string; command_struct: string }
 export interface InfusionRow { destination_id: string; address: string; destination_type: string; player_id: string; fuel: Num; defusing: Num; power: Num; ratio: Num; commission: Num; created_at: string; updated_at: string }
 export interface AllocationRow { id: string; allocation_type: string; source_id: string; index: number; destination_id: string; creator: string; controller: string }
-export interface ProviderRow { id: string; owner: string; substation_id: string; rate_amount: Num; rate_denom: string; access_policy: string; capacity_minimum: Num; capacity_maximum: Num; duration_minimum: Num; duration_maximum: Num; guild_id?: string; committed_capacity?: Num; alpha_equivalent_rate_p?: string }
+export interface ProviderRow { id: string; owner: string; substation_id: string; rate_amount: Num; rate_denom: string; access_policy: string; rate_capacity?: Num; closing?: boolean; reserve_set_aside?: boolean; capacity_minimum: Num; capacity_maximum: Num; duration_minimum: Num; duration_maximum: Num; guild_id?: string; committed_capacity?: Num; alpha_equivalent_rate_p?: string }
 export interface AgreementRow { id: string; provider_id: string; allocation_id: string; capacity: Num; start_block: number; end_block: number; creator: string; owner: string; blocks_remaining?: number; escrow_remaining?: Num }
 export interface PermissionRow { id: string; object_type: string; object_index: number; object_id: string; player_id: string; val: number; updated_at: string }
 export interface LedgerRow { id: number; address: string; counterparty: string; amount: Num; denom: string; action: string; direction: string; time: string; counterparty_player_id?: string; counterparty_username?: string; block_height?: number; amount_p?: string }
-export interface WorkRow { object_id: string; player_id: string; target_id: string; category: 'BUILD' | 'MINE' | 'REFINE' | 'RAID'; block_start: number; difficulty_target: number; location_type?: string; location_id?: string; planet_id?: string }
+/** v0.24 work rows. Per player each carries its challenge (hex), and `score_limit`, which for a
+ * build or raid is only a snapshot at the indexed height. `difficulty_target` is on the guild and
+ * network lists alone: a build's or raid's range, a daily step's expected guesses. */
+export interface WorkRow {
+  object_id: string; player_id: string; target_id: string; category: 'BUILD' | 'MINE' | 'REFINE' | 'RAID'; block_start: Num;
+  location_type?: string; location_id?: string; planet_id?: string; difficulty_target?: Num;
+  proof_version?: number; challenge?: string; work_range?: string | null; score_limit?: string; first_legal_height?: string;
+  deadline?: string | null; step?: number | null; status?: string; submission_blocker?: string | null;
+}
 export type LeaderboardKind = 'player' | 'guild' | 'reactor' | 'substation' | 'provider';
 export interface LeaderPlayer { player_id: string; username: string; guild_id: string; alpha_balance_p: string; alpha_value_p: string }
 export interface LeaderGuild { guild_id: string; name: string; onchain_name: string; player_count: number; collateral_p: string; supply_p: string; ratio: Num; member_capacity_p: string; member_load_p: string; shared_connection_capacity_p: string }
@@ -150,8 +158,8 @@ export class GuildApi {
 
   /** A cached GET: shared across tabs of the app via IndexedDB, stale-while-revalidate. */
   cachedGet<T>(path: string, ttlMs: number, q?: Record<string, string | number | boolean | undefined | null>, onUpdate?: (v: T) => void): Promise<T> {
-    // The namespace names the protocol: rows cached from a v0.21 indexer are never served as v0.22's.
-    return cached(`${this.guildId}:${path}${qs(q)}`, ttlMs, () => this.get<T>(path, q), { ns: 'guild-api-v022', staleWhileRevalidate: true, onUpdate });
+    // The namespace names the protocol: rows cached from an older protocol are never served as this one's.
+    return cached(`${this.guildId}:${path}${qs(q)}`, ttlMs, () => this.get<T>(path, q), { ns: 'guild-api-v024', staleWhileRevalidate: true, onUpdate });
   }
 
   /** One page (1-based) of a `/page/{n}` route. */

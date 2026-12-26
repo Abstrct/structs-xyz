@@ -43,7 +43,9 @@ const STATUS_BITS: [number, string][] = [[1, 'materialized'], [2, 'built'], [4, 
 /** What changed between two struct status masks, as a verb phrase. */
 export function statusChange(now: number, old: number): { text: string; tone: Tone } {
   const gained = now & ~old, lost = old & ~now;
+  if (gained & 256) return { text: 'was sold to a Fleet Depot', tone: 'neutral' };
   if (gained & 32) return { text: 'was destroyed', tone: 'enemy' };
+  if (gained & 128) return { text: 'was bought from a Fleet Depot', tone: 'player' };
   if (gained & 2 && gained & 4) return { text: 'finished building and came online', tone: 'player' };
   if (gained & 2) return { text: 'finished building', tone: 'player' };
   if (gained & 4) return { text: 'came online', tone: 'player' };
@@ -99,9 +101,11 @@ export function describe(e: GrassEvent, names: Names): Described {
     case 'struct_block_build_start':
       return out('hint', 'Build', [...who(e.playerId), t(' began building struct '), id(d.struct_id), t(' on '), id(e.planetId)]);
     case 'struct_block_ore_mine_start':
-      return out('neutral', 'Mine', [...who(e.playerId), t(' started a mining cycle on '), id(d.planet_id || e.planetId)]);
+      if (!n(d.block)) return out('hint', 'Mine', [...who(e.playerId), t(' ended the day’s mining on '), id(d.planet_id || e.planetId)]);
+      return out('neutral', 'Mine', [...who(e.playerId), t(' started today’s mining on '), id(d.planet_id || e.planetId)]);
     case 'struct_block_ore_refine_start':
-      return out('neutral', 'Refine', [...who(e.playerId), t(' started a refining cycle on '), id(d.planet_id || e.planetId)]);
+      if (!n(d.block)) return out('hint', 'Refine', [...who(e.playerId), t(' ended the day’s refining on '), id(d.planet_id || e.planetId)]);
+      return out('neutral', 'Refine', [...who(e.playerId), t(' started today’s refining on '), id(d.planet_id || e.planetId)]);
     case 'struct_move':
       return out('hint', 'Move', [...who(e.playerId), t(' moved struct '), id(d.struct_id), t(` to ${d.ambit || '?'} slot ${d.slot ?? '?'}`)]);
     case 'struct_defense_add':
@@ -158,7 +162,7 @@ export function describe(e: GrassEvent, names: Names): Described {
       const action = String(data.action || e.category);
       const amount = amountText(data.amount_p ?? data.amount, String(data.denom || ''));
       const cp = data.counterparty_player_id && data.counterparty_player_id !== 'noPlayer' ? String(data.counterparty_player_id) : null;
-      const verb: Record<string, string> = { sent: 'sent', received: 'received', mined: 'mined', refined: 'refined', seized: 'seized', forfeited: 'lost', infused: 'infused', minted: 'minted', burned: 'burned',
+      const verb: Record<string, string> = { sent: 'sent', received: 'received', mined: 'mined', refined: 'refined', seized: 'seized', forfeited: 'lost', infused: 'infused', purchase: 'paid a Fleet Depot', sale: 'was paid by a Fleet Depot', ibc_sent: 'sent to another chain', ibc_received: 'received from another chain', ibc_refunded: 'got back from another chain', minted: 'minted', burned: 'burned',
         defusion_started: 'began defusing', defusion_completed: 'finished defusing', defusion_cancelled: 'cancelled defusing', migrated: 'migrated', genesis: 'started with', diversion_started: 'began diverting', diversion_completed: 'diverted' };
       const tone: Tone = action === 'seized' ? 'enemy' : action === 'forfeited' ? 'warn' : action === 'refined' || action === 'received' ? 'player' : 'neutral';
       const tail: Part[] = cp ? [t(action === 'received' ? ' from ' : action === 'sent' ? ' to ' : ' · '), ...who(cp)] : [];

@@ -65,7 +65,7 @@ export function mountPower(ctx: EcoCtx) {
 function hero(m: Mine) {
   const gh = gridHealth(m.grid);
   const sub = m.player.substationId ? eco.galaxy?.subs.get(m.player.substationId) : undefined;
-  const after1 = sub ? connectionShare(sub.capacity, sub.load, sub.connections + 1n) : 0n;
+  const after1 = sub ? connectionShare(sub.capacity, sub.load, sub.connections + 1n, sub.max) : 0n;
   const dilution = sub ? m.grid.connectionCapacity - after1 : 0n;
   const commission = eco.galaxy?.reactors.find((r) => r.guildId === m.player.guildId)?.defaultCommission ?? 40_000_000_000_000_000n;
   const toDark = gh.headroom > 0n ? alphaForPower(gh.headroom, commission) : 0n;
@@ -186,14 +186,14 @@ function substationCard(ctx: EcoCtx, m: Mine) {
       if (!target) return;
       void act(ctx, {
         title: 'Connect to substation', label: `Connect ${m.playerId} to ${target.id}`,
-        text: `${m.label} (${m.playerId}) plugs into substation ${target.id}. Its free power (${powerText(target.capacity - target.load)}) is split ${target.connections + 1n} ways, so you would draw about ${powerText(connectionShare(target.capacity, target.load, target.connections + 1n))}. Needs connection permission (bit 1024) on both the substation and the player.`,
+        text: `${m.label} (${m.playerId}) plugs into substation ${target.id}. Its free power (${powerText(target.capacity - target.load)}) is split ${target.connections + 1n} ways, so you would draw about ${powerText(connectionShare(target.capacity, target.load, target.connections + 1n, target.max))}. Needs connection permission (bit 1024) on both the substation and the player.`,
         msgs: [M('MsgSubstationPlayerConnect', { substationId: target.id, playerId: m.playerId })],
       });
     }, 'solid mini');
     const pv = preview([s.sel], () => {
       const t = g?.subs.get(s.sel.value);
       if (!t) return { lines: ['Pick a substation'], ok: false };
-      const share = connectionShare(t.capacity, t.load, t.connections + (t.id === m.player.substationId ? 0n : 1n));
+      const share = connectionShare(t.capacity, t.load, t.connections + (t.id === m.player.substationId ? 0n : 1n), t.max);
       const after = gridHealth({ ...m.grid, connectionCapacity: share });
       return { lines: [`Your share would be ≈ ${powerText(share)} (est.) → headroom ${powerText(after.headroom)}`], ok: t.id !== m.player.substationId, tone: after.online ? '' : 'warn' };
     }, go);
@@ -243,10 +243,10 @@ function substationCard(ctx: EcoCtx, m: Mine) {
   return section(`Substation ${sub.id}`, `${sub.name ? '“' + sub.name + '” · ' : ''}owned by ${owner?.name || sub.owner}${owner?.guildId ? ' · ' + guildLabel(owner.guildId).name : ''}`, [
     tools, cf?.holder, mf?.holder,
     h('div', { class: 'eco-tiles' },
-      tile('Capacity', powerText(sub.capacity), `${ins.length} allocations in`, '', 'power'),
+      tile('Capacity', powerText(sub.capacity), `usable: 90% of the ${powerText(sub.raw)} allocated in (${ins.length} allocations)`, '', 'power'),
       tile('Out', powerText(sub.load), `allocated out: ${outs.length} allocations`, '', 'send'),
       tile('Players', String(sub.connections), `connections${store.coreLoaded ? `: ${conn.length} on the roster` : ''}`, '', 'team'),
-      tile('Each', powerText(sub.share), 'per connection: everyone draws this', 'player', 'power')),
+      tile('Each', powerText(sub.share), `per connection: everyone draws this${sub.max ? `, never more than ${powerText(sub.max)}` : ''}`, 'player', 'power')),
     meter([{ value: sub.load, cls: 'alloc', title: 'Allocated out' }, { value: sub.capacity - sub.load > 0n ? sub.capacity - sub.load : 0n, cls: 'share', title: 'Shared among connections' }], sub.capacity),
     h('span', { class: 't-label c-hint', title: 'Power allocated into this substation' }, 'In'),
     ins.length ? h('div', { class: 'eco-list' }, ...ins.map((a) => allocLine(ctx, a, 'in'))) : empty('Nothing in', 'Nothing allocated in.'),
@@ -436,12 +436,27 @@ function mySubstations(ctx: EcoCtx, m: Mine) {
         const go = btn('Rename', () => void act(ctx, { title: 'Rename substation', label: `Name ${s.id}`, text: `Substation ${s.id} will be called “${f.input.value.trim()}”.`, msgs: [M('MsgSubstationUpdateName', { substationId: s.id, name: f.input.value.trim() })] }), 'solid mini');
         return h('div', { class: 'eco-form inline' }, f.el, go);
       }) : null;
+      // v0.23: a ceiling on what one connection draws, so a big substation isn't drained by its first players.
+      const lim = can ? disclose(ctx, 'sm:' + s.id, 'Limit', () => {
+        const f = field(ctx, 'sm-v:' + s.id, { placeholder: s.max ? formatDecimal(s.max, 6) : 'none', unit: 'kW', label: 'Most each', hint: 'The most power one connected player may draw; 0 for no limit' });
+        const value = () => (/^\s*0+(\.0*)?\s*$/.test(f.input.value) ? 0n : parsePower(f.input.value));
+        const go = btn('Set', () => {
+          const v = value();
+          if (v == null) return;
+          void act(ctx, { title: 'Limit each connection', label: `${s.id}: ${v ? `at most ${powerText(v)} each` : 'no limit'}`,
+            text: v ? `Each player on substation ${s.id} draws at most ${powerText(v)}. It is a ceiling, not a promise: they still share what there is.` : `Substation ${s.id} splits all its spare power among its players, with no ceiling.`,
+            msgs: [M('MsgSubstationUpdateConnectionCapacityMaximum', { substationId: s.id, connectionCapacityMaximum: v.toString() })] });
+        }, 'solid mini');
+        const pv = preview([f.input], () => { const v = value(); return v == null ? { lines: ['Power per player, or 0 for no limit'], ok: false } : { lines: [`Each would draw ≈ ${powerText(connectionShare(s.capacity, s.load, s.connections || 1n, v))} (now ${powerText(s.share)})`], ok: v !== s.max }; }, go);
+        return h('div', { class: 'eco-form inline' }, f.el, pv, go);
+      }) : null;
+      if (lim) lim.button.title = 'The most one connected player may draw';
       return h('div', { class: 'eco-item' },
         h('div', { class: 'spread' }, h('span', { class: 'eco-id' }, `${s.id}${s.name ? ' “' + s.name + '”' : ''}`),
           h('span', { class: 'dct-stats', title: `${powerText(s.capacity)} · ${s.connections} connections · ${powerText(s.share)} each` }, powerEl(s.capacity), amount('team', String(s.connections)), amount('power', powerText(s.share), 'Each player gets'))),
         meter([{ value: s.load, cls: 'alloc' }, { value: s.capacity - s.load > 0n ? s.capacity - s.load : 0n, cls: 'share' }], s.capacity),
-        can ? h('div', { class: 'row wrap eco-row-acts' }, ren?.button, h('button', { class: 'btn ghost mini', title: 'Sell its power on the market', onclick: () => { audio.play('select'); ctx.navigate('/economy/market'); } }, 'Sell'), del?.button) : null,
-        ren?.holder, del?.holder);
+        can ? h('div', { class: 'row wrap eco-row-acts' }, ren?.button, lim?.button, h('button', { class: 'btn ghost mini', title: 'Sell its power on the market', onclick: () => { audio.play('select'); ctx.navigate('/economy/market'); } }, 'Sell'), del?.button) : null,
+        ren?.holder, lim?.holder, del?.holder);
     }),
   ], { icon: 'station' });
 }

@@ -644,7 +644,7 @@ export class BattleScreen implements Screen {
       'aria-label': `Computer skill: ${cap(d)}`,
       onclick: () => { audio.play('select'); this.difficulty = d; this.renderSetup(); },
     }, '★'.repeat(d === 'easy' ? 1 : d === 'difficult' ? 2 : 3)));
-    const blockBtns = [{ ms: 2000, name: '2 s', note: 'Quick turns' }, { ms: 6000, name: '6 s', note: 'Real game speed' }].map((b) => h('button', {
+    const blockBtns = [{ ms: 2000, name: '2 s', note: 'Close to real game speed' }, { ms: 6000, name: '6 s', note: 'Slow turns' }].map((b) => h('button', {
       class: 'btn choice small' + (b.ms === this.blockMs ? ' active' : ''), 'data-k': 'pace:' + b.ms, disabled: (!!this.gauntlet || !!this.daily) && b.ms !== this.blockMs, title: b.note,
       onclick: () => { audio.play('select'); this.blockMs = b.ms; this.renderSetup(); },
     }, h('span', { html: icon('clock', 16) }), b.name));
@@ -2351,7 +2351,7 @@ export class BattleScreen implements Screen {
       h('div', { class: 'spread' }, h('span', { class: 't-label c-hint' }, h('span', { class: 's-only' }, 'Turn'), h('span', { class: 'x-only' }, 'Block')), h('span', { class: 't-label c-hint' }, nextIn)),
       blockNum, blockBar, otMeter, h('div', { class: 'row', style: 'justify-content:center; gap:6px' }, order, cancel),
       h('div', { class: 'row wrap block-ctl', style: 'justify-content:center; gap:4px; margin-top:4px' }, pauseBtn,
-        h('button', { class: 'btn ghost mini', disabled: !!this.gauntlet || !!this.daily, title: this.gauntlet || this.daily ? 'Pace is fixed for this run' : 'Turn length: 2 s training or 6 s real game pace', onclick: (e: Event) => { this.blockMs = this.blockMs === 2000 ? 6000 : 2000; if (this.session) { this.session.blockMs = this.blockMs; this.session.blockClock = Math.min(this.session.blockClock, this.blockMs - 1); } (e.currentTarget as HTMLElement).textContent = `${this.blockMs / 1000}s`; toast(`${this.blockMs / 1000} s turns`, '', 1400); } }, `${this.blockMs / 1000}s`),
+        h('button', { class: 'btn ghost mini', disabled: !!this.gauntlet || !!this.daily, title: this.gauntlet || this.daily ? 'Pace is fixed for this run' : 'Turn length: 2 s, close to the real game, or 6 s for slow turns', onclick: (e: Event) => { this.blockMs = this.blockMs === 2000 ? 6000 : 2000; if (this.session) { this.session.blockMs = this.blockMs; this.session.blockClock = Math.min(this.session.blockClock, this.blockMs - 1); } (e.currentTarget as HTMLElement).textContent = `${this.blockMs / 1000}s`; toast(`${this.blockMs / 1000} s turns`, '', 1400); } }, `${this.blockMs / 1000}s`),
         h('button', { class: 'btn ghost mini', title: 'Battle log', 'aria-label': 'Battle log', 'aria-pressed': this.showLog ? 'true' : 'false', onclick: (e: Event) => { this.showLog = !this.showLog; try { localStorage.setItem('structs.battle.log', this.showLog ? '1' : '0'); } catch { /* ignore */ } (e.currentTarget as HTMLElement).setAttribute('aria-pressed', this.showLog ? 'true' : 'false'); this.root.querySelector('.battle-log')?.classList.toggle('shut', !this.showLog); this.fitCamera(); } }, h('span', { html: icon('queue', 14) })),
         // Retreat reads as leaving: a red door with an arrow out of it.
         h('button', { class: 'btn danger mini hud-retreat', title: this.gauntlet ? 'Retreat: pull out and end the gauntlet run' : 'Retreat: pull out and end the battle', 'aria-label': 'Retreat', onclick: () => {

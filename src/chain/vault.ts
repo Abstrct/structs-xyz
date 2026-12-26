@@ -59,8 +59,7 @@ export const vaultAddressNow = (ownerId: string) => known.get(ownerId) ?? null;
 
 /** Addresses that may hold a player's retained coins: the primary, this browser's keys for the
  * player and the addresses its reactor positions sit at. Each is checked against the chain's own
- * address record before it counts. (address_by_player scans every address on v0.22, so it is
- * not read on every refresh.) */
+ * address record before it counts. fundsOf adds every other address the chain has registered to them. */
 export function retainedCandidates(playerId: string, primary: string, walletAddrs: string[], infusions: RawInfusion[] = []): string[] {
   const rest = new Set<string>();
   for (const a of walletAddrs) rest.add(a);
@@ -84,13 +83,16 @@ export function addressRecord(address: string): Promise<RawAddress> {
 export async function fundsOf(ownerId: string, candidates: string[] = []): Promise<Funds> {
   const vault = await vaultOf(ownerId, true);
   known.set(ownerId, vault.address);
+  // v0.24 pages through one player's addresses alone, so a key linked on another device is found too.
+  const linked = isPlayerId(ownerId) ? await registeredAddresses(ownerId).catch(() => null) : [];
+  const mine = new Set((linked || []).map((r) => r.address));
+  const every = [...new Set([...candidates, ...[...mine].sort()])], all = every.slice(0, MAX_KEYS);
   const [coins, retained] = await Promise.all([
     // An unprovisioned vault can still be funded already (a first transfer provisions nothing).
     lcd.spendable(vault.address),
-    Promise.all(candidates.filter((a) => a !== vault.address).map(async (address) => {
+    Promise.all(all.filter((a) => a !== vault.address).map(async (address) => {
       try {
-        const rec = await addressRecord(address);
-        if (rec.playerId !== ownerId) return { address, coins: [] as Coin[], ok: true };
+        if (!mine.has(address) && (await addressRecord(address)).playerId !== ownerId) return { address, coins: [] as Coin[], ok: true };
         return { address, coins: (await lcd.spendable(address)).filter((c) => c.amount !== '0'), ok: true };
       } catch { return { address, coins: [] as Coin[], ok: false }; }
     })),
@@ -98,13 +100,16 @@ export async function fundsOf(ownerId: string, candidates: string[] = []): Promi
   return {
     ownerId, vault, coins, readAt: Date.now(),
     retained: retained.filter((r) => r.coins.length).map(({ address, coins: c }) => ({ address, coins: c })),
-    retainedComplete: retained.every((r) => r.ok),
+    retainedComplete: !!linked && every.length <= MAX_KEYS && retained.every((r) => r.ok),
   };
 }
 
-/** Every address registered to a player, walking the chain's (whole-store) pages. */
+/** The most of a player's keys to look for coins on. */
+const MAX_KEYS = 40;
+
+/** Every address registered to a player (cached a few minutes). */
 const regs = new Map<string, { at: number; list: Promise<RawAddress[]> }>();
-export function registeredAddresses(playerId: string, maxPages = 100): Promise<RawAddress[]> {
+export function registeredAddresses(playerId: string, maxPages = 20): Promise<RawAddress[]> {
   const hit = regs.get(playerId);
   if (hit && Date.now() - hit.at < 300_000) return hit.list;
   const list = (async () => {
@@ -176,10 +181,11 @@ export function describePlan(plan: FundingPlan, fmt: (u: bigint) => string): str
 /* ── Sends (pure; unit-tested) ──────────────────────────────────────────── */
 
 /** A transfer: to a player or guild, vault to vault; to a literal address, from the vault to exactly
- * that address. Never from a signing key: the vault holds the funds. */
+ * that address. Never from a signing key: the vault holds the funds. `fromOwnerId` (v0.24) lets a vault
+ * that was funded before it was opened pay out too; the chain checks it against the address. */
 export function transferMsg(from: Funds | { ownerId: string; vault: { address: string } }, to: string, amount: bigint, denom = 'ualpha'): Msg {
   const coins = [{ denom, amount: amount.toString() }];
   if (isOwnerId(to)) return { typeUrl: '/structs.structs.MsgVaultSend', value: { ownerId: from.ownerId, recipientOwnerId: to, amount: coins } };
-  return { typeUrl: '/structs.structs.MsgPlayerSend', value: { from_address: from.vault.address, to_address: to, amount: coins } };
+  return { typeUrl: '/structs.structs.MsgPlayerSend', value: { from_address: from.vault.address, to_address: to, amount: coins, fromOwnerId: from.ownerId } };
 }
 

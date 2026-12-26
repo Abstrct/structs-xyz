@@ -365,7 +365,6 @@ export class GuildScreen extends PanelScreen {
     // A newer paint (another tab, another guild) owns the body now.
     if (token !== this.paintToken || this.view !== 'perms') return;
     let addrs: { address: string; permissions: string }[] = [];
-    // address_by_player walks the whole address store on v0.22: follow every page (cached a few minutes).
     try { addrs = await registeredAddresses(me.id); } catch { /* none */ }
     if (token !== this.paintToken || this.view !== 'perms') return;
     const grantee = h('input', { class: 'input mini-select', placeholder: 'player id to grant' }) as HTMLInputElement;

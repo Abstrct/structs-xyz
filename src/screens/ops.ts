@@ -23,7 +23,7 @@ import { live } from '../chain/live';
 import { jobRow, taskRow, kids, fmtRate } from '../ui/opsDock';
 import { openVault } from '../ui/vault';
 import { formatAlpha, formatInt } from '../core/util';
-import { typeOf } from '../data/catalogue';
+import { rigKind, typeOf } from '../data/catalogue';
 import { store } from '../chain/store';
 import { LCD_URL } from '../chain/lcd';
 import { grass } from '../grass/grass';
@@ -47,7 +47,7 @@ const TABS: [Tab, string, string, string][] = [
 
 const OPS_PLAIN: Record<Tab, string> = {
   queue: 'Every move you make is a message your browser signs and sends to the game. Here is each one: waiting, sending, done, or didn’t work (and why).',
-  proofs: 'Builds, mining and raids finish when your computer solves a puzzle: it guesses millions of numbers a second until one gives a fingerprint (a hash) that starts with enough zeros. The longer a puzzle waits, the fewer zeros it needs, so it gets easier.',
+  proofs: 'Builds, daily mining and refining steps, and raids finish when your computer solves a puzzle: it guesses millions of numbers a second until one gives a fingerprint (a hash) that starts with enough zeros. A build or raid puzzle opens after a wait, then gets easier. A mining or refining step is always the same size, and due by midnight UTC.',
   replicants: 'Replicants are extra players made from your own key: robot helpers. Give each a job (mine, act as bait, or raid) and they work on their own, by the rules on the Robot Rules page.',
   orders: 'Rules your robots follow by themselves, like “if a helper has more than 2 alpha, send the rest home.” Change a number and you have changed their program.',
   record: 'Your rank, your XP and the missions that lead from your first build to your first raid. Academy lessons earn XP too.',
@@ -177,8 +177,8 @@ export class OpsScreen extends PanelScreen {
     const cores = navigator.hardwareConcurrency || 4;
     const threads = h('input', { type: 'range', class: 'range', min: '0', max: String(Math.max(1, cores)), value: String(s.threads), 'aria-label': 'CPU threads' }) as HTMLInputElement;
     threads.addEventListener('change', () => { threads.blur(); pow.save({ threads: Number(threads.value) }); });
-    const start = h('input', { type: 'range', class: 'range', min: '4', max: '12', value: String(s.startAt), 'aria-label': 'Start hashing at' }) as HTMLInputElement;
-    start.addEventListener('change', () => { start.blur(); pow.save({ startAt: Number(start.value) }); });
+    const start = h('input', { type: 'range', class: 'range', min: '24', max: '48', value: String(pow.startBits), 'aria-label': 'Start hashing at' }) as HTMLInputElement;
+    start.addEventListener('change', () => { start.blur(); pow.save({ startBits: Number(start.value) }); });
     const tasks = [...pow.tasks.values()].sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || pow.required(a) - pow.required(b));
     const gpu = pow.gpu;
     const hashing = pow.active.filter((t) => t.status === 'hashing').length;
@@ -200,17 +200,17 @@ export class OpsScreen extends PanelScreen {
         tile('check', String(txq.jobs.filter((j) => j.source === 'pow' && j.status === 'success').length), 'Landed', 'proofs accepted, from this browser')),
       h('div', { class: 'ops-settings' },
         h('label', { class: 'set-row dc-set' + quiet, title: `CPU threads: ${s.threads} of ${cores}` }, h('span', { class: 'dc-set-ico', html: icon('chip', 20) }), h('span', { class: 'dc-set-k' }, 'CPU'), h('b', { class: 'dc-set-n' }, `${s.threads}/${cores}`), threads),
-        h('label', { class: 'set-row dc-set x-only' }, h('span', { class: 't-label c-hint' }, `Start hashing at ${s.startAt} zeros`), start),
+        h('label', { class: 'set-row dc-set x-only' }, h('span', { class: 't-label c-hint' }, `Start builds and raids at ${pow.startBits} bits${s.startBits ? '' : ' (auto)'}`), start),
         h('div', { class: 'set-row x-only' }, h('span', { class: 't-label c-hint' }, 'Engine'),
           ...(['auto', 'gpu', 'cpu'] as const).map((e) => h('button', { class: 'btn mini ' + (s.engine === e ? 'active' : 'ghost'), onclick: () => { pow.save({ engine: e }); audio.play('select'); } }, e === 'auto' ? 'GPU + CPU' : e === 'gpu' ? 'GPU only' : 'CPU only'))),
         h('div', { class: 'row' },
           h('button', { class: 'btn ' + (s.enabled ? 'danger' : 'solid') + (s.enabled ? quiet : ''), title: s.enabled ? 'Pause all hashing' : 'Resume hashing', onclick: () => pow.save({ enabled: !s.enabled }) },
             s.enabled ? h('span', null, '❚❚') : h('span', { html: icon('play', 14) }), s.enabled ? 'Pause' : 'Resume'),
           // Off is unusual and stops proofs going out: then the switch shows for everyone.
-          h('button', { class: 'btn ghost' + (s.autoSubmit ? ' x-only' : ''), title: 'Send each proof the block it becomes valid', onclick: () => pow.save({ autoSubmit: !s.autoSubmit }) }, s.autoSubmit ? 'Auto-submit on' : 'Auto-submit off'))),
+          h('button', { class: 'btn ghost' + (s.autoSubmit ? ' x-only' : ''), title: 'Send each proof as soon as the chain will take it', onclick: () => pow.save({ autoSubmit: !s.autoSubmit }) }, s.autoSubmit ? 'Auto-submit on' : 'Auto-submit off'))),
       this.signers(),
       this.crew(),
-      h('div', { class: 'ops-explain t-tiny c-hint x-only' }, 'A proof is sha256(prefix + nonce) with enough leading hex zeros. The chain’s bar falls as the clock ages — 64 zeros the block it starts, one zero once it is as old as the struct’s difficulty. The engine keeps the best proof it has found and submits it the moment the bar for the next block meets it.'),
+      h('div', { class: 'ops-explain t-tiny c-hint x-only' }, 'A proof is sha256(challenge + nonce) whose first 64 bits, read as a number, are low enough. Builds and raids open at 31 zero bits (about 2 billion guesses) and get easier until 4. A mining or refining step always takes about 600 million guesses and is due by midnight UTC. The engine keeps the lowest score it has found for each challenge and submits it as soon as the chain will take it.'),
       tasks.length ? h('div', { class: 'ops-grid' }, ...tasks.map(taskRow)) : null));
   }
 
@@ -291,7 +291,7 @@ export class OpsScreen extends PanelScreen {
       h('div', { class: 'ops-cards dc-tiles' },
         tile('target', String(r.kills), 'Kills', 'enemy ships and buildings destroyed'), tile('battle', String(r.damage), 'Damage', 'damage dealt'),
         tile('flag', String(r.raids), 'Raids', 'raids won: ore taken from rivals'), tile('ore', String(r.ore), 'Ore', 'ore mined: dug from the ground'),
-        tile('alpha', (r.alpha / 1e6).toFixed(2), 'Alpha', 'alpha refined into your wallet'), tile('queue', String(moves.reduce((n, [, c]) => n + c, 0)), 'Moves', 'moves done from this browser')),
+        tile('alpha', String(r.alpha), 'Alpha', 'alpha refined into your wallet'), tile('queue', String(moves.reduce((n, [, c]) => n + c, 0)), 'Moves', 'moves done from this browser')),
       h('div', { class: 'dc-sec' }, h('span', { html: icon('flag', 16) }), h('span', { class: 't-label c-hint' }, 'Missions'), h('span', { class: 'dc-num c-hint' }, `${done}/${MISSIONS.length}`)),
       // The mission ladder as numbered tiles (names on hover, or listed under the ? button); the next
       // one is named, and opens the career in the Academy.
@@ -438,7 +438,7 @@ export class OpsScreen extends PanelScreen {
       try {
         if (what === 'sweep' && cmdr?.playerId && cmdr.playerId !== p.playerId && p.alpha > 100_000n) { act.send(p, cmdr.playerId, p.alpha, 'armada'); n++; }
         if (what === 'home' && p.fleet?.status === 'away') { act.fleetMove(p, p.planetId, 'armada'); n++; }
-        if (what === 'power') for (const st of p.structs.values()) if (st.built && !st.online && !st.destroyed) { act.activate(p, st, 'armada'); n++; }
+        if (what === 'power') for (const st of p.structs.values()) if (st.built && !st.online && !st.destroyed && !(rigKind(st.type) && p.steps.get(st.id)?.activationBlocker !== '')) { act.activate(p, st, 'armada'); n++; }
       } catch (e) { toast((e as Error).message, 'enemy'); }
     }
     audio.play(n ? 'confirm' : 'deny');
@@ -464,9 +464,9 @@ export class OpsScreen extends PanelScreen {
     this.body.replaceChildren(
       h('div', { class: 'ops-orders col' },
         toggle('robot', 'Robot orders', 'Every other block, each robot helper picks its next move by the program below.', d.enabled, () => replicants.set({ enabled: !d.enabled })),
-        toggle('base', 'Autopilot', 'Commander autopilot: your commander switches machines on and claims a new planet when the old one is used up. Off: you make every move.', d.commanderAutopilot, () => replicants.set({ commanderAutopilot: !d.commanderAutopilot })),
+        toggle('base', 'Autopilot', 'Commander autopilot: your commander switches machines on (each day’s mining and refining step too) and claims a new planet when the old one is used up. Off: you make every move.', d.commanderAutopilot, () => replicants.set({ commanderAutopilot: !d.commanderAutopilot })),
         toggle('team', 'Delegate newborns', 'New replicants grant your commander full permissions on themselves, so any Structs tool you use can act for them.', d.delegate, () => replicants.set({ delegate: !d.delegate }), 'x-only'),
-        toggle('hash', 'Auto-submit', 'Auto-submit proofs: submit each proof the block it becomes valid.', pow.settings.autoSubmit, () => pow.save({ autoSubmit: !pow.settings.autoSubmit }), pow.settings.autoSubmit ? 'x-only' : ''),
+        toggle('hash', 'Auto-submit', 'Auto-submit proofs: submit each proof as soon as the chain will take it.', pow.settings.autoSubmit, () => pow.save({ autoSubmit: !pow.settings.autoSubmit }), pow.settings.autoSubmit ? 'x-only' : ''),
         field('alpha', 'Keep', 'Send alpha home above this: helpers with the “productive” job send any alpha above this amount to your commander.', sweep, h('span', { class: 'dc-set-ico c-player', html: icon('alpha', 16) })),
         field('flag', 'Meeting point', 'Raiders sail to this planet and wait there. Leave it empty and they stay home.', rally)),
       robotProgram(d),
@@ -491,6 +491,7 @@ function robotProgram(d: typeof replicants.doctrine): HTMLElement {
       line(0, k('function'), ' nextMove(helper) {'),
       line(1, k('if'), ' (planet is used up)  ', k('return'), ' explore()'),
       line(1, k('if'), ' (a machine is off ', k('and'), ' power allows)  ', k('return'), ' switchOn(machine)'),
+      h('div', { class: 'dc-hint' }, line(1, c('// an extractor or refinery only counts as off while today’s step is still to do'))),
       // One build at a time: while something is under construction the build rules are skipped
       // (replicants.ts build() returns null) and the rules below them get their turn.
       h('div', { class: 'dc-hint' }, line(1, c('// free to build: nothing is under construction, and power, the fleet and the Command Ship allow it'))),

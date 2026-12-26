@@ -18,7 +18,7 @@ export const TIPS = [
   'Every unrefined gram is an invitation.',
   'Stealth hides you from other layers, never from your own.',
   'Charge is a rate limit, not a resource. Every action resets the battery.',
-  'Proof-of-work gets cheaper if you wait. Initiate early, compute later.',
+  'A build’s puzzle opens, then softens. Start early, finish on time.',
   'Load above capacity means offline. Offline means you cannot act.',
   'Every attack is a transaction. The chain remembers every shot.',
   'A substation splits its capacity evenly. Every new connection thins everyone’s share.',
