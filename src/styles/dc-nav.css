@@ -1,19 +1,19 @@
 /* The hubs wear their names. Six coloured circles asked a new player to guess; a console's menu bar
- * names its places. Each hub is a pill: its icon, then its one-word name. main.ts steps the bar
+ * names its places. Each icon carries a one-word name. main.ts steps the bar
  * through data-fit as room runs out: '' and 'tight' name every hub, 'icons' names only the hub you're
  * in, and 'min' is icons alone, with the name on hover as before.
  * `body .shell` outranks dc.css and learn.css whatever order the build links them in.
  * Phones move the bar to the bottom, under the thumb: that part lives in mobile.css. */
 
 body .shell .topbar .hubs { gap: 6px; }
-body .shell .topbar .hub { width: auto; min-width: 38px; height: 38px; min-height: 38px; padding: 0 15px 0 10px; gap: 7px; border-radius: 999px; flex: none;
+body .shell .topbar .hub { width: auto; min-width: 38px; height: 38px; min-height: 38px; padding: 0 15px 0 10px; gap: 7px; border-radius: 5px; flex: none;
   transition: background-color 0.15s, border-color 0.15s, transform 0.12s; }
 body .shell .topbar .hub .hub-label { display: inline; font-family: var(--font-chrome); font-weight: 900; font-style: italic; font-size: 13px; line-height: 1;
   letter-spacing: 0.05em; text-transform: uppercase; color: rgba(255, 255, 255, 0.88); }
 body .shell .topbar .hub:hover .hub-label { color: #fff; }
 body .shell .topbar .hub:active { transform: translateY(1px); }
-body .shell .topbar .hub.active .hub-label, body .shell .topbar .hub[aria-expanded="true"] .hub-label { color: var(--dc-void); }
-body .shell .topbar .hub:focus-visible { border-radius: 999px; }
+body .shell .topbar .hub.active .hub-label, body .shell .topbar .hub[aria-expanded="true"] .hub-label { color: #fff; }
+body .shell .topbar .hub:focus-visible { border-radius: 5px; }
 /* With its name on show, a hub needs no hover tag. */
 body .shell .topbar:is([data-fit=""], [data-fit="tight"]) .hub::after,
 body .shell .topbar[data-fit="icons"] .hub.active::after { display: none; }
@@ -44,7 +44,7 @@ body .shell .topbar[data-fit="min"] .hub .hub-label { display: none; }
 }
 
 /* A hub's menu is solid (the screen under it bled through its tiles) and stands off the page. */
-body > .hub-menu.panel { --panel-tint: rgb(11, 18, 64); box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.3); }
+body > .hub-menu.panel { --panel-tint: #081525; box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.3); }
 
 /* ── A screen arriving: its panels rise and settle as the fade lifts (main.ts riseIn) ── */
 @keyframes dc-rise { from { opacity: 0; translate: 0 14px; scale: 0.985; } }
@@ -59,7 +59,7 @@ body > .hub-menu.panel { --panel-tint: rgb(11, 18, 64); box-shadow: 0 20px 50px 
 .setup-more.open .setup-more-chev { transform: rotate(180deg); }
 .setup-more .setup-more-sum { margin-left: auto; }
 
-/* ── PRESS START is the logo over the live galaxy, nothing else: the bars slide in with the doors ── */
+/* ── PRESS START uses the whole screen, the bars slide in with the doors ── */
 /* (Opacity only: a transform or translate on .shell would capture the phone's fixed bottom bar.) */
 body .shell { transition: opacity 0.3s ease; }
 body.press-start .shell { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.3s ease, visibility 0s 0.3s; }
@@ -84,3 +84,9 @@ body:not(.expert) .shell .topbar .tb-conn.ok { display: none; }
 
 /* The More menu takes focus itself when its gaps are clicked (main.ts): no ring for that. */
 body > .more-menu:focus { outline: none; }
+
+/* Narrow desktop sidebars keep the top strip. Portrait phones use the bottom tabs. */
+@media (max-width: 365px) and (pointer: fine) {
+  html body .shell .topbar[data-fit] .hubs { gap: 1px; }
+  html body .shell .topbar[data-fit] .hubs .hub { width: calc((100vw - 118px) / 6); min-width: 26px; }
+}

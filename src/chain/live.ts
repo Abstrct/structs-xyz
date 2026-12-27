@@ -19,6 +19,7 @@ export interface LiveTx { height: number; hash: string; events: ChainTxEvent[]; 
 export interface LiveBlock { height: number; time: string; txCount: number; receivedAt: number }
 
 type Listener<T> = (v: T) => void;
+type RawEvent = { type: string; attributes?: { key: string; value: string }[] };
 
 /** A typed event's payload: its single field's value, or an object of its fields when it has several
  * (EventWork's action and job). */
@@ -27,6 +28,25 @@ export function eventData(attributes: { key: string; value: string }[] | undefin
   const read = (v: string) => { try { return JSON.parse(v); } catch { return v; } };
   if (!own.length) return null;
   return own.length === 1 ? read(own[0].value) : Object.fromEntries(own.map((a) => [a.key, read(a.value)]));
+}
+
+/** Both the LCD and WebSocket return ABCI events. Keep the transaction hash even on
+ * failure (the queue uses it to look up the receipt), but don't apply rolled-back changes. */
+export function txEvents(result: { code?: number | string; events?: RawEvent[] }): Pick<LiveTx, 'events' | 'signer' | 'action'> {
+  const events: ChainTxEvent[] = [];
+  if (Number(result.code ?? 0) !== 0) return { events };
+  let signer: string | undefined, action: string | undefined;
+  for (const e of result.events || []) {
+    if (e.type === 'message') {
+      for (const a of e.attributes || []) {
+        if (a.key === 'sender' && !signer) signer = a.value;
+        if (a.key === 'action' && !action) action = a.value;
+      }
+    } else if (typeof e.type === 'string' && e.type.startsWith('structs.structs.')) {
+      events.push({ type: e.type.slice('structs.structs.'.length), data: eventData(e.attributes) });
+    }
+  }
+  return { events, signer, action };
 }
 
 class LiveFeed {
@@ -47,20 +67,27 @@ class LiveFeed {
   private txL = new Set<Listener<LiveTx>>();
   private stateL = new Set<Listener<LinkState>>();
   private reconnectL = new Set<() => void>();
-  private everConnected = false;
-  private openedAt = 0;
+  private dialledAt = 0;
+  private retryTimer = 0;
 
   start() {
     if (this.started) return;
     this.started = true;
     this.connect();
-    // A socket can go quiet without closing; if blocks stop, recycle it.
-    window.setInterval(() => {
-      // Silence counts from the later of the last block and this socket's opening.
-      if (this.state === 'live' && Date.now() - Math.max(this.lastBlockAt, this.openedAt) > 45000) {
-        try { this.ws?.close(); } catch { /* ignore */ }
+    // The browser can suspend timers and leave a stale socket open while a phone sleeps.
+    // Check on return as well as on the timer. Waking up must not dial a second healthy socket.
+    const check = (waking: boolean) => {
+      if (this.ws) {
+        const age = Date.now() - Math.max(this.lastBlockAt, this.dialledAt);
+        if (age < (waking || this.state === 'connecting' ? 15_000 : 45_000)) return;
+        this.disconnect();
       }
-    }, 10000);
+      if (waking) this.connect();
+    };
+    window.setInterval(() => check(false), 5000);
+    window.addEventListener('online', () => check(true));
+    window.addEventListener('pageshow', (e) => { if (e.persisted) check(true); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(true); });
   }
 
   onBlock(f: Listener<LiveBlock>) { this.blockL.add(f); return () => this.blockL.delete(f); }
@@ -76,29 +103,38 @@ class LiveFeed {
   }
 
   private connect() {
+    if (this.ws) return;
+    window.clearTimeout(this.retryTimer);
+    this.dialledAt = Date.now();
     this.setState('connecting');
     let ws: WebSocket;
     try { ws = new WebSocket(RPC_WS_URL); } catch { this.retry(); return; }
     this.ws = ws;
     ws.onopen = () => {
-      // Backoff resets only once blocks actually flow (see handle), so a dead node isn't hammered.
-      this.openedAt = Date.now();
-      ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'subscribe', id: 1, params: { query: "tm.event='NewBlock'" } }));
-      ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'subscribe', id: 2, params: { query: "tm.event='Tx'" } }));
-      this.setState('live');
-      if (this.everConnected) safeEach(this.reconnectL, (f) => f());
-      this.everConnected = true;
+      if (this.ws !== ws) return;
+      try {
+        ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'subscribe', id: 1, params: { query: "tm.event='NewBlock'" } }));
+        ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'subscribe', id: 2, params: { query: "tm.event='Tx'" } }));
+      } catch { this.disconnect(); }
     };
-    ws.onmessage = (m) => this.handle(m.data);
+    ws.onmessage = (m) => { if (this.ws === ws) this.handle(m.data); };
     ws.onerror = () => { /* onclose follows */ };
     ws.onclose = () => { if (this.ws === ws) { this.ws = null; this.retry(); } };
+  }
+
+  /** Don't wait for a half-open socket's close handshake before scheduling its replacement. */
+  private disconnect() {
+    const old = this.ws;
+    this.ws = null;
+    try { old?.close(); } catch { /* ignore */ }
+    this.retry();
   }
 
   private retry() {
     this.setState('down');
     const wait = this.backoff;
     this.backoff = Math.min(this.backoff * 2, 30000);
-    setTimeout(() => this.connect(), wait);
+    this.retryTimer = window.setTimeout(() => this.connect(), wait);
   }
 
   private handle(raw: unknown) {
@@ -107,8 +143,7 @@ class LiveFeed {
     if (msg?.error) {
       // The node refused (e.g. too many subscribers): say so and try again later.
       console.warn('[live] subscription refused:', msg.error.message || msg.error);
-      this.setState('down');
-      try { this.ws?.close(); } catch { /* ignore */ }
+      this.disconnect();
       return;
     }
     const data = msg?.result?.data;
@@ -117,36 +152,31 @@ class LiveFeed {
       const header = data.value?.block?.header;
       if (!header) return;
       const height = Number(header.height);
+      if (!Number.isSafeInteger(height) || height <= this.height) return;
       const now = Date.now();
+      // Only an advancing block proves the subscription is live. A gap can also
+      // occur on a socket that never closed: invalidate affected caches first.
+      const gap = this.height > 0 && height > this.height + 1;
+      if (gap) this.setState('connecting');
+      const reconnect = this.height > 0 && this.state !== 'live';
       this.backoff = 1000;
-      if (this.lastBlockAt && height === this.height + 1) {
+      if (this.lastBlockAt && !reconnect) {
         const dt = (now - this.lastBlockAt) / 1000;
         if (dt > 0.05 && dt < 30) blockClock.seconds = this.blockTime = this.blockTime * 0.95 + dt * 0.05;
       }
-      this.height = Math.max(this.height, height);
+      this.height = height;
       this.lastBlockAt = now;
       const t = Date.parse(header.time);
       if (Number.isFinite(t)) this.stamp = { chain: t, at: now };
+      this.setState('live');
+      if (reconnect) safeEach(this.reconnectL, (f) => f());
       const b: LiveBlock = { height, time: header.time, txCount: (data.value?.block?.data?.txs || []).length, receivedAt: now };
       safeEach(this.blockL, (f) => f(b));
     } else if (data.type === 'tendermint/event/Tx') {
       const tr = data.value?.TxResult;
       if (!tr) return;
-      const events: ChainTxEvent[] = [];
-      let signer: string | undefined, action: string | undefined;
-      for (const e of tr.result?.events || []) {
-        if (e.type === 'message') {
-          for (const a of e.attributes || []) {
-            if (a.key === 'sender' && !signer) signer = a.value;
-            if (a.key === 'action' && !action) action = a.value;
-          }
-          continue;
-        }
-        if (!String(e.type).startsWith('structs.structs.')) continue;
-        events.push({ type: e.type.slice('structs.structs.'.length), data: eventData(e.attributes) });
-      }
       const hashes = msg.result?.events?.['tx.hash'];
-      const tx: LiveTx = { height: Number(tr.height), hash: Array.isArray(hashes) ? hashes[0] : '', events, signer, action, time: Date.now() };
+      const tx: LiveTx = { height: Number(tr.height), hash: Array.isArray(hashes) ? hashes[0] : '', ...txEvents(tr.result || {}), time: Date.now() };
       safeEach(this.txL, (f) => f(tx));
     }
   }

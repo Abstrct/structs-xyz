@@ -1,0 +1,108 @@
+/* Kestrel's dock. Loaded only with the Fleet Depot. */
+.economy .eco-frame:has(.tab-depot) {
+  border: 1px solid #c48d5866;
+  background: linear-gradient(150deg,#1a263b,#081322 66%);
+  border-radius: 16px;
+}
+.tab-depot .fd { --line: #83b4d047; --flame: #ffbc72; --aqua: #75e7cd; display: grid; gap: 14px; color: #f2f7ff; }
+.fd :is(h2,h3,p) { margin: 0; }
+.fd :is(.fd-title,.fd-facts,.fd-foot,.fd-serial,.fd-prices,.fd-step,.fd-facts span,.fd-foot span,.fd-serial span,.fd-group,.fd-ico) {
+  display: flex; align-items: center; gap: 8px;
+}
+.fd .fd-head {
+  min-height: clamp(150px,20vh,228px); padding: 24px; display: grid; align-content: center; justify-items: start; gap: 8px;
+  background: linear-gradient(90deg,#080e1cef,#061327aa 36%,#08162718 75%),url('/img/shipyard.webp') center 48% / cover;
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+}
+.fd .fd-title { flex-wrap: wrap; gap: 14px; }
+.fd :is(h2,h3,strong,.fd-group,.fd-modes button,.fd-serial) { font-family: var(--font-chrome); font-weight: 900; text-transform: uppercase; }
+.fd h2 { font-size: clamp(24px,3vw,38px); line-height: 1.1; letter-spacing: .02em; }
+.fd .fd-step { gap: 3px; transform: skewX(-20deg); }
+.fd .fd-step i { height: 11px; width: 15px; background: #c8e3ff42; }
+.fd .fd-step .lit { background: var(--flame); box-shadow: 0 0 10px #ff98424a; }
+.fd .fd-note { font-size: 15px; color: #d7e5f3; line-height: 1.35; text-wrap: pretty; }
+.fd .fd-head .fd-note { color: #fff; text-shadow: 0 2px 3px #000; }
+.fd .fd-tools { display: flex; gap: 8px; margin-top: 6px; width: 100%; min-width: 0; }
+.fd .fd-yard { width: 280px; border-color: #9bbddc85; background-color: #101d2ed9; appearance: auto; cursor: pointer; }
+.fd .fd-tools .btn { flex-shrink: 0; background-color: #101d2ed9; color: var(--flame); min-height: 42px; font-size: 14px; padding: 7px 10px; }
+.fd .fd-tools .btn[aria-expanded=true] { border-color: var(--flame); }
+.fd .fd-radio { display: flex; padding: 14px; gap: 12px; background: #101e32; border: 1px solid var(--line); border-left: 3px solid var(--flame); border-radius: 8px; }
+.fd .fd-radio .pfp { width: 56px; height: 56px; flex: none; }
+.fd .fd-radio .fd-note { margin: 5px 0; }
+.fd .fd-radio .fd-star { font-size: 14px; }
+.fd .input { min-height: 42px; min-width: 0; font-size: 16px; max-width: 100%; }
+.fd .fd-groups,.fd .fd-modes { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+.fd .fd-group,.fd .fd-modes button {
+  min-height: 44px; font-size: 15px; justify-content: center; cursor: pointer; color: #bfd2e6;
+  background: #0b192b; border: 1px solid var(--line); border-radius: 8px;
+}
+.fd .fd-group i { height: 6px; width: 6px; background: var(--aqua); border-radius: 50%; }
+.fd .fd-group[aria-pressed=true],.fd .fd-modes [aria-pressed=true] { background: var(--flame); border-color: var(--flame); color: #102033; }
+.fd .fd-group[aria-pressed=true] i { background: #126359; }
+.fd .fd-cards { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.fd .fd-card,.fd .fd-plan,.fd .fd-ticket {
+  min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+  background: radial-gradient(ellipse at 50% 34%,#20435caa,transparent 68%),linear-gradient(160deg,#192d43,#0a1526);
+  display: flex; flex-direction: column; gap: 8px; color: inherit;
+}
+.fd .fd-card { align-items: stretch; text-align: center; cursor: pointer; transition: background-color .15s,border-color .15s; }
+.fd .fd-serial,.fd .fd-prices,.fd .fd-foot { justify-content: space-between; color: #b6cfe1; font-size: 14px; }
+.fd .fd-card strong,.fd h3 { font-size: clamp(17px,1.5vw,23px); line-height: 1.2; margin-bottom: auto; }
+.fd .fd-prices { flex-wrap: wrap; text-transform: uppercase; border-top: 1px solid var(--line); padding-top: 10px; }
+.fd .fd-prices b { color: var(--flame); overflow-wrap: anywhere; }
+.fd .fd-build > span { display: inline-flex; align-items: center; gap: 5px; }
+.fd .fd-build > span:first-child { color: var(--flame); }
+.fd .fd-prices span:last-child b { color: var(--aqua); }
+.fd .fd-art {
+  position: relative; display: grid; place-items: center; height: clamp(128px,20vh,236px); isolation: isolate;
+  pointer-events: none; overflow: hidden;
+  background: repeating-radial-gradient(circle,#7acbfa1f 0 1px,transparent 1px 28px);
+  mask-image: linear-gradient(transparent,#000 10% 90%,transparent);
+}
+.fd .fd-art img { position: absolute; width: 100%; height: 100%; object-fit: contain; transform: scale(1.67); filter: drop-shadow(0 9px 6px #050c19aa); }
+.fd :is(button:focus-visible,button:hover) { border-color: var(--flame); }
+.fd button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .fd .fd-card img { transition: transform .24s ease; }
+  .fd .fd-card:hover img,.fd .fd-card:focus-visible img { transform: translateY(-3px) scale(1.76); }
+}
+.fd .fd-detail { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); gap: 12px; }
+.fd .fd-plan { align-items: center; }
+.fd .fd-star { color: #ffd377; }
+.fd .fd-lab { display: flex; width: 100%; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.fd .fd-lab button { min-height: 40px; padding: 6px 9px; font-size: 14px; }
+.fd .fd-plan .fd-art { width: 100%; height: clamp(168px,28vh,336px); }
+.fd .fd-plan h3 { margin: 0; text-align: center; }
+.fd .fd-facts { flex-wrap: wrap; justify-content: center; gap: 18px; font-size: 14px; color: #bed7eb; }
+.fd .fd-ticket { background: #0e1b2d; gap: 18px; }
+.fd .fd-actions { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.fd .fd-actions label { display: grid; gap: 6px; }
+.fd .fd-actions .btn { min-height: 44px; }
+.fd .fd-actions code { user-select: text; border: 1px solid var(--line); padding: 8px; color: #e9f8ff; font-size: 14px; }
+.fd .fd-offer { font-size: 17px; color: var(--flame); }
+.fd .fd-problem { color: #ffcb88; font-size: 15px; }
+.fd .fd-problem:empty { display: none; }
+@media(max-width:720px) {
+  .economy .eco-frame:has(.tab-depot) { border: 0; border-radius: 0; }
+  .fd .fd-head { min-height: 132px; padding: 14px; border-radius: 10px; gap: 5px; box-shadow: inset 0 0 0 150px #030d214d; }
+  .fd .fd-title { gap: 8px; }
+  .fd .fd-tools .btn { font-size: 12px; padding: 6px; gap: 5px; }
+  .fd .fd-radio { padding: 10px; gap: 8px; }
+  .fd .fd-radio .pfp { width: 40px; height: 40px; }
+  .fd .fd-step i { width: 9px; height: 9px; }
+  .tab-depot .fd,.fd .fd-cards,.fd .fd-detail { gap: 8px; grid-template-columns: minmax(0,1fr); }
+  .fd .fd-group,.fd .fd-modes button { font-size: 13px; gap: 4px; padding: 4px; }
+  .fd .fd-group .fd-ico { display: none; }
+  .fd .fd-card,.fd .fd-plan { display: grid; grid-template-columns: 32% minmax(0,1fr); align-items: center; padding: 10px; gap: 6px 10px; }
+  .fd .fd-card .fd-art,.fd .fd-plan .fd-art { grid-column: 1; grid-row: 1/4; height: 90px; mask-image: none; }
+  .fd .fd-prices { font-size: 13px; padding-top: 6px; }
+  .fd .fd-card strong,.fd .fd-plan h3 { text-align: left; }
+  .fd .fd-facts { justify-content: start; gap: 8px; font-size: 13px; }
+  .fd .fd-lab button { padding: 5px; font-size: 13px; }
+  .fd .fd-ticket { padding: 10px; }
+  .fd .fd-foot { font-size: 12px; flex-wrap: wrap; }
+}
+@media(max-width:380px) {
+  .economy .dct-frame:has(.tab-depot) .eco-tabs.dct-tabs { gap: 4px; padding-inline: 5px; }
+  .economy .dct-frame:has(.tab-depot) .etab.dct-tab { min-width: 40px; padding-inline: 6px; }
+}

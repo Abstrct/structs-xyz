@@ -119,6 +119,8 @@ export function preview(inputs: (HTMLInputElement | HTMLSelectElement)[], comput
 type Msg = { typeUrl: string; value: Record<string, unknown> };
 export interface Act {
   title: string; text: string; ok?: string; tone?: 'player' | 'enemy'; label: string; msgs: Msg[];
+  /** Final validation after the commander reviews a time-sensitive quote. */
+  beforeQueue?: () => void;
   /** Sign as another wallet account than the screen's acting player. */
   as?: { account: number; playerId?: string };
   /** One transaction per signer instead of `msgs` (each player signing for itself). */
@@ -142,6 +144,7 @@ export async function act(ctx: EcoCtx, a: Act): Promise<boolean> {
   const who = jobs.length === 1 ? `As ${actorName(jobs[0].as.account, jobs[0].as.playerId)}: ` : `As each player's own account, ${jobs.map((j) => actorName(j.as.account, j.as.playerId)).join('; ')}: `;
   if (!(await confirmBox(a.title, who + a.text, a.ok || 'Queue it', a.tone || 'player'))) return false;
   try {
+    a.beforeQueue?.();
     for (const j of jobs) txq.enqueue(j.msgs.map((m) => ({ typeUrl: m.typeUrl, value: { ...m.value } })), { account: j.as.account, playerId: j.as.playerId, label: j.label, source: 'you' });
     audio.play('confirm');
     if (!wallet.unlocked) toast(`Queued: ${a.label}. Unlock the vault to sign it.`, 'warn', 6000, { label: 'Unlock', run: () => openVault() });

@@ -11,6 +11,7 @@
  * takes a pick. Built from plain geometry in a few milliseconds (BattleSet rebuilds it whenever an
  * upright phone stretches the tiers): no bakes. */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AMBIT_COLOR, type Ambit } from '../../data/catalogue';
 import { LOOK } from '../../core/engine';
 
@@ -195,6 +196,7 @@ export class Scenery {
   /** Instanced bits that drift along x and wrap (clouds, rubble). */
   private driftField(g: THREE.BufferGeometry, m: THREE.Material, n: number, init: (it: Drifter) => void) {
     const mesh = new THREE.InstancedMesh(g, m, n);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const items = Array.from({ length: n }, () => {
       const it: Drifter = { p: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: new THREE.Vector3(1, 1, 1), v: 0, W: this.halfWidth * 1.6 };
       init(it);
@@ -204,8 +206,15 @@ export class Scenery {
     this.place(mesh, items);
     this.group.add(mesh);
   }
-  private place(mesh: THREE.InstancedMesh, items: Drifter[]) {
+  private place(mesh: THREE.InstancedMesh, items: Drifter[], dt = 0) {
     items.forEach((it, i) => {
+      if (dt) {
+        it.p.x += it.v * dt;
+        if (it.p.x > it.W) it.p.x -= it.W * 2;
+        // Clouds never rotate. Only the X translation changes in their instance matrices.
+        if (!it.w.lengthSq()) { mesh.instanceMatrix.array[i * 16 + 12] = it.p.x; return; }
+        it.r.x += it.w.x * dt; it.r.y += it.w.y * dt; it.r.z += it.w.z * dt;
+      }
       this.dummy.position.copy(it.p); this.dummy.rotation.copy(it.r); this.dummy.scale.copy(it.s);
       this.dummy.updateMatrix();
       mesh.setMatrixAt(i, this.dummy.matrix);
@@ -256,20 +265,34 @@ export class Scenery {
     }
     this.group.add(crags);
     this.strip('land', W * 2, 0.04, 0.04, [0, y + 0.01, front + 0.01], 0.22);
-    // Mesas and buttes on the skyline, fading into the night with distance.
+    // Draw the whole skyline in one batch. Keep the cap and distance per vertex so a
+    // world change can still repaint it without rebuilding the geometry.
+    const skyline: THREE.BufferGeometry[] = [], caps: number[] = [], distances: number[] = [];
     for (let i = 0; i < 11; i++) {
       // Tops stay under the cloud layer at any stretch of the tiers.
       const hMax = this.o.tierY.air - 2.9 - y - 1.2;
       const z = -20 - this.rnd() * 26, h = Math.min(hMax, 2.5 + this.rnd() * 6), r = 2 + this.rnd() * 3.5, seg = 6 + Math.floor(this.rnd() * 3);
       const far = Math.min(0.75, (-z - 18) / 34);
-      const body = new THREE.Mesh(this.geo(new THREE.CylinderGeometry(r * (0.7 + this.rnd() * 0.15), r, h, seg)), this.tonedMat((t) => t.rock.clone().lerp(t.dark, 0.3), far));
+      const body = new THREE.CylinderGeometry(r * (0.7 + this.rnd() * 0.15), r, h, seg);
+      const cap = new THREE.CylinderGeometry(r * 0.72, r * 0.74, 0.35, seg);
       const x = (i / 10 - 0.5) * HW * 4.6 + (this.rnd() - 0.5) * 8;
-      body.position.set(x, y + 1.2 + h / 2, z);
-      this.group.add(body);
-      const cap = new THREE.Mesh(this.geo(new THREE.CylinderGeometry(r * 0.72, r * 0.74, 0.35, seg)), this.tonedMat((t) => t.sand, far));
-      cap.position.set(x, y + 1.2 + h + 0.17, z);
-      this.group.add(cap);
+      body.translate(x, y + 1.2 + h / 2, z);
+      cap.translate(x, y + 1.2 + h + 0.17, z);
+      skyline.push(body, cap);
+      for (const part of [body, cap]) {
+        for (let v = 0; v < part.attributes.position.count; v++) {
+          caps.push(part === cap ? 1 : 0);
+          distances.push(far);
+        }
+      }
     }
+    const merged = this.geo(mergeGeometries(skyline));
+    for (const part of skyline) part.dispose();
+    const attr = new THREE.Float32BufferAttribute(new Float32Array(caps.length * 3), 3);
+    merged.setAttribute('color', attr);
+    this.paintables.push({ attr, tint: Float32Array.from(caps), far: Float32Array.from(distances),
+      pick: (t, cap) => cap ? t.sand.clone() : t.rock.clone().lerp(t.dark, 0.3) });
+    this.group.add(new THREE.Mesh(merged, this.flat({ vertexColors: true })));
     // A few boulders behind the hulls' line (never in front of it).
     const rock = new THREE.InstancedMesh(this.geo(new THREE.IcosahedronGeometry(1, 0)), this.tonedMat((t) => t.rock), 18);
     for (let i = 0; i < 18; i++) {
@@ -415,14 +438,7 @@ export class Scenery {
     this.seaU.uTime.value = t;
     this.barrierU.uTime.value = t;
     if (dt <= 0) return;
-    for (const { mesh, items } of this.drift) {
-      for (const it of items) {
-        it.p.x += it.v * dt;
-        if (it.p.x > it.W) it.p.x -= it.W * 2;
-        it.r.x += it.w.x * dt; it.r.y += it.w.y * dt; it.r.z += it.w.z * dt;
-      }
-      this.place(mesh, items);
-    }
+    for (const { mesh, items } of this.drift) this.place(mesh, items, dt);
   }
 
   dispose() {

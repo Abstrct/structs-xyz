@@ -30,9 +30,18 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
+      optimization: { inlineConst: true },
       output: {
-        // three.js in its own long-cached chunk: the app's code changes every deploy, three.js rarely.
-        advancedChunks: { groups: [{ name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ }] },
+        // Keep screen names in traces. A shared chunk is referenced by many
+        // screens, so use just its content hash for those repeated imports.
+        chunkFileNames: chunk => chunk.isDynamicEntry ? 'assets/[name]-[hash].js' : 'assets/[hash].js',
+        // These modules and their dependencies are already loaded by main.ts.
+        // Group the client together so session and transaction code don't
+        // preload each other. Three stays separate and screens load on demand.
+        codeSplitting: { groups: [
+          { name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/, priority: 2 },
+          { name: 'client', test: /\/src\/(game\/(empire|economy|record|actions)|chain\/(commander|vault)|chat\/matrix|guild\/session|ui\/(icons|vault)|core\/(nav|touch)|pow\/pow)\.ts$/, priority: 1 },
+        ] },
       },
     },
   },

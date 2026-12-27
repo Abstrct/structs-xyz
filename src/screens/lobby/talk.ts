@@ -2,6 +2,7 @@
  * sending (text, /me, stamps, phrases) with the same safety net as the Comms composer: a message
  * that looks like a recovery phrase asks first. Only live lines pop up as balloons; the history
  * fills the log quietly. Players only: a Matrix user with no commander isn't shown here. */
+import { mountCommsDock } from '../../ui/comms/dock';
 import { comms, DEFAULT_CHANNELS } from '../../chat/matrix';
 import { parseInput, excerpt } from '../../chat/format';
 import type { Msg, Room } from '../../chat/model';
@@ -201,7 +202,7 @@ export class Talk {
     if (p.kind === 'unknown') { toast(`/${p.name} isn't a command`, 'warn'); return; }
     if (p.kind === 'cmd' && !['me', 'shrug', 'notice'].includes(p.name)) {
       // The rest of the commands live in the full Comms panel.
-      const dock = (await import('../../ui/comms/dock')).mountCommsDock(this.hooks.navigate);
+      const dock = mountCommsDock(this.hooks.navigate);
       dock.open(r.id); dock.draft(raw);
       this.input.value = '';
       return;

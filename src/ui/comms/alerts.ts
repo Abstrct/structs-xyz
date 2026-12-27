@@ -8,11 +8,13 @@ import { commander } from '../../chain/commander';
 import { comms } from '../../chat/matrix';
 import { excerpt } from '../../chat/format';
 import { roomLabel } from '../../chat/model';
-import { CommsPanel } from './panel';
+import type { CommsPanel } from './panel';
 import { goTo } from '../../core/nav';
 
+/** The dock and alerts defer to the full screen while mounted. Keep the panel off the boot path. */
+export const activeComms: { full: CommsPanel | null } = { full: null };
 let opener: (roomId: string) => void = (id) => {
-  if (CommsPanel.full) CommsPanel.full.openRoom(id); else goTo('/comms/' + encodeURIComponent(id));
+  if (activeComms.full) activeComms.full.openRoom(id); else goTo('/comms/' + encodeURIComponent(id));
 };
 let started = false;
 let lastTick = 0;

@@ -4,19 +4,6 @@
 /* ── Frames ─────────────────────────────────────────────────────────────── */
 /* Inside .panel-screen, which already starts under the top bar. */
 .comms-frame { position: absolute; left: 12px; right: 12px; top: 10px; bottom: 12px; display: flex; }
-.cp-dock { position: fixed; top: 44px; right: 0; bottom: 0; width: min(440px, 100vw); z-index: calc(var(--hud-z) + 20);
-  transform: translateX(104%); transition: transform .28s cubic-bezier(.2,.9,.2,1), visibility 0s linear .28s; display: flex; pointer-events: none;
-  box-shadow: -18px 0 40px rgba(0,0,0,.45); visibility: hidden; }
-/* Closed, it is hidden outright (not just slid away), so it isn't focusable or "on screen". */
-.cp-dock.open { transform: none; pointer-events: auto; visibility: visible; transition: transform .28s cubic-bezier(.2,.9,.2,1), visibility 0s; }
-.cp-dock-btn { position: relative; }
-.cp-dock-btn.cp-dock-live { color: var(--accent-primary); }
-.cp-dock-badge { position: absolute; top: -5px; right: -6px; min-width: 15px; height: 15px; padding: 0 3px; display: none; align-items: center; justify-content: center;
-  font-family: var(--font-ticker); font-size: 11px; line-height: 15px; background: var(--accent-primary); color: var(--text-player-inverted); pointer-events: none; }
-.cp-dock-badge.on { display: inline-flex; }
-.cp-dock-badge.hot { background: var(--accent-destructive); color: #fff; animation: cpHot 1.6s ease-in-out infinite; }
-@keyframes cpHot { 50% { box-shadow: 0 0 10px var(--accent-destructive); } }
-
 /* ── The console ────────────────────────────────────────────────────────── */
 .cp { position: relative; flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr) 0; overflow: hidden;
   background: var(--noise), linear-gradient(180deg, rgba(13,21,30,.93), rgba(9,14,21,.93)); border: 1px solid var(--hair);
@@ -322,8 +309,6 @@ button.cp-person:hover, .cp-member:hover { background: rgba(67,205,182,.05); }
 .cp-si-title { font-family: var(--font-chrome); font-size: 15px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent-primary-active); }
 .cp-si-head .t-body { line-height: 20px; }
 .cp-si-head b { font-weight: 500; color: var(--text-player-highlight); }
-.cp-si-state { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border-left: 2px solid var(--text-warning); background: linear-gradient(90deg, rgba(235,170,73,.12), rgba(235,170,73,.02)); box-shadow: -4px 0 12px -6px rgba(243,200,120,.5); font-size: 13px; line-height: 18px; }
-.cp-si-state.warn .t-label { color: var(--text-warning); }
 .cp-si-wallet { gap: 10px; }
 .cp-si-field { display: flex; flex-direction: column; gap: 4px; }
 .cp-si-err { display: none; padding: 8px 12px; border: 1px solid var(--accent-destructive); background: rgba(93,12,21,.35); color: var(--text-enemy-highlight); font-size: 13px; }
@@ -396,9 +381,6 @@ button.cp-person:hover, .cp-member:hover { background: rgba(67,205,182,.05); }
 .dct-signin .cp-si-rule { font-size: 15px; padding: 8px 14px; border-radius: 999px; background: rgba(245, 197, 24, 0.1); border: 2px solid rgba(245, 197, 24, 0.45); }
 .dct-signin .cp-si-rule > span, .dct-signin .cp-si-safe > span { display: inline-flex; flex: none; }
 .dct-signin .cp-si-safe { font-size: 13px; line-height: 17px; }
-.dct-signin .cp-si-state { flex-direction: row; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; border: 2px solid rgba(143, 168, 255, 0.35); border-left-width: 2px; background: rgba(255, 255, 255, 0.05); box-shadow: none; }
-.dct-signin .cp-si-state.warn .t-label { color: var(--text-hint); font-size: 13px; letter-spacing: 0.04em; }
-.dct-signin .cp-si-state > .x-only { font-size: 12px; }
 .dct-signin .cp-si-wallet { gap: 12px; }
 .dct-signin .cp-si-sub { display: flex; align-items: center; gap: 8px; color: var(--hub); }
 .dct-signin .cp-si-sub > span:first-child { display: inline-flex; }
@@ -419,7 +401,6 @@ button.cp-person:hover, .cp-member:hover { background: rgba(67,205,182,.05); }
   .cp-signin.dct-signin.panel { padding: 14px; border-radius: 20px; }
   .dct-signin .cp-si-title { font-size: 20px; }
   .dct-signin .cp-si-rule { border-radius: 16px; font-size: 14px; }
-  .dct-signin .cp-si-state { border-radius: 16px; }
 }
 /* The two shared kit bits the card uses, scoped here so the dock's card is whole on any screen. */
 .dct-signin .dct-title-ico { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border-radius: 50%;

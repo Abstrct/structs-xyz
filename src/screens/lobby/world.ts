@@ -13,6 +13,7 @@
  *
  * North is -z: the camera at the spawn looks down -z at the pillar and the warp behind it. */
 import * as THREE from 'three';
+import { chevron } from './chevron';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { HUBS } from '../../data/learn';
 import { pfpAttrs } from '../../data/droidParts';
@@ -224,6 +225,67 @@ function beamTexture(): THREE.CanvasTexture {
   return canvasTex(c);
 }
 
+/** The hangar's service hatch. Bake the steel ribs, alignment marks and running
+ * lights into two surfaces instead of drawing dozens of tiny meshes. */
+function bayPanel(deck: boolean) {
+  const c = deck ? canvas(512) : canvas(1024, 512);
+  const g = c.getContext('2d')!;
+  g.translate(c.width / 2, deck ? 256 : 490);
+  const circle = (r: number, color: string, width: number, start = 0, end = Math.PI * 2) => {
+    g.beginPath(); g.arc(0, 0, r, start, end); g.strokeStyle = color; g.lineWidth = width; g.stroke();
+  };
+  const base = g.createRadialGradient(0, 0, 10, 0, 0, deck ? 256 : 510);
+  base.addColorStop(0, deck ? '#061327' : '#25517b');
+  base.addColorStop(.45, deck ? '#162c44' : '#102c49');
+  base.addColorStop(1, deck ? '#294966' : '#040d1a');
+  g.fillStyle = base; g.fillRect(-512, -512, 1024, 1024);
+  const r = deck ? 208 : 248;
+  for (const radius of [r - 87, r - 84, r - 17, r, r + 7, r + 45, r + 69, r + 144]) {
+    circle(radius, '#031124', 4); circle(radius + 2, '#437293', 1);
+  }
+  for (let i = 0; i < 96; i++) {
+    g.rotate(Math.PI / 48);
+    g.fillStyle = i % 8 === 0 ? '#c8ffff' : '#54839b';
+    g.fillRect(-1, -r + 22, 2, i % 8 === 0 ? 12 : 4);
+    if (i % 8) continue;
+    g.fillStyle = '#030e1c'; g.fillRect(-2, -480, 4, 480 - r - 6);
+    g.fillStyle = '#446484'; g.fillRect(2, -480, 1, 480 - r - 8);
+    circle(r + 25, '#081a2d', 29, .015, .505);
+    circle(r + 24, '#294c69', 25, .025, .495);
+    circle(r + 24, '#173753', 23, .025, .495);
+    circle(r + 54, '#367392', 7, .05, .465);
+    g.shadowColor = '#62f7ff'; g.shadowBlur = 9;
+    circle(r + 54, '#9dfafa', 3, .09, .43);
+    if (i % 24 === 0) {
+      g.shadowColor = '#ff8024';
+      for (let k = 0; k < 5; k++) circle(r - 9, '#ffa773', 7, k * .036 - .08, k * .036 - .06);
+    }
+    g.shadowBlur = 0;
+    if (deck) continue;
+    g.fillStyle = '#09182a'; g.fillRect(-16, -480, 32, 160);
+    g.fillStyle = '#20415e'; g.fillRect(-13, -480, 26, 156);
+    g.fillStyle = '#10253f'; g.fillRect(-10, -480, 20, 148);
+    g.fillStyle = '#e6b47a'; g.fillRect(-5, -353, 10, 3);
+    g.fillStyle = '#59819a'; g.fillRect(-5, -365, 10, 3);
+  }
+  if (!deck) {
+    const shade = g.createLinearGradient(0, -465, 0, 22);
+    shade.addColorStop(0, '#041126ce');
+    shade.addColorStop(.49, '#04112610');
+    shade.addColorStop(.8, '#04112615');
+    shade.addColorStop(1, '#040f1fee');
+    g.fillStyle = shade;
+    g.fillRect(-512, -490, 1024, 512);
+    g.fillStyle = '#174364';
+    g.fillRect(-512, 6, 1024, 3);
+    g.fillStyle = '#63bac9';
+    for (let i = -9; i < 9; i++) g.fillRect(i * 54 + 13, 7, 28, 1);
+  }
+  const t = canvasTex(c);
+  if (deck) t.anisotropy = 4;
+  return t;
+}
+
 /** The warp pad's face: rings and a cross-hatch of light. */
 function warpTexture(): THREE.CanvasTexture {
   const c = canvas(256), g = c.getContext('2d')!;
@@ -290,11 +352,10 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, op
   scene.background = new THREE.Color(0x040a1a);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
-  const envTex = pmrem.fromScene(room, 0.04).texture;
+  const environment = keep(pmrem.fromScene(room, 0.04));
   room.dispose(); pmrem.dispose();
-  scene.environment = envTex;
+  scene.environment = environment.texture;
   (scene as THREE.Scene & { environmentIntensity?: number }).environmentIntensity = 0.4;
-  disposables.push(envTex);
 
   const sky = [createNebulaSky({ seed: 5.2, intensity: 0.85 }), createStarfield(3000, 800, 9)];
   for (const s of sky) put(s);
@@ -383,12 +444,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, op
   for (const y of [6.6, 8.8, 11, 13.2]) add(plaza, new THREE.TorusGeometry(0.93, 0.06, 6, 40), themed(), [0, y, 0], [Math.PI / 2, 0, 0]);
   // The Structs chevron turning in the capsule.
   const mark = new THREE.Group();
-  const shape = (pts: [number, number][]) => new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x - 8, 8 - y)));
-  const hullShape = shape([[2.5, 3.5], [10, 3.5], [13.5, 8], [10, 12.5], [2.5, 12.5], [6, 8]]);
-  const cut = shape([[6, 8], [3.8, 5.2], [8.1, 5.2], [10.3, 8], [8.1, 10.8], [3.8, 10.8]]);
-  const ext = { depth: 1.2, bevelEnabled: true, bevelThickness: 0.25, bevelSize: 0.2, bevelSegments: 1 };
-  const markHull = new THREE.Mesh(keep(new THREE.ExtrudeGeometry(hullShape, ext)), std('#43CDB6', { emissive: '#43CDB6', emissiveIntensity: 0.7 }));
-  const markCut = new THREE.Mesh(keep(new THREE.ExtrudeGeometry(cut, { ...ext, depth: 1.8 })), std('#0B1240', { emissive: '#0B1240' }));
+  const markHull = new THREE.Mesh(keep(chevron('hull')), std('#43CDB6', { emissive: '#43CDB6', emissiveIntensity: 0.7 }));
+  const markCut = new THREE.Mesh(keep(chevron('cut')), std('#0B1240', { emissive: '#0B1240' }));
   markHull.position.z = -0.6; markCut.position.z = -0.9;
   mark.add(markHull, markCut);
   mark.scale.setScalar(0.15);
@@ -512,14 +569,14 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, op
   hangar.position.y = HANGAR_Y;
   hangar.visible = false;
   put(hangar);
-  add(hangar, new THREE.CircleGeometry(14, 48), std('#0A1C33', { roughness: 0.9, metalness: 0.1 }), [0, 0, 0], [-Math.PI / 2, 0, 0]);
-  for (let i = -5; i <= 5; i++) add(hangar, new THREE.BoxGeometry(0.35, 9, 0.35), std('#0A1F38'), [i * 1.9, 4.5, -5 + Math.abs(i) * 0.25]);
-  add(hangar, new THREE.PlaneGeometry(30, 10), std('#071629', { roughness: 1, metalness: 0 }), [0, 5, -6]);
-  add(hangar, new THREE.CylinderGeometry(1.25, 1.35, 0.14, 40), std('#0F3352'), [0, 0.07, 0]);
+  add(hangar, new THREE.CircleGeometry(20, 48), std('#061126', { roughness: 0.9, metalness: 0 }), [0, 0, 0], [-Math.PI / 2, 0, 0]);
+  add(hangar, new THREE.PlaneGeometry(12, 6), glow('#ffffff', { map: keep(bayPanel(false)) }), [0, 2.98, -4.5]);
+  add(hangar, new THREE.CylinderGeometry(1.5, 1.55, 0.14, 64), std('#0b223c'), [0, 0.068, 0]);
+  add(hangar, new THREE.CircleGeometry(1.5, 64), glow('#ffffff', { map: keep(bayPanel(true)) }), [0, 0.14, 0], [-Math.PI / 2, 0, 0]);
   const hringMat = lamp('#FF6A13', {}, HRING_LUM);
-  add(hangar, new THREE.TorusGeometry(1.3, 0.06, 6, 64), hringMat, [0, 0.15, 0], [Math.PI / 2, 0, 0]);
+  add(hangar, new THREE.TorusGeometry(1.44, 0.019, 5, 80), hringMat, [0, 0.15, 0], [Math.PI / 2, 0, 0]);
   // Only the cone's far wall draws, so the light never washes over the droid standing in it.
-  add(hangar, new THREE.CylinderGeometry(0.5, 2.2, 7, 32, 1, true), glow('#79D3F2', { map: beam, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide }), [0, 3.5, 0]);
+  add(hangar, new THREE.CylinderGeometry(0.8, 1.44, 7, 32, 1, true), glow('#79D3F2', { map: beam, transparent: true, opacity: 0.055, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide }), [0, 3.65, 0]);
   const hlight = new THREE.PointLight(0xbfe8ff, 4, 9, 1.5);
   hlight.position.set(0, 4.5, 1.5);
   hangar.add(hlight);

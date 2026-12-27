@@ -20,7 +20,7 @@ const AMBITS_LIST = ['space', 'air', 'land', 'water'] as const;
 import { bakeEpoch, bakeScale, createNebulaSky, createStarfield, tickSpace } from '../gfx/space';
 import { Effects } from '../gfx/fx';
 import type { Planet } from '../gfx/planet';
-import { GALAXY_RADIUS, planetPosition } from './galaxyLayout';
+import { GALAXY_RADIUS, PlanetCloud, discoveryRadius, planetPosition } from './galaxyLayout';
 import { dailyScenario } from '../sim/fleets';
 import { RANKS, record as service, xpFor } from '../game/record';
 import { dailyBest, dailyStreak, loadRecord } from './battle/record';
@@ -28,12 +28,12 @@ import { latestAttacks, summarize, type CombatRecord } from '../chain/combat';
 import { commander } from '../chain/commander';
 import { enlisting } from '../game/enlist';
 import { startInLobby } from '../core/settings';
-import { redirectTo } from '../core/nav';
-import { icon, MARK } from '../ui/icons';
+import { currentRoute, redirectTo } from '../core/nav';
+import { titleFrame } from '../ui/title';
+import { icon } from '../ui/icons';
 import { touchScreen, touchWords } from '../core/touch';
 import '../styles/dc-watch.css';
 
-const CAPACITY = 80000;
 /** World radius of the selected world when it materializes up close. */
 const HERO_R = 1.0;
 /** Scratch vectors for per-frame maths (no allocations in the frame loop). */
@@ -99,10 +99,7 @@ export class GalaxyScreen implements Screen {
   readonly streaks = 0.14;
   private controls: OrbitControls;
   private sky: THREE.Object3D[];
-  private dust: THREE.Points;
-  private dustColor: Float32Array;
-  private dustSize: Float32Array;
-  private dustPos: Float32Array;
+  private dust: PlanetCloud;
   private beacons: THREE.Points | null = null;
   private beaconIds: string[] = [];
   private beaconIndex = new Map<string, number>();
@@ -165,9 +162,11 @@ export class GalaxyScreen implements Screen {
   /** The last roster or survey read failed; cleared when one succeeds. */
   private offline = false;
   private focusTimer = 0;
+  occluded = false;
   private titleShown = false;
   /** The title is up: the HUD waits and the galaxy slides right of the title column. */
   private titleUp = false;
+  private surveying = false;
   private titleShift = 0;
   /** Takes the title down (listeners and all), if it is up. */
   private closeTitle: (() => void) | null = null;
@@ -195,24 +194,7 @@ export class GalaxyScreen implements Screen {
     this.controls.zoomSpeed = 0.9;
     this.controls.enabled = false;
 
-    // Precompute every slot's position: positions are a function of index only.
-    this.dustPos = new Float32Array(CAPACITY * 3);
-    this.dustColor = new Float32Array(CAPACITY * 3);
-    this.dustSize = new Float32Array(CAPACITY);
-    const v = new THREE.Vector3();
-    for (let i = 0; i < CAPACITY; i++) {
-      planetPosition(i + 1, v);
-      this.dustPos[i * 3] = v.x; this.dustPos[i * 3 + 1] = v.y; this.dustPos[i * 3 + 2] = v.z;
-    }
-    const g = new THREE.BufferGeometry();
-    const order = new Float32Array(CAPACITY);
-    for (let i = 0; i < CAPACITY; i++) order[i] = i + 1;
-    g.setAttribute('position', new THREE.BufferAttribute(this.dustPos, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(this.dustColor, 3));
-    g.setAttribute('size', new THREE.BufferAttribute(this.dustSize, 1));
-    g.setAttribute('order', new THREE.BufferAttribute(order, 1));
-    this.dust = new THREE.Points(g, worldMaterial());
-    this.dust.frustumCulled = false;
+    this.dust = new PlanetCloud(worldMaterial());
     this.scene.add(this.dust);
 
     this.galaxy = buildGalaxy();
@@ -243,7 +225,6 @@ export class GalaxyScreen implements Screen {
     // However the roster arrives (this screen's retry, a search, a reconnect), a failed archive read retries with it.
     this.unsub.push(store.onCore(() => { this.rebuildBeacons(); this.rebuildArcs(); this.renderStats(); this.renderCombat(); this.buildSites(); if (this.combatState === 'error') void this.loadCombat(); }));
     void this.loadCombat();
-    // A live attack refreshes the list.
     // A live attack refreshes the list and the battle sites (after a moment, so the LCD has indexed it).
     let combatTimer = 0;
     this.unsub.push(store.onFeed((item) => {
@@ -264,12 +245,9 @@ export class GalaxyScreen implements Screen {
 
     const first = !this.entered;
     this.entered = true;
-    this.loadData(first);
-    if (!first) {
-      // Re-entering: paint what is already known.
-      this.applyPlanets([...store.planets.values()]);
-      if (store.coreLoaded) { this.rebuildBeacons(); this.rebuildArcs(); }
-    }
+    // Include discoveries delivered while another screen was active. The roster
+    // callback above already rebuilds beacons and routes when a roster exists.
+    if (store.planets.size) this.applyPlanets(store.planets.values());
     for (const item of store.feed.slice(-40)) this.addFeedRow(item, false);
     this.renderStats();
     if (params.focus) this.focusTimer = window.setTimeout(() => { if (this.root.isConnected) this.focusPlanet(params.focus, true); }, 400);
@@ -282,8 +260,18 @@ export class GalaxyScreen implements Screen {
     // "Watch" from the Concourse: the live galaxy itself, no title in the way (once).
     let watch = false;
     try { watch = sessionStorage.getItem('structs.watch') === '1'; sessionStorage.removeItem('structs.watch'); } catch { /* storage blocked */ }
-    if (watch && !toMenu) { this.titleShown = true; return; }
+    if ((watch || params.fromGame) && !toMenu) this.titleShown = true;
     if ((!this.titleShown || toMenu) && !this.titleUp) { this.titleShown = true; if (!params.focus) this.showTitle(); }
+    // The roster already includes home worlds. Leave the much larger planet walk
+    // and feed history for the map, so training doesn't download the entire galaxy.
+    this.surveying = !this.titleUp;
+    this.loadData(first);
+  }
+
+  private survey() {
+    if (this.surveying || !this.root.isConnected) return;
+    this.surveying = true;
+    this.loadData(true);
   }
 
   /** Roster and planets; a failure retries every 15 s while the galaxy is on screen. */
@@ -292,8 +280,9 @@ export class GalaxyScreen implements Screen {
     // One pending retry at most: both reads may fail, and a slow failure may land after a newer attempt.
     const retry = () => { clearTimeout(this.retryTimer); this.retryTimer = window.setTimeout(() => { if (!this.root?.isConnected) return; this.loadData(false); if (this.combatState === 'error') void this.loadCombat(); }, 15000); };
     // Recent history replays once per session, whichever screen loaded the roster first.
-    if (!store.coreLoaded) void store.loadCore().then(() => { this.offline = false; return store.backfill(); }).catch(() => { this.markOffline(); retry(); }); // main already announced the outage
-    else void store.backfill();
+    if (!store.coreLoaded) void store.loadCore().then(() => { this.offline = false; if (this.surveying) return store.backfill(); }).catch(() => { this.markOffline(); retry(); }); // main already announced the outage
+    else if (this.surveying) void store.backfill();
+    if (!this.surveying) return;
     if (!store.planetsLoaded) void store.loadPlanets().then(() => { this.offline = false; this.chartEl.textContent = ''; this.renderStats(); if (this.combatState === 'error') void this.loadCombat(); }).catch(() => { if (announce && store.coreLoaded) toast('Planet survey interrupted; retrying', 'warn'); this.markOffline(); retry(); });
   }
 
@@ -345,22 +334,13 @@ export class GalaxyScreen implements Screen {
   }
 
   /* ── Data → points ────────────────────────────────────────────────────── */
-  private applyPlanets(rows: PlanetLite[]) {
-    const geo = this.dust.geometry;
-    let minI = Infinity, maxI = -1;
-    for (const p of rows) {
-      const i = p.index - 1;
-      if (i < 0 || i >= CAPACITY) continue;
-      const c = this.dustTint(p, this.tint);
-      this.dustColor[i * 3] = c.r; this.dustColor[i * 3 + 1] = c.g; this.dustColor[i * 3 + 2] = c.b;
-      this.dustSize[i] = p.active ? 1.5 : 0.75;
-      if (i < minI) minI = i;
-      if (i > maxI) maxI = i;
+  private applyPlanets(rows: Iterable<PlanetLite>) {
+    this.dust.apply(rows, store.planets.size, (p) => this.dustTint(p, this.tint));
+    if (!store.planetsLoaded && !(this.offline && !store.planetsProgress)) {
+      const count = store.planetsProgress;
+      this.chartEl.textContent = 'Charting · ' + formatInt(count);
+      this.chartEl.style.setProperty('--charted', (100 * count / Math.max(1, store.maxPlanetIndex, count)) + '%');
     }
-    if (maxI < 0) return;
-    (geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
-    (geo.attributes.size as THREE.BufferAttribute).needsUpdate = true;
-    if (!store.planetsLoaded && !(this.offline && !store.planetsProgress)) this.chartEl.textContent = `Charting the galaxy · ${formatInt(store.planetsProgress)} worlds`;
     this.renderStats();
     this.renderBases();
   }
@@ -426,13 +406,15 @@ export class GalaxyScreen implements Screen {
     });
     col.needsUpdate = true; size.needsUpdate = true;
     // The dust under each home world follows suit, or it would draw the same world at full colour.
-    for (const p of store.planets.values()) {
-      const i = p.index - 1;
-      if (!p.owner || !p.active || i < 0 || i >= CAPACITY) continue;
+    const colors = this.dust.geometry.attributes.color;
+    if (!colors) return;
+    for (const p of store.activePlanets) {
+      if (!p.owner || p.row >= colors.count) continue;
       const c = this.dustTint(p, this.tint);
-      this.dustColor[i * 3] = c.r; this.dustColor[i * 3 + 1] = c.g; this.dustColor[i * 3 + 2] = c.b;
+      colors.setXYZ(p.row, c.r, c.g, c.b);
     }
-    (this.dust.geometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    if (colors instanceof THREE.BufferAttribute) colors.addUpdateRange(0, Math.min(store.planets.size, colors.count) * 3);
+    colors.needsUpdate = true;
   }
 
   private rebuildArcs() {
@@ -547,10 +529,20 @@ export class GalaxyScreen implements Screen {
     // On a phone the panel starts folded (the map is the point), unless the player opened it before.
     let leftShut = matchMedia('(max-width: 760px) and (pointer: coarse)').matches;
     try { if (localStorage.getItem('structs.galaxy.left') === '1') leftShut = false; } catch { /* ignore */ }
+    const status = h('span'), activity = h('span');
+    this.unsub.push(live.onState(state => {
+      const label = state === 'live' ? 'Live' : state === 'down' ? 'Offline' : 'Connecting';
+      status.className = 'chip ' + (state === 'live' ? 'player' : 'warn');
+      status.replaceChildren(h('span', { class: state === 'live' ? 'dot pulse' : 'dot' }), label);
+      activity.className = status.className + ' s-only dw-live';
+      activity.title = label;
+      activity.setAttribute('aria-label', label);
+      activity.replaceChildren(h('span', { class: state === 'live' ? 'dot pulse' : 'dot' }));
+    }));
     const left = h('div', { class: 'galaxy-left panel' + (leftShut ? ' shut' : '') },
       h('div', { class: 'panel-head', title: 'Every planet anyone has found: the oldest in the middle, the newest at the edge. Lit planets are players’ homes, in their guild’s colour. Red lines are fleets out raiding. Click any planet.' },
         h('span', { class: 'dw-head' }, ico('explore', 20), h('span', { class: 't-label' }, h('span', { class: 'x-only' }, 'Testnet'), h('span', { class: 's-only' }, 'Galaxy'))),
-        h('span', { class: 'chip player' }, h('span', { class: 'dot pulse' }), 'Live'),
+        status,
         // Phones only (CSS): the panel folds to its head, so the map has the screen.
         h('button', { type: 'button', class: 'dw-fold', 'aria-label': 'Show or hide the galaxy panel', 'aria-expanded': String(!leftShut), onclick: (e: Event) => {
           const shut = left.classList.toggle('shut');
@@ -593,7 +585,7 @@ export class GalaxyScreen implements Screen {
     };
     const feedHead = h('button', { type: 'button', class: 'panel-head dw-feed-head', 'aria-expanded': String(feedOpen), title: 'Builds, mining, raids and attacks across the galaxy, as blocks land. Click one to fly there.', onclick: toggleFeed },
         h('span', { class: 'dw-head' }, ico('news', 20), h('span', { class: 't-label' }, 'Activity'), unseen),
-        h('span', { class: 'chip x-only' }, 'tm.event=Tx'), h('span', { class: 'chip player s-only dw-live', title: 'Live', 'aria-label': 'Live' }, h('span', { class: 'dot pulse' })));
+        h('span', { class: 'chip x-only' }, 'tm.event=Tx'), activity);
     const right = h('div', { class: 'galaxy-right panel' + (feedOpen ? '' : ' shut') },
       feedHead,
       h('div', { class: 'feed-empty t-tiny c-hint', title: 'Replaying the last few hundred blocks, then listening live: builds, mining, raids and attacks appear here as blocks land.' }, 'Listening…'),
@@ -624,8 +616,7 @@ export class GalaxyScreen implements Screen {
   private stats: Record<string, { el: HTMLElement; n: HTMLElement; pic: HTMLElement; name: (v: string) => string }> = {};
   private renderStats() {
     if (!this.statsEl) return;
-    let active = 0;
-    for (const p of store.planets.values()) if (p.active) active++;
+    const active = store.activePlanets.size;
     let away = 0;
     for (const f of store.fleets.values()) if (f.status === 'away') away++;
     if (!this.statsEl.firstChild) {
@@ -685,7 +676,8 @@ export class GalaxyScreen implements Screen {
       const c = '#' + new THREE.Color(store.guildColor(g.id)).getHexString();
       const n = store.members(g.id);
       return h('button', {
-        class: 'guild-row' + (this.guildFilter === g.id ? ' active' : ''), title: `${store.guildName(g.id)} · ${formatInt(n)} members: light up their worlds`, 'aria-pressed': this.guildFilter === g.id ? 'true' : 'false',
+        class: 'guild-row membership' + (this.guildFilter === g.id ? ' active' : ''), title: `${store.guildName(g.id)} · ${formatInt(n)} members: light up their worlds`, 'aria-pressed': this.guildFilter === g.id ? 'true' : 'false',
+        style: `--share:${100 * n / Math.max(1, store.players.size)}%; --guild:${c}`,
         onclick: () => { audio.play('select'); this.guildFilter = this.guildFilter === g.id ? null : g.id; this.applyGuildFilter(); this.renderGuilds(); },
       }, h('i', { class: 'swatch', style: `background:${c}; box-shadow:0 0 8px ${c}` }), h('span', { class: 'grow dw-ell' }, store.guildName(g.id)), h('span', { class: 'num dw-num' }, ico('team', 13), formatInt(n)));
     });
@@ -801,7 +793,7 @@ export class GalaxyScreen implements Screen {
 
   private renderBases() {
     if (!this.basesEl || !store.planets.size) return;
-    const top = [...store.planets.values()].filter((p) => p.active && p.owner).sort((a, b) => b.structs - a.structs || a.index - b.index).slice(0, 6);
+    const top = store.busiestPlanets.slice(0, 6);
     this.basesEl.replaceChildren(...top.map((p) => h('button', { class: 'guild-row', title: `${store.playerName(p.owner)} · ${p.structs} structs on ${p.id}`, onclick: () => { audio.play('select'); this.focusPlanet(p.id, true); } },
       h('i', { class: 'swatch', style: `background:#${new THREE.Color(store.guildColor(store.players.get(p.owner)?.guildId || '')).getHexString()}` }),
       h('span', { class: 'grow', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, store.playerName(p.owner)),
@@ -812,12 +804,17 @@ export class GalaxyScreen implements Screen {
    * opens four doors, each a picture and one word; Escape (or B) just watches the galaxy. */
   private showTitle() {
     const daily = dailyScenario();
-    const stats = h('div', { class: 'title-live' });
+    // Keep keyboard and screen-reader navigation out of the covered map.
+    const hud = [...this.root.children] as HTMLElement[];
+    hud.forEach(el => { el.inert = true; });
     this.titleUp = true;
     this.root.classList.add('titled');
     const close = () => {
       if (o.classList.contains('out')) return;
       o.classList.add('out');
+      o.inert = true;
+      dispose();
+      hud.forEach(el => { el.inert = false; });
       document.body.classList.remove('press-start');
       this.titleUp = false;
       this.root.classList.remove('titled');
@@ -828,16 +825,26 @@ export class GalaxyScreen implements Screen {
       clearTimeout(demoAt); clearInterval(demoTour);
       offE(); offW(); offR();
       window.removeEventListener('structs:progress', onProgress);
+      window.removeEventListener('structs:navigate', close);
       holdNotices(false);
       this.closeTitle = null;
+      // Route changes also dismiss the title. Only survey if the player stayed on the map.
+      queueMicrotask(() => {
+        const route = currentRoute();
+        if (!this.titleUp && (route === '/' || route === '/galaxy')) this.survey();
+      });
       setTimeout(() => o.remove(), 600);
       // The galaxy's guide card waits for the title to step aside.
       window.dispatchEvent(new Event('structs:title-closed'));
     };
     this.closeTitle = close;
     const go = (hash: string | null, run?: () => void) => () => { audio.play('confirm'); close(); run?.(); if (hash) this.navigate(hash); };
+    const hints: Record<string, string> = {
+      Battle: 'Fleet training', Learn: 'Academy', Watch: 'Galaxy map', Join: 'Create a droid', Base: 'Your fleet', Unlock: 'Commander vault',
+    };
     const door = (ico: string, tone: string, word: string, title: string, run: () => void) =>
-      h('button', { class: 'dc-door ' + tone, title, onclick: run }, h('span', { class: 'dc-door-ico', html: icon(ico, 56) }), h('span', { class: 'dc-door-word' }, word));
+      h('button', { class: 'dc-door ' + tone, title, onclick: run }, h('span', { class: 'dc-door-ico', html: icon(ico, 56) }), h('span', { class: 'door-caption' },
+        h('span', { class: 'dc-door-word' }, word), h('span', { class: 'door-hint' }, word === 'Join' && enlisting.current?.status === 'running' ? 'Arrival bay' : hints[word])));
     const first = h('div', { class: 'title-first' });
     const paintFirst = () => {
       const st = wallet.state;
@@ -909,27 +916,28 @@ export class GalaxyScreen implements Screen {
       try { sessionStorage.setItem('structs.started', '1'); } catch { /* ignore */ }
       firstDoor()?.focus({ preventScroll: true });
     };
-    const press = h('button', { class: 'dc-press', onclick: open }, 'PRESS START');
     let started = false;
     try { started = sessionStorage.getItem('structs.started') === '1'; } catch { /* ignore */ }
-    const o = h('div', { class: 'title-overlay dc-title' + (started ? ' menu' : '') },
-      h('div', { class: 'title-inner' },
-        h('div', { class: 'dc-logo' }, h('span', { class: 'dc-mark', html: MARK }), h('h1', { class: 'title-mark' }, 'STRUCTS')),
-        press, doors, save),
-      h('div', { class: 'title-foot' }, stats,
-        h('div', { class: 'title-links' },
-          h('a', { href: 'https://playstructs.com', target: '_blank', rel: 'noopener' }, 'playstructs.com'),
-          h('a', { href: 'https://structs.ai', target: '_blank', rel: 'noopener' }, 'docs'))));
+    const { root: o, dispose } = titleFrame({
+      started, open, navigate: path => go(path === '/galaxy' ? null : path)(),
+      visit: path => {
+        try { sessionStorage.setItem('structs.started', '1'); } catch { /* storage unavailable */ }
+        go(path)();
+      },
+      covered: covered => { this.occluded = covered; },
+      latest: () => this.combatRecs[0], offline: () => this.offline, reduced: () => this.engine.reduceMotion,
+    }, doors, save);
     // …and on a touch screen, a tap anywhere (but the links) is START.
     o.addEventListener('click', (e) => { if (!(e.target as Element).closest('a, button')) open(); });
     this.root.appendChild(o);
+    window.addEventListener('structs:navigate', close);
     document.body.classList.toggle('press-start', !started);
     holdNotices(!started);
     const key = (e: KeyboardEvent) => {
       if (!o.isConnected) { window.removeEventListener('keydown', key); return; }
       // A modal on top (the vault, a confirm) takes its own Enter and Escape; so does anything that
       // already handled the key, a field being typed in, or focus in the top bar or the chat dock.
-      if (document.querySelector('.modal-back') || e.defaultPrevented) return;
+      if (document.querySelector('.modal-back') || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t?.closest?.('input, textarea, select, [contenteditable]') || t?.isContentEditable) return;
       const at0 = document.activeElement;
@@ -938,23 +946,31 @@ export class GalaxyScreen implements Screen {
       // PRESS START means any button: a letter, a number, Enter, Space or an arrow (Tab still walks).
       // A memory-card link in focus (Tab got there) opens like any link: Enter is its own.
       const inSave = !!save && save.contains(document.activeElement);
+      // Let the browser activate the actual button or link the player tabbed to.
+      if (at0?.closest('.title-bar, .title-foot') && (e.key === 'Enter' || e.key === ' ')) return;
       if (inSave && e.key === 'Enter') return;
       if (!o.classList.contains('menu')) {
         if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key.length === 1 || e.key === 'Enter' || e.key.startsWith('Arrow'))) { e.preventDefault(); open(); }
         return;
       }
-      // Two rows: left and right walk the doors (or the card's links), down steps to the card and up
-      // back to the doors; Enter opens the one in focus. (The pad's d-pad arrives as these arrows.)
+      // Doors are a 2×2 grid. The record and shortcuts are separate rows.
       const all = [...doors.querySelectorAll<HTMLElement>('.dc-door')];
-      const chips = save ? [...save.querySelectorAll<HTMLElement>('.dc-save-chip')] : [];
-      const row = inSave ? chips : all;
-      const at = row.indexOf(document.activeElement as HTMLElement);
-      const to = (el: HTMLElement | null | undefined) => { e.preventDefault(); if (el) { el.focus(); audio.play('hover', 0.6); } };
-      if (e.key === 'ArrowRight') to(row[(at + 1) % row.length]);
-      else if (e.key === 'ArrowLeft') to(row[(at - 1 + row.length) % row.length]);
-      else if (e.key === 'ArrowDown') to(inSave ? null : chips.length ? chips[Math.min(Math.max(at, 0), chips.length - 1)] : all[(at + 1) % all.length]);
-      else if (e.key === 'ArrowUp') to(inSave ? all[Math.min(Math.max(at, 0), all.length - 1)] : all[(at - 1 + all.length) % all.length]);
-      else if (e.key === 'Enter' && at < 0) { e.preventDefault(); firstDoor()?.click(); }
+      const visible = (q: string) => [...o.querySelectorAll<HTMLElement>(q)].filter(n => n.getClientRects().length);
+      const rows = [all.slice(0, 2), all.slice(2), visible('.dc-save-chip'), visible('.title-foot button')].filter(row => row.length);
+      const y = rows.findIndex(row => row.includes(at0 as HTMLElement));
+      if (y < 0) {
+        if (e.key.startsWith('Arrow')) { e.preventDefault(); firstDoor()?.focus(); }
+        else if (e.key === 'Enter') { e.preventDefault(); firstDoor()?.click(); }
+        return;
+      }
+      if (!e.key.startsWith('Arrow')) return;
+      e.preventDefault();
+      const row = rows[y], x = row.indexOf(at0 as HTMLElement);
+      const next = e.key === 'ArrowUp' ? rows[(y + rows.length - 1) % rows.length]
+        : e.key === 'ArrowDown' ? rows[(y + 1) % rows.length] : row;
+      const col = next !== row ? Math.min(x, next.length - 1) : (x + (e.key === 'ArrowRight' ? 1 : -1) + row.length) % row.length;
+      next[col].focus();
+      audio.play('hover', 0.6);
     };
     window.addEventListener('keydown', key);
     if (started) requestAnimationFrame(() => firstDoor()?.focus({ preventScroll: true }));
@@ -963,13 +979,16 @@ export class GalaxyScreen implements Screen {
     // (that first press only wakes it). Not with reduced motion: the tour is all camera flight.
     let demoAt = 0, demoTour = 0;
     const tour = () => {
-      const busy = [...store.planets.values()].filter((p) => p.active && p.owner).sort((a, b) => b.structs - a.structs).slice(0, 8).map((p) => p.id);
+      const busy = store.busiestPlanets.map((p) => p.id);
       const picks = [...this.siteData.map((x) => x.planetId), ...busy];
       if (picks.length && o.isConnected) this.focusPlanet(picks[Math.floor(Math.random() * picks.length)], false);
     };
     const startDemo = () => {
       if (!o.isConnected || o.classList.contains('menu') || o.classList.contains('out') || this.engine.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (document.querySelector('.modal-back') || document.hidden || o.contains(document.activeElement)) { demoAt = window.setTimeout(startDemo, 30000); return; }
+      this.occluded = false;
       o.classList.add('demo');
+      if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) this.survey();
       tour();
       demoTour = window.setInterval(tour, 6500);
     };
@@ -978,6 +997,7 @@ export class GalaxyScreen implements Screen {
       clearTimeout(demoAt);
       if (!o.classList.contains('demo')) return false;
       o.classList.remove('demo');
+      this.occluded = o.classList.contains('illustrated');
       clearInterval(demoTour);
       this.fly = { from: this.controls.target.clone(), to: new THREE.Vector3(0, 0, 0), camFrom: this.camera.position.clone(), camTo: this.homeView(new THREE.Vector3(0, 120, 210)), t: 0 };
       return true;
@@ -991,20 +1011,7 @@ export class GalaxyScreen implements Screen {
     window.addEventListener('pointerdown', poke, true);
     window.addEventListener('focusin', poke, true);
     poke(new Event('init'));
-    const stat = (ico: string, n: string, title: string) => h('span', { class: 'title-stat', title }, h('span', { html: icon(ico, 20) }), n);
-    const paint = () => {
-      if (!o.isConnected) return;
-      const on = store.coreLoaded && !this.offline;
-      stats.replaceChildren(
-        h('span', { class: 'title-dot' + (on ? ' on' : '') }, on ? 'LIVE' : this.offline ? 'Galaxy not answering' : 'LINK'),
-        ...(store.coreLoaded ? [
-          store.maxPlanetIndex ? stat('explore', formatInt(store.maxPlanetIndex), 'Worlds discovered') : null,
-          stat('team', formatInt(store.players.size), 'Commanders'),
-          live.height ? h('span', { class: 'x-only x-contents' }, stat('clock', formatInt(live.height), `Block (a new one every ~${live.blockTime.toFixed(1)} s)`)) : null,
-        ].filter((x): x is HTMLSpanElement => !!x) : []));
-    };
-    paint();
-    const t = window.setInterval(() => { if (!o.isConnected) clearInterval(t); else paint(); }, 1000);
+
   }
 
   /* ── Selection ────────────────────────────────────────────────────────── */
@@ -1135,7 +1142,7 @@ export class GalaxyScreen implements Screen {
     canvas.addEventListener('pointerleave', leave);
     canvas.addEventListener('wheel', wheel, { passive: true });
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (this.titleUp || (e.target as HTMLElement)?.tagName === 'INPUT') return;
       if (e.key === 'Escape' && this.selected) this.select(null);
       if ((e.key === 'h' || e.key === 'H') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) this.startReplay();
     };
@@ -1379,7 +1386,7 @@ export class GalaxyScreen implements Screen {
       const eased = k * k * (3 - 2 * k);
       const reveal = Math.max(1, eased * store.maxPlanetIndex);
       dustMat.uniforms.uReveal.value = reveal;
-      G.uRadius.value = Math.sqrt(reveal / 60000) * 1.05 + 0.02;
+      G.uRadius.value = discoveryRadius(reveal) * 1.05 + 0.02;
       // The replay's caption: a clock and the world count (what it is lives in the title).
       if (!this.replayEl.firstChild) { this.replayEl.title = 'Discovery replay'; this.replayEl.append(ico('clock', 16), h('span', null)); }
       (this.replayEl.lastChild as HTMLElement).textContent = `#${formatInt(Math.floor(reveal))} / ${formatInt(store.maxPlanetIndex)}`;

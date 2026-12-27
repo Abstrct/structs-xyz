@@ -1,3 +1,5 @@
+// Shared deck styles precede the screen rules in the production cascade.
+import './styles/deck.css';
 import './styles/main.css';
 import './styles/screens.css';
 import { Engine, type Screen } from './core/engine';
@@ -9,7 +11,6 @@ import { store } from './chain/store';
 import { lcd } from './chain/lcd';
 import { TIPS } from './data/lore';
 import { STRUCT_TYPES } from './data/catalogue';
-import { getHullModel } from './gfx/hull/model';
 import { applySettings, loadSettings, openSettings, setExpert } from './core/settings';
 import { wallet } from './wallet/wallet';
 import { txq } from './wallet/queue';
@@ -75,7 +76,7 @@ try { engineOrNull = new Engine(document.getElementById('gl') as HTMLCanvasEleme
 const engine: Engine = engineOrNull;
 (window as unknown as { __structs: unknown }).__structs = { engine, navigate: (p: string) => navigate(p), screens: () => screens, store, live, wallet, txq, empire, pow, replicants, step: (s: number) => engine.advance(s) };
 
-type RouteName = 'galaxy' | 'planet' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby';
+type RouteName = 'galaxy' | 'planet' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch';
 const screens: Partial<Record<RouteName, Screen>> = {};
 /* Screens load on first visit (separate chunks), then stay alive. */
 const LOADERS: Record<RouteName, () => Promise<Screen>> = {
@@ -90,6 +91,7 @@ const LOADERS: Record<RouteName, () => Promise<Screen>> = {
   forge: () => import('./screens/forge').then((m) => new m.ForgeScreen(engine, navigate)),
   comms: () => import('./screens/comms').then((m) => new m.CommsScreen(engine, navigate)),
   intel: () => import('./screens/intel').then((m) => new m.IntelScreen(engine, navigate)),
+  watch: () => import('./screens/watch').then(m => new m.WatchScreen(navigate)),
   guild: () => import('./screens/guild').then((m) => new m.GuildScreen(engine, navigate)),
   economy: () => import('./screens/economy').then((m) => new m.EconomyScreen(engine, navigate)),
   academy: () => import('./screens/academy').then((m) => new m.AcademyScreen(engine, navigate)),
@@ -120,7 +122,11 @@ function parse(path: string): { name: RouteName; params: Record<string, string> 
   if (head === 'player' && arg) return { name: 'planet', params: { player: arg } };
   if (head === 'sim') return { name: 'sim', params: arg ? { code: arg } : {} };
   if (head === 'codex') return { name: 'codex', params: arg ? { type: arg } : {} };
-  if (head === 'combat') return { name: 'combat', params: arg === 'by' && parts[2] ? { by: parts[2] } : arg ? { hash: arg, ...(parts[2] === 'e' ? { engage: '1' } : {}) } : {} };
+  if (head === 'combat') {
+    const pick = parts.slice(2).join('/');
+    return { name: 'combat', params: arg === 'by' && parts[2] ? { by: parts[2] } : arg ?
+      { hash: arg, ...(pick === 'e' ? { engage: '1' } : pick ? { pick } : {}) } : {} };
+  }
   if (head === 'grid') return { name: 'grid', params: {} };
   if (head === 'lobby') return { name: 'lobby', params: {} };
   // The commander's own screens: /command[/<playerId>], /ops[/<tab>], /forge[/<Msg>], /comms[/<room>], /intel[/<tab>[/<arg>]]
@@ -128,6 +134,8 @@ function parse(path: string): { name: RouteName; params: Record<string, string> 
   if (head === 'ops') return { name: 'ops', params: arg ? { tab: arg } : {} };
   if (head === 'forge') return { name: 'forge', params: arg ? { msg: arg } : {} };
   if (head === 'comms') return { name: 'comms', params: arg ? { room: decodeURIComponent(parts.slice(1).join('/')) } : {} };
+  if (head === 'watch') return { name: 'watch', params: { tab: arg || '', view: parts[2] || '',
+    ...(arg === 'report' ? { brief: location.hash.slice(0, 4104) } : {}) } };
   if (head === 'guild') return { name: 'guild', params: arg ? { guild: arg } : {} };
   if (head === 'economy') return { name: 'economy', params: { ...(arg ? { tab: arg } : {}), ...(parts[2] ? { arg: parts[2] } : {}) } };
   // /academy/<track>/<lesson>, or /academy/glossary/<word…> (a multi-word search, in segments or encoded).
@@ -161,7 +169,8 @@ async function route() {
     engine.setScreen(screen);
     entering = screen;
     replaced = null;
-    await screen.enter(params);
+    // A link to the map from another screen goes directly there, even on the first visit.
+    await screen.enter(name === 'galaxy' && current ? { ...params, fromGame: '1' } : params);
     entering = null;
     // The screen may have rewritten its URL while opening (codex entry, attack): that's the route now.
     // Only its own rewrite counts; a real navigation meanwhile is queued in pending and entered next.
@@ -208,7 +217,7 @@ let refitTopbar = () => {};
 function buildTopbar() {
   const mark = h('div', { class: 'brand-mark', html: MARK });
   const brand = h('a', { class: 'brand', href: '/galaxy', title: 'Structs: the galaxy map' }, mark, h('span', { class: 'brand-name' }, 'STRUCTS'));
-  // The home planet's view is My Base's own, so it lights the Base hub (it opens there by default).
+  // The home planet's view is My Base's own, so it lights the Base hub.
   const homePlanet = () => { const pid = wallet.active?.playerId; return (pid && empire.players.get(pid)?.planetId) || null; };
   hubNav = buildHubNav(() => togglePalette(navigate), homePlanet);
   // The commander loads after the first paint: when the home planet becomes known (or changes), the
@@ -299,7 +308,7 @@ function buildTopbar() {
     }
   });
   // The vault: who you are, and whether you can sign.
-  const walletChip = h('button', { class: 'wallet-chip', title: 'Vault (V)', onclick: () => { audio.play('select'); openVault(); } }) as HTMLButtonElement;
+  const walletChip = h('button', { class: 'wallet-chip', title: 'Vault (V)', onclick: () => { audio.play('select'); if (wallet.state === 'empty') navigate('/lobby'); else openVault(); } }) as HTMLButtonElement;
   const paintWallet = () => {
     const st = wallet.state;
     const a = wallet.active;
@@ -496,9 +505,10 @@ async function boot() {
   if (location.hash.startsWith('#/')) history.replaceState(null, '', withBase(normalizeRoute(location.hash)));
   interceptLinks();
   setBoot(0.1, 'Loading the game', 1);
-  // The DC kit's faces (src/styles/dc.css): labels and numbers, then words.
-  await Promise.race([document.fonts.load('900 10px "DC Display"'), new Promise((r) => setTimeout(r, 1500))]);
-  await Promise.race([Promise.all([document.fonts.load('500 14px "DC Text"'), document.fonts.load('800 14px "DC Text"')]), new Promise((r) => setTimeout(r, 800))]);
+  // Start the fonts together with saved state. A rejected font must never strand the boot screen.
+  const fonts = Promise.allSettled(['900 10px "DC Display"', '500 14px "DC Text"', '800 14px "DC Text"']
+    .map(font => document.fonts.load(font)));
+  const fontDeadline = new Promise(resolve => setTimeout(resolve, 700));
   setBoot(0.3, 'Reading your last visit', 2);
   applySettings(engine, loadSettings());
   // Instant boot: last visit's roster paints first; the live read replaces it.
@@ -550,6 +560,7 @@ async function boot() {
   setBoot(0.45, 'Connecting to the galaxy', 3);
   if (wallet.state === 'locked' && txq.active.length) toast(`${txq.active.length} queued move(s) wait for your vault`, 'warn', 6000, { label: 'Unlock', run: () => openVault() });
   void store.loadCore().catch((e) => { console.warn(e); toast('Could not reach the Structs testnet LCD', 'enemy', 6000); });
+  await Promise.race([fonts, fontDeadline]);
   buildTopbar();
   ui();
   engine.start();
@@ -581,21 +592,29 @@ async function boot() {
   // (Elsewhere, a newcomer finds the welcome from the Structs mark, the hubs or More › Welcome.)
   // Only when the title stepped aside on the galaxy itself, not because the galaxy is being left.
   window.addEventListener('structs:title-closed', () => { if (!switching && current?.name === 'galaxy' && parse(currentRoute()).name === 'galaxy') showGuide('galaxy', currentRoute(), navigate); });
-  setTimeout(() => document.getElementById('boot')!.classList.add('done'), 250);
-  setTimeout(() => { document.getElementById('boot')!.remove(); document.getElementById('seo')?.remove(); }, 1200);
+  document.getElementById('boot')!.classList.add('done');
+  setTimeout(() => { document.getElementById('boot')!.remove(); document.getElementById('seo')?.remove(); }, 350);
   // A controller plays the whole game: buttons become the keys every screen already knows.
   try { startPad(); } catch (e) { console.warn('[pad] no controllers here', e); }
   // A tap reads what a hover would (stat chips and icons explain themselves in their titles).
   startPeek();
-  // Build the hulls while idle, a few per idle slice, so the simulator and codex open instantly.
-  type Idle = (f: (d?: { timeRemaining(): number }) => void) => void;
-  const idle: Idle = (window as unknown as { requestIdleCallback?: Idle }).requestIdleCallback || ((f) => setTimeout(f, 300));
-  const todo = STRUCT_TYPES.flatMap((t) => [() => getHullModel(t.id, 'player'), () => getHullModel(t.id, 'enemy')]);
-  const build = (d?: { timeRemaining(): number }) => {
-    do todo.shift()?.(); while (todo.length && d && d.timeRemaining() > 6);
-    if (todo.length) idle(build);
-  };
-  setTimeout(() => idle(build), 1500);
+  // Phones build only the hulls on screen. Warm both fleets on an idle desktop.
+  const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+  if (!window.requestIdleCallback || matchMedia('(pointer: coarse)').matches ||
+    (device.deviceMemory ?? 8) <= 4 || device.connection?.saveData) return;
+  const canWarm = () => !document.hidden && current && !current.screen.occluded;
+  setTimeout(() => requestIdleCallback(async () => {
+    if (!canWarm()) return;
+    const { getHullModel } = await import('./gfx/hull/model').catch(() => ({ getHullModel: null }));
+    if (!getHullModel) return;
+    const todo = STRUCT_TYPES.flatMap(t => [() => getHullModel(t.id, 'player'), () => getHullModel(t.id, 'enemy')]);
+    const build = (d: IdleDeadline) => {
+      if (!canWarm()) return;
+      while (todo.length && d.timeRemaining() > 6) todo.shift()!();
+      if (todo.length) requestIdleCallback(build);
+    };
+    requestIdleCallback(build);
+  }), 1500);
 }
 
 void boot();

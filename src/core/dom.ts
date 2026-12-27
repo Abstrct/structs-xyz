@@ -92,11 +92,13 @@ export function whenRewardsShow(f: () => void, big = false) {
   if (rewardsHeld.length > 12) { const i = rewardsHeld.findIndex((n) => !n.big); rewardsHeld.splice(i < 0 ? 0 : i, 1); }
 }
 
-export function toast(text: string, kind: '' | 'player' | 'enemy' | 'warn' = '', ms = 3200, action?: { label: string; run: () => void }) {
+export function toast(text: string, kind: '' | 'player' | 'enemy' | 'warn' = '', ms = 3200, action?: { label: string; run: () => void; signal?: AbortSignal }) {
   if (held && kind !== 'enemy' && kind !== 'warn') { whenNoticesShow(() => toast(text, kind, ms, action)); return; }
   if (!toastBox || !toastBox.isConnected) { toastBox = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.appendChild(toastBox); }
   const t = h('div', { class: 'toast ' + kind + (action ? ' has-action' : '') }, text,
     action ? h('button', { class: 'toast-act', onclick: () => { action.run(); t.remove(); } }, action.label) : null);
+  if (action?.signal?.aborted) return;
+  action?.signal?.addEventListener('abort', () => t.remove(), { once: true });
   toastBox.appendChild(t);
   while (toastBox.children.length > 4) toastBox.firstElementChild?.remove();
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, ms);
@@ -166,7 +168,8 @@ export function flashTooltip(x: number, y: number, content: Node | string, ms = 
 export function fade(on: boolean): Promise<void> {
   const f = document.getElementById('fade')!;
   f.classList.toggle('on', on);
-  return new Promise((r) => setTimeout(r, on ? 460 : 10));
+  if (document.body.classList.contains('reduce-motion')) return Promise.resolve();
+  return new Promise((r) => setTimeout(r, on ? 210 : 10));
 }
 
 /* ── Portraits ──────────────────────────────────────────────────────────── */

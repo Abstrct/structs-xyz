@@ -11,9 +11,12 @@ export class LcdError extends Error {
   constructor(message: string, status: number, code?: number) { super(message); this.status = status; this.code = code; }
 }
 
-async function get<T>(path: string, timeoutMs = 20000): Promise<T> {
+async function get<T>(path: string, timeoutMs = 20000, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  const abort = () => ctl.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
   try {
     const res = await fetch(LCD_URL + path, { signal: ctl.signal });
     const text = await res.text();
@@ -25,9 +28,11 @@ async function get<T>(path: string, timeoutMs = 20000): Promise<T> {
     }
     return body as T;
   } catch (e) {
+    signal?.throwIfAborted();
     if ((e as Error).name === 'AbortError') throw new LcdError('LCD request timed out', 0);
     throw e;
   } finally {
+    signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
   }
 }
@@ -135,10 +140,10 @@ export interface ProductionView {
 /* ── Queries ────────────────────────────────────────────────────────────── */
 
 export const lcd = {
-  player: (id: string) => get<PlayerFull>(`/structs/player/${encodeURIComponent(id)}`),
-  planet: (id: string) => get<PlanetFull>(`/structs/planet/${encodeURIComponent(id)}`),
-  fleet: (id: string) => get<{ Fleet: RawFleet }>(`/structs/fleet/${encodeURIComponent(id)}`).then((r) => r.Fleet),
-  struct: (id: string) => get<StructFull>(`/structs/struct/${encodeURIComponent(id)}`),
+  player: (id: string, signal?: AbortSignal) => get<PlayerFull>(`/structs/player/${encodeURIComponent(id)}`, undefined, signal),
+  planet: (id: string, signal?: AbortSignal) => get<PlanetFull>(`/structs/planet/${encodeURIComponent(id)}`, undefined, signal),
+  fleet: (id: string, signal?: AbortSignal) => get<{ Fleet: RawFleet }>(`/structs/fleet/${encodeURIComponent(id)}`, undefined, signal).then((r) => r.Fleet),
+  struct: (id: string, signal?: AbortSignal) => get<StructFull>(`/structs/struct/${encodeURIComponent(id)}`, undefined, signal),
   guild: (id: string) => get<{ Guild: RawGuild }>(`/structs/guild/${encodeURIComponent(id)}`).then((r) => r.Guild),
   address: (addr: string) => get<RawAddress>(`/structs/address/${encodeURIComponent(addr)}`),
   vault: (ownerId: string) => get<RawVault>(`/structs/vault/${encodeURIComponent(ownerId)}`),
@@ -158,20 +163,25 @@ export const lcd = {
   planetsByPlayer: (id: string) => get<{ Planet: RawPlanet[] }>(`/structs/planet_by_player/${encodeURIComponent(id)}`).then((r) => r.Planet || []),
   /** Any entity with its grid attributes: reactor, substation, allocation, provider… */
   entity: <T>(kind: string, id: string) => get<T>(`/structs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`),
-  latestHeight: () => get<{ block: { header: { height: string; time: string } } }>(`/cosmos/base/tendermint/v1beta1/blocks/latest`)
+  latestHeight: (signal?: AbortSignal) => get<{ block: { header: { height: string; time: string } } }>(`/cosmos/base/tendermint/v1beta1/blocks/latest`, undefined, signal)
     .then((r) => ({ height: Number(r.block.header.height), time: r.block.header.time })),
 
-  /** Page through a list endpoint; `onPage` sees each page as it lands. */
-  async list<T>(entity: string, field: string, opts: { limit?: number; onPage?: (rows: T[]) => void; signal?: { cancelled: boolean } } = {}): Promise<T[]> {
+  /** Page through a list endpoint. A stream-only consumer can release each raw page after use. */
+  async list<T>(entity: string, field: string, opts: { limit?: number; onPage?: (rows: T[]) => void; streamOnly?: boolean; signal?: { cancelled: boolean } } = {}): Promise<T[]> {
     const out: T[] = [];
     let key = '';
     const limit = opts.limit ?? 5000;
-    for (let guard = 0; guard < 200; guard++) {
+    // The public node can return substantially fewer rows than the requested limit.
+    // A partial walk must never masquerade as a complete roster or galaxy.
+    const pages = new Set<string>();
+    for (;;) {
       if (opts.signal?.cancelled) break;
+      if (pages.has(key) || pages.size >= 4096) throw new LcdError('Incomplete LCD pagination for ' + entity, 0);
+      pages.add(key);
       const q = `pagination.limit=${limit}` + (key ? `&pagination.key=${encodeURIComponent(key)}` : '');
       const page = await get<Record<string, unknown> & { pagination?: { next_key: string | null } }>(`/structs/${entity}?${q}`, 45000);
       const rows = (page[field] as T[]) || [];
-      out.push(...rows);
+      if (!opts.streamOnly) out.push(...rows);
       opts.onPage?.(rows);
       key = page.pagination?.next_key || '';
       if (!key) break;
@@ -196,7 +206,7 @@ export function statusText(mask: number): string {
 }
 
 /** structsd grid attribute ids: the first part of a gridRecord's `attributeId` ("<attr>-<objectType>-<index>"). */
-const GRID_FIELDS: Record<number, keyof Grid> = { 0: 'ore', 1: 'fuel', 2: 'capacity', 3: 'load', 4: 'structsLoad', 5: 'power', 6: 'connectionCapacity', 7: 'connectionCount', 11: 'lastAction', 12: 'nonce' };
+const GRID_FIELDS: Record<number, keyof Grid> = { 0: 'ore', 1: 'fuel', 2: 'capacity', 3: 'load', 4: 'structsLoad', 5: 'power', 6: 'connectionCapacity', 7: 'connectionCount', 11: 'lastAction', 12: 'nonce', 13: 'ready', 15: 'connectionCapacityMaximum' };
 
 /** An EventGrid payload as the object it touched, the field and the new value; null if it isn't one. */
 export function gridRecord(data: unknown): { objectId: string; objectType: number; field: keyof Grid; value: string } | null {

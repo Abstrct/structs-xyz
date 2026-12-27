@@ -11,6 +11,7 @@
  * usage: pnpm smoke                 (typechecks, then runs this)
  *        CHROME=/path/to/chrome      to pick the browser
  *        SMOKE_SHOTS=dir             to keep a screenshot of every check
+ *        node scripts/smoke.mjs /galaxy /sim/daily   check specific routes in all modes
  *        SMOKE_QUICK=1               desktop online checks only (one per route)
  *        VITE_SITE_URL=https://x.github.io/repo   build and serve under that base path (/repo/):
  *                                    any file the page asks for outside it 404s and fails the check
@@ -35,8 +36,8 @@ if (typeof WebSocket === 'undefined') skip('needs Node 22+ (global WebSocket)');
 const HOST = 'public.testnet.structs.network';
 /** Each screen: what it shows once the chain answers, and what it says when it can't (null: works offline). */
 const ROUTES = [
-  // The title is up on arrival: LIVE once the chain answers, "Galaxy not answering" when it can't.
-  { hash: '/galaxy', online: /\bLIVE\b/, offline: /not answering/i },
+  // The title is up on arrival: LIVE once blocks arrive, OFFLINE while the network is unreachable.
+  { hash: '/galaxy', online: /\bLIVE\b/, offline: /\bOFFLINE\b/ },
   { hash: '/planet/2-1', online: /shield/i, offline: /no signal/i },
   { hash: '/combat', online: /replays\s+[\d,]+/i, offline: /could not be read/i },
   { hash: '/grid', online: /power grid\s+\d/i, offline: /could not be read/i },
@@ -57,13 +58,15 @@ const ROUTES = [
 ];
 const DESKTOP = { name: 'desktop', w: 1440, h: 900, mobile: false };
 const PHONE = { name: 'phone', w: 390, h: 844, mobile: true };
-const CHECKS = process.env.SMOKE_QUICK ? ROUTES.map((route) => ({ route, view: DESKTOP, mode: 'online' })) : [
+const selected = process.argv.slice(2);
+for (const path of selected) if (!ROUTES.some(r => r.hash === path)) throw new Error('Unknown route ' + path);
+const CHECKS = (process.env.SMOKE_QUICK ? ROUTES.map((route) => ({ route, view: DESKTOP, mode: 'online' })) : [
   ...ROUTES.map((route) => ({ route, view: DESKTOP, mode: 'online' })),
   ...ROUTES.map((route) => ({ route, view: PHONE, mode: 'online' })),
   ...ROUTES.map((route) => ({ route, view: DESKTOP, mode: 'offline' })),
   // The galaxy retries every 15 s: blocked at first, reachable from 6 s, it must come back by itself.
   { route: ROUTES[0], view: DESKTOP, mode: 'recover' },
-];
+]).filter(({ route }) => !selected.length || selected.includes(route.hash));
 /** How long each kind of check lets the page run before probing it. Offline outlasts the first 15 s retry. */
 const SETTLE = { online: 13000, offline: 21000, recover: 36000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -164,8 +167,9 @@ async function run({ route, view, mode }) {
     const probe = await send('Runtime.evaluate', {
       awaitPromise: true, returnByValue: true,
       expression: `(async () => {
-        const canvas = document.querySelector('canvas');
-        const png = canvas ? await new Promise((r) => requestAnimationFrame(() => r(canvas.toDataURL('image/png').length))) : 0;
+        // Request a draw before the browser discards the frame under an opaque menu.
+        const frame = await window.__structs?.engine?.capture();
+        const png = frame ? 22 + 4 * Math.ceil(frame.size / 3) : 0;
         // Anything visible past the right edge, unless an inner container clips it on purpose (a scroll
         // area, an ellipsis row). Clipped by the page or the screen itself, it is simply cut off: that
         // counts. 3D-anchored labels, toasts and the tooltip are allowed to sit off screen.
@@ -184,15 +188,18 @@ async function run({ route, view, mode }) {
           if (!clipped) wide.push((el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).join('.') : el.tagName.toLowerCase()) + ' to ' + Math.round(r.right) + 'px');
           if (wide.length >= 3) break;
         }
-        return { mounted: !!document.querySelector('#ui .screen'), wide, png, text: document.body.innerText };
+        return { mounted: !!document.querySelector('#ui .screen'), wide, png,
+          text: document.querySelector('.title-live')?.innerText ?? document.body.innerText,
+          roster: !!window.__structs?.store?.coreLoaded };
       })()`,
     });
     const v = probe.result?.result?.value;
-    if (!v) problems.push('probe failed: ' + JSON.stringify(probe.result?.exceptionDetails?.text || probe.error || null));
+    if (!Array.isArray(v?.wide)) problems.push('probe failed: ' + JSON.stringify(probe.result?.exceptionDetails || probe.error || v || null).slice(0, 500));
     else {
       if (!v.mounted) problems.push('no screen mounted');
       if (v.wide.length) problems.push('runs past the right edge: ' + v.wide.join(', '));
       if (v.png < 40000) problems.push(`3D view looks blank (${v.png} B png)`);
+      if (route.hash === '/galaxy' && mode !== 'offline' && !v.roster) problems.push('live block stream without a loaded roster');
       const expect = mode === 'offline' ? route.offline : route.online;
       if (expect && !expect.test(v.text)) problems.push(mode === 'offline' ? `outage not explained (expected ${expect})` : `no chain data shown (expected ${expect}; is the testnet up?)`);
       if (mode === 'recover' && route.offline?.test(v.text)) problems.push('still reports the outage after the testnet came back');

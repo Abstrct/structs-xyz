@@ -13,6 +13,7 @@
  *     and it stops for this visit; a locked vault waits for the wallet to open.
  * Callers ask `session.api()` and fall back to the LCD when it is null. */
 import { wallet } from '../wallet/wallet';
+import { chainId } from '../wallet/tx';
 import { store } from '../chain/store';
 import { guildsNow, onGuilds } from './directory';
 import { buildLoginRequest, guildApi, type GuildApi, type Envelope } from './api';
@@ -80,7 +81,7 @@ class GuildSession {
     if (this.started || typeof window === 'undefined') return;
     this.started = true;
     // Learn the chain id early, so Guild API answers for another chain are refused (src/guild/api.ts).
-    void import('../wallet/tx').then((m) => m.chainId()).catch(() => { /* asked again on the first signature */ });
+    void chainId().catch(() => { /* asked again on the first signature */ });
     wallet.onChange(() => this.kick());
     store.onCore(() => this.kick());
     onGuilds(() => this.kick());

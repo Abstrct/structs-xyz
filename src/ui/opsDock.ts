@@ -1,6 +1,5 @@
 /* The ops dock: a console that slides up over any screen — the transaction queue and the
  * proof-of-work engine, live. The full-page version lives at #/ops; this is the glance. */
-import '../styles/deck.css';
 import { h, copyText, toast, banner } from '../core/dom';
 import { audio } from '../core/audio';
 import { txq, type TxJob } from '../wallet/queue';

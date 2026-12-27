@@ -4,6 +4,7 @@
  *   #/economy/market          providers and agreements, buying and selling power
  *   #/economy/banks           guild tokens: convert, redeem, swap, mint
  *   #/economy/transfers       balances of every account, send, the unit ladder
+ *   #/economy/depot[/<12-N>]  First Shipment, fleet construction and guild stock
  * Reads are live and public, so everything shows without a wallet; actions confirm exactly what
  * they will do and go through the transaction queue as the chosen account. */
 import '../styles/economy.css';
@@ -29,7 +30,18 @@ import { mountMarket } from '../ui/economy/market';
 import { mountBanks } from '../ui/economy/banks';
 import { mountTransfers } from '../ui/economy/transfers';
 
-type Tab = 'power' | 'fuel' | 'market' | 'banks' | 'transfers';
+type Tab = 'power' | 'fuel' | 'market' | 'banks' | 'transfers' | 'depot';
+let depot: typeof import('../ui/economy/depot') | undefined;
+function mountDepot(ctx: EcoCtx) {
+  if (depot) { depot.mountDepot(ctx); return; }
+  ctx.host.append(blank('ship', 'Opening depot…'));
+  void import('../ui/economy/depot').then(m => {
+    depot = m;
+    if (ctx.host.isConnected) m.mountDepot(ctx);
+  }).catch(() => {
+    if (ctx.host.isConnected) ctx.host.replaceChildren(blank('ship', 'Depot unavailable', null, ['Retry', ctx.repaint]));
+  });
+}
 /** A tab's top row of tiles as it last showed them, kept (IndexedDB) so the next visit can show
  * them at once, dimmed and marked as the last visit's, while the testnet is read again. */
 interface TileSnap { label: string; value: string; ico: string; tone: string }
@@ -47,6 +59,7 @@ const TABS: { id: Tab; label: string; icon: string; hint: string; plain: string;
   { id: 'market', label: 'Market', icon: 'market', hint: 'Rent or sell power', plain: 'Buy or sell energy for alpha. Compare the price per kilowatt per day to find a good deal.', lesson: 'market', mount: mountMarket },
   { id: 'banks', label: 'Banks', icon: 'bank', hint: 'Guild tokens and their collateral', plain: 'Each guild token is backed by alpha in its bank. Convert alpha in, redeem tokens out, or swap.', lesson: 'banks', mount: mountBanks },
   { id: 'transfers', label: 'Send', icon: 'send', hint: 'Balances and transfers', plain: 'What you own, and sending alpha to another player.', mount: mountTransfers },
+  { id: 'depot', label: 'Depot', icon: 'ship', hint: 'First Shipment', plain: 'Build a ship or trade with a guild’s Fleet Depot.', mount: mountDepot },
 ];
 
 export class EconomyScreen extends PanelScreen {
@@ -115,14 +128,17 @@ export class EconomyScreen extends PanelScreen {
       if (i >= 0 && i < TABS.length) { this.go(TABS[i].id); e.preventDefault(); }
     };
     window.addEventListener('keydown', key);
-    const tick = window.setInterval(() => this.paintStatus(), 5000);
+    const tick = window.setInterval(() => {
+      this.paintStatus();
+      if (this.tab === 'depot' && !document.hidden && depot?.needsRefresh()) this.schedule();
+    }, 5000);
     this.cleanup.push(() => window.removeEventListener('keydown', key), () => clearInterval(tick),
       eco.onChange(() => this.schedule()), wallet.onChange(() => this.schedule()), store.onCore(() => this.schedule()),
       empire.onChange(() => this.schedule()));
 
     void store.loadCore().catch(() => { /* names fall back to ids */ });
     const g = eco.galaxy;
-    if (!g || Date.now() - g.loadedAt > 30_000) void eco.loadGalaxy();
+    if (this.tab !== 'depot' && (!g || Date.now() - g.loadedAt > 30_000)) void eco.loadGalaxy();
     void eco.loadMine();
     this.paint();
   }
@@ -132,6 +148,7 @@ export class EconomyScreen extends PanelScreen {
   private go(tab: Tab, arg?: string) {
     if (tab === this.tab && arg === this.arg) return;
     this.tab = tab; this.arg = arg;
+    if (tab !== 'depot' && !eco.galaxy) void eco.loadGalaxy();
     replaceRoute('/economy/' + tab + (arg ? '/' + arg : ''));
     dismissConfirms();
     audio.play('select');
@@ -142,7 +159,8 @@ export class EconomyScreen extends PanelScreen {
   /** Read everything again (Refresh, Retry): the screen shows the read at once, not when it ends. */
   private reread() {
     audio.play('select');
-    void eco.refresh();
+    if (this.tab === 'depot') { depot?.invalidate(); void eco.loadMine(); }
+    else void eco.refresh();
     this.paintStatus();
     this.schedule(0);
   }
@@ -167,6 +185,7 @@ export class EconomyScreen extends PanelScreen {
 
   private paintStatus() {
     if (!this.status?.isConnected) return;
+    if (this.tab === 'depot') { this.status.replaceChildren(); this.status.title = ''; return; }
     const g = eco.galaxy;
     const expert = document.body.classList.contains('expert');
     // A word or two on screen; the whole story on hover.
@@ -227,9 +246,9 @@ export class EconomyScreen extends PanelScreen {
     const host = h('div', { class: 'eco-tab tab-' + this.tab + (fresh ? ' enter' : '') });
     host.dataset.gen = String(++this.gen);
     // Said once per change, never per repaint.
-    const said = !eco.galaxy && eco.loading ? 'Reading the testnet…' : !eco.galaxy && eco.galaxyError ? 'Galaxy not answering' : '';
+    const said = this.tab === 'depot' ? '' : !eco.galaxy && eco.loading ? 'Reading the testnet…' : !eco.galaxy && eco.galaxyError ? 'Galaxy not answering' : '';
     if (this.live.textContent !== said) this.live.textContent = said;
-    if (!eco.galaxy) {
+    if (!eco.galaxy && this.tab !== 'depot') {
       host.append(...this.waiting(tab));
     } else {
       const me = this.me();

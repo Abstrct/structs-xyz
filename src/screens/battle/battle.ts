@@ -3,6 +3,7 @@
  * block by the TypeScript port of structsd's combat rules. */
 import * as THREE from 'three';
 import type { Engine, Screen } from '../../core/engine';
+import { mountCommsDock } from '../../ui/comms/dock';
 import { moveFocus } from '../../core/pad';
 import { banner, confirmBox, copyText, dismissConfirms, h, hideTooltip, holdRewards, portrait, showTooltip, toast } from '../../core/dom';
 import { audio } from '../../core/audio';
@@ -14,24 +15,33 @@ import {
 } from '../../data/catalogue';
 import { BATTLE_LINES } from '../../data/lore';
 import { Chain, type Block, type Msg, type SimStruct } from '../../sim/chain';
+import { FORMATIONS, flagshipCoverage, formation, sameFleet, shuffleHulls, threatens } from '../../sim/formations';
 import { Ai, type Difficulty } from '../../sim/ai';
+import { passTrial, recordWatchFlight, testStars, trialHull, watchTrial } from '../../sim/trials';
+import { returnToYard } from '../../game/watch/return';
 import { closeGuide } from '../../ui/guide';
 import { icon } from '../../ui/icons';
 import { record, RANKS } from '../../game/record';
 import { chainSetup, CPU, type Daily, dailyKey, dailyScenario, decodeBattle, decodeReplay, DIFFICULTY_FOR, encodeBattle, encodeReplay, type ReplayCode, FLEET_TYPES, fits, GAUNTLET_ROUNDS, gauntletEnemy, layout, PRESETS, type Preset, reinforcementOffers, type Unit, unitId, validate, YOU } from '../../sim/fleets';
-import { addBattle, dailyBest, dailyStreak, describeDaily, loadRecord, saveDaily, type DailyResult } from './record';
+import { addBattle, dailyBest, dailyStreak, describeDaily, loadRecord, saveDaily, trainingBest, type DailyResult } from './record';
 import { createNebulaSky, createStarfield, tickSpace } from '../../gfx/space';
 import { structPortrait } from '../../gfx/hull/portrait';
 import { BattleView, type UnitView } from './view';
 import { BattleSession, DECIDE_AT, predictAttack, QUIET_BLOCKS, type Outcome } from './session';
+import { applyRefit, refits, type Refit } from '../../sim/refit';
+import { comparison, refitPanel, refitTitle, type Original, type Rematch } from './refit';
 import { addBattleLights, FIELD, fieldHalfWidth, portraitField, slotStagger, slotX, tierStretch, WORLD_PALETTES } from './env';
-import { currentRoute, routeUrl } from '../../core/nav';
+import { currentRoute, replaceRoute, routeUrl } from '../../core/nav';
 import '../../styles/dc-battle.css';
+import '../../styles/sortie.css';
+import '../../styles/engagement.css';
 
 type Phase = 'setup' | 'deploy' | 'battle' | 'debrief' | 'replay';
 type Targeting = { kind: 'attack'; ws: WeaponSystem } | { kind: 'guard' } | null;
 
 const BATTERY_CELLS = 12;
+const FIRST_AIM = { pad: 'D-pad picks, A fires', keys: 'Arrows aim · Enter fires', touch: 'Tap Fire or the ringed ship' };
+const setText = (el: HTMLElement, value: string) => { if (el.textContent !== value) el.textContent = value; };
 
 /** How the player is playing right now: a pad (its face buttons), a keyboard (keys), or touch. */
 function inputMode(): 'pad' | 'keys' | 'touch' {
@@ -129,6 +139,7 @@ export class BattleScreen implements Screen {
   private gauntlet: { round: number; fleet: Unit[]; seed: string; engaged: boolean; over: boolean; fought: number; reinforce: boolean; ms?: number } | null = null;
   /** Daily engagement: today's shared scenario (fixed fleets, twist, dice). */
   private daily: Daily | null = null;
+  private beforeDaily: { preset: Preset; difficulty: Difficulty; seed: string; draft: Unit[]; blockMs: number; spectate: boolean } | null = null;
   /** The last finished daily attempt, and whether it set today's best. */
   private dailyLast: { r: DailyResult; best: boolean } | null = null;
   /** Unit id → chain struct id for the battle in progress. */
@@ -137,6 +148,7 @@ export class BattleScreen implements Screen {
   private keepDraft = false;
   /** The battle in progress as a replay would need it: the exact layout and chain seed. */
   private liveSetup: { units: Unit[]; seed: string; start: number } | null = null;
+  private refit?: Rematch;
   /** Replay playback state. */
   private replay: { code: ReplayCode; chain: Chain; i: number; acc: number; speed: number; end: number; done: boolean; ready: boolean } | null = null;
   private seed = 'structs';
@@ -166,6 +178,9 @@ export class BattleScreen implements Screen {
   private cleanup: (() => void)[] = [];
   private buildToken = 0;
   private lastBattery = { you: -1, cpu: -1 };
+  private hudTurn = -1;
+  private hudNeed = -1;
+  private training: ReturnType<typeof trainingBest> | null = null;
   private coachEl: HTMLElement | null = null;
   private punch = 0;
   private zoom = new BoardZoom(0.42, 26, 12);
@@ -197,6 +212,7 @@ export class BattleScreen implements Screen {
     this.view.onFlash = (a, c) => this.engine.addFlash(a, c);
     this.view.onCinematic = (p) => { if (this.engine.reduceMotion) return; this.focus.copy(p); this.focusW = 1.6; this.punch = 1; };
     this.view.reduceMotion = this.engine.reduceMotion;
+    this.root.classList.toggle('still', this.engine.reduceMotion);
     this.view.onCommandDestroyed = (side) => {
       banner(side === 'player' ? 'FLAGSHIP DOWN' : 'K.O.!', side === 'player' ? 'YOUR COMMAND SHIP IS GONE' : 'ENEMY COMMAND SHIP DOWN', side === 'player' ? 'enemy' : 'player', 1800);
       if (side === 'player') audio.stinger('youExploded', 0.7);
@@ -232,12 +248,18 @@ export class BattleScreen implements Screen {
       return;
     }
     if (valid) this.tryLoadCode(code!);
+    if (!params.code && this.daily && !this.gauntlet) {
+      this.leaveDaily();
+      return;
+    }
     if (this.gauntlet) this.resumeGauntlet();
     else this.toSetup(!params.code && !this.keepDraft);
     this.keepDraft = false;
   }
 
   exit() {
+    if (this.refit) this.keepDraft = true;
+    this.restoreFleet();
     // (A finished run is put down on the way out: the settings from before it come back.)
     if (this.gauntlet?.over) { this.gauntlet = null; this.restorePreRun(); }
     holdRewards(false);
@@ -255,6 +277,9 @@ export class BattleScreen implements Screen {
     this.cleanup = [];
     this.scene.remove(this.view.group);
     this.view.dispose();
+    this.guardEls.clear();
+    this.reachEls.clear();
+    this.tipBody = null;
     this.clearGhosts();
     hideTooltip();
     this.root.remove();
@@ -278,6 +303,10 @@ export class BattleScreen implements Screen {
       if (moved) this.view.restand();
     }
     this.fitCamera();
+    if (this.phase === 'battle' && this.targeting) {
+      this.renderActionBar();
+      this.refreshAimTip();
+    }
     // A phone turned in setup: the ship bar moves between the sheet and the field, a picker of the
     // other kind (sheet or popover) closes, and the TV strip folds or opens to match.
     if (this.phase === 'setup' && this.root?.isConnected) {
@@ -345,7 +374,18 @@ export class BattleScreen implements Screen {
   }
 
   /* ── Setup ────────────────────────────────────────────────────────────── */
-  private toSetup(reroll = true) {
+  private restoreFleet() {
+    if (!this.refit) return;
+    const { units, difficulty, pace, title } = this.refit.original;
+    this.draft = units.map(u => ({ ...u }));
+    this.scenario = title;
+    this.difficulty = difficulty;
+    this.blockMs = pace;
+    this.refit = undefined;
+  }
+
+  private toSetup(reroll = true, shuffle = false) {
+    this.restoreFleet();
     this.clearPointer();
     // (Anything held plays now, in setup: nothing is owed to the next fight, unless Again or Next goes
     // straight into one: fightOrFill.)
@@ -385,11 +425,13 @@ export class BattleScreen implements Screen {
       // One pace for everyone: the computer's reaction is in seconds, so pace changes its strength.
       this.blockMs = 2000;
     } else if ((reroll || !this.draft.length) && !this.gauntlet) {
-      this.draft = layout(this.preset, this.seed);
+      this.customFleet = null;
+      this.draft = shuffle && this.preset !== 'random' ? shuffleHulls(this.preset, this.seed) : layout(this.preset, this.seed);
       // A ladder move keeps your own fleet: only the enemy's side is new.
       if (this.carryFleet?.length) this.draft = [...this.carryFleet, ...this.draft.filter((u) => u.side === 'computer')];
     }
     this.carryFleet = null;
+    if (!this.gauntlet && !this.daily && currentRoute() === '/sim/daily') replaceRoute('/sim');
     this.renderSetup();
     void this.buildPreview();
   }
@@ -523,15 +565,30 @@ export class BattleScreen implements Screen {
   private paintCursor() {
     let at: { x: number; y: number } | null = null, mode = '';
     const toScreen = (v: THREE.Vector3) => { v.project(this.camera); return { x: (v.x + 1) / 2 * window.innerWidth, y: (1 - v.y) / 2 * window.innerHeight }; };
-    const unitAt = (id: string) => { const u = this.view.units.get(id); return u ? toScreen(this.cursorV.copy(u.center())) : null; };
+    const unitAt = (id: string) => { const u = this.view.units.get(id); return u ? toScreen(u.center(this.cursorV)) : null; };
     if (this.phase === 'setup' && this.boardKeys && !this.targeting) {
       const bay = this.bayCursor ? this.ghosts.children.find((m) => this.isCursorBay(m)) : null;
       const s = this.selectedStruct();
       if (bay) { at = toScreen(bay.getWorldPosition(this.cursorV)); mode = 'bay'; }
       else if (!this.bayCursor && s && s.owner === YOU.id && !this.targeting) { at = unitAt(s.id); mode = 'ship'; }
     } else if ((this.phase === 'battle' || this.phase === 'setup') && this.targeting) {
-      const id = this.aimId || (this.dockAim() ? this.hovered : null);
-      if (id && this.validTargets().has(id)) { at = unitAt(id); mode = 'aim' + (this.targeting.kind === 'guard' ? ' guard' : ''); }
+      const id = this.touchArmed?.target || this.aimId || this.hovered;
+      if (id && this.view.units.get(id)?.targetable) { at = unitAt(id); mode = 'aim' + (this.targeting.kind === 'guard' ? ' guard' : ''); }
+    }
+    // Connect the acting ship to the target even when switching weapons changed the shooter.
+    // The same two projections drive the ring and the line, including pinch-zoom and drift.
+    const ray = this.els.ray;
+    if (ray?.isConnected) {
+      const from = this.phase === 'battle' && at && this.selected && unitAt(this.selected);
+      if (!from || !at) { if (!ray.hidden) ray.hidden = true; }
+      else {
+        const dx = at.x - from.x, dy = at.y - from.y;
+        const length = Math.hypot(dx, dy);
+        const gap = Math.min(26, length * 0.25);
+        if (ray.hidden) ray.hidden = false;
+        ray.classList.toggle('guard', this.targeting?.kind === 'guard');
+        ray.style.transform = `translate(${from.x}px,${from.y}px) rotate(${Math.atan2(dy, dx)}rad) translateX(${gap}px) scaleX(${(length - 2 * gap) / 128})`;
+      }
     }
     if (!at) { if (this.cursorEl) this.cursorEl.style.display = 'none'; return; }
     if (!this.cursorEl?.isConnected) {
@@ -625,17 +682,46 @@ export class BattleScreen implements Screen {
     }
   }
 
+  // Preserve a hand-edited fleet while trying the preset formations. The opponent,
+  // difficulty, pace and battle seed do not change when the player compares them.
+  private customFleet: Unit[] | null = null;
+  private formationPicker() {
+    const size = this.preset;
+    if (this.gauntlet || this.daily || this.scenario || size === 'random') return null;
+    const yours = this.draft.filter(u => u.side === 'player');
+    const choices = FORMATIONS.map(f => ({ ...f, units: formation(size, f.name) }));
+    const active = choices.find(c => sameFleet(c.units, yours));
+    const { attackers, guards } = flagshipCoverage(this.draft);
+    const option = (name: string, pic: string, hint: string, units: Unit[], selected: boolean) =>
+      h('button', { class: 'btn formation' + (selected ? ' active' : ''), 'data-k': 'fleet:' + name, title: hint,
+        'aria-pressed': String(selected), onclick: () => {
+          if (selected) return;
+          if (!active) this.customFleet = yours.map(u => ({ ...u }));
+          this.draft = [...units.map(u => ({ ...u })), ...this.draft.filter(u => u.side === 'computer')];
+          audio.play('select');
+          this.toSetup(false);
+        } }, h('span', { html: icon(pic, 18) }), name);
+    return h('div', { class: 'formation-block' },
+      h('div', { class: 'sortie-label' }, 'Your fleet',
+        h('span', { class: 'fleet-stat', title: 'Ships with a weapon in range of their Command Ship' }, h('span', { html: icon('target', 15) }), String(attackers), ' in range'),
+        h('span', { class: 'fleet-stat', title: 'Guards in the same layer as your Command Ship' }, h('span', { html: icon('shield', 15) }), String(guards))),
+      h('div', { class: 'formations', role: 'group', 'aria-label': 'Fleet formation' },
+        ...choices.map(c => option(c.name, c.icon, c.hint, c.units, c === active)),
+        !active || this.customFleet ? option('Custom', 'build', 'Your edited formation', this.customFleet || yours, !active) : null));
+  }
+
   private renderSetup() {
     // The cursor's place in the panel survives the repaint (each control has a data-k key).
     const was = document.activeElement as HTMLElement | null;
     const keyWas = was?.closest?.('.setup-panel') ? was.dataset.k || null : null;
+    const scroll = this.root.querySelector('.setup-body')?.scrollTop || 0;
     this.root.querySelectorAll('.battle-hud, .setup-panel, .action-bar, .battle-log, .battle-top').forEach((n) => n.remove());
-    // Dreamcast setup: the enemy's size as big numbers, the challenges as tiles, one word each.
-    // Everything else (what a mode is, how to edit a fleet) is a hover away in the title.
     // Counted as the versus strip and the HUD count them (their Command Ship too), and sized in words,
     // so "Easy" only ever means the computer's skill.
+    const chosen = !this.scenario && !this.gauntlet && !this.daily ? this.preset : null;
     const presetBtns = PRESETS.map((p) => h('button', {
-      class: 'btn choice dc-size' + (p.id === this.preset && !this.scenario && !this.gauntlet && !this.daily ? ' active' : ''), 'data-k': 'size:' + p.id, title: `${p.name}: ${p.enemy} enemy ships and their Command Ship. ${p.note}`,
+      'aria-pressed': String(p.id === chosen),
+      class: 'btn choice dc-size' + (p.id === chosen ? ' active' : ''), 'data-k': 'size:' + p.id, title: `${p.name}: ${p.enemy} enemy ships and their Command Ship. ${p.note}`,
       onclick: () => this.leaveGauntlet(() => { audio.play('select'); this.preset = p.id; this.scenario = null; this.daily = null; this.difficulty = DIFFICULTY_FOR[p.id]; this.seed = Math.random().toString(36).slice(2, 8); this.toSetup(true); }),
     }, h('span', { class: 'dc-size-n' }, p.id === 'random' ? '?' : String(Number(p.enemy) + 1)), h('span', { class: 'sub' }, SIZE_WORD[p.id])));
     const diffBtns = (['easy', 'difficult', 'hard'] as Difficulty[]).map((d) => h('button', {
@@ -649,19 +735,25 @@ export class BattleScreen implements Screen {
       onclick: () => { audio.play('select'); this.blockMs = b.ms; this.renderSetup(); },
     }, h('span', { html: icon('clock', 16) }), b.name));
     const err = validate(this.draft);
+    const trial = trialHull(this.scenario, this.draft);
+    const watch = watchTrial(this.scenario, this.draft);
     const youCount = this.draft.filter((u) => u.side === 'player').length;
     const cpuCount = this.draft.filter((u) => u.side === 'computer').length;
     const g = this.gauntlet;
 
     const panel = h('div', { class: 'setup-panel panel player' },
       h('div', { class: 'panel-body col setup-body scroll' },
-        h('div', { class: 'dc-setup-head' }, h('span', { class: 'dc-setup-ico', html: icon('target', 30) }), h('span', { class: 't-display' }, g ? `Round ${g.round}/5` : this.daily ? this.daily.name.replace(/^Operation /, '') : 'Battle'),
+        h('div', { class: 'dc-setup-head' }, h('span', { class: 'dc-setup-ico', html: icon('target', 30) }), h('span', { class: 't-display' }, g ? `Round ${g.round}/5` : this.daily ? this.daily.name.replace(/^Operation /, '') : 'Training'),
           this.gauntletWins() ? h('span', { class: 'dc-gauntlet-trophy', title: `Gauntlet won${this.gauntletWins() > 1 ? ` ×${this.gauntletWins()}` : ''}${this.gauntletBestMs() ? ` · best run ${clock(this.gauntletBestMs())}` : ''}`, 'aria-label': 'Gauntlet won', html: icon('flag', 16) }) : null,
           this.ladderCleared() ? h('span', { class: 'dc-ladder-crown', title: `Ladder cleared${this.ladderCleared() > 1 ? ` ×${this.ladderCleared()}` : ''}: you beat a Large fleet on Hard`, 'aria-label': 'Ladder cleared', html: icon('crown', 18) }) : null),
+        h('div', { class: 'sortie-objective' }, h('span', { html: icon('crown', 16) }), this.spectate ? 'Last flagship standing wins' : 'Destroy their Command Ship'),
         // The boss round: what it does, in one line, first thing under the heading.
         g && !g.over && g.round === GAUNTLET_ROUNDS.length ? h('div', { class: 'dc-reach-cue boss', title: 'The boss fleet hunts your Command Ship: set a guard on it in its own layer before you fire' }, h('span', { html: icon('crown', 16) }), 'Boss hunts your flagship: guard it first') : null,
-        this.scenario ? h('div', { class: 'scenario', title: 'Fleets as they really were: ship types, layers, guards and damage' }, h('span', { html: icon('replay', 16) }), h('span', null, this.scenario)) : null,
-        h('div', { class: 'dc-size-row', title: 'How big is the enemy fleet?' }, h('span', { class: 'c-enemy', html: icon('ship', 18) }), h('div', { class: 'choice-grid dc-sizes' }, presetBtns)),
+        this.scenario ? h('div', { class: 'scenario', title: trial ? 'Win with this fleet to earn a flight star on this device.' : watch ? 'Win with this fleet to pass the Manufacturer flight in Guild Watch.' : 'Shared fleet layout' },
+          h('span', { html: icon(trial || watch ? 'ship' : 'replay', 16) }), h('span', null, this.scenario, trial && !this.spectate ? ' · Win a ★' : '')) : null,
+        h('div', { class: 'size-block' }, h('div', { class: 'sortie-label' }, 'Enemy fleet'),
+          h('div', { class: 'choice-grid dc-sizes', role: 'group', 'aria-label': 'Enemy fleet size' }, presetBtns)),
+        this.formationPicker(),
         h('div', { class: 'dc-challenges' },
           h('button', { class: 'btn choice gauntlet' + (g ? ' active' : ''), 'data-k': 'gauntlet', title: g ? `${GAUNTLET_ROUNDS[g.round - 1].name}: ships you lose stay lost, damage carries over, a win earns a new ship` : 'Gauntlet: five battles in a row. Ships you lose stay lost.',
             onclick: () => { if (g) return; audio.play('select'); this.startGauntlet(); } },
@@ -671,7 +763,7 @@ export class BattleScreen implements Screen {
         h('button', { class: 'setup-more' + (this.moreOpts ? ' open' : ''), 'data-k': 'more', 'aria-expanded': this.moreOpts ? 'true' : 'false', 'aria-label': 'More options', title: `${cap(this.difficulty)} computer · ${this.spectate ? 'autopilot' : 'you fly'} · ${this.blockMs / 1000} s turns`,
           onclick: () => { audio.play('select'); this.moreOpts = !this.moreOpts; this.renderSetup(); if (this.moreOpts) this.root.querySelector('.setup-more-body')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } },
           // The summary in pictures: the computer's stars, a hand (you fly) or a robot (autopilot), the turn clock.
-          h('span', { html: icon('gear', 18) }), h('span', { class: 'setup-more-sum', 'aria-hidden': 'true' },
+          h('span', { html: icon('gear', 18) }), 'Options', h('span', { class: 'setup-more-sum', 'aria-hidden': 'true' },
             h('span', { class: 'sm-part sm-stars' }, ...Array.from({ length: this.difficulty === 'easy' ? 1 : this.difficulty === 'difficult' ? 2 : 3 }, () => h('span', { html: icon('star', 14) }))),
             h('span', { class: 'sm-part sm-who', html: this.spectate ? icon('robot', 18) : HAND(18) }),
             h('span', { class: 'sm-part sm-pace' }, h('span', { html: icon('clock', 15) }), `${this.blockMs / 1000}s`)),
@@ -699,7 +791,13 @@ export class BattleScreen implements Screen {
       ),
       h('div', { class: 'setup-foot row' },
           g ? h('button', { class: 'btn ghost', title: 'Abandon the run', onclick: () => this.leaveGauntlet(() => { audio.play('select'); this.toSetup(true); }) }, h('span', { html: icon('back', 16) }))
-            : h('button', { class: 'btn ghost', title: this.daily ? 'Leave the daily' : 'Shuffle both fleets', 'aria-label': this.daily ? 'Leave the daily' : 'New fleets', onclick: () => { audio.play('select'); this.scenario = null; this.daily = null; this.seed = Math.random().toString(36).slice(2, 8); this.toSetup(true); } }, h('span', { html: icon(this.daily ? 'back' : 'dice', 18) })),
+            : h('button', { class: 'btn ghost', title: this.daily ? 'Leave the daily' : 'Shuffle ships on both sides', 'aria-label': this.daily ? 'Leave the daily' : 'New fleets', onclick: () => {
+              audio.play('select');
+              if (this.daily) return this.leaveDaily();
+              this.scenario = null;
+              this.seed = Math.random().toString(36).slice(2, 8);
+              this.toSetup(true, true);
+            } }, h('span', { html: icon(this.daily ? 'back' : 'dice', 18) })),
           h('button', { class: 'btn solid big grow dc-start', 'data-k': 'start', disabled: !!err, onclick: () => void this.engage() }, face('a', '⏎'), this.spectate ? 'Watch' : 'Start'),
         ),
       h('div', { class: 'keys setup-keys dc-keys' },
@@ -713,7 +811,11 @@ export class BattleScreen implements Screen {
     // + Add when outnumbered, or Start: a pad never starts on nothing. Never over the board's own cursor.
     const usable = (e: HTMLElement | null) => !!e && !(e as HTMLButtonElement).disabled && e.getClientRects().length > 0;
     const same = keyWas ? panel.querySelector<HTMLElement>(`[data-k="${keyWas}"]`) : null;
-    if (usable(same)) same!.focus({ preventScroll: true });
+    if (usable(same)) {
+      panel.querySelector('.setup-body')!.scrollTop = scroll;
+      same!.focus({ preventScroll: true });
+      same!.scrollIntoView({ block: 'nearest' });
+    }
     else if ((inputMode() === 'pad' || (this.fillPrompt && inputMode() === 'keys')) && !this.onBoard() && !this.pendingCursor && !document.querySelector('.modal-back, .slot-editor')
       && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) {
       const to = panel.querySelector<HTMLElement>('.dc-outnumbered') || panel.querySelector<HTMLElement>('.dc-start');
@@ -727,7 +829,7 @@ export class BattleScreen implements Screen {
   private reachCue(): HTMLElement | null {
     const cs = this.draft.find((u) => u.side === 'computer' && u.type === COMMAND_SHIP_ID);
     if (!cs || this.spectate) return null;
-    const reaches = (u: Unit) => (['primaryWeapon', 'secondaryWeapon'] as WeaponSystem[]).some((ws) => hasWeapon(TYPES_BY_ID[u.type], ws) && canTargetAmbit(TYPES_BY_ID[u.type], ws, u.ambit, cs.ambit));
+    const reaches = (u: Unit) => threatens(u, cs.ambit);
     if (this.draft.some((u) => u.side === 'player' && reaches(u))) return null;
     const L = AMBIT_NAME[cs.ambit];
     if (this.gauntlet || this.daily) {
@@ -756,7 +858,13 @@ export class BattleScreen implements Screen {
   }
 
   private startDaily() {
+    const fromRun = !!this.gauntlet;
     this.leaveGauntlet(() => {
+      if (!this.daily) {
+        const { preset, difficulty, seed, draft, blockMs, spectate } = this;
+        this.beforeDaily = this.scenario ? null : { preset, difficulty, seed, draft: fromRun ? [] : draft, blockMs, spectate };
+      }
+      if (currentRoute() === '/sim') replaceRoute('/sim/daily');
       const d = dailyScenario();
       this.daily = d;
       this.scenario = null;
@@ -768,6 +876,20 @@ export class BattleScreen implements Screen {
       this.toSetup(false);
       toast(`${d.name} — ${d.twist.name}`, 'player', 2200);
     });
+  }
+
+  /** Inspecting today's mission shouldn't cost a player their training fleet or turn speed. */
+  private leaveDaily() {
+    this.daily = null;
+    this.keepDraft = false;
+    const previous = this.beforeDaily;
+    this.beforeDaily = null;
+    if (previous) Object.assign(this, previous);
+    else {
+      this.preset = loadRecord().wins < 3 ? 'easy' : 'difficult';
+      this.difficulty = DIFFICULTY_FOR[this.preset];
+    }
+    this.toSetup(!previous?.draft.length);
   }
 
   private recordStrip() {
@@ -991,6 +1113,7 @@ export class BattleScreen implements Screen {
     if (c.difficulty) this.difficulty = c.difficulty;
     if (c.blockMs) this.blockMs = c.blockMs;
     this.scenario = c.title || 'Shared battle';
+    if (trialHull(this.scenario, this.draft) || watchTrial(this.scenario, this.draft)) this.spectate = false;
     this.daily = null;
     this.preset = 'random';
   }
@@ -1019,11 +1142,11 @@ export class BattleScreen implements Screen {
       // A ship added to an empty bay: the "Add ships" step is done.
       if (typeId != null && !existing) this.coachDone('fill');
       if (existing) this.draft = this.draft.filter((u) => u !== existing);
-      // Wards pointing at a removed hull lose their ward.
-      if (existing) for (const u of this.draft) if (u.protects === existing.id) u.protects = null;
+      // A swap keeps the slot id, so the incoming hull inherits its guards. Removing
+      // the slot entirely is the only time those assignments should be dropped.
+      if (existing && typeId == null) for (const u of this.draft) if (u.protects === existing.id) u.protects = null;
       if (typeId != null) {
         const nu: Unit = { id: unitId('player', typeId, ambit, slot), side: 'player', type: typeId, ambit, slot, protects: existing?.protects ?? null };
-        if (existing) for (const u of this.draft) if (u.protects === existing.id) u.protects = nu.id;
         this.draft.push(nu);
       }
       close();
@@ -1116,13 +1239,15 @@ export class BattleScreen implements Screen {
     this.clearGhosts();
     this.els.setup?.remove();
     if (this.gauntlet) this.gauntlet.engaged = true;
-    // A daily rolls the same dice for everyone; anything else gets fresh ones.
-    const chainSeed = this.daily ? this.daily.seed : this.seed + ':' + Date.now();
+    // A one-escort test starts with the original rolls. Orders can diverge.
+    const chainSeed = this.refit?.original.seed ?? this.daily?.seed ?? this.seed + ':' + Date.now();
     const { setup, idMap } = chainSetup(this.draft, chainSeed, { player: 9, computer: 9 });
     this.liveIdMap = idMap;
     this.liveSetup = { units: this.draft.map((u) => ({ ...u })), seed: chainSeed, start: setup.height! };
     this.chain = new Chain(setup);
     this.session = new BattleSession(this.chain, this.difficulty, this.seed, this.blockMs);
+    this.training = !this.gauntlet && !this.daily && !this.scenario && !this.spectate && this.preset !== 'random'
+      ? trainingBest(this.preset, this.difficulty) : null;
     this.session.onBlock = (b) => this.onBlock(b);
     this.session.onFinish = (o) => this.onFinish(o);
     this.session.onAiOrder = (m) => this.onSensor(m);
@@ -1156,7 +1281,8 @@ export class BattleScreen implements Screen {
     }
     if (!current()) return;
     closeGuide();   // the screen's intro card steps aside: the battle's own steps take over
-    banner('ENGAGE', BATTLE_LINES.start[Math.floor(Math.random() * BATTLE_LINES.start.length)].toUpperCase(), 'player', 1500);
+    const objective = this.training?.best ? `BEAT YOUR BEST · ${this.training.best} TURNS` : 'SINK THEIR COMMAND SHIP';
+    banner('ENGAGE', this.spectate ? BATTLE_LINES.start[Math.floor(Math.random() * BATTLE_LINES.start.length)].toUpperCase() : objective, 'player', 1500);
     audio.play('alert');
     this.phase = 'battle';
     audio.setIntensity(1);
@@ -1180,6 +1306,7 @@ export class BattleScreen implements Screen {
     // every counter-attack onto it (it stays one Tab, or a click, away).
     this.selectBest();
     this.countReach();
+    this.hudTurn = -1;
     // A first battle walks through its first shot in three steps, each waiting until it is done
     // (only when a shot is possible: a step nothing can finish would just hold the clock).
     const canShoot = Object.values(this.chain!.structs).some((x) => x.owner === YOU.id && !this.chain!.isDestroyed(x) && this.weaponsReady(x).some((w) => w.targets.length));
@@ -1195,10 +1322,10 @@ export class BattleScreen implements Screen {
       if (this.session !== session || this.phase !== 'battle') return;
       const shot = (m?: Msg) => !!m && String(m['@type']).endsWith('MsgStructAttack');
       if (shot(session.pending?.msg) || shot(this.held?.msg)) { this.coachMark('arm'); this.coachMark('aim'); return; }
-      if (this.targeting?.kind === 'attack') { this.coachMark('arm'); this.coach('aim', 'Step 2 of 3 · Fire', { pad: 'D-pad picks, A fires', keys: 'Click FIRE again (or the ringed ship)', touch: 'Tap FIRE' }, true); return; }
+      if (this.targeting?.kind === 'attack') { this.coachMark('arm'); this.coach('aim', 'Step 2 of 3 · Fire', FIRST_AIM, true); return; }
       // Another ship (or an enemy) may have been picked meanwhile: the step starts on one of yours that can shoot.
       if (!this.targeting) this.pickReadyShip();
-      this.coach('arm', 'Step 1 of 3 · Weapon', { pad: 'Press A', keys: 'Press 1, or click a weapon', touch: 'Tap a weapon below' }, true);
+      this.coach('arm', 'Step 1 of 3 · Aim', { pad: 'Press A to aim', keys: 'Press 1 or click a weapon', touch: 'Tap a weapon below' }, true);
     }, 1500);
   }
 
@@ -1548,7 +1675,7 @@ export class BattleScreen implements Screen {
   }
 
   /** Your ships that can hit their Command Ship wear a small crosshair-crown over them in a fight, so a
-   * kid sees which ones to fire with. Recounted each turn and on each selection; placed each frame. */
+   * kid sees which ones to fire with. The marks move with each ship's tag between turns. */
   private reachIds = new Set<string>();
   private reachEls = new Map<string, HTMLElement>();
   private countReach() {
@@ -1915,7 +2042,7 @@ export class BattleScreen implements Screen {
       const bat = this.els.playerBattery;
       bat?.classList.remove('drain'); void bat?.offsetWidth; bat?.classList.add('drain');
       if (!this.spectate && this.coachSeen('aim') && b.txs.some((tx) => tx.ok && tx.signer === YOU.id && tx.events.some((e) => e.category === 'struct_attack')))
-        this.coach('charge', 'Step 3 of 3 · Charge', 'A move needs its ⚡, then empties it.');
+        this.coach('charge', 'Step 3 of 3 · Charge', 'Moves drain it. +1 each turn.');
     }
     const mineHit = b.txs.some((tx) => tx.ok && tx.signer === YOU.id && tx.events.some((e) => e.category === 'struct_attack'));
     // A guard for your flagship landed: the Guard step is done (it was only queued until now).
@@ -2101,11 +2228,7 @@ export class BattleScreen implements Screen {
     if (this.phase === 'battle' && !this.spectate && sel && sel.owner === YOU.id && chain.isDestroyed(sel)) { this.selectBest(); return; }
     this.refreshSelectionVisuals();
     this.renderActionBar();
-    // A pinned touch forecast is re-run on the new block (health, odds), as hover would be.
-    if (this.touchArmed) {
-      const armed = this.armedStands() ? this.view.units.get(this.touchArmed.target) : null;
-      if (armed) this.tipFor(armed, this.touchArmed.at); else this.disarmTouch();
-    }
+    this.refreshAimTip();
   }
 
   /* The computer's order is public the moment it is sent, as a mempool is. */
@@ -2155,9 +2278,15 @@ export class BattleScreen implements Screen {
     // Service record and daily results: only battles you commanded.
     this.dailyLast = null;
     if (session && !this.spectate) {
+      if (o.winner === 'you') {
+        const trial = trialHull(this.scenario, this.draft);
+        if (trial) passTrial(trial);
+        if (this.liveSetup && recordWatchFlight(this.scenario, this.liveSetup.units, o.height - session.startHeight)) record.award('watch-field-maker-1', 40);
+      }
       const st = session.standing();
       const theirs = session.kills.filter((k) => k.owner === CPU.id);
       addBattle({ winner: o.winner, kills: theirs.length, flagship: theirs.some((k) => k.command), lost: session.kills.filter((k) => k.owner === YOU.id).length });
+      if (this.training && this.preset !== 'random' && o.winner === 'you') this.training = trainingBest(this.preset, this.difficulty, o.height - session.startHeight);
       if (this.daily) {
         const r: DailyResult = { won: o.winner === 'you', draw: o.winner === 'draw', blocks: o.height - session.startHeight, standing: st[YOU.id], fielded: session.fielded[YOU.id], enemyLeft: st[CPU.id] };
         this.dailyLast = { r, best: saveDaily(this.daily.key, r) };
@@ -2173,7 +2302,7 @@ export class BattleScreen implements Screen {
 
   /* ── Orders ───────────────────────────────────────────────────────────── */
   private order(msg: Msg, cost: number, label: string) {
-    if (!this.session || this.phase !== 'battle') return;
+    if (!this.session || this.session.finished || this.phase !== 'battle') return;
     if (this.spectate) { toast('Auto is flying', 'warn', 1600); return; }
     const m = msg as unknown as Record<string, unknown>;
     const c = this.chain!;
@@ -2293,6 +2422,8 @@ export class BattleScreen implements Screen {
       u.selected = u.id === this.selected;
       u.targetable = valid.has(u.id);
       u.dimmed = !!this.targeting && !u.targetable && !u.selected;
+      u.tag.classList.toggle('acting', u.selected && this.phase === 'battle');
+      u.tag.classList.toggle('dimmed', u.dimmed && this.phase === 'battle');
     }
   }
 
@@ -2307,13 +2438,21 @@ export class BattleScreen implements Screen {
 
   /* ── HUD ─────────────────────────────────────────────────────────────── */
   private renderBattleHud() {
-    this.root.querySelectorAll('.battle-top, .battle-log, .action-bar').forEach((n) => n.remove());
+    this.root.querySelectorAll('.battle-top, .battle-log, .action-bar, .aim-ray, .dc-sr').forEach((n) => n.remove());
+    this.hudTurn = this.hudNeed = -1;
+    this.els.ray = h('div', { class: 'aim-ray', hidden: true, 'aria-hidden': 'true' });
+    this.layer.prepend(this.els.ray);
+    for (const u of this.view.units.values()) {
+      if (u.command) u.tag.prepend(h('span', { class: 'flagship-mark', html: icon('crown', 15), title: 'Command Ship' }));
+    }
     const fleetCard = (side: 'player' | 'enemy') => {
       const who = side === 'player' ? YOU : CPU;
       const battery = h('div', { class: 'battery' + (side === 'enemy' ? ' enemy' : '') }, Array.from({ length: BATTERY_CELLS }, () => h('i')));
       const chargeNum = h('span', { class: 'num' }, '0');
       const hulls = h('span', { class: 'num' }, '');
-      const cmdPips = h('div', { class: 'pips' });
+      const cmdPips = h('div', { class: 'pips', role: 'img' });
+      const guardCount = h('span', { class: 'fc-guard-count' });
+      this.els[side + 'Guards'] = guardCount;
       // Icons and numbers: who (portrait), ships standing, charge, and the Command Ship's health.
       const card = h('div', { class: 'fleet-card panel ' + side },
         h('div', { class: 'row' }, portrait(who.pfp, 'sm ' + side),
@@ -2321,7 +2460,8 @@ export class BattleScreen implements Screen {
             h('div', { class: 'spread' }, h('span', { class: 't-label ' + (side === 'player' ? 'c-player' : 'c-enemy') }, side === 'player' ? 'You' : 'CPU', h('span', { class: 'fc-diff' }, side === 'player' ? (this.spectate ? ' · Auto' : '') : ` · ${cap(this.difficulty)}`)),
               h('span', { class: 'fc-stat', title: 'Ships still fighting' }, h('span', { html: icon('ship', 14) }), hulls)),
             h('div', { class: 'fc-meter', title: 'Charge: it grows one a turn, and any move empties it. Each move needs at least its ⚡.' }, h('span', { class: 'fc-ico charge', html: icon('charge', 16) }), battery, h('span', { class: 'fc-n' }, chargeNum)),
-            h('div', { class: 'fc-meter', title: 'Command Ship health: destroy theirs to win' }, h('span', { class: 'fc-ico cmd', html: icon('crown', 16) }), cmdPips),
+            h('div', { class: 'fc-meter fc-cmd', title: 'Command Ship health. Sink theirs to win.' }, h('span', { class: 'fc-ico cmd', html: icon('crown', 16) }), cmdPips,
+              h('span', { class: 'fc-guards', title: 'Guards close enough to block shots aimed at the Command Ship' }, h('span', { html: icon('shield', 13) }), guardCount)),
           )),
       );
       this.els[side + 'Battery'] = battery; this.els[side + 'Charge'] = chargeNum; this.els[side + 'Hulls'] = hulls; this.els[side + 'Cmd'] = cmdPips;
@@ -2371,6 +2511,7 @@ export class BattleScreen implements Screen {
       requestAnimationFrame(() => { const f = document.activeElement as HTMLElement | null; if (f && center.contains(f) && !(f === pauseBtn && this.paused)) f.blur(); });
     });
     this.els.otMeter = otMeter;
+    this.els.turnCard = center;
     this.els.blockNum = blockNum; this.els.blockBar = blockBar; this.els.nextIn = nextIn; this.els.order = order; this.els.pause = pauseBtn; this.els.cancel = cancel;
     const top = h('div', { class: 'battle-top' }, fleetCard('player'), center, fleetCard('enemy'));
     this.logEl = h('div', { class: 'log-body scroll' });
@@ -2385,9 +2526,10 @@ export class BattleScreen implements Screen {
     this.renderActionBar();
   }
 
-  private paintHud() {
-    if (!this.session || !this.chain || !this.els.playerBattery?.isConnected) return;
-    const s = this.session, c = this.chain;
+  /** Fleet state changes only when a block lands. Keep model scans, DOM writes and
+   * damage animations off the animation-frame path between turns. */
+  private paintFleets(s: BattleSession, c: Chain) {
+    const standing = s.standing();
     const paintBattery = (side: 'player' | 'enemy', pid: string) => {
       const charge = c.chargeOf(pid, c.height + 1);
       const key = side === 'player' ? 'you' : 'cpu';
@@ -2397,36 +2539,56 @@ export class BattleScreen implements Screen {
         for (let i = 0; i < cells.length; i++) cells[i].classList.toggle('on', i < Math.min(BATTERY_CELLS, charge));
         this.els[side + 'Charge'].textContent = String(charge);
       }
-      const standing = s.standing()[pid] || 0;
-      this.els[side + 'Hulls'].textContent = `${standing}/${s.fielded[pid] || 0}`;
+      setText(this.els[side + 'Hulls'], `${standing[pid] || 0}/${s.fielded[pid] || 0}`);
       const cmd = Object.values(c.structs).find((x) => x.owner === pid && x.typeId === COMMAND_SHIP_ID);
       const hp = cmd && !c.isDestroyed(cmd) ? cmd.health : 0;
       const pips = this.els[side + 'Cmd'];
+      const guards = cmd && hp ? this.blockersOf(cmd.id).length : 0;
+      setText(this.els[side + 'Guards'], String(guards));
       if (pips.dataset.hp !== String(hp)) {
+        const before = Number(pips.dataset.hp);
         pips.dataset.hp = String(hp);
-        pips.replaceChildren(...Array.from({ length: 6 }, (_, i) => h('i', { class: i < hp ? '' : 'lost' })));
+        const max = TYPES_BY_ID[COMMAND_SHIP_ID].maxHealth;
+        pips.setAttribute('aria-label', `Command Ship health ${hp} of ${max}`);
+        pips.classList.toggle('critical', hp > 0 && hp <= max / 3);
+        pips.replaceChildren(...Array.from({ length: max }, (_, i) => h('i', { class: i < hp ? '' : i < before ? 'lost hit' : 'lost' })));
       }
     };
     paintBattery('player', YOU.id);
+    paintBattery('enemy', CPU.id);
+    this.paintReach();
+    this.paintGuardMarks();
+  }
+
+  private paintHud(teaching: boolean) {
+    if (!this.session || !this.chain || !this.els.playerBattery?.isConnected) return;
+    const s = this.session, c = this.chain;
+    if (this.hudTurn !== c.height) {
+      this.hudTurn = c.height;
+      this.paintFleets(s, c);
+    }
     // The armed move's minimum charge, marked on the battery (any move then empties it).
     const sel = this.selectedStruct();
-    const need = !sel || !this.targeting ? 0 : this.targeting.kind === 'attack' ? (this.weaponsReady(sel).find((w) => w.ws === (this.targeting as { ws: WeaponSystem }).ws)?.cost ?? 0) : TYPES_BY_ID[sel.typeId].defendChangeCharge;
-    const cells = this.els.playerBattery.children;
-    for (let i = 0; i < cells.length; i++) cells[i].classList.toggle('mark', need > 0 && i === Math.min(BATTERY_CELLS, need) - 1);
-    paintBattery('enemy', CPU.id);
+    const need = !sel || !this.targeting ? this.held?.cost ?? 0 : this.targeting.kind === 'attack' ? weaponField(TYPES_BY_ID[sel.typeId], this.targeting.ws, 'Charge') || 0 : TYPES_BY_ID[sel.typeId].defendChangeCharge;
+    if (this.hudNeed !== need) {
+      this.hudNeed = need;
+      const cells = this.els.playerBattery.children;
+      for (let i = 0; i < cells.length; i++) cells[i].classList.toggle('mark', need > 0 && i === Math.min(BATTERY_CELLS, need) - 1);
+    }
     // Turns count the blocks since this battle began, as the debrief does (expert mode shows the chain's own height).
     // Overtime: the turn card counts down the seconds to the decision on hull, in red.
     const otLeft = s.overtimeLeft();
     // A standoff closing in (nobody hurt for a while, or flagships only dancing): the same countdown and
     // meter, said STANDOFF (never in Auto, and gone as soon as someone is hurt).
     const so = otLeft == null && !this.spectate && this.phase === 'battle' && !s.finished ? s.standoffLeft() : null;
-    const card = this.els.blockNum.closest('.block-card') as HTMLElement | null;
+    const card = this.els.turnCard;
     if (otLeft != null || so) {
       const secs = otLeft != null ? Math.max(0, Math.ceil((otLeft * s.blockMs - s.blockClock) / 1000))
         : so!.kind === 'quiet' ? Math.max(0, Math.ceil((so!.left * s.blockMs - s.blockClock) / 1000)) : so!.left;
       const moves = !!so && so.kind === 'moves';
-      this.els.blockNum.textContent = String(secs);
-      this.els.blockNum.dataset.unit = moves ? (secs === 1 ? ' move' : ' moves') : 's';
+      setText(this.els.blockNum, String(secs));
+      const unit = moves ? (secs === 1 ? ' move' : ' moves') : 's';
+      if (this.els.blockNum.dataset.unit !== unit) this.els.blockNum.dataset.unit = unit;
       if (card) card.classList.toggle('dc-so', !!so);
       // The meter: each side's share of the hull it began with (repainted once a turn).
       const m = this.els.otMeter;
@@ -2456,7 +2618,7 @@ export class BattleScreen implements Screen {
         const when = so ? (so.kind === 'quiet' ? `Standoff: nobody hurt for a while. In ${secs} s with no damage` : `Standoff: the flagships keep moving with no hits. After ${secs} more moves`) : `Overtime: in ${secs} s`;
         if (card) card.title = `${when} the side with more hull left wins. Flagships: yours ${pc(hl.you)}, theirs ${pc(hl.cpu)}${even ? `; even, so the fleets decide: yours ${pc(hl.fleetYou)}, theirs ${pc(hl.fleetCpu)}` : ''}.`;
       }
-      if (card) card.classList.add('dc-ot');
+      if (!card.classList.contains('dc-ot')) card.classList.add('dc-ot');
       // Behind near the end (about 20 s, or 2 moves): once a fight each, what turns it around.
       const near = moves ? secs <= 2 : secs > 0 && secs <= 20;
       if (this.otBehind && near && !(so ? this.soNudged : this.otNudged) && !this.paused && !this.spectate && !s.finished && card) {
@@ -2466,10 +2628,10 @@ export class BattleScreen implements Screen {
     } else {
       // (A standoff that someone broke: the card is the turn card again.)
       if (card && card.classList.contains('dc-so')) { card.classList.remove('dc-ot', 'dc-so'); card.title = 'Turn: one block of the chain'; card.querySelectorAll('.dc-ot-nudge:not(.gold)').forEach((n) => n.remove()); }
-      this.els.blockNum.textContent = document.body.classList.contains('expert') ? c.height.toLocaleString('en-US') : String(c.height - s.startHeight);
+      setText(this.els.blockNum, document.body.classList.contains('expert') ? c.height.toLocaleString('en-US') : String(c.height - s.startHeight));
     }
-    (this.els.blockBar.firstChild as HTMLElement).style.width = (100 * s.blockClock / s.blockMs).toFixed(1) + '%';
-    this.els.nextIn.textContent = this.paused ? '❚❚' : (s.nextBlockIn / 1000).toFixed(1) + 's';
+    (this.els.blockBar.firstChild as HTMLElement).style.transform = `scaleX(${(s.blockClock / s.blockMs).toFixed(3)})`;
+    setText(this.els.nextIn, this.paused ? 'Paused' : teaching ? 'Guide' : (s.nextBlockIn / 1000).toFixed(1) + 's');
     const ord = this.spectate ? 'Auto' : s.pending ? '✓ Sent' : this.held ? `⚡ ${s.chargeAtNext()}/${this.held.cost}` : '';
     this.els.cancel.style.display = s.pending || this.held ? '' : 'none';
     if (this.els.order.textContent !== ord) {
@@ -2564,15 +2726,17 @@ export class BattleScreen implements Screen {
         const dmg = weaponField(t, w.ws, 'Damage') || 0;
         const disabled = !w.targets.length;
         const active = this.targeting?.kind === 'attack' && this.targeting.ws === w.ws;
+        const verb = charge < w.cost ? 'Queue' : 'Fire';
         actions.push(h('button', {
           class: 'btn action weapon' + (active ? ' active' : '') + (charge < w.cost ? ' short' : '') + (flashing === w.ws ? ' dc-switch' : '') + (rank === 0 && badged ? ' a-first' : ''), disabled,
           title: disabled ? 'No enemy in reach' : `${label} (${rank + 1}): ${ctl} · reaches ${reachLabel(t, w.ws)} · ${shots > 1 ? shots + '×' : ''}${dmg} damage · needs ${w.cost} charge (firing empties it)`,
-          'aria-label': `${label}: ${shots > 1 ? shots + ' shots of ' : ''}${dmg} damage, needs ${w.cost} charge`,
+          'aria-label': `${active ? verb : 'Aim'} ${label}: ${shots > 1 ? shots + ' shots of ' : ''}${dmg} damage, needs ${w.cost} charge`,
+          'aria-pressed': String(active),
           onclick: () => this.weaponPress(w.ws),
         // Every verb is its icon over one word (MISSILE, GUARD, MOVE), then its numbers: damage and ⚡.
         }, h('span', { class: 'a-top' }, inputMode() === 'pad' ? (rank === 0 && badged ? face('a', null) : null) : rank ? (inputMode() === 'keys' ? h('kbd', { 'aria-hidden': 'true' }, '2') : null) : badged ? face('a', '1') : null, h('span', { class: 'a-ico', html: icon('missile', 22) }), pip),
-          // (Armed, it reads Fire: pressed again it fires at the ringed target.)
-          h('span', { class: 'a-name' }, active ? 'Fire' : weaponWord(label)),
+          // Portrait touch has a separate trigger next to the forecast. Keep the weapon name there.
+          h('span', { class: 'a-name' }, active && !matchMedia(TABBAR_QUERY).matches ? verb : weaponWord(label)),
           h('span', { class: 'a-nums' }, h('span', { class: 'a-dmg' }, h('span', { html: icon('boom', 14) }), `${shots > 1 ? shots + '×' : ''}${dmg}`), h('span', { class: 'a-cost', title: 'Needs this much charge' }, `${w.cost}⚡`))));
       });
       if (t.canDefend) {
@@ -2846,7 +3010,7 @@ export class BattleScreen implements Screen {
       if (s.typeId === COMMAND_SHIP_ID && s.owner === YOU.id) this.countCmdArm();
       this.coachDone('arm');
       // Step 2 follows step 1 (done or dismissed), once.
-      if (this.coachSeen('arm') && !this.spectate) this.coach('aim', 'Step 2 of 3 · Fire', { pad: 'D-pad picks, A fires', keys: 'Click FIRE again (or the ringed ship)', touch: 'Tap FIRE' }, true);
+      if (this.coachSeen('arm') && !this.spectate) this.coach('aim', 'Step 2 of 3 · Fire', FIRST_AIM, true);
       audio.play('select');
     }
     this.predictCache.clear();
@@ -3269,6 +3433,8 @@ export class BattleScreen implements Screen {
     audio.setIntensity(0.3);
     const s = this.session;
     const won = o.winner === 'you', draw = o.winner === 'draw';
+    const trial = trialHull(this.scenario, this.draft);
+    const watch = this.liveSetup && watchTrial(this.scenario, this.liveSetup.units);
     // The ladder's top rung beaten (a Large fleet against a Hard computer): the ladder is cleared.
     const cleared = won && this.preset === 'hard' && this.difficulty === 'hard' && !this.gauntlet && !this.daily && !this.scenario && !this.spectate;
     // All five gauntlet rounds won: the run's own climax (a banner over the card, a fanfare, a trophy).
@@ -3311,8 +3477,19 @@ export class BattleScreen implements Screen {
     // The fight's rewards play now, its own XP (and any promotion it brings) in the same queue, so
     // banners go first and toasts after them, never over them (core/dom holdRewards).
     // (A beat after the fight's own call has gone, so a promotion never prints over "VICTORY".)
-    { const s0 = s; this.rewardsOwed = true; setTimeout(() => { if (this.session === s0 && this.phase === 'debrief' && this.rewardsOwed) { this.rewardsOwed = false; holdRewards(false); } }, (cleared || conquered) && window.innerHeight > 560 ? 4200 : cleared || conquered ? 2900 : 2100); }
-    const big = (ico: string, value: string, title: string, cls = '') => h('div', { class: 'db-stat ' + cls, title }, h('span', { class: 'db-ico', html: icon(ico, 26) }), h('b', null, value));
+    let lab: HTMLElement | undefined;
+    this.rewardsOwed = true;
+    setTimeout(() => {
+      if (this.session !== s || this.phase !== 'debrief' || !this.rewardsOwed) return;
+      this.rewardsOwed = false;
+      if (!lab) holdRewards(false);
+    }, (cleared || conquered) && window.innerHeight > 560 ? 4200 : cleared || conquered ? 2900 : 2100);
+    const big = (ico: string, value: string, label: string, title: string, cls = '') => h('div', { class: 'db-stat ' + cls, title }, h('span', { class: 'db-ico', html: icon(ico, 22) }), h('b', null, value), h('small', null, label));
+    const pace = this.training;
+    const personal = pace && pace.best > 0
+      ? h('div', { class: 'db-pace' + (pace.improved ? ' record' : ''), title: 'Your fastest win against this fleet size and computer skill on this device' },
+          h('span', null, `${SIZE_WORD[this.preset]} · ${cap(this.difficulty)} CPU`),
+          h('b', null, `${pace.improved ? 'New best' : 'Best'} · ${pace.best} ${pace.best === 1 ? 'turn' : 'turns'}`)) : null;
     // What the fight earned, and the rank bar filling: lessons and missions it finished pay in
     // moments after the last shot, so the row keeps up while the results are open.
     const xpRow = h('div', { class: 'db-xp' });
@@ -3329,28 +3506,75 @@ export class BattleScreen implements Screen {
     const offXp = record.onChange(() => { if (first) { first = false; return; } if (!xpRow.isConnected && xpRow.dataset.mounted) { offXp(); return; } paintXp(); });
     const row = (label: string, a: string | number, b: string | number, cls = '') => h('tr', { class: cls }, h('td', { class: 't-label c-hint' }, label), h('td', { class: 'num c-player' }, String(a)), h('td', { class: 'num c-enemy' }, String(b)));
     const sy = s.stats[YOU.id], sc = s.stats[CPU.id];
+    const slotIds = this.liveSetup?.units.map(u => this.liveIdMap[u.id]) ?? [];
+    const score = { winner: o.winner, turns: blocks, ...sy,
+      dealt: slotIds.map(id => s.dealt[id] || 0), returned: slotIds.map(id => s.returned[id] || 0),
+      lost: slotIds.map(id => s.kills.some(k => k.structId === id)) };
+    const test = this.refit;
+    // Refit the immutable starting fleet, never a previous experiment or a
+    // daily/gauntlet formation. Shared links carry no access to this state.
+    const original: Original | undefined = test?.original ??
+      (this.liveSetup && !this.gauntlet && !this.daily && !this.spectate ? {
+        units: this.liveSetup.units, seed: this.liveSetup.seed, title: this.scenario,
+        difficulty: this.difficulty, pace: this.blockMs, score,
+      } : undefined);
+    const choices = original ? refits(original.units) : [];
+    const range = test && watchTrial(test.original.title, test.original.units);
+    const fly = (pick: Refit) => {
+      if (!original || this.session !== s || this.phase !== 'debrief' || !back.isConnected) return;
+      const units = applyRefit(original.units, pick);
+      if (!units) return;
+      const owed = this.rewardsOwed || !!lab;
+      back.remove();
+      this.toSetup(false);
+      this.refit = { original, pick };
+      this.draft = units;
+      this.scenario = refitTitle(pick);
+      this.difficulty = original.difficulty;
+      this.blockMs = original.pace;
+      this.rewardsOwed = owed;
+      void this.engage();
+    };
+    const returnToResults = () => {
+      if (!lab) return;
+      lab.remove();
+      lab = undefined;
+      box.style.removeProperty('display');
+      if (!this.rewardsOwed) holdRewards(false);
+      open.focus();
+    };
+    const open = h('button', { class: 'btn rf-open', 'aria-haspopup': 'dialog', onclick: () => {
+      if (!original || lab || this.session !== s) return;
+      lab = refitPanel(original, choices, test?.pick, returnToResults, fly, watch ?? range);
+      holdRewards(true);
+      box.style.display = 'none';
+      back.append(lab);
+      lab.querySelector<HTMLElement>('.rf-body')?.focus({ preventScroll: true });
+    } }, h('small', null, watch ? 'One slot' : 'Guild Watch'), test ? 'Change refit' : 'Try a refit', h('span', { html: icon('ship', 20) }));
     const kills = s.kills.map((k) => h('div', { class: 'kill-row t-tiny' }, h('span', { class: 'num c-hint x-only' }, '#' + k.height + ' '), h('span', { class: 'num c-hint s-only' }, `turn ${k.height - s.startHeight} · `), h('span', { class: k.owner === YOU.id ? 'c-player' : 'c-enemy' }, (k.owner === YOU.id ? 'Your ' : 'Enemy ') + k.type), k.command ? h('span', { class: 'chip warn', style: 'margin-left:6px' }, 'Flagship') : null));
-    const box = h('div', { class: 'modal panel ' + (won ? 'player' : draw ? 'neutral' : 'enemy') },
+    const box = h('div', { class: 'modal panel ' + (won ? 'player' : draw ? 'neutral' : 'enemy'),
+      role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Battle results' },
       h('div', { class: 'panel-body col dc-debrief' },
         h('div', { class: 'db-call t-display ' + (won ? 'c-player' : draw ? 'c-neutral' : 'c-enemy'), title: o.hull ? `${o.stalemate === 'time' ? `Decided on time after ${DECIDE_AT} turns` : o.stalemate === 'moves' ? 'The flagships kept dancing: decided on hull' : `No damage in ${QUIET_BLOCKS} turns: decided on hull`}: ${this.hullWords(o)}` : line }, won ? 'Victory' : draw ? 'Stalemate' : 'Defeat'),
         o.hull ? h('div', { class: 'db-time', title: this.hullWords(o) }, h('span', { html: icon(o.stalemate === 'time' ? 'clock' : 'shield', 16) }), this.timeLine(o)) : null,
-        h('div', { class: 'db-stars', 'aria-label': `${stars} of 3 stars` }, ...[1, 2, 3].map((i) => h('span', { class: i <= stars ? 'on' : '', html: icon('star', 40) }))),
+        h('div', { class: 'db-stars', role: 'img', 'aria-label': `${stars} of 3 stars`, title: 'Win for one star. Keep half your fleet for two, or 80% for three.' }, ...[1, 2, 3].map((i) => h('span', { class: i <= stars ? 'on' : '', html: icon('star', 40) }))),
+        personal,
         cleared ? h('div', { class: 'db-trophy', title: 'You beat every rung: a Large fleet against a Hard computer' }, h('span', { html: icon('crown', 30) }), h('b', null, 'Ladder cleared')) : null,
         conquered ? h('div', { class: 'db-trophy gauntlet', title: `All five rounds won in ${clock(runMs)} of fighting${this.gauntletBestMs() ? ` · best ${clock(this.gauntletBestMs())}` : ''}${this.gauntletWins() > 1 ? ` · won ${this.gauntletWins()} times` : ''}` },
           h('span', { html: icon('flag', 30) }), h('b', null, 'Gauntlet won'), runMs ? h('span', { class: 'db-trophy-time' }, clock(runMs)) : null) : null,
         xpRow,
         h('div', { class: 'db-stats' },
           // A defeat says why first: the Command Ship fell (however many other ships still fly).
-          !won && !draw && s.kills.some((k) => k.command && k.owner === YOU.id) ? big('crown', '0', 'Your Command Ship fell, and with it the battle', 'c-enemy db-lost') : null,
-          big('ship', `${standing[YOU.id]}/${s.fielded[YOU.id]}`, 'Your ships still flying', 'c-player'),
-          big('target', String(sy.damage), 'Damage dealt'),
-          big('clock', String(blocks), `${blocks} turns · ${Math.round(s.elapsedMs / 1000)} s`)),
+          !won && !draw && s.kills.some((k) => k.command && k.owner === YOU.id) ? big('crown', '0', 'Flagship', 'Your Command Ship fell, and with it the battle', 'c-enemy db-lost') : null,
+          big('ship', `${standing[YOU.id]}/${s.fielded[YOU.id]}`, 'Survived', 'Your ships still flying', 'c-player'),
+          big('target', String(sy.damage), 'Damage', 'Damage dealt'),
+          big('clock', String(blocks), 'Turns', `${blocks} turns · ${Math.round(s.elapsedMs / 1000)} s`)),
         (() => {
           const mine = Object.entries(s.dealt).filter(([id]) => this.view.units.get(id)?.side === 'player').sort((a, b) => b[1] - a[1])[0];
           if (!mine || !mine[1]) return null;
           const u = this.view.units.get(mine[0])!;
           return h('div', { class: 'mvp', title: `Standout: your ${TYPES_BY_ID[u.typeId].type} (${AMBIT_NAME[u.ambit]}) dealt ${mine[1]} damage${u.destroyed ? ' before it fell' : ''}` },
-            h('span', { class: 'c-neutral', html: icon('star', 18) }), h('span', null, TYPES_BY_ID[u.typeId].type), h('b', null, String(mine[1])));
+            h('span', { class: 'c-neutral' }, 'MVP'), h('span', null, TYPES_BY_ID[u.typeId].type), h('span', { html: icon('target', 15) }), h('b', null, String(mine[1])));
         })(),
         h('table', { class: 'stats x-only' },
           h('thead', null, h('tr', null, h('th'), h('th', { class: 't-label c-player' }, 'You'), h('th', { class: 't-label c-enemy' }, 'Computer'))),
@@ -3359,11 +3583,13 @@ export class BattleScreen implements Screen {
             row('Attacks', sy.attacks, sc.attacks), row('Damage dealt', sy.damage, sc.damage),
             row('Shots evaded by foe', sy.evaded, sc.evaded, 'x-only'), row('Shots blocked by foe', sy.blocked, sc.blocked, 'x-only'),
             row('Counter damage taken', sy.countered, sc.countered, 'x-only'), row('Failed orders', sy.failed, sc.failed, 'x-only'))),
-        this.nextStep(won),
+        test ? comparison(test, score) : this.nextStep(won),
         kills.length ? h('div', { class: 'col scroll x-only', style: 'max-height:120px; gap:2px' }, h('div', { class: 't-label c-hint' }, 'Losses in order'), kills) : null,
         this.gauntlet ? h('div', { class: 'scenario' }, h('span', { class: 't-label c-neutral' }, 'Gauntlet'),
           h('span', null, won ? (this.gauntlet.over ? `All five rounds won${runMs ? ` in ${clock(runMs)}` : ''}.${this.gauntletBestMs() ? ` Best run: ${clock(this.gauntletBestMs())}.` : ''}` : `Round ${this.gauntlet.fought} of 5 won. Survivors carry their damage forward.`) : `The run ends in round ${this.gauntlet.fought}. Best run: ${this.gauntletBest()}/5 rounds cleared.`)) : null,
         this.daily && this.dailyLast ? this.dailyDebrief(o) : null,
+        trial && won && !this.spectate ? h('div', { class: 'scenario' }, '★ ' + TYPES_BY_ID[trial].type + ' passed · ' + testStars().size + '/12') : null,
+        watch && won && !this.spectate ? h('div', { class: 'scenario' }, TYPES_BY_ID[watch.id].type + ' vs ' + AMBIT_NAME[watch.layer] + ' · Flight passed') : null,
         // What next, biggest first: the next fleet size after a win (A), else the same fight again;
         // then Again, then the fleets (B). One press of A is always a fight.
         this.gauntlet ? h('div', { class: 'debrief-row db-main' },
@@ -3376,6 +3602,32 @@ export class BattleScreen implements Screen {
             const next = this.nextSize(won);
             const again = () => { const owed = this.rewardsOwed; back.remove(); this.toSetup(false); this.fightOrFill(owed); };
             const againFill = this.outnumbered() > 0 && this.emptyBays().length > 0;
+            if (test) return h('div', { class: 'debrief-row db-main' },
+              h('button', { class: 'btn solid big grow db-go', 'data-primary': '', onclick: () => fly(test.pick) }, 'Fly again'),
+              h('button', { class: 'btn secondary', 'data-back': '', onclick: () => {
+                back.remove();
+                this.toSetup(false);
+                this.root.querySelector<HTMLElement>('.dc-start')?.focus({ preventScroll: true });
+              } }, 'Original fleet'),
+              range ? h('button', { class: 'btn secondary rf-yard', onclick: () => {
+                back.remove();
+                // Only the original, unmodified test belongs to the range.
+                const { dealt, lost, returned, ...flight } = test.original.score;
+                const { to, slot, index } = test.pick;
+                returnToYard(range.id, range.layer, { ...flight,
+                  refit: { hull: to, slot, before: dealt[index], after: score.dealt[index],
+                    countersBefore: returned[index], countersAfter: score.returned[index],
+                    winner: score.winner, turns: score.turns, lostBefore: lost[index], lostAfter: score.lost[index] } });
+              } }, 'Guild Watch') : null);
+            if (trial || watch) return h('div', { class: 'debrief-row db-main' },
+              h('button', { class: 'btn solid big grow db-go', 'data-primary': '', onclick: again }, face('a', '⏎'), 'Again'),
+              h('button', { class: 'btn secondary', 'data-back': '', onclick: () => {
+                back.remove();
+                if (watch) returnToYard(watch.id, watch.layer, this.spectate ? undefined : {
+                  winner: o.winner, turns: blocks, ...sy,
+                });
+                else this.navigate('/economy/depot');
+              } }, watch ? 'Guild Watch' : 'Shipyard'));
             const fleets = h('button', { class: 'btn ' + (next ? 'ghost' : 'secondary'), 'data-back': '', title: this.daily ? 'Back to setup' : 'Change the fleets', onclick: () => { back.remove(); this.toSetup(false); if (inputMode() === 'pad') requestAnimationFrame(() => this.root.querySelector<HTMLElement>('.dc-start')?.focus({ focusVisible: true } as FocusOptions)); } }, face('b', 'Esc'), this.daily ? 'Setup' : 'Fleets');
             // Two losses in a row on this rung: one rung back is the big button, Again comes second.
             const easier = !won && this.rungLosses() >= 2 ? this.prevRung() : null;
@@ -3415,6 +3667,7 @@ export class BattleScreen implements Screen {
                   sharper ? [h('span', { html: icon('robot', 18) }), h('b', { class: 'db-next-stars' }, stars)] : null)),
               h('button', { class: 'btn secondary', title: againFill ? 'The same fight again: setup opens first, so you can add ships' : 'The same fight again', onclick: again }, h('span', { html: icon('refresh', 16) }), 'Again'), fleets);
           })(),
+        choices.length ? open : null,
         // The rest, small: watch it again, share it (icons, named in their titles), and leave for the menu.
         // (Leave first, at the left: the card opens over the enemy's side, and a hand still clicking at their
         // ships must not land on Leave.)
@@ -3423,12 +3676,27 @@ export class BattleScreen implements Screen {
           h('button', { class: 'btn secondary', title: 'Watch this battle again', onclick: () => { back.remove(); const r = this.replayCode(o); if (r) void this.startReplay(r); } }, h('span', { html: icon('replay', 16) }), 'Replay'),
           h('button', { class: 'btn ghost db-ico-btn', title: 'Share: copy a link that replays this exact battle', 'aria-label': 'Share the replay', onclick: () => { const r = this.replayCode(o); if (!r) return; copyText(routeUrl('/sim/' + encodeReplay(r)), 'Replay link copied — anyone can watch this exact battle', 2600); } }, h('span', { html: icon('send', 18) })),
           h('button', { class: 'btn ghost db-ico-btn', title: 'Challenge your guild: post these fleets to chat (you press send)', 'aria-label': 'Challenge your guild', onclick: () => {
-            void import('../../ui/comms/dock').then((m) => m.mountCommsDock().draft(`⚔ Battle challenge — ${o.winner === 'you' ? 'I won' : o.winner === 'cpu' ? 'I lost' : 'a draw'} in ${o.height} blocks. Beat it: ${routeUrl('/sim/' + this.battleCode())}`));
+            mountCommsDock().draft(`⚔ Battle challenge — ${o.winner === 'you' ? 'I won' : o.winner === 'cpu' ? 'I lost' : 'a draw'} in ${o.height} blocks. Beat it: ${routeUrl('/sim/' + this.battleCode())}`);
           } }, h('span', { html: icon('chat', 18) })),
           this.gauntlet || this.daily ? null : h('button', { class: 'btn ghost db-ico-btn x-only', title: 'Share fleets: copy a link to fight these exact fleets', 'aria-label': 'Share the fleets', onclick: () => copyText(routeUrl('/sim/' + this.battleCode()), 'Battle code copied — share the exact fleets', 3200) }, h('span', { html: icon('copy', 18) }))),
       ),
     );
-    const back = h('div', { class: 'modal-back debrief-back' + ((cleared || conquered) && window.innerHeight <= 560 ? ' dc-late' : '') }, box);
+    const back = h('div', { 'data-pad-scroll': '',
+      class: 'modal-back debrief-back' + ((cleared || conquered) && window.innerHeight <= 560 ? ' dc-late' : '') }, box);
+    // Synthetic Tab from a shoulder button has no native focus movement.
+    // Use the same ring for the keyboard and pad, including controls below
+    // the fold. The inactive half of the debrief stays out of the ring.
+    back.addEventListener('keydown', e => {
+      if (e.key !== 'Tab' || e.defaultPrevented || box.inert) return;
+      const controls = [...(lab || box).querySelectorAll<HTMLElement>('button:enabled,a[href],summary,[tabindex="0"]')]
+        .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      if (!controls.length) return;
+      e.preventDefault();
+      const i = controls.indexOf(document.activeElement as HTMLElement);
+      const next = controls[(i + (e.shiftKey ? -1 : 1) + controls.length) % controls.length];
+      next.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+      next.scrollIntoView({ block: 'nearest' });
+    });
     document.body.appendChild(back);
     if (back.classList.contains('dc-late')) setTimeout(() => back.classList.remove('dc-late'), 1800);
     xpRow.dataset.mounted = '1';
@@ -3437,6 +3705,12 @@ export class BattleScreen implements Screen {
       if (!back.isConnected) { window.removeEventListener('keydown', onKey, true); return; }
       const modals = document.querySelectorAll('.modal-back');
       if (e.key !== 'Escape' || modals[modals.length - 1] !== back) return;
+      if (lab) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        returnToResults();
+        return;
+      }
       const b = box.querySelector<HTMLButtonElement>('[data-back]');
       if (b) { e.preventDefault(); e.stopImmediatePropagation(); if (!box.inert) b.click(); }
     };
@@ -3735,14 +4009,18 @@ export class BattleScreen implements Screen {
     const replay = this.replay;
     if (!(await this.buildBoard(chain)) || this.replay !== replay || this.phase !== 'replay' || !this.root.isConnected) return;
     replay.ready = true;
-    const speedBtns = [1, 2, 4].map((k) => h('button', { class: 'btn ghost mini' + (k === 1 ? ' active' : ''), onclick: (e: Event) => {
+    const speedBtns = [1, 2, 4].map((k) => h('button', { class: 'btn ghost mini' + (k === 1 ? ' active' : ''),
+      'aria-pressed': String(k === 1), 'aria-label': 'Replay speed ×' + k, onclick: (e: Event) => {
       if (!this.replay) return;
       this.replay.speed = k;
-      (e.currentTarget as HTMLElement).parentElement!.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === e.currentTarget));
+      (e.currentTarget as HTMLElement).parentElement!.querySelectorAll('button').forEach(b => {
+        b.classList.toggle('active', b === e.currentTarget);
+        b.setAttribute('aria-pressed', String(b === e.currentTarget));
+      });
     } }, `×${k}`));
     const bar = h('div', { class: 'replay-bar panel neutral' },
       h('span', { class: 't-label c-neutral' }, '▶ Replay'),
-      h('span', { class: 't-body' }, code.title || 'Battle'),
+      h('span', { class: 't-body', title: code.title || 'Battle' }, code.title || 'Battle'),
       this.els.replayBlock = h('span', { class: 'num c-hint' }, ''),
       h('div', { class: 'row', style: 'gap:3px' }, speedBtns),
       h('button', { class: 'btn ghost', onclick: () => copyText(routeUrl('/sim/' + encodeReplay(code)), 'Replay link copied', 1600) }, 'Copy link'),
@@ -3758,7 +4036,14 @@ export class BattleScreen implements Screen {
     this.root.querySelector('.replay-bar')?.remove();
     if (currentRoute().startsWith('/sim/R')) {
       // Opened from a link: leave through the router so its state stays in sync, keeping the fleets.
-      if (!this.gauntlet) { this.draft = code.units.map((u) => ({ ...u, health: undefined })); this.keepDraft = true; }
+      if (!this.gauntlet && !this.daily) {
+        // Adopt the opening damage and guards, never a previous challenge's
+        // credit or a ladder preset inherited from the cached screen.
+        this.draft = code.units.map(u => ({ ...u }));
+        this.scenario = 'Shared replay';
+        this.preset = 'random';
+        this.keepDraft = true;
+      }
       this.navigate('/sim');
       return;
     }
@@ -4329,7 +4614,7 @@ export class BattleScreen implements Screen {
   }
 
   private togglePause() {
-    if (this.phase !== 'battle' || !this.session) return;
+    if (this.phase !== 'battle' || !this.session || this.session.finished) return;
     this.paused = !this.paused;
     if (this.paused) this.session.pause(); else this.session.resume();
     this.view.paused = this.paused;
@@ -4344,6 +4629,20 @@ export class BattleScreen implements Screen {
   private armedStands() {
     const a = this.touchArmed;
     return !!a && this.targeting?.kind === 'attack' && this.targeting.ws === a.ws && this.selected === a.from && !!this.view.units.get(a.target)?.targetable;
+  }
+
+  /** A turn or rotation can change the forecast even with the cursor still. */
+  private refreshAimTip() {
+    if (!this.targeting) return;
+    const id = this.touchArmed?.target || this.aimId;
+    if (!id) return;
+    const u = this.view.units.get(id);
+    if (!u?.targetable || (this.touchArmed && !this.armedStands())) {
+      this.clearAim();
+      this.disarmTouch();
+      return;
+    }
+    this.tipFor(u, this.view.screenOf(id) ?? this.pointerPx);
   }
 
   /** Let go of every hover, ring and card (a phase change; a finger lifted off nothing). */
@@ -4405,6 +4704,8 @@ export class BattleScreen implements Screen {
   }
 
   /** The struct card (and, while targeting, the forecast) for one unit, shown at `at`. */
+  private lastTipKey = '';
+  private tipBody: HTMLElement | null = null;
   private tipFor(unit: UnitView, at: { x: number; y: number }) {
     const c = this.activeChain();
     const s = c?.structs[unit.id];
@@ -4415,6 +4716,12 @@ export class BattleScreen implements Screen {
       this.refreshDock();
       return;
     }
+    // The pointer may not move for hundreds of frames. Keep the same DOM and avoid
+    // forcing a layout read for each of those frames (especially on touch screens).
+    const key = [this.phase, unit.id, this.selected, c.height, this.targeting?.kind === 'attack' ? this.targeting.ws : this.targeting?.kind,
+      this.touchArmed?.target, this.coachKey, window.innerWidth, window.innerHeight, document.body.className, at.x, at.y].join('|');
+    if (key === this.lastTipKey && this.tipBody?.isConnected && this.tipBody.parentElement?.classList.contains('on')) return;
+    this.lastTipKey = key;
     const t = TYPES_BY_ID[s.typeId];
     const lines: (HTMLElement | null)[] = [
       h('div', { class: 'spread' }, h('span', { class: 't-label ' + (unit.side === 'player' ? 'c-player' : 'c-enemy') }, t.type), h('span', { class: 'chip ambit-' + s.ambit }, AMBIT_NAME[s.ambit])),
@@ -4423,11 +4730,8 @@ export class BattleScreen implements Screen {
     const guardN = unit.side === 'enemy' ? this.blockersOf(unit.id).length : 0;
     if (guardN) lines.push(h('div', { class: 'dc-guarded', title: `${guardN} of their ships guard it from its own layer: your shots at it are blocked. Sink the guards.` }, h('span', { html: icon('shield', 14) }), `Guarded ×${guardN}`));
     if (this.targeting?.kind === 'attack' && unit.targetable && this.selected) {
-      const msg: Msg = { '@type': '/structs.structs.MsgStructAttack', operatingStructId: this.selected, targetStructId: [unit.id], weaponSystem: this.targeting.ws };
-      const key = this.selected + unit.id + this.targeting.ws + c.height;
-      let p = this.predictCache.get(key);
-      if (!p) { p = predictAttack(c, msg, 40); this.predictCache.set(key, p); }
-      if (p.error == null && 'hit' in p) {
+      const p = this.forecast(unit.id);
+      if (p) {
         // The forecast as pictures and numbers: hit chance, damage, kill chance, then the risks.
         const row = (ico: string, label: string, value: string, cls = '') => h('div', { class: 'pf-row ' + cls }, h('span', { class: 'pf-ico', html: icon(ico, 16) }), h('span', { class: 'pf-k' }, label), h('b', null, value));
         lines.push(h('div', { class: 'predict dc-forecast' },
@@ -4456,16 +4760,22 @@ export class BattleScreen implements Screen {
       if (a && this.targeting?.kind === 'attack' && a.target !== unit.id) { const ws = this.targeting.ws; this.disarmTouch(); this.attack(ws, a.target); }
     } },
       h('span', { html: icon('shield', 16) }), 'Hit its guard'));
-    else if (this.touchArmed?.target === unit.id) lines.push(h('button', { class: 'btn solid tip-fire', type: 'button', onpointerup: (e: Event) => {
-      e.stopPropagation();
-      const a = this.touchArmed;
-      if (!a || !this.armedStands() || this.targeting?.kind !== 'attack') return;
-      if (this.flagshipRefuses(a.target)) return;
-      const ws = this.targeting.ws;
-      this.disarmTouch();
-      this.attack(ws, a.target);
-    } }, h('span', { html: icon('target', 16) }), 'Fire'));
-    showTooltip(at.x, at.y, h('div', null, lines), unit.side === 'player' ? 'player' : 'enemy');
+    else if (this.touchArmed?.target === unit.id && this.targeting?.kind === 'attack') {
+      const shooter = this.selectedStruct();
+      const cost = shooter && weaponField(TYPES_BY_ID[shooter.typeId], this.targeting.ws, 'Charge') || 0;
+      const short = cost > (this.session?.chargeAtNext() ?? 0);
+      lines.push(h('button', { class: 'btn solid tip-fire', type: 'button', onpointerup: (e: Event) => {
+        e.stopPropagation();
+        const a = this.touchArmed;
+        if (!a || !this.armedStands() || this.targeting?.kind !== 'attack') return;
+        if (this.flagshipRefuses(a.target)) return;
+        const ws = this.targeting.ws;
+        this.disarmTouch();
+        this.attack(ws, a.target);
+      } }, h('span', { html: icon(short ? 'clock' : 'target', 16) }), short ? 'Queue' : 'Fire'));
+    }
+    this.tipBody = h('div', { class: 'battle-tip' }, lines);
+    showTooltip(at.x, at.y, this.tipBody, unit.side === 'player' ? 'player' : 'enemy');
     this.fitTip(at);
   }
 
@@ -4477,6 +4787,20 @@ export class BattleScreen implements Screen {
     if (this.phase === 'setup') return;
     const tip = document.querySelector<HTMLElement>('body > .tooltip.on');
     if (!tip) return;
+    // A thumb shouldn't have to hunt a moving Fire button. On an upright phone,
+    // the forecast replaces the selected ship's portrait, just above the weapons.
+    if (this.touchArmed && matchMedia(TABBAR_QUERY).matches && tip.querySelector('.tip-fire')) {
+      const card = this.root.querySelector<HTMLElement>('.action-bar .unit-card');
+      if (card) {
+        const height = tip.offsetHeight;
+        card.style.setProperty('--forecast-h', height + 'px');
+        const r = card.getBoundingClientRect();
+        tip.style.left = Math.round(r.left + (r.width - tip.offsetWidth) / 2 - 14) + 'px';
+        tip.style.top = Math.round(r.bottom - height - 14) + 'px';
+        this.placeCoach();
+        return;
+      }
+    }
     const rect = (sel: string) => { const e = this.root.querySelector<HTMLElement>(sel); const cs = e && e.getClientRects().length ? getComputedStyle(e) : null; return cs && cs.display !== 'none' && cs.visibility !== 'hidden' ? e!.getBoundingClientRect() : null; };
     const hud = rect('.battle-top'), bar = rect('.action-bar') || rect('.replay-bar'), pill = rect('.action-bar .targeting-hint'), coach = rect('.coach');
     const mid = window.innerHeight / 2;
@@ -4487,13 +4811,14 @@ export class BattleScreen implements Screen {
     if (coach && coach.top >= mid) floor = Math.min(floor, coach.top - 6);
     const w = tip.offsetWidth, hh = tip.offsetHeight;
     // (The stylesheet nudges every tooltip 14 px right and down: its box includes that.)
-    if (window.innerHeight > 560) {
+    if (window.innerHeight > 560 && !this.targeting) {
       const r = tip.getBoundingClientRect();
       if (r.bottom > floor + 0.5) tip.style.top = Math.round(Math.max(top, floor - hh) - 14) + 'px';
       return;
     }
-    let x = at.x + 26;
-    if (x + w > window.innerWidth - 8) x = at.x - 26 - w;
+    const gap = window.innerHeight > 560 ? 68 : 48;
+    let x = at.x + gap;
+    if (x + w > window.innerWidth - 8) x = at.x - gap - w;
     x = clamp(x, 8, window.innerWidth - 8 - w);
     const y = floor - top >= hh ? clamp(at.y - hh / 2, top, floor - hh) : top;
     tip.style.left = Math.round(x - 14) + 'px';
@@ -4502,6 +4827,11 @@ export class BattleScreen implements Screen {
 
   /* ── Frame ────────────────────────────────────────────────────────────── */
   update(dt: number, t: number) {
+    if (this.view.reduceMotion !== this.engine.reduceMotion) {
+      this.view.reduceMotion = this.engine.reduceMotion;
+      this.root.classList.toggle('still', this.engine.reduceMotion);
+      if (this.view.reduceMotion) this.punch = this.focusW = 0;
+    }
     tickSpace(this.sky, t);
     // The block clock keeps wall time even when frames are slow.
     // A tutorial step waiting on the player holds the turn clock: nothing happens while they read.
@@ -4512,13 +4842,11 @@ export class BattleScreen implements Screen {
     if (this.phase === 'replay') this.stepReplay(dt);
     this.view.update(dt, t);
     this.clampFloaters(t);
-    if (this.phase === 'battle' || this.phase === 'deploy') this.paintHud();
+    if (this.phase === 'battle' || this.phase === 'deploy') this.paintHud(teaching);
     if (this.pointer.x < 2) this.updateHover();
     else this.dropGhostHover();
     this.paintCursor();
     if (this.coachKey === 'fill' || this.fillMark) this.paintFillMark();
-    if (this.reachIds.size || this.reachEls.size) this.paintReach();
-    if (this.phase === 'battle' || this.guardEls.size) this.paintGuardMarks();
     if (this.coachDirty && this.coachEl?.isConnected && this.coachEl.offsetWidth) this.placeCoach();
     // A held touch forecast lapses once its weapon, shooter or target no longer stands.
     if (this.touchArmed && !this.armedStands()) this.disarmTouch();
@@ -4529,10 +4857,11 @@ export class BattleScreen implements Screen {
     GHOST.focusMat.uniforms.uTime.value = t;
 
     // Camera: parallax toward the pointer, lean toward the action, idle sway.
-    const px = this.pointer.x < 2 ? this.pointer.x : 0, py = this.pointer.x < 2 ? this.pointer.y : 0;
+    const parallax = !this.engine.reduceMotion && !this.fingerNear && this.pointer.x < 2;
+    const px = parallax ? this.pointer.x : 0, py = parallax ? this.pointer.y : 0;
     this.focusW = Math.max(0, this.focusW - dt * 0.35);
     this.punch = Math.max(0, this.punch - dt * 0.45);
-    const lean = clamp(this.focusW, 0, 0.6) + this.punch * 0.9;
+    const lean = this.engine.reduceMotion ? 0 : clamp(this.focusW, 0, 0.6) + this.punch * 0.9;
     // Zoomed in, the sway and parallax shrink with the distance so the view holds still.
     const z = this.zoom;
     z.update(dt);
@@ -4540,8 +4869,9 @@ export class BattleScreen implements Screen {
     const off = z.offset;
     // Sway, lean and distance are smoothed on their own; the zoom (scale and pan, smoothed
     // together in BoardZoom) is applied on top, so the point under the cursor stays put.
-    const sx = px * 2.6 + Math.sin(t * 0.13) * 0.8 + this.focus.x * 0.12 * lean;
-    const sy = 0.6 + py * 1.4 + Math.sin(t * 0.17) * 0.3 + this.focus.y * 0.1 * lean;
+    const drift = this.engine.reduceMotion ? 0 : t;
+    const sx = px * 2.6 + Math.sin(drift * 0.13) * 0.8 + this.focus.x * 0.12 * lean;
+    const sy = 0.6 + py * 1.4 + Math.sin(drift * 0.17) * 0.3 + this.focus.y * 0.1 * lean;
     const dist = this.fitDist * (1 - 0.32 * Math.min(1, this.punch * 1.4));
     if (this.snapCam) { this.sway.set(sx, sy); this.dist = dist; this.look.set(0, -0.4); }
     this.sway.x = damp(this.sway.x, sx, 2.2, dt);

@@ -858,6 +858,13 @@ export class Effects {
 
   /** `lights`: point lights that flash with blasts and hits (0 for none). */
   constructor(opts: { lights?: number } = {}) {
+    // Most pooled meshes are detached from the scene between shots, so the
+    // renderer can't find their buffers by visiting the visible effects alone.
+    this.group.userData.releaseContext = () => {
+      this.quad.dispose();
+      this.sphere.dispose();
+      for (const pool of Object.values(this.pools)) for (const m of pool) (m.material as THREE.Material).dispose();
+    };
     this.group.add(this.smoke.points);
     this.group.add(this.particles.points);
     this.group.add(this.debris.mesh);

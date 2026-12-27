@@ -146,6 +146,9 @@ function bakeCube(renderer: THREE.WebGLRenderer, size: number, frag: string, tar
   const rt = target ?? new THREE.WebGLCubeRenderTarget(Math.min(Math.round(size * bakeScale(renderer)), renderer.capabilities.maxCubemapSize), {
     generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false,
   });
+  // Three replaces the default attachment with a CubeTexture. Restore the owner
+  // link so context loss can release its six framebuffers before the next bake.
+  rt.texture.renderTarget = rt;
   let mat = bakeMats.get(frag);
   if (!mat) {
     mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthTest: false, depthWrite: false, uniforms: BAKE_UNIFORMS, vertexShader: BAKE_VERT, fragmentShader: frag });

@@ -12,7 +12,7 @@ const STEP = 120;
 /** XP needed to reach rank i (i ≥ 1): gentle at first, then steeper. */
 export const xpFor = (i: number) => Math.round(STEP * i * i * 0.9 + STEP * i * 0.6);
 
-export interface ServiceStats { xp: number; counts: Record<string, number>; kills: number; damage: number; raids: number; ore: number; alpha: number; missions?: string[]; credited?: string[] }
+export interface ServiceStats { xp: number; counts: Record<string, number>; kills: number; damage: number; raids: number; ore: number; alpha: number; sailed?: boolean; missions?: string[]; credited?: string[] }
 
 type Fn = (r: ServiceStats) => void;
 
@@ -91,6 +91,8 @@ class ServiceRecord {
     }
     for (const e of j.events || []) {
       const d = (e.data || {}) as Record<string, any>;
+      if (e.type === 'EventFleet' && (d.fleet || d).status === 'away' && (d.fleet || d).owner === j.playerId
+        && j.msgs.some(m => m.typeUrl.endsWith('.MsgFleetMove'))) this.r.sailed = true;
       if (e.type === 'EventAttack') {
         const shots = (d.eventAttackShotDetail || d.eventAttackDetail?.eventAttackShotDetail || []) as Record<string, any>[];
         const kills = shots.filter((s) => s.targetDestroyed).length;

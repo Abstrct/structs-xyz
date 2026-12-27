@@ -9,7 +9,7 @@
  * bar shows them under the base (core/base.ts). */
 import { stripBase, withBase } from './base';
 
-export const SITE_NAME = 'Structs Command Deck';
+export const SITE_NAME = 'Structs XYZ';
 
 /** The current route as a path ('/codex/5'), with any legacy hash form folded in. */
 export function currentRoute(): string {

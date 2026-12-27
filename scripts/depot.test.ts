@@ -1,0 +1,192 @@
+/** Offline v0.24 fixtures. No key, real account or transaction needed. */
+import assert from 'node:assert/strict';
+import { firstShipment, hasCommissioned, shipmentStage, trackShipment } from '../src/game/depot';
+import { txq, type TxJob } from '../src/wallet/queue';
+import { validateMsg } from '../src/wallet/encode';
+import { empire, type PlayerState } from '../src/game/empire';
+import { readView, prepareOrder, reviewOrder, terms, saleReady, supplyAt, validDepot, type View, type Quote } from '../src/ui/economy/depotData';
+import { LCD_URL } from '../src/chain/lcd';
+
+const memory = new Map<string, string>();
+Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => memory.get(k), setItem: (k: string, v: string) => memory.set(k, v) } });
+const pid = '1-7', actor = { playerId: pid, address: 'structs1fixture' };
+function fixture(index: number): View {
+  return {
+    depot: { id: '12-' + index, substationId: '4-1', listings: [{ typeId: '9', bid: '90', ask: '100', maximum: '10', stock: '5' }] },
+    guildId: '0-' + index, denom: 'uguild.0-' + index, vaultAddress: 'structs1vault' + index, supply: '3000000', draw: '1500000',
+    height: '500', fills: [{ typeId: '9', bidQuantity: '2', askQuantity: '4' }],
+  };
+}
+const source = readView(fixture(1)), receiver = readView(fixture(2)), tank = source.rows[0];
+const quote: Quote = { total: '100', unitPrice: '100', denom: source.denom, requiredPower: '75000', supply: '3000000', drawAfter: '1200000', height: '501' };
+const buy = { kind: 'buy', slot: 0 } as const;
+const imports = { kind: 'import', receiver, quantity: '2' } as const;
+const sale = { kind: 'sell', structId: '5-1', referenceHeight: '490', proof: 'a'.repeat(64), nonce: '10' } as const;
+assert.equal(source.powered, true);
+assert.equal(readView({ ...fixture(1), supply: '0' }).rows[0].take, 0n);
+assert.equal(readView({ ...fixture(1), closing: true }).rows[0].sell, 0n);
+assert.equal(readView({ ...fixture(1), supply: '0', fills: [] }).rows[0].sell, 0n);
+assert.throws(() => readView({ ...fixture(1), fills: [] }), /listing/);
+assert.throws(() => readView({ ...fixture(1), guildId: '0-2' }), /Unverified/);
+assert.throws(() => readView({ ...fixture(1), denom: 'ualpha' }), /Unverified/);
+assert.throws(() => readView({ ...fixture(1), vaultAddress: '' }), /Unverified/);
+assert.throws(() => readView({ ...fixture(1), draw: '-1' }), /whole amount/);
+assert.throws(() => terms(source, tank, { ...buy, slot: 4 }), /slot/);
+assert.throws(() => terms(source, tank, { ...imports, quantity: '5' }), /stock/);
+assert.throws(() => terms(source, tank, { ...imports, quantity: '1.1' }), /whole amount/);
+assert.throws(() => terms(source, tank, { ...imports, receiver: source }), /another/);
+assert.throws(() => terms(source, tank, { ...imports, receiver: { ...receiver, supply: 2099999n } }), /power/);
+assert.throws(() => terms(source, { ...tank, ask: 9223372036854775808n }, imports), /limit/);
+assert.throws(() => terms(source, tank, { ...sale, proof: '123' }), /proof/);
+assert.throws(() => prepareOrder(source, tank, buy, { ...quote, blockedReason: 'command_required' }), /Command Ship/);
+for (const diff of [{ total: '101' }, { unitPrice: '99' }, { denom: 'uguild.0-2' }, { height: '499' }]) {
+  assert.throws(() => prepareOrder(source, tank, buy, { ...quote, ...diff }), /quote changed/);
+}
+const work = { structId: '5-1', playerId: pid, typeId: '9', referenceHeight: '490', height: '500', expiresAt: '4090' };
+saleReady(work, sale, pid, 9);
+assert.throws(() => saleReady(work, sale, pid, 8), /different ship/);
+assert.throws(() => saleReady({ ...work, height: '4090' }, sale, pid, 9), /expired/);
+const purchase = prepareOrder(source, tank, buy, quote);
+assert.deepEqual(purchase.msg.value, { depotId: '12-1', typeId: '9', denom: 'uguild.0-1', maximumTotal: '100', deliveryMode: 'fleet', operatingAmbit: 'land', slot: '0', recipientDepotId: '', quantity: '1' });
+const freight = prepareOrder(source, tank, imports, { ...quote, total: '200' });
+assert.deepEqual(freight.msg.value, { ...purchase.msg.value, maximumTotal: '200', deliveryMode: 'depot', recipientDepotId: '12-2', operatingAmbit: 'none', quantity: '2' });
+const sold = prepareOrder(source, tank, sale, { ...quote, total: '90', unitPrice: '90' });
+assert.equal(sold.msg.value.minimumTotal, '90');
+assert.equal(sold.msg.value.structId, '5-1');
+for (const tx of [purchase, sold, freight]) {
+  assert.deepEqual(validateMsg({ ...tx.msg, value: { ...tx.msg.value, creator: actor.address } }), []);
+}
+
+// One public yard, no account reads or order quotes. Unknown supply cannot be compared as a zero.
+{
+  const request = new AbortController(), { signal } = request;
+  let reads = 0, reply: unknown = fixture(1), status = 200;
+  globalThis.fetch = async (url, options) => {
+    reads++;
+    assert.equal(url, LCD_URL + '/structs/fleet-depot/12-1');
+    assert.equal(options?.method ?? 'GET', 'GET');
+    assert.equal(options?.cache, 'no-store');
+    assert.equal(options?.signal, signal);
+    return Response.json(reply, { status });
+  };
+  for (const id of ['12-1', '12-18446744073709551615']) assert(validDepot(id));
+  for (const id of ['12-0', '12-01', '12-18446744073709551616', '12--1', '12-1/quote', '12-1?', '0-1', '12-1\n', '12- 1']) {
+    assert(!validDepot(id));
+    await assert.rejects(supplyAt(id, signal));
+  }
+  await assert.rejects(supplyAt('12-1', AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(reads, 0);
+  assert.deepEqual(await supplyAt('12-1', signal), source);
+  assert.equal(reads, 1);
+  const v = fixture(1), fill = v.fills[0], listing = v.depot.listings[0];
+  const second = { ...listing, typeId: '10', maximum: '5', ask: '9007199254740993' };
+  const full = { typeId: '10', bidQuantity: '0', askQuantity: '2' };
+  const both = { ...v, depot: { ...v.depot, listings: [listing, second] }, fills: [full, fill] };
+  reply = { view: both };
+  const yard = await supplyAt('12-1', signal);
+  assert.equal(reads, 2);
+  assert.deepEqual(yard.rows[0], tank);
+  assert.deepEqual(yard.rows[1], { typeId: 10, bid: 90n, ask: 9007199254740993n, maximum: 5n, stock: 5n, sell: 2n, take: 0n });
+  second.maximum = '0';
+  assert.equal(readView(both).rows[1].sell, 2n, 'lowering intake leaves existing stock intact');
+  assert.equal(readView({ ...v, closing: true, fills: [] }).closing, true);
+  assert.equal(readView({ ...v, draw: '3000001', fills: [] }).powered, false);
+  assert.equal(readView({ ...v, depot: { ...v.depot, substationId: '' }, fills: [] }).powered, false);
+  assert.equal(readView({ ...v, fills: [{ ...fill, bidQuantity: '0', askQuantity: '0' }] }).powered, true);
+  const row = (change: Partial<typeof listing>) => ({ ...v, depot: { ...v.depot, listings: [{ ...listing, ...change }] } });
+  const conflict = { ...fill, askQuantity: '3' };
+  for (reply of [
+    { view: fixture(2) }, { ...v, view: null }, { ...v, closing: 0 }, { ...v, height: '0' },
+    { ...v, height: '001' }, { ...v, supply: 1 }, { ...v, depot: { ...v.depot, substationId: '4-01' } },
+    { ...v, depot: { ...v.depot, listings: [listing, listing] } }, { ...both, fills: [full] },
+    { ...v, fills: [fill, full] }, { ...v, fills: [fill, conflict] }, { ...v, fills: [conflict, fill] },
+    { ...v, fills: [{ ...fill, typeId: '09' }] }, { ...v, fills: [{ ...fill, typeId: 9 }] },
+    { ...v, fills: [{ ...fill, askQuantity: '-1' }] }, { ...v, fills: [{ ...fill, bidQuantity: '02' }] },
+    row({ typeId: '09' }), row({ maximum: '6' }), row({ stock: '3' }), row({ ask: '0' }), row({ bid: '0' }),
+    row({ ask: '18446744073709551615' }), row({ bid: '18446744073709551615' }),
+  ]) await assert.rejects(supplyAt('12-1', signal));
+  status = 503;
+  reply = v;
+  await assert.rejects(supplyAt('12-1', signal), /503/);
+  status = 200;
+  const pending = supplyAt('12-1', signal);
+  request.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+}
+
+let permission = '17', funded = '200', authorized = false, rank = 0;
+const calls: URL[] = [];
+globalThis.fetch = async req => {
+  const url = new URL(String(req));
+  calls.push(url);
+  const path = url.pathname;
+  if (path === '/structs/address/structs1fixture') return Response.json({ ...actor, permissions: permission });
+  if (path === '/structs/vault/' + pid) return Response.json({ ownerId: pid, address: 'structs1player' });
+  if (path === '/structs/player/' + pid) return Response.json({ Player: { id: pid, guildId: '0-2', guildRank: '20' } });
+  if (path === '/structs/guild/0-2') return Response.json({ Guild: { id: '0-2', owner: '1-2' } });
+  if (path.includes('/guild_rank_permission/')) return Response.json({ [rank === 21 ? 'guild_rank_permission_records' : 'guildRankPermissionRecords']: [{ guildId: '0-2', permissions: '16', rank }] });
+  if (path === '/structs/permission/12-2%401-7') return Response.json({ permissionRecord: { permissionId: '12-2@1-7', value: authorized ? '16' : '2' } });
+  if (path.includes('/spendable_balances/')) return Response.json({ balances: [{ denom: source.denom, amount: funded }] });
+  if (path === '/structs/fleet-depot/sell-work/5-1') return Response.json(work);
+  if (path === '/structs/fleet-depot/12-1/quote') return Response.json(url.searchParams.has('structId') ? { ...quote, unitPrice: '90', total: '90' }
+    : url.searchParams.has('recipientDepotId') ? { ...quote, total: '200' } : quote);
+  throw Error('Unexpected request ' + url);
+};
+assert.deepEqual(await reviewOrder(actor, source, tank, buy), purchase);
+assert.equal(calls.at(-1)?.searchParams.get('slot'), '0');
+assert.equal(calls.at(-1)?.searchParams.get('operatingAmbit'), 'land');
+assert.deepEqual(await reviewOrder(actor, source, tank, sale), sold);
+permission = '1';
+await assert.rejects(reviewOrder(actor, source, tank, buy), /Transfer permission/);
+permission = '16';
+await assert.rejects(reviewOrder(actor, source, tank, imports), /receiving depot/);
+rank = 20;
+assert.deepEqual(await reviewOrder(actor, source, tank, imports), freight);
+rank = 21;
+assert.deepEqual(await reviewOrder(actor, source, tank, imports), freight);
+rank = 19;
+await assert.rejects(reviewOrder(actor, source, tank, imports), /receiving depot/);
+authorized = true;
+funded = '199';
+await assert.rejects(reviewOrder(actor, source, tank, imports), /Insufficient/);
+funded = '200';
+assert.deepEqual(await reviewOrder(actor, source, tank, imports), freight);
+assert.equal(calls.at(-2)?.pathname, '/cosmos/bank/v1beta1/spendable_balances/structs1vault2');
+assert.equal(calls.at(-1)?.searchParams.get('quantity'), '2');
+assert.equal(calls.at(-1)?.searchParams.has('playerId'), false);
+
+assert.equal(firstShipment(pid).stage, 'select');
+trackShipment(pid, source.id, tank.typeId);
+assert.equal(firstShipment(pid).stage, 'build');
+const tracked = { depotId: source.id, typeId: tank.typeId };
+const ship = { typeId: 9, locationId: '9-7', built: true, online: false };
+const player = { fleetId: '9-7', structs: new Map([['5-1', ship]]) } as unknown as PlayerState;
+assert.equal(shipmentStage(tracked, player).stage, 'online');
+ship.online = true;
+assert.equal(shipmentStage(tracked, player).stage, 'ship');
+txq.jobs.push(...['failed', 'pending', 'cancelled'].map(status => ({ playerId: pid, status, height: 501, msgs: [purchase.msg] } as TxJob)));
+assert.equal(firstShipment(pid).stage, 'build');
+txq.jobs.push({ playerId: '1-8', status: 'success', height: 502, msgs: [purchase.msg] } as TxJob);
+assert.equal(firstShipment(pid).stage, 'build');
+txq.jobs.push({ playerId: pid, status: 'success', height: 503, msgs: [freight.msg] } as TxJob);
+assert.deepEqual(firstShipment(pid), { stage: 'complete', depotId: source.id, typeId: 9, height: 503 });
+txq.jobs.length = 0;
+assert.equal(hasCommissioned(pid), false, 'a stock import alone never commissions a personal escort');
+empire.players.set(pid, player);
+assert.equal(hasCommissioned(pid), true);
+trackShipment(pid, receiver.id, 2);
+assert.equal(hasCommissioned(pid), false, 'new tracked design needs its own escort');
+ship.typeId = 2;
+assert.equal(hasCommissioned(pid), true, 'a ship commissioned after a trade still passes sea trials');
+assert.deepEqual(firstShipment(pid), { stage: 'complete', depotId: source.id, typeId: 9, height: 503 });
+empire.players.clear();
+for (const [playerId, wrapped] of [['1-9', true], ['1-10', false]] as const) {
+  const detail = { playerId, depotId: source.id, structId: sale.structId, typeId: '9' };
+  const type = 'EventFleetDepotShipOut';
+  txq.jobs.push({ playerId, status: 'success', height: 504, msgs: [sold.msg], events: [
+    { type, data: { ...detail, structId: '5-2', typeId: '8' } },
+    { type, data: wrapped ? { eventFleetDepotShipOutDetail: detail } : detail },
+  ] } as TxJob);
+  assert.equal(firstShipment(playerId).typeId, 9);
+}
+console.log('Fleet Depot v0.24 listings, quote ceilings, vaults, permissions, sale work and shipment progress passed');

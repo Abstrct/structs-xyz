@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 644 142" fill="#f5fbff" role="img" aria-label="Structs XYZ">
+  <defs>
+    <path id="s" d="M16 0H85L74 19H25V31H69L83 45V67L68 82H0L11 63H58V51H14L0 37V16Z"/>
+    <path id="t" d="M0 0H82V21H54V82H28V21H0Z"/>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset=".65" stop-color="#f0f8ff"/><stop offset="1" stop-color="#c2d7ee"/>
+    </linearGradient>
+    <path id="rail" d="M0 17H178L174 21H4ZM185 17H191L187 21H181ZM198 17H204L200 21H194Z"/>
+  </defs>
+  <g transform="translate(17 1) skewX(-11)" fill="url(#ice)">
+    <use href="#s"/>
+    <use href="#t" x="90"/>
+    <path fill-rule="evenodd" transform="translate(179)" d="M0 0H70L84 14V41L70 55L88 82H59L43 56H25V82H0ZM25 19V37H59V19Z"/>
+    <path transform="translate(271)" d="M0 0H25V61H59V0H84V66L68 82H16L0 66Z"/>
+    <path transform="translate(363)" d="M16 0H82V21H25V61H82V82H16L0 66V16Z"/>
+    <use href="#t" x="452"/>
+    <use href="#s" x="541"/>
+  </g>
+  <g transform="translate(4 101)" fill="#ff7438">
+    <use href="#rail"/>
+    <use href="#rail" transform="translate(624 38) rotate(180)"/>
+    <g transform="translate(230) skewX(-11)">
+      <path d="M0 0H16L26 12L36 0H52L34 19L52 38H36L26 26L16 38H0L18 19Z"/>
+      <path transform="translate(62)" d="M0 0H16L27 14L38 0H54L34 24V38H20V24Z"/>
+      <path transform="translate(128)" d="M0 0H48V9L21 29H48V38H0V29L27 9H0Z"/>
+    </g>
+  </g>
+</svg>

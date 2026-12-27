@@ -1,0 +1,106 @@
+/* Separate scroll areas keep the selected planet and its order visible while scouting. */
+.targets-back .tg.modal {
+  --edge: #31475e;
+  width: min(860px, calc(100vw - 24px - var(--sa-l) - var(--sa-r)));
+  height: min(680px, calc(var(--vh) - 24px - var(--sa-t) - var(--sa-b)));
+  max-height: none; overflow: hidden; border: 1px solid #476480; border-radius: 13px;
+  background: radial-gradient(ellipse at 80% 0, #122f44, transparent 63%), #091626;
+  color: #e9f6ff; font: 600 15px/1.35 var(--font-content);
+}
+.tg .tg-head, .tg .tg-tools, .tg .tg-foot, .tg .tg-sub, .tg .tg-ore, .tg .tg-fact, .tg .tg-world, .tg .tg-metrics strong {
+  display: flex; align-items: center; gap: 8px;
+}
+.tg .tg-head { border-bottom: 1px solid var(--edge); padding: 11px 16px; gap: 10px; }
+.tg .tg-head > .tg-icon { color: var(--accent-primary); }
+.tg .tg-icon { display: inline-flex; flex: none; }
+.tg h1, .tg h2 { font: 900 23px/1.1 var(--font-chrome); margin: 0; text-transform: uppercase; }
+.tg .tg-ready { margin-left: auto; font-size: 14px; color: #7ee5d8; }
+.tg .tg-ready, .tg .tg-name strong { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.tg .btn { min-height: 44px; padding: 6px 13px; border-radius: 7px; gap: 7px; }
+.tg .tg-head .btn { width: 44px; font-size: 24px; padding: 2px; flex: none; }
+.tg .tg-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 44% 56%; max-height: none; gap: 0; }
+.tg-search, .tg-report { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.tg-search { border-right: 1px solid var(--edge); background: #0309164d; }
+.tg .tg-tools { padding: 12px; }
+.tg .tg-tools .input { height: 44px; font: inherit; font-size: 16px; border-radius: 6px; padding-inline: 8px; background: #0d2033; border: 1px solid #426079; }
+.tg .tg-tools input { flex: 1; min-width: 0; }
+.tg .tg-tools select { width: 46%; }
+.tg .tg-list, .tg .tg-detail { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.tg .tg-list { padding: 0 10px 16px; }
+.tg .tg-row {
+  display: flex; align-items: center;
+  width: 100%; font: inherit; text-align: left; color: #ecf4ff; cursor: pointer;
+  border: 1px solid transparent; border-bottom-color: #26394c; gap: 7px; padding: 10px 8px; background: transparent;
+}
+.tg .tg-row:hover { background: #193146; }
+.tg .tg-row[aria-pressed=true] { background: #102f3c; border-color: #3c958e; box-shadow: inset 3px 0 #69f6dc; border-radius: 6px; }
+.tg .tg-name { flex: 1; min-width: 0; }
+.tg .tg-name strong, .tg .tg-name small { display: block; }
+.tg small, .tg .tg-caption, .tg .tg-sub { color: #aec5d9; font-size: 13px; }
+.tg .tg-status { font: 900 12px/1.5 var(--font-content); text-transform: uppercase; letter-spacing: .03em; color: #c4d7e6; }
+.tg .tg-status.open { color: #67f1d6; }
+.tg .tg-status.defended { color: #ff8b86; }
+.tg .tg-status.queue { color: #ffce71; }
+.tg .tg-ore { color: #ffdb89; font: 900 17px/1 var(--font-chrome); min-width: 50px; justify-content: flex-end; gap: 4px; }
+.tg .tg-detail { padding: 0 22px 10px; }
+.tg .tg-detail:empty::after { display: block; content: 'Select a planet to scout it.'; margin-top: 18px; color: #c5d8ef; }
+.tg .tg-world {
+  position: relative; isolation: isolate; overflow: hidden; min-height: 135px;
+  padding: 18px 22px; margin-inline: -22px; background: #081426;
+}
+.tg .tg-world img {
+  position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: right center;
+  mask-image: linear-gradient(to right, transparent 6%, #0003 42%, #000b 68%, #000 97%);
+}
+.tg .tg-world > div { max-width: 70%; text-shadow: 0 2px 4px #000; }
+.tg .tg-world h2 { font-size: clamp(22px, 3vw, 30px); margin: 6px 0; overflow-wrap: anywhere; }
+.tg .tg-world .tg-sub { flex-wrap: wrap; gap: 2px 8px; }
+.tg .tg-metrics { display: grid; grid-template-columns: repeat(3, 1fr); padding-block: 12px; border-block: 1px solid var(--edge); }
+.tg .tg-metrics > div { text-align: center; }
+.tg .tg-metrics > div + div { border-left: 1px solid var(--edge); }
+.tg .tg-metrics strong { justify-content: center; font: 900 23px/1.2 var(--font-chrome); }
+.tg .tg-metrics > div:first-child strong { color: #ffdb89; }
+.tg .tg-fact { padding-top: 15px; align-items: flex-start; gap: 10px; }
+.tg .tg-fact .tg-icon { color: #6fe8de; margin-top: 2px; }
+.tg .tg-fact p { color: #bdd1e2; font-weight: 500; margin: 2px 0 0; }
+.tg .tg-fact:last-child { margin-top: 15px; padding: 10px; background: #ffae4a0d; border-left: 2px solid #ffae4a87; }
+.tg .tg-fact:last-child strong, .tg .tg-fact:last-child .tg-icon { color: #ffc375; }
+.tg .tg-caption, .tg .tg-message { padding: 16px 6px; margin: 0; }
+.tg .tg-report { container-type: inline-size; }
+.tg .tg-foot { padding: 12px 14px; border-top: 1px solid var(--edge); display: grid; grid-template-columns: auto 1fr 1fr; }
+.tg .tg-foot:empty, .tg .tg-return { display: none; }
+.tg .tg-foot .btn { padding-inline: 8px; white-space: normal; }
+.tg .tg-foot .tg-message, .tg .tg-reason { grid-column: 1 / -1; font-size: 14px; }
+.tg .tg-reason { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.tg .tg-reason small { flex: none; color: #7ee5d8; }
+.tg .tg-watch.btn { color: #9de5dd; border-color: #35616c; letter-spacing: .04em; }
+.tg .tg-watch.saved { background: #133936; color: #76f1db; }
+@container (width < 415px) {
+  .tg .tg-foot { padding-inline: 9px; grid-template-columns: 44px 1fr 1fr; gap: 6px; }
+  .tg .tg-map span:last-child, .tg .tg-watch .tg-icon { display: none; }
+  .tg .tg-foot .btn { font-size: 12px; padding-inline: 4px; letter-spacing: .025em; }
+}
+.tg .tg-review.btn { background: linear-gradient(118deg, #ffac5a, #ff7046); color: #121320; border: 1px solid #ffc18f; }
+.tg .tg-review.btn:hover { background: #ffbf77; }
+.targets-back ~ .confirm-back .modal { overflow-y: auto; }
+@media (max-width: 680px) {
+  .targets-back .tg.modal { height: calc(var(--vh) - 16px - var(--sa-t) - var(--sa-b)); }
+  .tg .tg-head { padding: 8px; flex-wrap: wrap; gap: 7px; }
+  .tg .tg-head > .tg-icon { display: none; }
+  .tg h1 { margin-right: auto; font-size: 19px; }
+  .tg .tg-ready { order: 5; width: 100%; padding-left: 2px; }
+  .tg .tg-body { grid-template-columns: 1fr; }
+  .tg.chosen .tg-search, .tg:not(.chosen) .tg-report { display: none; }
+  .tg .tg-detail { padding-inline: 14px; }
+  .tg .tg-return { display: flex; align-self: flex-start; margin: 6px 0 6px 10px; }
+  .tg .tg-world { min-height: 112px; margin-inline: -14px; padding: 14px; }
+  .tg .tg-foot .btn { padding-inline: 8px; }
+  .tg .tg-tools { padding: 8px 6px; }
+  .tg .tg-tools select { width: 50%; }
+}
+@media (max-height: 500px) {
+  .tg .tg-head, .tg .tg-foot, .tg .tg-tools { padding: 5px 8px; }
+  .tg .tg-world { min-height: 88px; padding-block: 12px; }
+  .tg .tg-metrics strong { font-size: 19px; }
+  .tg.chosen .tg-return { position: static; margin: 0 10px; }
+}

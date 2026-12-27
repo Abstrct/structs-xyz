@@ -2,6 +2,7 @@
  * chips and links built element by element — never innerHTML), faces and name plates
  * for Matrix users who are players, reaction glyphs, and the small popover menu. */
 import { h, portrait } from '../../core/dom';
+import { routeUrl } from '../../core/nav';
 import { store } from '../../chain/store';
 import { comms } from '../../chat/matrix';
 import { guildInfo } from '../../chat/guilds';
@@ -26,6 +27,11 @@ export function renderBody(body: string, pills: Pill[], nav: Nav, opts: { onObje
     else if (s.t === 'url') {
       let ok = false;
       try { ok = /^https?:$/.test(new URL(s.href).protocol); } catch { ok = false; }
+      const watch = routeUrl('/watch/report') + '#brief=';
+      if (s.href.startsWith(watch) && /^[A-Za-z0-9_-]{1,4096}$/.test(s.href.slice(watch.length))) {
+        out.push(h('a', { class: 'cp-link', href: '/watch/report' + s.href.slice(watch.length - 7) }, 'Open Guild Watch'));
+        continue;
+      }
       out.push(ok ? h('a', { class: 'cp-link', href: s.href, target: '_blank', rel: 'noopener noreferrer nofollow' }, s.s) : document.createTextNode(s.s));
     } else if (s.t === 'mention') out.push(mentionPill(s.userId, s.s, nav));
     else if (s.t === 'id') out.push(idChip(s.id, nav, opts.onObject));

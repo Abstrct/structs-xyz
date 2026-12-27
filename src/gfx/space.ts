@@ -181,6 +181,9 @@ const BAKE_FRAG = /* glsl */ `
 `;
 
 const skyCache = new Map<string, THREE.WebGLCubeRenderTarget>();
+// Every screen lives for the entire session, but the 24 MiB desktop sky cubes
+// shouldn't. Bound GPU storage while keeping the most recent screens warm.
+const SKY_LIMIT = 4;
 let skyRig: { mat: THREE.ShaderMaterial; scene: THREE.Scene } | null = null;
 
 /* How large to bake procedural textures: full size on a desktop GPU, half on phones and tablets
@@ -209,13 +212,18 @@ export function bakeEpoch(renderer: THREE.WebGLRenderer): number {
 }
 
 /** Paint (or reuse) the sky cube for a seed and tint. Needs the live renderer, so it runs at first draw. */
-function bakeSky(renderer: THREE.WebGLRenderer, seed: number, tint: THREE.Color): THREE.CubeTexture {
-  const key = `${seed}|${tint.getHexString()}`;
+function bakeSky(renderer: THREE.WebGLRenderer, key: string, seed: number, tint: THREE.Color): THREE.CubeTexture {
   let rt = skyCache.get(key);
   if (!rt) {
+    if (skyCache.size >= SKY_LIMIT) {
+      const oldest = skyCache.keys().next().value!;
+      skyCache.get(oldest)!.dispose();
+      skyCache.delete(oldest);
+    }
     // Soft nebulae survive a smaller bake; see bakeScale.
     const size = Math.min(1024 * bakeScale(renderer), renderer.capabilities.maxCubemapSize);
     rt = new THREE.WebGLCubeRenderTarget(size, { generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+    rt.texture.renderTarget = rt; // Same context-loss ownership as the planet cubes.
     // One bake rig for the session: later skies re-render six faces without recompiling the program.
     if (!skyRig) {
       const mat = new THREE.ShaderMaterial({
@@ -244,6 +252,7 @@ export function createNebulaSky(opts: { radius?: number; seed?: number; intensit
   const radius = opts.radius ?? 900;
   const seed = opts.seed ?? 3.7;
   const tint = new THREE.Color(opts.tint ?? 0x43cdb6);
+  const key = `${seed}|${tint.getHexString()}`;
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -289,10 +298,11 @@ export function createNebulaSky(opts: { radius?: number; seed?: number; intensit
   let baked = -1;
   mesh.onBeforeRender = (renderer) => {
     const e = bakeEpoch(renderer);
-    if (baked === e) return;
+    // A long-idle screen may still point at a cube evicted since its last draw.
+    if (baked === e && (mat.uniforms.uLite.value || skyCache.get(key)?.texture === mat.uniforms.uCube.value)) return;
     baked = e;
     if (softwareGL(renderer)) { mat.uniforms.uLite.value = 1; return; }
-    mat.uniforms.uCube.value = bakeSky(renderer, seed, tint);
+    mat.uniforms.uCube.value = bakeSky(renderer, key, seed, tint);
   };
   return mesh;
 }

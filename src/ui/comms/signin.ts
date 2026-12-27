@@ -6,7 +6,7 @@
  * one button that fixes it. An access token from another Matrix client still works, folded behind
  * "Have a token?" (open at once in Expert mode). Dreamcast-style: a picture and a few words each,
  * the explanations on hover, and the safety lines plain and always on screen (its skin is at the
- * end of comms.css, which loads with the dock on every screen). */
+ * end of comms.css, which loads with the chat panel). */
 import { h, toast } from '../../core/dom';
 import { audio } from '../../core/audio';
 import { comms, WALLET_BLOCK } from '../../chat/matrix';

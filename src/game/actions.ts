@@ -2,6 +2,7 @@
  * names itself, prices its charge and queues the transaction. UIs (the Command Deck, the
  * planet map, the palette, replicants) all act through here. */
 import { txq, type TxJob } from '../wallet/queue';
+import { confirmBox } from '../core/dom';
 import { wallet } from '../wallet/wallet';
 import { empire, type OwnedStruct, type PlayerState } from './empire';
 import { typeOf, type StructType, type WeaponSystem } from '../data/catalogue';
@@ -75,13 +76,14 @@ export function buildBlock(p: PlayerState, t?: StructType): string | null {
 export const actionBlock = (p: PlayerState): string | null => (p.online ? null : 'Not enough power: your machines can’t act until they use less power than you have');
 
 /** Slots a queued build or move is already headed for ("planet:land:0"): don't offer them twice. */
-export function reservedSlots(playerId: string): Set<string> {
+export function reservedSlots(playerId: string, jobs: readonly TxJob[] = txq.active): Set<string> {
   const out = new Set<string>();
-  for (const j of txq.active) {
+  for (const j of jobs) {
     if (j.playerId !== playerId) continue;
     for (const m of j.msgs) {
       const v = m.value as Record<string, unknown>;
       if (m.typeUrl.endsWith('MsgStructBuildInitiate')) out.add(`${typeOf(Number(v.structTypeId))?.category}:${v.operatingAmbit}:${v.slot}`);
+      if (m.typeUrl.endsWith('MsgFleetDepotBuy') && !v.recipientDepotId) out.add(`fleet:${v.operatingAmbit}:${v.slot}`);
       // A Command Ship changes battleground without taking a slot.
       if (m.typeUrl.endsWith('MsgStructMove') && empire.players.get(playerId)?.structs.get(String(v.structId))?.typeId !== 1) out.add(`${v.locationType}:${v.ambit}:${v.slot}`);
     }
@@ -93,7 +95,6 @@ export function reservedSlots(playerId: string): Set<string> {
 export async function exploreConfirmed(p: PlayerState, source?: string): Promise<TxJob | null> {
   const ore = Number(p.planet?.gridAttributes?.ore || 0);
   if (p.planet && p.planet.Planet.status !== 'complete' && ore > 0) {
-    const { confirmBox } = await import('../core/dom');
     if (!(await confirmBox('Explore a new planet?', `Your planet still holds ${ore} ore. Exploring abandons it for a fresh world.`, 'Explore', 'enemy'))) return null;
   }
   return act.explore(p, source);

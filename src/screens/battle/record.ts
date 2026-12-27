@@ -1,5 +1,7 @@
 /* The simulator's service record: lifetime tallies and daily-engagement
  * results. Kept in this browser only (localStorage); nothing is sent anywhere. */
+import type { Difficulty } from '../../sim/ai';
+import type { TrainingSize } from '../../sim/formations';
 
 export interface ServiceRecord { battles: number; wins: number; losses: number; draws: number; kills: number; flagships: number; lost: number }
 export interface DailyResult { won: boolean; draw?: boolean; blocks: number; standing: number; fielded: number; enemyLeft: number }
@@ -7,6 +9,22 @@ export interface DailyResult { won: boolean; draw?: boolean; blocks: number; sta
 const RECORD_KEY = 'structs.record';
 const DAILY_KEY = (key: string) => 'structs.daily.' + key;
 const DAILY_WINS = 'structs.daily.wins';
+
+/** Fewest turns to victory for each opposing fleet size and CPU skill, including shuffles. */
+export function trainingBest(preset: TrainingSize, skill: Difficulty, victoryTurns?: number) {
+  const key = `structs.training.${preset}.${skill}`;
+  let previous = 0;
+  try {
+    const stored = Number(localStorage.getItem(key));
+    if (Number.isSafeInteger(stored) && stored > 0) previous = stored;
+  } catch { /* Storage can be disabled. */ }
+  const improved = !!victoryTurns && Number.isSafeInteger(victoryTurns) && victoryTurns > 0 && (!previous || victoryTurns < previous);
+  const best = improved ? victoryTurns : previous;
+  if (improved) {
+    try { localStorage.setItem(key, String(best)); } catch { /* The result still counts this fight. */ }
+  }
+  return { previous, best, improved };
+}
 
 function read<T>(k: string, fallback: T): T {
   try { const v = localStorage.getItem(k); return v ? { ...fallback, ...JSON.parse(v) } : fallback; } catch { return fallback; }

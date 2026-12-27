@@ -40,7 +40,7 @@ interface NodeArt {
   kind: 'reactor' | 'substation'; size: number; boost: number; seed: number;
   u: ArtUniforms;
   spin?: THREE.Object3D; crystal?: THREE.Object3D; baseY?: number;
-  deck?: THREE.MeshStandardMaterial[]; glow?: number;
+  deck?: { index: number; color: THREE.Color; intensity: number }; glow?: number;
   flare?: { t: number; next: number }; dormant?: boolean;
   /** Its first deck light in the glint buffer and its floor decal, restyled when live records land. */
   glint?: number; decal?: number;
@@ -594,6 +594,7 @@ export class GridScreen implements Screen {
   /** Fuel particles: each infusion's run of particles (start, count) glows with its beam (hover, focus). */
   private fuel: { geo: THREE.BufferGeometry; flows: Flow[]; ranges: number[]; last: Float32Array } | null = null;
   private glintGeo: THREE.BufferGeometry | null = null;
+  private deckLights: THREE.InstancedBufferAttribute | null = null;
   private decalGeo: THREE.BufferGeometry | null = null;
   private flowIds = new Set<string>();
   /** One material per shader program, never disposed (see programKey). */
@@ -845,11 +846,13 @@ export class GridScreen implements Screen {
     // Everything drawn lives under one group: free each geometry and material once.
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
+      if (m instanceof THREE.InstancedMesh) m.dispose();
       m.geometry?.dispose();
       const mat = m.material as THREE.Material | THREE.Material[] | undefined;
       if (Array.isArray(mat)) mat.forEach((x) => this.release(x)); else if (mat) this.release(mat);
     });
     this.group.clear();
+    this.deckLights = null;
     this.nodes.clear();
     this.art.clear();
     this.flows = []; this.hoveredFlow = null; this.fan.clear(); this.flowIds.clear();
@@ -918,6 +921,7 @@ export class GridScreen implements Screen {
       this.root.appendChild(node.label);
       this.nodes.set(s.id, node);
     });
+    this.buildDecks();
 
     // Reactors above, in their guild's colour, sized by the fuel infused.
     reactors.forEach((r, i) => {
@@ -1143,21 +1147,38 @@ export class GridScreen implements Screen {
     return look;
   }
 
-  /** A substation: a machined hex deck over a tapered hull, a floating core crystal and a halo ring with its load gauge. */
-  private addSubstationArt(id: string, pos: THREE.Vector3, size: number, color: number, g: Grid) {
+  /** The whole ring shares two sets of hex plating. Instance colour drives the
+   * emissive pattern, leaving the metal's paint and reflections untinted. The
+   * individual hit proxies, animated crystals and gauges stay independent. */
+  private buildDecks() {
+    const stations = [...this.nodes.values()].filter(n => n.kind === 'substation');
+    if (!stations.length) return;
     const tex = deckTextures(this.engine.renderer);
-    const look = stationLook(g, color), glow = look.glow;
+    const top = new THREE.MeshStandardMaterial({ map: tex.top, emissiveMap: tex.topGlow, emissive: 0xffffff, metalness: 0.5, roughness: 0.42, color: new THREE.Color(2.4, 2.4, 2.4) });
+    const side = new THREE.MeshStandardMaterial({ map: tex.side, emissiveMap: tex.sideGlow, emissive: 0xffffff, metalness: 0.55, roughness: 0.42, color: new THREE.Color(2, 2, 2) });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2c3540, metalness: 0.65, roughness: 0.5 });
+    for (const mat of [top, side, dark]) mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', 'totalEmissiveRadiance *= vColor.rgb;');
+    };
+    const deck = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 0.95, 0.3, 6), [side, top, dark], stations.length);
+    const hull = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.86, 0.32, 0.5, 6), [side, dark, dark], stations.length);
+    this.deckLights = deck.instanceColor = hull.instanceColor =
+      new THREE.InstancedBufferAttribute(new Float32Array(stations.length * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    const m = new THREE.Matrix4();
+    stations.forEach(({ id, pos, color, size = 1 }, index) => {
+      deck.setMatrixAt(index, m.makeScale(size, size, size).setPosition(pos));
+      hull.setMatrixAt(index, m.setPosition(pos.x, pos.y - 0.4 * size, pos.z));
+      this.art.get(id)!.deck = { index, color: new THREE.Color(color), intensity: -1 };
+    });
+    this.group.add(deck, hull);
+  }
+
+  /** A substation's floating core crystal and the halo ring with its load gauge. */
+  private addSubstationArt(id: string, pos: THREE.Vector3, size: number, color: number, g: Grid) {
+    const look = stationLook(g, color);
     const u = artUniforms();
     styleStation(u, look);
-    // The plating is painted dark; a colour above one lifts it into the key light without losing the paint.
-    const top = new THREE.MeshStandardMaterial({ map: tex.top, emissiveMap: tex.topGlow, emissive: color, emissiveIntensity: glow, metalness: 0.5, roughness: 0.42, color: new THREE.Color(2.4, 2.4, 2.4) });
-    const side = new THREE.MeshStandardMaterial({ map: tex.side, emissiveMap: tex.sideGlow, emissive: color, emissiveIntensity: glow, metalness: 0.55, roughness: 0.42, color: new THREE.Color(2, 2, 2) });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2c3540, metalness: 0.65, roughness: 0.5 });
     const deckH = size * 0.3;
-    const deck = new THREE.Mesh(new THREE.CylinderGeometry(size, size * 0.95, deckH, 6), [side, top, dark]);
-    deck.position.copy(pos);
-    const hull = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.86, size * 0.32, size * 0.5, 6), [side, dark, dark]);
-    hull.position.set(pos.x, pos.y - deckH / 2 - size * 0.25, pos.z);
     const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(size * 0.24, 0), new THREE.ShaderMaterial({
       uniforms: { ...this.U, uBoost: u.uBoost, uLevel: u.uGemLevel, uColor: u.uGem },
       vertexShader: CRYSTAL_VS, fragmentShader: CRYSTAL_FS,
@@ -1173,8 +1194,8 @@ export class GridScreen implements Screen {
     halo.rotation.x = -Math.PI / 2;
     halo.scale.setScalar(size * 2.25);
     halo.position.set(pos.x, pos.y - deckH * 0.5, pos.z);
-    this.group.add(deck, hull, crystal, halo);
-    this.art.set(id, { kind: 'substation', size, boost: 0, seed: (hash32(id) % 628) / 100, u, crystal, baseY, deck: [top, side], glow });
+    this.group.add(crystal, halo);
+    this.art.set(id, { kind: 'substation', size, boost: 0, seed: (hash32(id) % 628) / 100, u, crystal, baseY, glow: look.glow });
     return look;
   }
 
@@ -1193,12 +1214,16 @@ export class GridScreen implements Screen {
     }
     const curve = new THREE.QuadraticBezierCurve3(f.a.clone(), mid, f.b.clone());
     const w = f.kind === 'infusion' ? 0.1 : clamp(0.22 + Math.log10(1 + f.power) * 0.07, 0.22, 0.7);
-    const geo = new THREE.TubeGeometry(curve, 64, w, 8, false);
+    // Even the long conduits bend just once. Keep the full cross-section for
+    // their glass highlights and spend fewer rings on short local connections.
+    const length = curve.getLength();
+    const rings = LOOK.dc ? clamp(Math.ceil(length / 3), 18, 32) : 64;
+    const geo = new THREE.TubeGeometry(curve, rings, w, 8, false);
     // Packets run faster (and brighter) the more power the conduit carries.
     const load = clamp(Math.log10(1 + f.power) / 4, 0, 1);
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { ...this.U, uSpeed: { value: 3 + load * 9 }, uGlow: { value: f.kind === 'infusion' ? 0.6 : 1 }, uFocus: { value: 1 }, uLen: { value: curve.getLength() }, uLoad: { value: load }, uKind: { value: f.kind === 'infusion' ? 1 : 0 }, uColor: { value: new THREE.Color(f.color) } },
+      uniforms: { ...this.U, uSpeed: { value: 3 + load * 9 }, uGlow: { value: f.kind === 'infusion' ? 0.6 : 1 }, uFocus: { value: 1 }, uLen: { value: length }, uLoad: { value: load }, uKind: { value: f.kind === 'infusion' ? 1 : 0 }, uColor: { value: new THREE.Color(f.color) } },
       vertexShader: FLOW_VS, fragmentShader: FLOW_FS,
     });
     const mesh = new THREE.Mesh(geo, mat);
@@ -1724,6 +1749,7 @@ export class GridScreen implements Screen {
       if (dirty) attr.needsUpdate = true;
     }
     // Stars boil and flare; stations spin their cores; both brighten under the pointer or a live pulse.
+    let lightsChanged = false;
     for (const [id, a] of this.art) {
       const want = (id === this.selected ? 1 : id === this.hovered ? 0.6 : 0) + (this.pulses.get(id) || 0);
       a.boost = damp(a.boost, want, 8, dt);
@@ -1743,9 +1769,16 @@ export class GridScreen implements Screen {
       } else {
         a.crystal!.rotation.y += dt * 0.9;
         a.crystal!.position.y = a.baseY! + Math.sin(t * 1.4 + a.seed) * a.size * 0.05;
-        for (const m of a.deck!) m.emissiveIntensity = a.glow! * (1 + a.boost * 0.9);
+        const deck = a.deck!, intensity = a.glow! * (1 + a.boost * 0.9);
+        if (Math.abs(intensity - deck.intensity) > 0.001) {
+          const { color, index } = deck;
+          this.deckLights!.setXYZ(index, color.r * intensity, color.g * intensity, color.b * intensity);
+          deck.intensity = intensity;
+          lightsChanged = true;
+        }
       }
     }
+    if (lightsChanged) this.deckLights!.needsUpdate = true;
     // Node pulses decay once their art has read them.
     for (const [id, p] of this.pulses) if (!this.flowIds.has(id)) { const np = p - dt; if (np <= 0) this.pulses.delete(id); else this.pulses.set(id, np); }
     this.placeReticle(0, this.selected, dt);

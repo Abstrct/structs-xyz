@@ -54,6 +54,8 @@ export abstract class PanelScreen implements Screen {
   private world: Planet | null = null;
   private look: Backdrop | null;
   private t = 0;
+  private still = 0;
+  get atRest() { return this.still >= 1; }
 
   constructor(protected engine: Engine, protected navigate: (hash: string) => void, private cls: string, seed = 3.3) {
     this.scene.background = new THREE.Color(0x04060a);
@@ -89,6 +91,7 @@ export abstract class PanelScreen implements Screen {
   }
 
   enter(params: Record<string, string>): void | Promise<void> {
+    this.still = 0;
     this.root = h('div', { class: `screen panel-screen ${this.cls}` });
     document.getElementById('ui')!.appendChild(this.root);
     return this.mount(params);
@@ -123,8 +126,13 @@ export abstract class PanelScreen implements Screen {
       c.position.set(0, 0, 1);
       c.rotation.set(0, 0, 0);
     }
-    tickSpace(this.sky, time);
-    this.world?.update(this.engine.reduceMotion ? 0 : dt, time);
+    // In reduced motion, freeze atmospheric shimmer as well as camera drift.
+    // Let the entry transition settle before reusing the composed frame.
+    // The command globe is interactive and never uses this backdrop path.
+    const still = this.engine.reduceMotion && !!this.world;
+    this.still = still ? this.still + dt : 0;
+    tickSpace(this.sky, still ? 0 : time);
+    this.world?.update(still ? 0 : dt, still ? 0 : time);
     this.tick(dt, time);
   }
 

@@ -2,7 +2,7 @@
  *   build extractor · sail 2-7 · home · explore · send 5 to Janet-Reed · replicate raider
  *   1-42 · 2-9 · janet · deck janet · forge attack · ops proofs · intel guild 0-5
  * Suggestions as you type; Enter runs the top one (or the highlighted), Tab completes. */
-import '../styles/deck.css';
+import { mountCommsDock } from './comms/dock';
 import { h, toast, confirmBox } from '../core/dom';
 import { formatDecimal, parseAlpha } from '../game/economy';
 import { audio } from '../core/audio';
@@ -31,6 +31,7 @@ const SCREENS: [string, string, string, 1?][] = [
   ['grid', '/grid', 'Power Grid: where energy flows'], ['intel', '/intel', 'News & Rankings: activity, guilds, leaderboards'], ['news', '/intel', 'News & Rankings', 1], ['leaderboards', '/intel/leaderboards', 'The galaxy’s rankings'], ['comms', '/comms', 'Chat with your guild'], ['chat', '/comms', 'Chat', 1],
   ['sim', '/sim', 'Training Battles against the computer'], ['training', '/sim', 'Training Battles', 1], ['codex', '/codex', 'Unit Guide: every struct type'], ['units', '/codex', 'Unit Guide', 1], ['ops', '/ops', 'Engine room: moves, proofs, robots, orders'],
   ['forge', '/forge', 'Code Lab: every chain message as a form'], ['code', '/forge', 'Code Lab', 1], ['economy', '/economy', 'Trade: power, fuel, market, banks'], ['trade', '/economy', 'Trade', 1], ['market', '/economy/market', 'Energy Market'], ['banks', '/economy/banks', 'Guild banks'],
+  ['watch', '/watch', 'Guild Watch · Scout, manufacture or command a fleet'],
   ['guild', '/guild', 'Guild Hall: roster, membership desk'], ['team', '/guild', 'Guild Hall', 1], ['permissions', '/guild/perms', 'Who may act for you'], ['queue', '/ops/queue', 'Moves in progress'], ['moves', '/ops/queue', 'Moves in progress', 1], ['proofs', '/ops/proofs', 'Proof engine: hash puzzles'],
   ['replicants', '/ops/replicants', 'Robot Helpers: the replicant foundry'], ['robots', '/ops/replicants', 'Robot Helpers', 1], ['orders', '/ops/orders', 'Robot Rules: standing orders'], ['rules', '/ops/orders', 'Robot Rules', 1],
   ['record', '/ops/record', 'Rank, XP and missions'], ['missions', '/ops/record', 'The mission ladder', 1], ['health', '/ops/health', 'System Health: every link, measured'], ['daily', '/sim/daily', 'Daily Challenge'],
@@ -113,6 +114,12 @@ function suggest(raw: string, nav: (h: string) => void): Cmd[] {
   const arg = rest.join(' ');
   const out: Cmd[] = [];
   const go = (hash: string) => () => nav(hash);
+  const sail = (id?: string) => async () => {
+    const p = me();
+    if (id && id !== p.planetId) { (await import('./targets')).openTargets(nav, id, p.playerId); return; }
+    if (p.fleet?.status === 'away' && !(await confirmBox('Recall the fleet', `Bring ${p.name}’s fleet home from ${p.fleet.locationId}? A raid in progress is abandoned.`, 'Recall', 'enemy'))) return;
+    act.fleetMove(p, p.planetId);
+  };
 
   // Nothing typed yet: a short list of the places people go most; typing searches all of them.
   if (!text) {
@@ -125,7 +132,7 @@ function suggest(raw: string, nav: (h: string) => void): Cmd[] {
   if (id) {
     const k = Number(id[1]);
     if (k === 1) out.push({ line: text, what: `Player ${store.playerName(text)} — their planet`, group: 'Go to', run: go('/player/' + text) }, { line: `visit ${text}`, what: 'Their base', group: 'Go to', run: go('/command/' + text) });
-    if (k === 2) out.push({ line: text, what: 'Planet map', group: 'Go to', run: go('/planet/' + text) }, { line: `sail ${text}`, what: 'Send your fleet there', group: 'Act', run: () => { act.fleetMove(me(), text); } });
+    if (k === 2) out.push({ line: text, what: 'Planet map', group: 'Go to', run: go('/planet/' + text) }, { line: `sail ${text}`, what: 'Review fleet move', group: 'Act', run: sail(text) });
     if (k === 0) out.push({ line: text, what: `Guild ${store.guildName(text)}`, group: 'Go to', run: go('/intel/guild/' + text) });
     if (k === 9) { const f = store.fleets.get(text); out.push({ line: text, what: 'Fleet owner', group: 'Go to', run: go('/player/' + (f?.owner || '1-' + id[2])) }); }
   }
@@ -166,10 +173,10 @@ function suggest(raw: string, nav: (h: string) => void): Cmd[] {
   // Verbs that act match the whole word only: a stray "h" or "r" + Enter must never recall a raid
   // or birth a replicant.
   if (verb === 'explore') V('explore', 'Claim a fresh planet (abandons this one)', async () => { await exploreConfirmed(me()); });
-  if (verb === 'home') V('home', 'Fleet returns home', async () => { const p = me(); if (p.fleet?.status === 'away' && !(await confirmBox('Recall the fleet', `Bring ${p.name}’s fleet home from ${p.fleet.locationId}? A raid in progress is abandoned.`, 'Recall', 'enemy'))) return; act.fleetMove(p, p.planetId); });
+  if (verb === 'home') V('home', 'Fleet returns home', sail());
   if ((verb === 'sail' || verb === 'raid' || verb === 'go') && arg) {
-    if (/^2-\d+$/.test(arg)) V(`sail ${arg}`, 'Send your fleet to that planet', () => { act.fleetMove(me(), arg); });
-    for (const p of playerByQuery(arg)) if (p.planetId) V(`sail ${p.name}`, `Fleet to ${p.name}’s planet ${p.planetId}`, () => { act.fleetMove(me(), p.planetId); });
+    if (/^2-\d+$/.test(arg)) V(`sail ${arg}`, 'Review fleet move', sail(arg));
+    for (const p of playerByQuery(arg)) if (p.planetId) V(`sail ${p.name}`, `Review fleet move to ${p.planetId}`, sail(p.planetId));
   }
   if (verb === 'send' && rest.length >= 2) {
     // Exact units, no float: "2.5", "2.5alpha", "300000ualpha". Never sent without a confirm.
@@ -191,9 +198,9 @@ function suggest(raw: string, nav: (h: string) => void): Cmd[] {
     nav('/ops/replicants'); await replicants.replicate(r);
   });
   if (verb === 'rally') V(`rally ${arg || '<planet>'}`, 'Raiders sail here (empty: home)', () => { replicants.set({ rally: /^2-\d+$/.test(arg) ? arg : '' }); toast(arg ? `Raiders rally at ${arg}` : 'Raiders hold at home', 'player'); });
-  if (verb === 'say' && arg) V(`say ${arg}`, 'Draft it in comms (you press send)', async () => { (await import('./comms/dock')).mountCommsDock().draft(text.slice(4)); }, 'Comms');
-  if (('comms'.startsWith(verb) || 'chat'.startsWith(verb)) && verb.length > 1 && !arg) V('chat', 'Open the comms dock', async () => { (await import('./comms/dock')).mountCommsDock().open(); }, 'Comms');
-  if ('targets'.startsWith(verb) && verb.length > 1) V('targets', 'Target board: the fattest, softest holds in the galaxy', async () => { (await import('./targets')).openTargets(nav); }, 'War');
+  if (verb === 'say' && arg) V(`say ${arg}`, 'Draft it in comms (you press send)', () => { mountCommsDock().draft(text.slice(4)); }, 'Comms');
+  if (('comms'.startsWith(verb) || 'chat'.startsWith(verb)) && verb.length > 1 && !arg) V('chat', 'Open the comms dock', () => { mountCommsDock().open(); }, 'Comms');
+  if (('targets'.startsWith(verb) && verb.length > 1) || (verb === 'raid' && !arg)) V('targets', 'Raid planner · Scout planets and check your fleet', async () => { (await import('./targets')).openTargets(nav); }, 'War');
   if (verb === 'autopilot') V(`autopilot ${replicants.doctrine.commanderAutopilot ? 'off' : 'on'}`, 'Commander autopilot', () => replicants.set({ commanderAutopilot: !replicants.doctrine.commanderAutopilot }));
   if ((verb === 'pow' || verb === 'hash')) V(pow.settings.enabled ? 'pow pause' : 'pow resume', pow.settings.enabled ? 'Pause the hashers' : 'Resume hashing', () => pow.save({ enabled: !pow.settings.enabled }), 'Engine');
   if (verb === 'lock') V('lock', 'Lock the vault now', () => wallet.lock(), 'Vault');

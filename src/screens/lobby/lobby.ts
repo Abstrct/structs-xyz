@@ -50,6 +50,7 @@ import { cwWindow, closeWindows, anyWindow, stationDialog, deckWindow, ringWindo
 import { icon } from '../../ui/icons';
 import { vmuLobby } from '../../ui/vmu';
 import '../../styles/dc-concourse.css';
+import '../../styles/hangar.css';
 
 type Mode = 'hangar' | 'plaza';
 const WALK = 3.2, RUN = 5.6;
@@ -99,6 +100,9 @@ export class LobbyScreen implements Screen {
   private setup: Setup | null = null;
   private preview: DroidActor | null = null;
   private previewSpin = 0;
+  private previewHeld = 0;
+  private previewPose = 0;
+  private frameObserver?: ResizeObserver;
 
   // HUD.
   private hud: {
@@ -118,7 +122,7 @@ export class LobbyScreen implements Screen {
   private risingUp = false;
   private mirrorOpen = false;
   /** A look just saved in the Mirror (or setup), shown until the chain has it. */
-  private pendingLook: PfpAttrs | null = null;
+  private pendingLook: { pid: string; attrs: PfpAttrs } | null = null;
   private padIdle = true;
   private previewSoon = 0;
   private themeKey = '1';
@@ -167,7 +171,7 @@ export class LobbyScreen implements Screen {
     this.keys.clear();
   }
 
-  resize() { /* the engine sets the aspect; the HUD is CSS */ }
+  resize() { if (this.mode === 'hangar') this.frameLift(); }
 
   /* ── Hangar: setup and arrival ─────────────────────────────────────── */
 
@@ -177,42 +181,64 @@ export class LobbyScreen implements Screen {
     this.world.plaza.visible = false;
     this.world.hangar.visible = true;
     this.crowd.group.visible = false;
-    this.world.setLiftReady(step !== 'arrival' || !!wallet.active?.playerId);
-    this.preview?.dispose();
+    this.previewSpin = this.previewHeld = this.previewPose = 0;
     this.setup = new Setup({
       preview: (a) => {
         if (!this.preview) {
           this.preview = new DroidActor(a, { seed: 'preview' });
           this.preview.group.position.set(0, HANGAR_Y + 0.14, 0);
           this.scene.add(this.preview.group);
-          this.preview.play('wave');
+          if (!this.engine.reduceMotion) this.preview.play('wave');
           return;
         }
         // Stepping fast through parts builds only where it stops.
         clearTimeout(this.previewSoon);
-        this.previewSoon = window.setTimeout(() => { this.preview?.setAttrs(a); this.preview?.play('wave'); }, 120);
+        this.previewSoon = window.setTimeout(() => {
+          this.preview?.setAttrs(a);
+          if (!this.engine.reduceMotion) this.preview?.play('yes');
+        }, 100);
       },
-      rise: () => void this.rise(),
+      lift: (ready) => this.world.setLiftReady(ready),
+      rise: (toBase) => void this.rise(toBase),
       navigate: this.navigate,
     });
     this.root.replaceChildren(this.setup.el);
     this.setup.start(step);
+    this.frameObserver = new ResizeObserver(() => this.frameLift());
+    this.frameObserver.observe(this.setup.stage);
+    this.frameLift();
     this.cleanup.push(() => this.leaveHangar());
   }
 
   private leaveHangar() {
+    clearTimeout(this.previewSoon);
+    this.frameObserver?.disconnect();
+    this.frameObserver = undefined;
+    if (this.setup) {
+      this.camera.zoom = 1;
+      this.camera.clearViewOffset();
+      this.drag = null;
+    }
     this.setup?.dispose(); this.setup = null;
     this.preview?.dispose(); this.preview = null;
     this.world.hangar.visible = false;
   }
 
-  /** The commander landed: up the lift into the Concourse. */
-  private async rise() {
-    if (!wallet.active?.playerId || this.risingUp || !this.live || this.mode !== 'hangar') return;
+  /** The new commander can head straight to base or take the lift into the Concourse. */
+  private async rise(toBase = false) {
+    const pid = wallet.active?.playerId;
+    if (!pid || this.risingUp || !this.live || this.mode !== 'hangar') return;
     this.risingUp = true;
     const visit = this.visit;
-    const draft = this.setup?.attrs ?? null;
+    const draft = this.setup?.board();
     audio.play('warp');
+    if (toBase) {
+      this.risingUp = false;
+      if (draft) void this.keepDraft(draft, visit, pid);
+      this.navigate('/command');
+      this.backupReminder();
+      return;
+    }
     try {
       await fade(true);
       if (!this.live || visit !== this.visit || this.mode !== 'hangar') return;
@@ -222,20 +248,28 @@ export class LobbyScreen implements Screen {
       this.risingUp = false;
       await fade(false);
     }
-    if (draft) void this.keepDraft(draft, visit);
+    if (draft) void this.keepDraft(draft, visit, pid);
+    this.backupReminder();
+  }
+
+  private backupReminder() {
     if (!wallet.backedUp) toast('Save your recovery phrase: it is the only way back to this commander.', 'warn', 7000, { label: 'Save it', run: () => void import('../../ui/vault').then((m) => m.openVault()) });
   }
 
   /** The droid built in setup rides the signup; if the guild didn't pass it on, set it now. */
-  private async keepDraft(draft: PfpAttrs, visit: number) {
-    this.pendingLook = draft;
+  private async keepDraft(draft: PfpAttrs, visit: number, pid: string) {
+    if (wallet.active?.playerId !== pid || visit !== this.visit) return;
+    this.pendingLook = { pid, attrs: draft };
     this.refreshMe();
-    for (let i = 0; i < 20 && !empire.commander; i++) await new Promise((r) => setTimeout(r, 1500));
+    for (let i = 0; i < 20 && !empire.commander && visit === this.visit; i++) await new Promise((r) => setTimeout(r, 1500));
     const p = empire.commander;
-    if (!p || visit !== this.visit) return;
-    const onChain = pfpAttrs(p.pfp || store.players.get(p.playerId)?.pfpClientRenderAttributes, p.playerId);
-    if (droidSpec(onChain).key === droidSpec(draft).key) return;
-    if (p.pfp && p.pfp !== '{}') { this.pendingLook = null; this.refreshMe(); return; }   // they already have a portrait of their own
+    if (!p || p.playerId !== pid || wallet.active?.playerId !== pid || visit !== this.visit) return;
+    if (this.pendingLook?.attrs !== draft) return;
+    if ([p.pfp, store.players.get(pid)?.pfpClientRenderAttributes].some((raw) => raw && raw !== '{}')) {
+      this.pendingLook = null;
+      this.refreshMe();
+      return;
+    }
     try { act.setPortrait(p, draft, 'lobby'); } catch { this.pendingLook = null; this.refreshMe(); }
   }
 
@@ -246,8 +280,8 @@ export class LobbyScreen implements Screen {
     const chainRaw = store.players.get(pid)?.pfpClientRenderAttributes || empire.commander?.pfp;
     const chain = pfpAttrs(chainRaw, comms.userIdForPlayer(pid) ?? pid);
     // A saved look shows at once, and stays until the chain catches up.
-    if (this.pendingLook && droidSpec(chain).key === droidSpec(this.pendingLook).key) this.pendingLook = null;
-    return this.pendingLook ?? chain;
+    if (this.pendingLook && (this.pendingLook.pid !== pid || droidSpec(chain).key === droidSpec(this.pendingLook.attrs).key)) this.pendingLook = null;
+    return this.pendingLook?.attrs ?? chain;
   }
 
   /** My droid follows the chain (not while I'm trying things on in the Mirror). */
@@ -529,7 +563,7 @@ export class LobbyScreen implements Screen {
     const save = h('button', { type: 'button', class: 'cw-btn primary', onclick: () => {
       const p = empire.commander;
       if (!p) { toast('Your commander is still loading. Try again in a moment.', 'warn'); return; }
-      try { act.setPortrait(p, now, 'lobby'); saved = true; this.pendingLook = { ...now }; toast('New look sent. It lands in a block or two.', 'player', 3000); w.close(); } catch (e) { toast((e as Error).message, 'enemy'); }
+      try { act.setPortrait(p, now, 'lobby'); saved = true; this.pendingLook = { pid: p.playerId, attrs: { ...now } }; toast('New look sent. It lands in a block or two.', 'player', 3000); w.close(); } catch (e) { toast((e as Error).message, 'enemy'); }
     } }, h('span', { class: 'dc-face a' }, 'A'), 'Keep it');
     w.body.append(rows.el, h('div', { class: 'cw-actions' }, h('button', { type: 'button', class: 'cw-btn', onclick: () => w.close() }, h('span', { class: 'dc-face b' }, 'B'), 'Cancel'), save));
     focusFirst(w);
@@ -631,7 +665,10 @@ export class LobbyScreen implements Screen {
         this.drag.moved += Math.abs(dx) + Math.abs(dy);
         this.drag.x = e.clientX; this.drag.y = e.clientY;
         if (this.drag.moved > 6) {
-          if (this.mode === 'hangar') this.previewSpin += dx * 0.012;
+          if (this.mode === 'hangar') {
+            this.previewSpin = wrap(this.previewSpin + dx * 0.016);
+            this.previewHeld = 2.5;
+          }
           else { this.camYaw -= dx * 0.008; this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.004, 0.08, 0.75); this.camHeld = 1.2; }
         }
       }
@@ -641,6 +678,11 @@ export class LobbyScreen implements Screen {
       if (this.drag && e.pointerId === this.drag.id) {
         const tap = this.drag.moved < 8 && e.type === 'pointerup';
         this.drag = null;
+        if (tap && this.mode === 'hangar') {
+          const poses = ['cheer', 'bow', 'wave', 'shrug'] as const;
+          this.preview?.play(poses[this.previewPose++ % poses.length]);
+          audio.play('tick');
+        }
         if (tap && this.mode === 'plaza' && this.walking()) this.tap(e.clientX, e.clientY);
       }
     };
@@ -862,21 +904,28 @@ export class LobbyScreen implements Screen {
 
   private setFov(f: number) { if (this.camera.fov !== f) { this.camera.fov = f; this.camera.updateProjectionMatrix(); } }
 
-  private updateHangar(dt: number, t: number) {
+  /** Shift the projection centre into the space CSS actually left for the preview.
+   * The lift stays level even on a split landscape phone or above an open keyboard. */
+  private frameLift() {
+    const r = this.setup?.stage.getBoundingClientRect();
+    if (!r?.width || !r.height || !innerHeight) return;
     this.setFov(50);
+    this.camera.zoom = 1.4 * Math.min(r.height, r.width * 0.9) / innerHeight;
+    this.camera.setViewOffset(innerWidth, innerHeight, (innerWidth - r.width) * 0.5 - r.left, (innerHeight - r.height) * 0.5 - r.top, innerWidth, innerHeight);
+    this.camera.position.set(0, HANGAR_Y + 1.45, 4.4);
+    this.camera.lookAt(0, HANGAR_Y + 0.95, 0);
+  }
+
+  private updateHangar(dt: number, t: number) {
     const a = this.preview;
     if (a) {
-      this.previewSpin += this.drag ? 0 : dt * 0.35;
-      a.group.rotation.y = Math.sin(this.previewSpin) * 0.6 + (this.drag ? 0 : 0);
+      this.previewHeld -= dt;
+      if (!this.drag && this.previewHeld <= 0 && !this.engine.reduceMotion) {
+        this.previewSpin = THREE.MathUtils.damp(this.previewSpin, Math.sin(t * 0.5) * 0.36, 2, dt);
+      }
+      a.group.rotation.y = this.previewSpin;
       a.update(dt, t);
     }
-    // Frame the lift between the two windows; upright, the droid stands above the parts window.
-    const narrow = this.camera.aspect < 1;
-    // A small landscape frame (the 640×480 TV): the droid steps right, clear of the parts window.
-    const side = !narrow && innerWidth <= 760 ? -0.75 : 0;
-    this.camera.position.set(side, HANGAR_Y + 1.45, narrow ? 7.4 : 4.4);
-    this.camera.lookAt(side, HANGAR_Y + (narrow ? -0.9 : 0.95), 0);
-    if (this.setup && wallet.active?.playerId) this.world.setLiftReady(true);
   }
 }
 

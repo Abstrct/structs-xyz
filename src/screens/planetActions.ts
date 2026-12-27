@@ -313,9 +313,21 @@ export class FieldOverlay {
     const color = spec.state === 'reserved' ? AMBER : TEAL;
     const w = spec.command ? 3.4 : 2.6, hgt = spec.command ? 2.4 : 2.0;
     const group = new THREE.Group();
-    const box = new THREE.BoxGeometry(w, hgt, 1.2);
-    const frameGeo = new THREE.EdgesGeometry(box);
-    box.dispose();
+    // A slot is always a rectangular prism. Draw its twelve edges directly
+    // instead of building a solid box and finding its creases for every tile.
+    const x = w / 2, y = hgt / 2, z = 0.6;
+    const frameGeo = new THREE.BufferGeometry();
+    frameGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+      // Four corners connecting the front and back.
+      -x, y, -z, -x, y, z,    x, y, z, x, y, -z,
+      -x, -y, z, -x, -y, -z,  x, -y, -z, x, -y, z,
+      // Front.
+      -x, y, z, -x, -y, z,    x, y, z, -x, y, z,
+      -x, -y, z, x, -y, z,    x, -y, z, x, y, z,
+      // Back.
+      x, y, -z, x, -y, -z,    -x, y, -z, x, y, -z,
+      x, -y, -z, -x, -y, -z,  -x, -y, -z, -x, y, -z,
+    ], 3));
     const frame = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.25, depthWrite: false });
     group.add(new THREE.LineSegments(frameGeo, frame));
     // A plus to build or land on; a diamond (an order on its way) for a queued slot.

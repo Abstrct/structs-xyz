@@ -47,7 +47,7 @@ function render(p: Page): string {
     .replace(/(<meta name="twitter:description" content=")[^"]*(")/, `$1${attr(p.description)}$2`)
     .replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${attr(image)}$2`)
     .replace(/(<meta name="twitter:image" content=")[^"]*(")/, `$1${attr(image)}$2`)
-    .replace(/(<meta property="og:image:alt" content=")[^"]*(")/, `$1${attr(p.image ? `${p.title} in Structs Command Deck` : SITE_TAGLINE)}$2`)
+    .replace(/(<meta property="og:image:alt" content=")[^"]*(")/, `$1${attr(p.image ? `${p.title} in Structs XYZ` : SITE_TAGLINE)}$2`)
     .replace(/<!--seo:start-->[\s\S]*<!--seo:end-->/, `<!--seo:start-->\n    <main id="seo">\n${based(p.html)}\n    </main>\n    <!--seo:end-->`);
   if (p.jsonLd) out = out.replace('</head>', `    <script type="application/ld+json">${JSON.stringify(p.jsonLd)}</script>\n  </head>`);
   return out;
@@ -59,7 +59,7 @@ const crumbs = (items: { name: string; path: string }[]) => ({
 });
 
 const nav = () => `      <nav aria-label="Screens"><p>${ROUTES.map((r) => `<a href="${r.path}">${esc(r.title)}</a>`).join(' · ')}</p></nav>`;
-const home = () => `      <p><a href="/">${SITE_NAME}</a>: ${esc(SITE_DESCRIPTION.replace(/^Structs Command Deck: /, ''))}</p>`;
+const home = () => `      <p><a href="/">${SITE_NAME}</a>: ${esc(SITE_DESCRIPTION.replace(/^Structs XYZ: /, ''))}</p>`;
 
 function screenPage(r: RouteDoc): Page {
   const extra = r.path === '/codex'

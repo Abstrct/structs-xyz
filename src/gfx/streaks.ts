@@ -20,6 +20,7 @@ export class StreakPass extends Pass {
 
   constructor() {
     super();
+    this.needsSwap = false;
     const opts = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
     this.a = new THREE.WebGLRenderTarget(1, 1, opts);
     this.b = new THREE.WebGLRenderTarget(1, 1, opts);
@@ -58,18 +59,20 @@ export class StreakPass extends Pass {
       depthTest: false, depthWrite: false,
     });
     this.addMat = new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, tStreak: { value: null }, uStrength: { value: 0 }, uTint: { value: this.tint } },
+      uniforms: { tStreak: { value: null }, uStrength: { value: 0 }, uTint: { value: this.tint } },
       vertexShader: VERT,
       fragmentShader: /* glsl */ `
-        uniform sampler2D tDiffuse, tStreak; uniform float uStrength; uniform vec3 uTint; varying vec2 vUv;
+        uniform sampler2D tStreak; uniform float uStrength; uniform vec3 uTint; varying vec2 vUv;
         void main() {
-          vec3 base = texture2D(tDiffuse, vUv).rgb;
           vec3 st = texture2D(tStreak, vUv).rgb;
           // The streak keeps a breath of its source colour but leans toward the lens tint.
           float l = dot(st, vec3(0.299, 0.587, 0.114));
-          gl_FragColor = vec4(base + mix(st, uTint * l, 0.7) * uStrength, 1.0);
+          gl_FragColor = vec4(mix(st, uTint * l, 0.7) * uStrength, 0.0);
         }
       `,
+      // Composite in place like bloom. Only the blurred texture is read, so no
+      // extra full-size HDR target is needed and the scene's alpha is preserved.
+      blending: THREE.AdditiveBlending, transparent: true, premultipliedAlpha: true,
       depthTest: false, depthWrite: false,
     });
   }
@@ -82,7 +85,7 @@ export class StreakPass extends Pass {
     this.blurMat.uniforms.uTexelX.value = 1 / w;
   }
 
-  render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+  render(renderer: THREE.WebGLRenderer, _writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
     const autoClear = renderer.autoClear;
     renderer.autoClear = false;
     this.brightMat.uniforms.tDiffuse.value = readBuffer.texture;
@@ -100,11 +103,10 @@ export class StreakPass extends Pass {
       this.quad.render(renderer);
       [src, dst] = [dst, src];
     }
-    this.addMat.uniforms.tDiffuse.value = readBuffer.texture;
     this.addMat.uniforms.tStreak.value = src.texture;
     this.addMat.uniforms.uStrength.value = this.strength;
     this.quad.material = this.addMat;
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    renderer.setRenderTarget(readBuffer);
     this.quad.render(renderer);
     renderer.autoClear = autoClear;
   }

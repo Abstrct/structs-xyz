@@ -54,7 +54,7 @@ const GLYPHS: Record<string, string> = {
   health: '<path d="M2 12 H6 L9 5 L14 19 L17 12 H22"/>',
   sound: '<path d="M4 9 H8 L13 5 V19 L8 15 H4 Z M17 8.5 C19 10.5 19 13.5 17 15.5"/>',
   mute: '<path d="M4 9 H8 L13 5 V19 L8 15 H4 Z M17 9.5 L22 14.5 M22 9.5 L17 14.5"/>',
-  gear: '<circle cx="12" cy="12" r="3.5"/><path d="M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22 M4.9 4.9 L7 7 M17 17 L19.1 19.1 M4.9 19.1 L7 17 M17 7 L19.1 4.9"/>',
+  gear: '<g stroke-width="2"><circle cx="12" cy="12" r="3.4"/><path d="M10 2h4l.7 2.5 2 .9 2.5-1.1 2 3.5-1.9 1.9v4.6l1.9 1.9-2 3.5-2.5-1.1-2 .9L14 22h-4l-.7-2.5-2-.9-2.5 1.1-2-3.5 1.9-1.9V9.7L2.8 7.8l2-3.5 2.5 1.1 2-.9z"/></g>',
   lock: '<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10 V7 A4 4 0 0 1 16 7 V10"/>',
   back: '<path d="M10 5 L3 12 L10 19 M3 12 H21"/>',
   // A fold's chevron (a panel opens downward).
@@ -97,7 +97,7 @@ export const ITEM_ICONS: Record<string, string> = {
   '/sim': 'target', '/sim/daily': 'daily', '/combat': 'replay', '/codex': 'book',
   '/galaxy': 'explore', '/grid': 'grid', '/intel': 'news',
   '/economy/power': 'power', '/economy/fuel': 'fuel', '/economy/market': 'market', '/economy/banks': 'bank', '/economy/transfers': 'send',
-  '/lobby': 'robot', '/comms': 'chat', '/guild': 'team', '/intel/guilds': 'flag',
+  '/lobby': 'robot', '/watch': 'eye', '/comms': 'chat', '/guild': 'team', '/intel/guilds': 'flag',
   palette: 'terminal', '/forge': 'code', '/ops/replicants': 'robot', '/ops/orders': 'rules', '/ops/proofs': 'chip', '/ops/health': 'health',
 };
 

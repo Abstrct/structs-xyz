@@ -85,8 +85,8 @@
 .cw-mirror { min-width: 340px; }
 
 /* ── The lobby HUD ──────────────────────────────────────────────────────── */
-.screen.lobby .lh, .screen.lobby .cl-tags, .screen.lobby .su { position: absolute; inset: 0; pointer-events: none; }
-.screen.lobby .lh > *, .screen.lobby .su > * { pointer-events: auto; }
+.screen.lobby .lh, .screen.lobby .cl-tags { position: absolute; inset: 0; pointer-events: none; }
+.screen.lobby .lh > * { pointer-events: auto; }
 /* My plate: aura gem, name in the old lobbies' gold italic, power and charge bars. */
 .lh-me { position: absolute; left: 16px; top: 60px; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 10px; min-width: 220px; pointer-events: none !important; }
 .lh-gem { --gem: #79D3F2; flex: none; width: 26px; height: 30px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
@@ -184,40 +184,6 @@ body.pad .lh-act-ico { display: none; }
 @keyframes cw-pop { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes lh-pop-r { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-/* ── Player setup (the hangar) ──────────────────────────────────────────── */
-.su { font-family: 'DC Text', system-ui, sans-serif; color: var(--cw-text); }
-.su-rail { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); display: flex; gap: 8px; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
-.su-pill { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--cw-inner); color: var(--cw-hint); font: italic 900 14px 'DC Display', sans-serif; background: rgba(7, 22, 41, 0.6); }
-.su-pill.on { background: var(--dc-accent, #FF6A13); border-color: transparent; color: #1A0A00; }
-.su-pill.done { border-color: var(--cw-line); color: #B8ECFF; }
-.su-parts, .su-namewin, .su-guildwin, .su-arrive { position: absolute; left: 24px; top: 120px; width: 360px; padding: 28px 12px 12px; }
-.su-namewin, .su-guildwin, .su-arrive { width: min(420px, calc(100% - 48px)); padding: 30px 18px 16px; display: flex; flex-direction: column; gap: 12px; }
-.su-guilds { max-height: 300px; overflow-y: auto; }
-.su-right { position: absolute; right: 24px; top: 120px; width: 320px; display: flex; flex-direction: column; gap: 16px; }
-.su-card, .su-wait-win { padding: 30px 16px 16px; }
-.su-card-in { display: flex; align-items: center; gap: 14px; }
-.su-pfp.pfp { width: 112px; height: 112px; border-radius: var(--cw-radius-s); border: 1px solid var(--cw-inner); flex: none; }
-.su-cap { font-size: 13px; color: var(--cw-hint); line-height: 1.45; }
-.su-label { margin: 0; font-size: 14px; color: #B9D3E6; }
-.su-namerow { display: flex; gap: 8px; }
-.su-input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-s); background: var(--cw-ground); color: var(--cw-text); font: 700 17px 'DC Text', sans-serif; }
-.su-input:focus { outline: 2px solid var(--dc-accent, #FF6A13); outline-offset: 1px; }
-.su-err { font-size: 13px; color: #FF8FA0; }
-.su-err:empty { display: none; }
-.su-wait { font-size: 13px; color: var(--cw-hint); padding: 8px; }
-.su-foot { position: absolute; left: 24px; right: 24px; bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.su-foot-mid { justify-content: center; }
-.su-side, .su-go { display: flex; gap: 8px; flex-wrap: wrap; }
-.su-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.su-step { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #7F9DB5; }
-.su-step.done { color: #B9D3E6; }
-.su-step.now { color: var(--cw-text); font-weight: 800; }
-.su-dot { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid var(--cw-inner); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: #B8ECFF; }
-.su-step.done .su-dot { background: #1C4F75; border-color: transparent; }
-.su-step.now .su-dot { border-color: var(--dc-accent, #FF6A13); border-right-color: var(--cw-inner); animation: su-spin 1s linear infinite; }
-.su-rise { min-width: 260px; }
-@keyframes su-spin { to { transform: rotate(360deg); } }
-
 /* ── Small frames: the 640×480 TV view and phones ───────────────────────── */
 @media (max-width: 760px) {
   .lh-acts { flex-direction: column; align-items: flex-end; }
@@ -231,23 +197,13 @@ body.pad .lh-act-ico { display: none; }
   .lh-me-name { font-size: 15px; }
   /* Up by the map, clear of my plate and my droid. */
   .lh-prompt { bottom: auto; top: 118px; left: auto; right: 124px; transform: none; animation-name: lh-pop-r; }
-  .su-right { display: none; }
-  .su-parts { width: min(340px, calc(100% - 48px)); }
-}
-@media (max-height: 560px) {
-  .su-parts { top: 104px; transform-origin: top left; transform: scale(0.86); }
-  .su-rail { top: 52px; }
 }
 @media (max-width: 760px) and (pointer: coarse) and (min-height: 561px) {
-  .su-parts, .su-namewin, .su-guildwin, .su-arrive { left: 12px; right: 12px; width: auto; top: auto; bottom: 136px; }
-  .pr-row { min-height: 46px; }
-  .su-foot { left: 12px; right: 12px; bottom: 12px; }
-  .su-rail { top: 52px; }
   .cl-chat { left: 8px; bottom: 8px; width: calc(100% - 96px); }
   .lh-act { min-width: 44px; justify-content: center; }
   .lh-act-word { display: none; }
   .lh-prompt { bottom: auto; top: 186px; left: 50%; right: auto; transform: translateX(-50%); animation-name: cw-pop; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ct i, .su-step.now .su-dot, .lh-prompt { animation: none; }
+  .ct i, .lh-prompt { animation: none; }
 }

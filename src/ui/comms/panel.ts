@@ -14,6 +14,7 @@ import { Timeline } from './timeline';
 import { signInCard } from './signin';
 import { directoryView, membersView, peopleView, searchView, type ViewHost } from './views';
 import { face, fill, popMenu, type Nav } from './rich';
+import { activeComms } from './alerts';
 import '../../styles/comms.css';
 
 type View = 'home' | 'room' | 'browse' | 'search' | 'people' | 'members';
@@ -31,8 +32,6 @@ export interface PanelOpts {
 const STATE_TEXT: Record<CommsState, string> = { idle: 'Standby', connecting: 'Linking', live: 'Live', stalled: 'Signal lost', expired: 'Expired', signedOut: 'Offline' };
 
 export class CommsPanel {
-  /** The full-screen panel while it is mounted (the dock defers to it). */
-  static full: CommsPanel | null = null;
   readonly el: HTMLDivElement;
   private rail: HTMLDivElement;
   private main: HTMLDivElement;
@@ -113,7 +112,7 @@ export class CommsPanel {
     this.timeline.el.addEventListener('scroll', () => { if (this.timeline.atBottom) this.readNow(); }, { passive: true });
     this.ro = new ResizeObserver(() => this.layout());
     this.ro.observe(this.el);
-    if (o.mode === 'full') CommsPanel.full = this;
+    if (o.mode === 'full') activeComms.full = this;
 
     comms.start();
     this.offs.push(comms.onChange((d) => {
@@ -209,7 +208,7 @@ export class CommsPanel {
     this.signin?.destroy();
     comms.setViewing(this.o.key, undefined);
     if (this.roomId) comms.typing(this.roomId, false);
-    if (CommsPanel.full === this) CommsPanel.full = null;
+    if (activeComms.full === this) activeComms.full = null;
     this.el.remove();
   }
 

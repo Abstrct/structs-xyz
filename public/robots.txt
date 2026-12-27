@@ -1,4 +1,4 @@
-# Structs Command Deck is open to every crawler, indexer and scraper. Nothing here is off limits.
+# Structs XYZ is open to every crawler, indexer and scraper. Nothing here is off limits.
 User-agent: *
 Allow: /
 

@@ -6,6 +6,8 @@
  *   4. the walk: guild keyset paging (after_id, a short page ends it, clamped limits), the LCD
  *      fallback, frames during a walk replayed onto the new copy, and a short walk refused. */
 export {};
+import * as THREE from 'three';
+import { discoveryRadius, planetPosition, PlanetCloud } from '../src/screens/galaxyLayout';
 
 const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)); }, removeItem: (k: string) => { m.delete(k); }, clear: () => m.clear(), key: () => null, length: 0 }; };
 (globalThis as Record<string, unknown>).localStorage = mem();
@@ -20,6 +22,30 @@ const { structsByIds, gridsFor, planetAttributeAll } = await import('../src/chai
 let fails = 0;
 const ok = (cond: unknown, msg: string) => { if (!cond) { fails++; console.error('FAIL', msg); } else console.log('ok  ', msg); };
 const frame = (o: Record<string, unknown>) => parseGrass(String(o.subject), JSON.stringify(o))!;
+
+// The v0.24 fixture already names world 131367, past the old fixed 80000-point buffer.
+{
+  const cloud = new PlanetCloud(new THREE.ShaderMaterial());
+  const tint = () => new THREE.Color(0x80ccff);
+  const row = (index: number, slot: number) => ({ id: '2-' + index, index, row: slot, owner: '1-1', active: true, structs: 4, name: '', maxOre: 4 });
+  const rim = row(131367, 0);
+  cloud.apply([rim, row(2 ** 40, 1)], 2, tint);
+  const g = cloud.geometry;
+  ok(g.drawRange.count === 2 && g.attributes.order.count < 80000 && g.attributes.order.getX(0) === rim.index, 'only received rows draw and large ids do not inflate the buffer');
+  const pos = new THREE.Vector3().fromBufferAttribute(g.attributes.position, 0);
+  ok(pos.distanceTo(planetPosition(rim.index)) < 0.001 && discoveryRadius(rim.index) > 0.8 && discoveryRadius(2 ** 40) <= 1, 'the present frontier and future discoveries follow the same bounded spiral as the replay');
+  let disposed = false;
+  g.addEventListener('dispose', () => { disposed = true; });
+  const n = g.attributes.order.count;
+  cloud.apply([row(22, n)], n + 1, tint);
+  ok(disposed && cloud.geometry.attributes.order.getX(0) === rim.index && cloud.geometry.attributes.order.getX(n) === 22, 'growing the buffer releases old GPU storage and preserves history order');
+  const size = cloud.geometry.attributes.size as THREE.BufferAttribute;
+  size.clearUpdateRanges();
+  cloud.apply([{ ...rim, active: false }], n + 1, tint);
+  ok(size.getX(0) === 0.75 && size.updateRanges.length === 1 && size.updateRanges[0].count === 1, 'one changed world uploads one changed size');
+  cloud.geometry.dispose();
+  cloud.material.dispose();
+}
 
 /* ── 1. Stores and shapes ──────────────────────────────────────────────── */
 const s = new Snapshot();
@@ -73,8 +99,15 @@ ok(s.planetAttrs('2-3').blockStartOreMine === '101', 'the planet’s mining cloc
   x.lapse(RIG_TYPES);
   const on = (id: string) => x.structFull(id)!.structAttributes!.isOnline;
   ok(!on('5-14') && x.structFull('5-14')!.structAttributes!.isBuilt && on('5-19') && x.planetAttrs('2-3').blockStartOreMine === '0' && x.planetAttrs('2-3').oreMiningActiveQuantity === '0' && x.planetAttrs('2-3').planetaryShield === '50', 'the daily reset darkens extractors and refineries only, and clears their planet’s marks');
+  put('5-8', 8, 7);
+  x.putAttribute('struct', '5-5-8', 9);
   x.applyChain({ height: 5, hash: '', time: 0, events: [{ type: 'EventFleetDepotShipOut', data: { structId: '5-9', statusBefore: '7' } }] });
   ok(!x.structs.has('5-9') && !x.structsAt('2-3').includes('5-9'), 'a ship sold to a Fleet Depot leaves its slot at once');
+  ok(x.structFull('5-8')?.structAttributes?.protectedStructIndex === '0', 'a sale also releases assigned guards');
+  x.applyChain({ height: 6, hash: '', time: 0, events: [{ type: 'EventStructDestroyed', data: { structId: '5-8' } }] });
+  ok(x.structFull('5-8')?.structAttributes?.isDestroyed && !on('5-8'), 'a destroyed unit remains offline during the sweep delay');
+  x.applyChain({ height: 11, hash: '', time: 0, events: [{ type: 'EventDelete', data: '5-8' }] });
+  ok(!x.structsAt('2-3').includes('5-8'), 'a deletion removes the wreck from its slot');
   ok(x.putAttribute('grid', '15-4-1', '20000') && x.gridOf('4-1').connectionCapacityMaximum === '20000', 'a substation’s ceiling is grid attribute 15');
 }
 const G = (o: Record<string, unknown>) => frame({ subject: 'structs.grid.substation.4-1', category: 'load', object_id: '4-1', object_type: 'substation', attribute_type: 'load', updated_at: '2026-10-14T00:05:00Z', ...o });
@@ -199,12 +232,13 @@ ok(got.join('') === 'abcde' && calls.length === 3 && calls[1].includes('after_id
   fire('down');
   live.state = 'down';
   ok(g.broken && galaxy.want() === null, 'a dropped chain feed distrusts the snapshot (nothing replays the gap)');
-  live.state = 'live';
-  ok(galaxy.want() === null, 'and coming back doesn’t trust it again until it has walked');
   // Make every walk fail: the next may not start at once.
   globalThis.fetch = (async () => new Response('{}', { status: 500 })) as typeof fetch;
-  g.snap = null;
+  live.state = 'live';
+  fire('live');
+  ok(galaxy.want() === null, 'the broken snapshot stays untrusted while reconnecting');
   await galaxy.refresh();
+  ok(galaxy.want() === null && !!g.snap, 'a failed reconnect never promotes the old snapshot');
   const after = g.nextTry - Date.now();
   let started = false;
   const orig = galaxy.refresh.bind(galaxy);

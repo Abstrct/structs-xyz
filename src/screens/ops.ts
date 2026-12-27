@@ -4,6 +4,7 @@
  *   #/ops/replicants  the foundry: replicate, roles, what each one is doing and why
  *   #/ops/orders      doctrine: standing orders for replicants and the commander's autopilot
  */
+import '../styles/command.css';
 import '../styles/ops.css';
 import '../styles/dc-lab.css';
 import type { Engine } from '../core/engine';

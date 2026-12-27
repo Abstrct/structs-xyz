@@ -9,8 +9,10 @@ import * as THREE from 'three';
 import { PIXEL_RATIO, type Engine } from '../core/engine';
 import { h, toast, confirmBox, portrait, showTooltip, hideTooltip, banner } from '../core/dom';
 import { audio } from '../core/audio';
+import { Landfall } from './landfall';
+import { tracks } from '../game/landfall';
 import { PanelScreen } from './panelScreen';
-import { currentRoute, redirectTo, replaceRoute } from '../core/nav';
+import { replaceRoute } from '../core/nav';
 import { wallet } from '../wallet/wallet';
 import { txq } from '../wallet/queue';
 import { empire, type OwnedStruct, type PlayerState } from '../game/empire';
@@ -54,6 +56,8 @@ const WORLD_LOOKS: [number, number, number][] = [
 export class CommandScreen extends PanelScreen {
   /* The globe is near: the backdrop drift would swing it out of frame. */
   protected drift = 0.15;
+  private campaign?: Landfall;
+  get occluded() { return !!this.campaign?.el.isConnected; }
   private playerId: string | null = null;
   private selected: string | null = null;
   private mode: Mode = { kind: 'none' };
@@ -171,6 +175,7 @@ export class CommandScreen extends PanelScreen {
   }
 
   protected tick(dt: number, time: number) {
+    if (this.occluded) return;
     this.globeMat.uniforms.uTime.value = time;
     const still = this.engine.reduceMotion;
     if (!still) this.orbitU.uT.value += dt;
@@ -230,7 +235,10 @@ export class CommandScreen extends PanelScreen {
   }
 
   protected mount(params: Record<string, string>) {
-    this.playerId = params.player || null;
+    const chapter = tracks.find(t => t === params.player);
+    this.playerId = chapter ? null : params.player || null;
+    this.campaign = this.playerId ? undefined : new Landfall(this.navigate, () => this.paint(), chapter);
+    this.dest = null;
     this.selected = null;
     this.mode = { kind: 'none' };
     this.els = { vitals: h('div', { class: 'cd-vitals panel player' }), boards: h('div', { class: 'cd-boards' }), side: h('div', { class: 'cd-side panel' }), tabs: h('div', { class: 'cd-tabs' }), work: h('div', { class: 'cd-work panel' }) };
@@ -238,38 +246,17 @@ export class CommandScreen extends PanelScreen {
     const repaint = () => this.schedulePaint();
     // The proof engine reports many times a second: only the work panel follows it, once a second.
     let workTimer = 0;
-    const work = () => { if (!workTimer) workTimer = window.setTimeout(() => { workTimer = 0; const p = this.me; if (p && this.root?.isConnected) this.paintWork(p); }, 1000); };
-    this.cleanup.push(empire.onChange(repaint), wallet.onChange(repaint), enlisting.onChange(repaint), txq.onChange(repaint), pow.onChange(work), live.onBlock(() => this.paintVitals()), () => clearTimeout(workTimer));
+    const work = () => { if (!workTimer) workTimer = window.setTimeout(() => { workTimer = 0; const p = this.me; if (p && this.root?.isConnected && !this.occluded) this.paintWork(p); }, 1000); };
+    this.cleanup.push(empire.onChange(repaint), wallet.onChange(repaint), enlisting.onChange(repaint), txq.onChange(repaint), pow.onChange(work), live.onBlock(() => {
+      if (this.occluded) { if (this.me) this.campaign?.tick(this.me); }
+      else this.paintVitals();
+    }), () => clearTimeout(workTimer));
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.mode.kind !== 'none') { this.mode = { kind: 'none' }; this.paint(); } };
     window.addEventListener('keydown', key);
     this.cleanup.push(() => window.removeEventListener('keydown', key));
     if (this.playerId && !empire.commands(this.playerId)) { empire.watch(this.playerId); const id = this.playerId; this.cleanup.push(() => empire.unwatch(id)); }
     void empire.refresh();
     this.paint();
-    // My Base opens on the planet itself, the fun view; these panels are one press away there (its
-    // Base pill opens /command/<id>, which stays here). Only a bare /command goes, and only once
-    // the home planet is known.
-    if (!params.player) this.openPlanet();
-  }
-
-  /** To the home planet's own view, now or as soon as the commander loads (for a few seconds, and
-   * never once the player has started doing something here). */
-  private openPlanet() {
-    let done = false, off: () => void = () => {};
-    const stop = () => { if (done) return; done = true; clearTimeout(t); off(); this.root?.removeEventListener('pointerdown', stop); window.removeEventListener('keydown', stop); };
-    const go = () => {
-      const planetId = this.me?.planetId;
-      if (done || !planetId || !this.root?.isConnected || currentRoute() !== '/command') return;
-      stop();
-      redirectTo('/planet/' + planetId);
-    };
-    const t = window.setTimeout(stop, 6000);
-    this.root.addEventListener('pointerdown', stop);
-    window.addEventListener('keydown', stop);
-    this.cleanup.push(stop);
-    off = empire.onChange(() => go());
-    if (done) off();
-    else go();
   }
 
   private schedulePaint() {
@@ -298,11 +285,20 @@ export class CommandScreen extends PanelScreen {
   }
 
   private paintAll() {
+    const me = this.me;
+    const board = this.root.querySelector<HTMLElement>('.cd')!;
+    const campaign = this.campaign;
+    if (campaign && (wallet.state === 'empty' || (me && empire.commands(me.playerId)))) {
+      if (!campaign.el.isConnected) { board.style.display = 'none'; this.root.append(campaign.el); }
+      if (me && empire.commands(me.playerId)) campaign.paint(me); else campaign.previewChapters();
+      return;
+    }
+    campaign?.el.remove();
+    board.style.display = '';
     const st = wallet.state;
     const mine = wallet.accounts.filter((a) => a.playerId);
     const watching = !!this.playerId && !empire.commands(this.playerId);
     if (!watching && (st === 'empty' || !mine.length)) return this.paintEnlist();
-    const me = this.me;
     this.root.classList.remove('enlist');
     this.root.classList.toggle('watching', watching);
     this.paintTabs();
@@ -319,7 +315,7 @@ export class CommandScreen extends PanelScreen {
       return;
     }
     if (!me) {
-      this.els.boards.replaceChildren(h('div', { class: 'cd-loading t-label c-hint', title: 'Reading your empire from the chain' }, h('span', { html: icon('base', 40) }), h('div', null, 'Reading the chain…')));
+      this.els.boards.replaceChildren(h('div', { class: 'cd-loading t-label c-hint', title: 'Reading your empire from the chain' }, h('span', { html: icon('base', 40) }), h('div', null, 'Reading the chain…'), pill('replay', 'Retry', 'Read your commander again', () => void empire.refresh(this.playerId || wallet.active?.playerId || undefined))));
       this.els.vitals.replaceChildren(); this.els.side.replaceChildren(); this.els.work.replaceChildren();
       return;
     }
@@ -358,12 +354,12 @@ export class CommandScreen extends PanelScreen {
       h('div', { class: 'dcb-hero' }, h('span', { class: 'dcb-hero-ico', html: icon(fresh ? 'base' : 'team', 56) }),
         h('div', { class: 't-display c-player' }, fresh ? 'Start your own base' : 'Join a guild')),
       h('div', { class: 'dcb-acts' },
-        h('button', { class: 'btn solid big dcb-go', onclick: () => openVault(fresh ? undefined : 'join'),
+        h('button', { class: 'btn solid big dcb-go', onclick: () => fresh ? this.navigate('/lobby') : openVault('join'),
           title: fresh ? 'Enlist a free commander in seconds: pick a name and a guild (your team). Then this screen comes alive: build, mine, refine and raid, all from here.'
             : 'Your vault holds a key, but no player yet. Join a guild to become one: the guild creates your commander, then you claim a planet.' },
-          face('a'), fresh ? 'Enlist' : 'Join'),
+          face('a'), fresh ? 'Create droid' : 'Join'),
         pill('target', 'Practice', 'Practice battle first: nothing here can be lost', () => this.navigate('/sim'), 'btn ghost big'),
-        pill('academy', 'Academy', 'Learn the game, one lesson at a time', () => this.navigate('/academy'), 'btn ghost big')),
+        fresh ? pill('key', 'Restore', 'Bring back your commander', () => openVault('restore'), 'btn ghost big') : null),
       fresh ? tip(h('div', { class: 'dcb-safe', tabindex: 0 }, h('span', { html: icon('lock', 16) }), h('span', null, 'Free · signed in your browser')), 'Free · signed in your browser', 'Every move is signed right here in your browser: your key never leaves it.')
         : h('div', { class: 'dcb-safe' }, h('span', { html: icon('key', 16) }), h('span', null, 'One step left: your key needs a guild.')),
       // Four pictures of the game; each opens its Academy lesson (the book in the corner says so).
@@ -391,7 +387,7 @@ export class CommandScreen extends PanelScreen {
         portrait(p?.pfp || store.players.get(a.playerId!)?.pfpClientRenderAttributes, 'xs', a.address),
         h('span', { class: 'nm' }, p?.name || a.label), h('span', { class: 'chip ' + (ch >= 8 ? 'player' : 'warn') }, '⚡' + (ch > 999 ? '999+' : ch)),
         p && !p.online ? h('span', { class: 'chip enemy dcb-ico', html: icon('power', 12) }) : null);
-    }), h('div', { class: 'grow' }), ...kids(wallet.state === 'locked' ? pill('lock', 'Unlock', 'Unlock your vault to act', () => openVault(), 'btn mini') : null));
+    }), h('div', { class: 'grow' }), ...kids(!watched && cur === wallet.active?.playerId ? pill('flag', 'Operations', 'Return to the campaign', () => this.navigate('/command'), 'btn mini') : null, wallet.state === 'locked' ? pill('lock', 'Unlock', 'Unlock your vault to act', () => openVault(), 'btn mini') : null));
   }
 
   private paintVitals() {
@@ -523,14 +519,15 @@ export class CommandScreen extends PanelScreen {
     if ((!id || !s) && reservedSlots(p.playerId).has(`${where}:${ambit}:${slot}`)) {
       return h('div', { class: 'cd-cell empty reserved', title: 'A queued move is headed here' }, h('span', { class: 'plus', html: icon('clock', 24) }), h('span', { class: 't-tiny c-hint' }, String(slot + 1)));
     }
-    if (!id || !s) {
+    if (id && !s) return h('div', { class: 'cd-cell reserved', title: 'Reading occupied slot' }, '…');
+    if (!s) {
       const target = m.kind === 'move';
       const building = m.kind === 'build' && m.where === where && m.ambit === ambit && m.slot === slot;
       return h('button', { class: 'cd-cell empty' + (target ? ' target' : '') + (building ? ' on' : ''), title: `${target ? 'Move here' : 'Build here'} · ${AMBIT_NAME[ambit]} ${slot + 1}`, onclick: () => {
         if (!empire.commands(p.playerId)) { audio.play('deny'); return; }
         audio.play('select');
         if (m.kind === 'move') { const ms = p.structs.get(m.struct); if (ms) this.guard(() => act.move(p, ms, where, ambit, slot)); this.mode = { kind: 'none' }; this.paint(); return; }
-        this.selected = null; this.mode = { kind: 'build', where, ambit, slot }; this.paint();
+        this.selected = null; this.mode = { kind: 'build', where, ambit, slot }; this.paint(); this.revealSide();
       } }, h('span', { class: 'plus' }, '+'), h('span', { class: 't-tiny c-hint' }, String(slot + 1)));
     }
     const t = s.type;
@@ -568,6 +565,11 @@ export class CommandScreen extends PanelScreen {
       task ? h('div', { class: 't-tiny c-secondary' }, h('span', { class: 's-only' }, 'Your computer is solving the puzzle to finish it'), h('span', { class: 'x-only' }, `Proof: best ${pow.bits(task)} / need ${pow.required(task)} bits`)) : null);
   }
 
+  private revealSide() {
+    const r = this.els.side.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight) this.els.side.scrollIntoView({ block: 'start' });
+  }
+
   private pick(s: OwnedStruct) {
     const m = this.mode;
     if (m.kind === 'attack') return;
@@ -575,6 +577,7 @@ export class CommandScreen extends PanelScreen {
     this.selected = this.selected === s.id ? null : s.id;
     this.mode = { kind: 'none' };
     this.paint();
+    if (this.selected) this.revealSide();
   }
 
   /* ── Fleet orders, raid and targets ──────────────────────────────── */
@@ -591,7 +594,8 @@ export class CommandScreen extends PanelScreen {
       if (!target && /^1-\d+$/.test(q)) target = store.players.get(q)?.planetId || '';
       if (!target && q) for (const pl of store.players.values()) if (pl.name && pl.name.toLowerCase() === q.toLowerCase()) { target = pl.planetId; break; }
       if (!target) { toast('No such planet', 'warn'); audio.play('deny'); return; }
-      this.guard(() => act.fleetMove(p, target));
+      if (target === p.planetId) this.guard(() => act.fleetMove(p, target));
+      else openTargets(this.navigate, target, p.playerId);
     };
     const tgt = p.target;
     const raid = tgt ? num(tgt.planetAttributes?.blockStartRaid) : 0;
@@ -599,13 +603,13 @@ export class CommandScreen extends PanelScreen {
     const enemies = this.enemyBoard(p);
     const cmd = empire.commands(p.playerId);
     return h('section', { class: 'cd-board panel ' + (away ? 'enemy' : '') },
-      head('target', away ? 'Raid' : 'Sail', away ? 'Destroy their Command Ship and the raid puzzle unlocks. Your computer solves it and takes the ore as soon as it can.' : 'Type a planet id or a player’s name and press Sail. A raid starts when you arrive. Targets finds planets worth raiding.',
+      head('target', away ? 'Raid' : 'Sail', away ? 'Destroy their Command Ship and the raid puzzle unlocks. Your computer solves it and takes the ore as soon as it can.' : 'Type a planet id or a player’s name and press Scout to review before sailing. Targets finds planets worth raiding.',
         away ? h('span', { class: 'chip warn', title: `At ${f.locationId}` }, '→ ' + f.locationId) : null),
       h('div', { class: 'panel-body col' },
         away && tgt ? h('div', { class: 'dcb-vitals' },
           vital('shield', tgt.planetAttributes?.planetaryShield || '0', 'Their shield', 'The higher it is, the harder the raid puzzle.', 'c-secondary'),
           raid ? vital('clock', opens > live.height ? blocksToDuration(opens - live.height) : '✓', 'Raid puzzle', opens > live.height ? `The puzzle opens in about ${blocksToDuration(opens - live.height)}, at block #${opens}, then gets easier.` : 'The puzzle is open, and easier every few blocks.', 'c-enemy') : null) : null,
-        cmd ? h('div', { class: 'row dcb-sail' }, dest, h('button', { class: 'btn danger', title: 'Sail there. A raid starts when you arrive.', onclick: go }, face('a'), 'Sail'), pill('target', 'Targets', 'Find planets worth raiding', () => openTargets(this.navigate))) : null,
+        cmd ? h('div', { class: 'row dcb-sail' }, dest, h('button', { class: 'btn danger', title: 'Scout the destination and review the raid.', onclick: go }, face('a'), 'Scout'), pill('target', 'Targets', 'Find planets worth raiding', () => openTargets(this.navigate, undefined, p.playerId))) : null,
         away ? h('div', { class: 'row' }, cmd ? pill('base', 'Home', 'Return home', () => this.guard(() => act.fleetMove(p, p.planetId)), 'btn') : null, pill('eye', 'Watch', 'Watch the target planet', () => this.navigate('/planet/' + f.locationId))) : null,
         enemies));
   }

@@ -1,5 +1,4 @@
 /* Operations. */
-@import './command.css';
 /* As tall as what is in it (top-anchored), growing to the floor; a long page scrolls inside. */
 .ops-wrap { position: absolute; inset: 8px 10px auto; max-height: calc(100% - 18px); display: flex; flex-direction: column; min-height: 0; }
 .ops-nav { display: flex; gap: 2px; flex-wrap: wrap; }

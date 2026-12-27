@@ -43,19 +43,47 @@ function sh(cmd, argv, env = {}) {
 }
 
 async function bundle() {
-  const r = await sh('npx', ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'warn']);
+  const r = await sh('npx', ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--manifest', '--logLevel', 'warn']);
   if (r.code) return r;
-  // What a first visit downloads: the entry chunk and its CSS (screens load on demand).
+  // Count each shared asset once per path. Include the chosen screen, excluding later dynamic imports.
   const assets = join(dist, 'assets');
   const files = readdirSync(assets).map((f) => ({ f, bytes: statSync(join(assets, f)).size, gz: gzipSync(readFileSync(join(assets, f))).length }));
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   const entry = files.filter((x) => html.includes(x.f));
   const kb = (n) => Math.round(n / 1024);
   const entryGz = entry.reduce((a, x) => a + x.gz, 0), totalGz = files.reduce((a, x) => a + x.gz, 0);
-  const b = BUDGETS.bundle || {};
-  const over = [entryGz > (b.entryGzKB ?? Infinity) * 1024 ? `entry ${kb(entryGz)} KB gz > ${b.entryGzKB}` : '', totalGz > (b.totalGzKB ?? Infinity) * 1024 ? `all ${kb(totalGz)} KB gz > ${b.totalGzKB}` : ''].filter(Boolean);
-  const biggest = files.sort((a, z) => z.gz - a.gz).slice(0, 5).map((x) => `${x.f} ${kb(x.gz)} KB`).join(', ');
-  return { code: over.length ? 1 : 0, tail: `entry ${kb(entryGz)} KB gz · all ${kb(totalGz)} KB gz · biggest: ${biggest}${over.length ? '\nover budget: ' + over.join('; ') : ''}` };
+  const manifest = JSON.parse(readFileSync(join(dist, '.vite/manifest.json'), 'utf8'));
+  const routeBytes = (route, extra) => {
+    const seen = new Set(), paths = new Set(entry.map(x => 'assets/' + x.f));
+    const visit = (id) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const chunk = manifest[id];
+      paths.add(chunk.file);
+      for (const css of chunk.css || []) paths.add(css);
+      for (const dep of chunk.imports || []) visit(dep);
+    };
+    visit('index.html');
+    visit('src/screens/' + route + '.ts');
+    if (extra) visit(extra);
+    return files.reduce((sum, x) => sum + (paths.has('assets/' + x.f) ? x.gz : 0), 0);
+  };
+  const art = ['first-light.webp', 'structs-xyz.svg'].reduce((sum, f) => sum + statSync(join(dist, 'img', f)).size, 0);
+  const watchArt = ['watch', 'watch-landfall', 'watch-shipyard', 'watch-sortie'].reduce(
+    (sum, f) => sum + statSync(join(dist, 'img', f + '.webp')).size, 0);
+  const b = BUDGETS.bundle;
+  const measures = [
+    ['entry', entryGz, b.entryGzKB], ['galaxy', routeBytes('galaxy'), b.galaxyGzKB],
+    ['training', routeBytes('battle/battle'), b.trainingGzKB], ['all', totalGz, b.totalGzKB],
+    ['lobby', routeBytes('lobby/lobby'), b.lobbyGzKB], ['command', routeBytes('command'), b.commandGzKB],
+    ['trade', routeBytes('economy'), b.tradeGzKB], ['watch route', routeBytes('watch'), b.watchGzKB],
+    ['depot', routeBytes('economy', 'src/ui/economy/depot.ts'), b.depotGzKB], ['cover', art, b.coverKB], ['watch art', watchArt, b.watchArtKB],
+    ...['landfall', 'sortie', 'shipyard', 'watch'].map(id => [id, statSync(join(dist, 'img', id + '.webp')).size, b.sceneKB]),
+  ];
+  const results = measures.map(([id, bytes]) => id + ' ' + kb(bytes) + (['cover', 'watch art', 'landfall', 'sortie', 'shipyard', 'watch'].includes(id) ? ' KB' : ' KB gz'));
+  const over = measures.flatMap(([, bytes, limit], i) => bytes > limit * 1024 ? [results[i] + ' > ' + limit] : []);
+  const biggest = files.sort((a, z) => z.gz - a.gz).slice(0, 5).map((x) => x.f + ' ' + kb(x.gz) + ' KB').join(', ');
+  return { code: over.length ? 1 : 0, tail: results.join(' · ') + ' · biggest: ' + biggest + (over.length ? '\nover budget: ' + over.join('; ') : '') };
 }
 
 const STAGES = [

@@ -1,6 +1,7 @@
 /* Player settings: sound levels, bloom, resolution, reduced motion.
  * Persisted per browser; applied to the engine and the audio graph. */
-import type { Engine, Look } from './engine';
+import type { Engine } from './engine';
+import type { Look, Quality } from './render';
 import { audio } from './audio';
 import { h, confirmBox } from './dom';
 import { commander } from '../chain/commander';
@@ -11,10 +12,10 @@ import { academy } from '../game/academy';
 /** `expert`: show the technical layer (chain links, block heights, raw event names, data sources);
  * off by default so the game reads plainly. Everything stays reachable either way. */
 /** `startIn`: where PRESS START takes a commander: the Concourse lobby, or the title's doors. */
-export interface Settings { volume: number; music: number; bloom: boolean; quality: 'high' | 'low'; look: Look; reduceMotion: boolean; expert: boolean; bigText: boolean; startIn: 'lobby' | 'galaxy' }
+export interface Settings { volume: number; music: number; bloom: boolean; quality: Quality; look: Look; reduceMotion: boolean; expert: boolean; bigText: boolean; startIn: 'lobby' | 'galaxy' }
 const KEY = 'structs.settings';
 const DEFAULTS: Settings = {
-  volume: 0.8, music: 0.55, bloom: true, quality: 'high', look: 'dc', expert: false, bigText: false, startIn: 'lobby',
+  volume: 0.8, music: 0.55, bloom: true, quality: 'auto', look: 'modern', expert: false, bigText: false, startIn: 'lobby',
   reduceMotion: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
 };
 
@@ -30,7 +31,7 @@ export function loadSettings(): Settings {
     return {
       volume: level('volume'), music: level('music'),
       bloom: flag('bloom'), reduceMotion: flag('reduceMotion'), bigText: flag('bigText'),
-      quality: one(v.quality, ['high', 'low'], DEFAULTS.quality),
+      quality: one(v.quality, ['auto', 'high', 'low'], DEFAULTS.quality),
       look: one(v.look, ['dc', 'modern'], DEFAULTS.look),
       startIn: one(v.startIn, ['lobby', 'galaxy'], DEFAULTS.startIn),
       // The old "pro status bar" switch became expert mode.
@@ -64,6 +65,7 @@ export function applySettings(engine: Engine, s: Settings) {
   if (!applied || applied.quality !== s.quality) engine.setQuality(s.quality);
   if (!applied || applied.look !== s.look) engine.setLook(s.look === 'modern' ? 'modern' : 'dc');
   engine.reduceMotion = s.reduceMotion;
+  document.body.classList.toggle('reduce-motion', s.reduceMotion);
   // Expert mode: the technical layer shows (.x-only), the plain stand-ins step aside (.s-only).
   document.body.classList.toggle('expert', !!s.expert);
   if (s.expert) academy.mark('expert');
@@ -90,6 +92,18 @@ export function openSettings(engine: Engine) {
     return h('div', { class: 'set-row', title: hint }, h('span', { class: 't-label c-hint' }, label), h('div', { class: 'grow' }), b);
   };
   const tipsRow = toggle('Screen tips', () => tipsOn(), () => { setTips(!tipsOn()); }, 'A short guide the first time you open each screen (? brings it back any time)');
+  const quality = h('button', { class: 'btn ghost mini' });
+  const showQuality = () => {
+    const text = { auto: 'Auto', high: 'High', low: 'Low' }[s.quality];
+    quality.textContent = text;
+    quality.setAttribute('aria-label', 'Picture quality, ' + text + '. Press to change.');
+  };
+  showQuality();
+  quality.addEventListener('click', () => {
+    s.quality = s.quality === 'auto' ? 'high' : s.quality === 'high' ? 'low' : 'auto';
+    showQuality();
+    commit();
+  });
   // Where the cursor was: closing hands it back there.
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   const close = () => {
@@ -106,7 +120,8 @@ export function openSettings(engine: Engine) {
         slider('Music', 'music'),
         toggle('Dreamcast picture', () => s.look !== 'modern', () => { s.look = s.look === 'modern' ? 'dc' : 'modern'; }, '640×480-style drawing in 16-bit colour; off for the full-resolution modern picture'),
         toggle('Glow effects', () => s.bloom, () => { s.bloom = !s.bloom; }, 'Glow on lights, shots and explosions (turn off if the game feels slow)'),
-        toggle('Sharp picture', () => s.quality === 'high', () => { s.quality = s.quality === 'high' ? 'low' : 'high'; }, 'Draw at up to twice the pixels (turn off if the game feels slow)'),
+        h('div', { class: 'set-row', title: 'Auto fits this display. High adds detail. Low uses less battery.' },
+          h('span', { class: 't-label c-hint' }, 'Picture quality'), h('div', { class: 'grow' }), quality),
         toggle('Reduce motion', () => s.reduceMotion, () => { s.reduceMotion = !s.reduceMotion; }, 'No camera shake, flashes or slow motion'),
         toggle('Larger text', () => s.bigText, () => { s.bigText = !s.bigText; }, 'Bigger labels and small print, easier to read'),
         toggle('Start in the lobby', () => s.startIn !== 'galaxy', () => { s.startIn = s.startIn === 'galaxy' ? 'lobby' : 'galaxy'; }, 'PRESS START takes your commander straight to the Concourse; off shows the title doors'),

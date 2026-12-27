@@ -372,6 +372,7 @@ export class BattleView {
   private queue: (() => Promise<void>)[] = [];
   private running = false;
   private tethers = new Map<string, { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; from: string; to: string; t: number; dying: boolean }>();
+  private badgesDirty = false;
   private fading = new Set<{ mesh: THREE.Mesh; mat: THREE.ShaderMaterial }>();
   timeScale = 1;
   paused = false;
@@ -658,6 +659,7 @@ export class BattleView {
       const { mesh, mat } = this.makeTether(a, b);
       mat.uniforms.uGrow.value = 1;
       this.tethers.set(k, { mesh, mat, from: w.from, to: w.to, t: 1, dying: false });
+      this.badgesDirty = true;
     }
   }
 
@@ -667,12 +669,14 @@ export class BattleView {
     if (!a || !b) return;
     const { mesh, mat } = this.makeTether(a, b);
     this.tethers.set(from, { mesh, mat, from, to, t: 0, dying: false });
+    this.badgesDirty = true;
     if (!animate) mat.uniforms.uGrow.value = 1;
   }
   private removeTether(from: string, immediate = false) {
     const t = this.tethers.get(from);
     if (!t) return;
     this.tethers.delete(from);
+    this.badgesDirty = true;
     const drop = () => { this.fading.delete(t); this.group.remove(t.mesh); t.mat.dispose(); t.mesh.geometry.dispose(); };
     if (immediate) { drop(); return; }
     // Fading tethers are tracked so a clear() mid-fade still frees them.
@@ -686,6 +690,8 @@ export class BattleView {
   }
   tetherOf(unitId: string) { return this.tethers.get(unitId); }
   private refreshBadges() {
+    if (!this.badgesDirty) return;
+    this.badgesDirty = false;
     const guardedBy = new Map<string, number>();
     for (const t of this.tethers.values()) if (!t.dying) guardedBy.set(t.to, (guardedBy.get(t.to) || 0) + 1);
     for (const u of this.units.values()) if (u.badges) u.setBadges(this.tethers.has(u.id), guardedBy.get(u.id) || 0);

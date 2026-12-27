@@ -113,8 +113,10 @@ const PROBE = `(async () => {
   const sorted = [...dts].sort((a, b) => a - b);
   const avg = dts.reduce((a, b) => a + b, 0) / Math.max(1, dts.length);
   const s = window.__structs?.engine?.stats || {};
-  const canvas = document.querySelector('canvas#gl');
-  const png = canvas ? await new Promise((r) => requestAnimationFrame(() => r(canvas.toDataURL('image/png').length))) : 0;
+  // Ask for a draw even when a menu covers the 3D view. Measure the same PNG
+  // data URL length as older reports without encoding the entire canvas as text.
+  const frame = await window.__structs?.engine?.capture();
+  const png = frame ? 22 + 4 * Math.ceil(frame.size / 3) : 0;
   return {
     mounted: !!document.querySelector('#ui .screen'),
     words, minFont: minFont === 99 ? null : minFont, small: small.slice(0, 6),

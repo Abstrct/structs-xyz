@@ -129,20 +129,22 @@ async function launch(view, opts) {
     pending.set(i, { resolve: (m) => { clearTimeout(t); resolve(m); }, reject: (e) => { clearTimeout(t); reject(e); } });
     ws.send(JSON.stringify({ id: i, method, params }));
   });
-  await send('Inspector.enable');
-  await send('Page.enable');
-  await send('Runtime.enable');
-  await send('Log.enable');
-  await send('Network.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: view.w, height: view.h, deviceScaleFactor: view.dpr ?? (view.mobile ? 2 : 1), mobile: !!view.mobile });
-  if (view.mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-  // A headless page never holds window focus, so :focus and the cursor ring would never show: act focused.
-  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  // STUDIO_CPU_THROTTLE=12 slows the page's CPU (CDP), to reproduce CI's software-GPU frame rates here.
-  if (Number(process.env.STUDIO_CPU_THROTTLE) > 1) await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.STUDIO_CPU_THROTTLE) });
-  if (opts.reducedMotion !== false) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  // Prompts and alerts would block every later evaluate: the studio never answers them.
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.alert = () => {}; window.prompt = () => null; window.confirm = () => false;' + (opts.init || '') });
+  try {
+    await send('Inspector.enable');
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Log.enable');
+    await send('Network.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: view.w, height: view.h, deviceScaleFactor: view.dpr ?? (view.mobile ? 2 : 1), mobile: !!view.mobile });
+    if (view.mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    // A headless page never holds window focus, so :focus and the cursor ring would never show: act focused.
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    // STUDIO_CPU_THROTTLE=12 slows the page's CPU (CDP), to reproduce CI's software-GPU frame rates here.
+    if (Number(process.env.STUDIO_CPU_THROTTLE) > 1) await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.STUDIO_CPU_THROTTLE) });
+    if (opts.reducedMotion !== false) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    // Prompts and alerts would block every later evaluate: the studio never answers them.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.alert = () => {}; window.prompt = () => null; window.confirm = () => false;' + (opts.init || '') });
+  } catch (e) { return fail(e); }
 
   /** Evaluate an expression (may be async) and return its value; throws on an exception. */
   const evaluate = async (expression, ms = 30000) => {

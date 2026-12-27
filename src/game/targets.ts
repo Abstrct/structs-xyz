@@ -1,34 +1,64 @@
-/* The target board: who is worth raiding right now. Reads every commander's stored ore, last
- * action and every planet's shield: from the galaxy snapshot or the guild's indexer (one exact read
- * each, src/chain/reader.ts), else from the LCD (one page per store, seeking to the right key prefix),
- * then scores what a raid would take against what it would cost:
- *   ore in the hold (all of it is seized on success) · a thin shield (the raid proof's range)
- *   · few defenders on the planet · an owner who hasn't acted lately (no one at the guns). */
-import { LCD_URL } from '../chain/lcd';
+/* The raid planner. The index is a shortlist only. Scout the selected planet from the
+ * LCD and recheck both fleets before an order can leave the browser. */
+import { LCD_URL, big, lcd, num, type RawFleet, type RawPlayer, type StructFull } from '../chain/lcd';
+import { galaxy } from '../chain/galaxy';
 import { store } from '../chain/store';
 import { live } from '../chain/live';
-import { empire } from './empire';
+import { empire, type OwnedStruct, type PlayerState } from './empire';
 import { gridsOfType, planetAttributeAll } from '../chain/reader';
+import { wallet } from '../wallet/wallet';
+import { AMBITS, canTargetAmbit, hasWeapon, WEAPON_SYSTEMS, type Ambit } from '../data/catalogue';
+import { ageFor, OPENING_BITS, raidRange } from '../pow/work';
 
-export interface Target { playerId: string; name: string; guildId: string; planetId: string; ore: number; shield: number; structs: number; idle: number; score: number }
+export type Defence = 'away' | 'missing' | 'offline' | 'armed' | 'unknown';
+export interface Target {
+  playerId: string; name: string; guildId: string; planetId: string;
+  ore: number; shield: number; idle: number; defence: Defence; queued: boolean;
+}
+export interface Scout extends Target {
+  command: string; layer: string; health: number; cannons: number;
+  visitor: string; visitors: number; capacity: number;
+  firstBlock: number; guards: number; hidden: boolean;
+}
 
-let cache: { at: number; list: Target[] } | null = null;
+export const queueFull = (t: Scout) => t.visitors >= t.capacity;
 
-async function page<T>(path: string, field: string): Promise<T[]> {
-  const r = await fetch(LCD_URL + path);
-  if (!r.ok) throw new Error('LCD ' + r.status);
-  return ((await r.json())[field] || []) as T[];
+export function defence(fleet?: RawFleet, ship?: StructFull | null): Defence {
+  if (!fleet) return 'unknown';
+  if (fleet.status === 'away') return 'away';
+  if (fleet.status !== 'onStation') return 'unknown';
+  if (!fleet.commandStruct) return 'missing';
+  return shipState(fleet, ship);
+}
+
+function shipState(fleet: RawFleet, ship?: StructFull | null): Defence {
+  const a = ship?.structAttributes;
+  if (!a || ship?.Struct.id !== fleet.commandStruct) return 'unknown';
+  const flags = num(a.status);
+  if (a.isDestroyed || flags & 32) return 'missing';
+  if (a.isBuilt === false || a.isOnline === false) return 'offline';
+  if (a.isOnline || flags & 4) return 'armed';
+  return a.status == null ? 'unknown' : 'offline';
+}
+
+export const openShield = (t: Target) => ['away', 'missing', 'offline'].includes(t.defence);
+export type Sort = 'opening' | 'ore' | 'shield';
+
+/** Prioritise an opening over a long siege. Never advertise an unscouted ship as offline. */
+export function rankTargets(list: Target[], sort: Sort): Target[] {
+  const risk = (t: Target) => !raidRange(t.shield) ? 4 : t.queued ? 3 : openShield(t) ? 0 : t.defence === 'unknown' ? 1 : 2;
+  const value = (t: Target) => t.ore / Math.max(1, t.shield);
+  return [...list].sort((a, b) => {
+    const first = sort === 'ore' ? b.ore - a.ore : sort === 'shield' ? a.shield - b.shield : risk(a) - risk(b);
+    return first || value(b) - value(a) || b.ore - a.ore || a.planetId.localeCompare(b.planetId);
+  });
 }
 
 type Stores = { ore: Map<string, number>; last: Map<string, number>; shield: Map<string, number> };
 const numbers = (m: Map<string, string | undefined>) => new Map([...m].map(([k, v]) => [k, Number(v || 0)]));
 
-/** From the galaxy snapshot, else the guild with a session: three exact reads (absent is 0). */
 async function fromIndex(): Promise<Stores | null> {
-  const [grid, shields] = await Promise.all([
-    gridsOfType('player', ['ore', 'lastAction']),
-    planetAttributeAll('planetaryShield'),
-  ]);
+  const [grid, shields] = await Promise.all([gridsOfType('player', ['ore', 'lastAction']), planetAttributeAll('planetaryShield')]);
   if (!grid || !shields) return null;
   return {
     ore: numbers(new Map([...grid].map(([k, g]) => [k, g.ore]))),
@@ -37,46 +67,196 @@ async function fromIndex(): Promise<Stores | null> {
   };
 }
 
-/** Grid and attribute stores are keyed "<attr>-<type>-<index>": seek straight to a prefix. */
-async function fromLcd(): Promise<Stores> {
-  const from = (prefix: string) => encodeURIComponent(btoa(prefix));
-  const [oreRecs, lastRecs, shields] = await Promise.all([
-    page<{ attributeId: string; value: string }>(`/structs/grid?pagination.limit=8000&pagination.key=${from('0-1-')}`, 'gridRecords'),
-    page<{ attributeId: string; value: string }>(`/structs/grid?pagination.limit=8000&pagination.key=${from('11-1-')}`, 'gridRecords'),
-    page<{ attributeId: string; value: string }>(`/structs/planet_attribute?pagination.limit=60000&pagination.key=${from('0-2-')}`, 'planetAttributeRecords'),
-  ]);
-  const ore = new Map<string, number>(), last = new Map<string, number>();
-  for (const g of [...oreRecs, ...lastRecs]) {
-    const m = /^(\d+)-1-(\d+)$/.exec(g.attributeId);
-    if (!m) continue;
-    if (m[1] === '0') ore.set('1-' + m[2], Number(g.value));
-    if (m[1] === '11') last.set('1-' + m[2], Number(g.value));
+/** Keys are sorted by attribute and object type. The public node may cap a page
+ * below the requested limit, so continue until the prefix actually ends. */
+async function readPrefix(prefix: string, planet = false): Promise<Map<string, number>> {
+  const values = new Map<string, number>(), seen = new Set<string>();
+  let key = btoa(prefix);
+  while (key) {
+    if (seen.has(key)) throw new Error('Incomplete scan. Refresh to try again.');
+    seen.add(key);
+    const path = planet ? 'planet_attribute' : 'grid';
+    const r = await fetch(LCD_URL + '/structs/' + path + '?pagination.limit=8000&pagination.key=' + encodeURIComponent(key), { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('LCD ' + r.status);
+    const body = await r.json();
+    for (const rec of body[planet ? 'planetAttributeRecords' : 'gridRecords'] || []) {
+      if (!rec.attributeId.startsWith(prefix)) return values;
+      values.set(rec.attributeId.slice(prefix.indexOf('-') + 1), Number(rec.value));
+    }
+    key = body.pagination?.next_key || '';
   }
-  const shield = new Map<string, number>();
-  for (const s of shields) { const m = /^0-2-(\d+)$/.exec(s.attributeId); if (m) shield.set('2-' + m[1], Number(s.value)); }
+  return values;
+}
+
+async function fromLcd(): Promise<Stores> {
+  const [ore, last, shield] = await Promise.all([readPrefix('0-1-'), readPrefix('11-1-'), readPrefix('0-2-', true)]);
   return { ore, last, shield };
 }
 
-export async function targets(force = false): Promise<Target[]> {
-  if (!force && cache && Date.now() - cache.at < 60_000) return cache.list;
+function idle(last?: number) {
+  return last && live.height > last ? live.height - last : 0;
+}
+
+/** Wallet accounts may be known before their empire reads have finished. */
+export function friendlyRoster() {
+  const mine = new Set<string>(), allies = new Set<string>();
+  for (const a of wallet.accounts) if (a.playerId) {
+    mine.add(a.playerId);
+    const guild = empire.players.get(a.playerId)?.guildId ?? store.players.get(a.playerId)?.guildId;
+    if (guild) allies.add(guild);
+  }
+  return (playerId: string, guildId: string) => mine.has(playerId) || allies.has(guildId);
+}
+
+export async function targets(): Promise<Target[]> {
   await store.loadCore();
   const { ore, last, shield } = (await fromIndex()) ?? (await fromLcd());
-  const mine = new Set([...empire.players.values()].filter((p) => p.account >= 0).map((p) => p.playerId));
-  const myGuilds = new Set([...empire.players.values()].filter((p) => p.account >= 0).map((p) => p.guildId));
-  const h = live.height;
+  const friendly = friendlyRoster(), occupied = new Set<string>();
+  for (const f of store.fleets.values()) if (f.status === 'away' && f.locationId) occupied.add(f.locationId);
+  const snap = galaxy.ready ? galaxy.snap : null;
   const list: Target[] = [];
   for (const [pid, o] of ore) {
-    if (o <= 0 || mine.has(pid)) continue;
     const p = store.players.get(pid);
-    if (!p?.planetId || myGuilds.has(p.guildId)) continue;
-    const sh = shield.get(p.planetId) ?? 0;
-    const planet = store.planets.get(p.planetId);
-    const idle = h && last.get(pid) ? h - last.get(pid)! : 0;
-    // Ore is the prize; shield is the work; defenders and an awake owner are the risk.
-    const score = o * 10 / Math.max(1, Math.log10(Math.max(10, sh)) * 2) / (1 + (planet?.structs ?? 0) * 0.15) * (idle > 2250 ? 1.5 : 1);
-    list.push({ playerId: pid, name: p.name || pid, guildId: p.guildId, planetId: p.planetId, ore: o, shield: sh, structs: planet?.structs ?? 0, idle, score });
+    if (!(o > 0) || !p?.planetId || friendly(pid, p.guildId) || store.planets.get(p.planetId)?.active === false) continue;
+    const f = store.fleets.get(p.fleetId);
+    list.push({ playerId: pid, name: p.name || pid, guildId: p.guildId, planetId: p.planetId,
+      ore: o, shield: shield.get(p.planetId) ?? 0, idle: idle(last.get(pid)), queued: occupied.has(p.planetId),
+      defence: defence(f, f?.commandStruct ? snap?.structFull(f.commandStruct) : null) });
   }
-  list.sort((a, b) => b.score - a.score);
-  cache = { at: Date.now(), list: list.slice(0, 60) };
-  return cache.list;
+  return list;
+}
+
+async function fleetOf(p: RawPlayer, signal?: AbortSignal) {
+  if (!p.fleetId) return;
+  const fleet = await lcd.fleet(p.fleetId, signal);
+  if (fleet?.id !== p.fleetId || fleet.owner !== p.id) throw new Error('Fleet ownership changed. Scan again.');
+  return fleet;
+}
+
+/** A completed world and its owner's new home must never be treated as the same target. */
+export async function scout(planetId: string, signal?: AbortSignal): Promise<Scout> {
+  if (!/^2-\d+$/.test(planetId)) throw new Error('Enter a planet ID such as 2-42.');
+  const { Planet: w, planetAttributes: a } = await lcd.planet(planetId, signal);
+  if (w.id !== planetId || !['active', '0'].includes(w.status) || !w.owner) throw new Error('This planet is no longer active.');
+  const { Player: p, gridAttributes: g } = await lcd.player(w.owner, signal);
+  if (p.id !== w.owner || p.planetId !== planetId) throw new Error('The owner has moved to a new planet.');
+  const fleet = await fleetOf(p, signal);
+  const command = fleet?.status === 'onStation' ? fleet.commandStruct : '';
+  const ship = command ? await lcd.struct(command, signal) : null;
+  if (ship && (ship.Struct.owner !== p.id || ship.Struct.locationId !== fleet?.id || ship.Struct.id !== command))
+    throw new Error('The defending fleet changed. Scout again.');
+  const shield = num(a?.planetaryShield), range = raidRange(shield);
+  if (!Number.isSafeInteger(shield) || !Number.isSafeInteger(num(g?.ore))) throw new Error('Incomplete planet report.');
+  // The home fleet occupies no visitor slot. A front visitor alone fills a
+  // default planet, even on older responses that omit the numeric counters.
+  const visitors = Math.max(w.locationListStart ? 1 : 0, num(w.locationListCount));
+  const capacity = 1 + num(w.locationListExtra);
+  if (!Number.isSafeInteger(visitors) || !Number.isSafeInteger(capacity) || capacity < 1)
+    throw new Error('Could not verify visitor capacity. Scout again.');
+  return {
+    playerId: p.id, planetId, name: p.name || p.id, guildId: p.guildId, ore: num(g?.ore), shield,
+    idle: idle(num(g?.lastAction)), queued: visitors > 0, visitor: w.locationListStart || '', visitors, capacity,
+    defence: fleet ? defence(fleet, ship) : 'missing', command, layer: ship?.Struct.operatingAmbit || '',
+    hidden: !!(ship?.structAttributes?.isHidden || (num(ship?.structAttributes?.status) & 16)),
+    health: num(ship?.structAttributes?.health), guards: ship?.structDefenders?.length || 0,
+    cannons: num(a?.defensiveCannonQuantity), firstBlock: range ? ageFor(range, OPENING_BITS) : 0,
+  };
+}
+
+/** An example of a weapon with the required reach. This says nothing
+ * about arrival, charge, successful shots or an intervening guard. */
+export function weaponForLayer(s: OwnedStruct, layer: string, hidden = false) {
+  const from = s.ambit as Ambit, to = layer as Ambit, type = s.type;
+  if (!type || !AMBITS.includes(from) || !AMBITS.includes(to) || (hidden && from !== to)) return;
+  return WEAPON_SYSTEMS.find(ws => hasWeapon(type, ws) && canTargetAmbit(type, ws, from, to));
+}
+
+/** Planet cannons stay at home. Only ships in a hidden target's layer can aim at it. */
+export function fleetWeapons(p: PlayerState, layer: string, hidden = false) {
+  const ships = [...p.structs.values()].filter(s => s.locationId === p.fleetId && s.built && s.online && !s.destroyed);
+  const guns = ships.filter(s => weaponForLayer(s, layer, hidden));
+  return { ships, guns, escorts: guns.filter(s => s.id !== p.fleet?.commandStruct && s.typeId !== 1) };
+}
+
+export function coverage(p: PlayerState, layer: string, hidden = false) {
+  const { ships, guns, escorts } = fleetWeapons(p, layer, hidden);
+  return { ships: ships.length, guns: guns.length, escorts: escorts.length };
+}
+
+function departureBlock(p: PlayerState, target: Scout, moving: boolean): string {
+  if (moving) return 'A fleet move is already in your orders.';
+  if (!p.online) return 'Restore power at your base before deploying.';
+  if (!p.fleet || !p.fleetId) return 'Your fleet has not loaded. Refresh your base.';
+  const cmd = p.structs.get(p.fleet.commandStruct);
+  if (!cmd || cmd.destroyed) return 'Your fleet needs a Command Ship.';
+  if (!cmd.built) return 'Finish building your Command Ship first.';
+  if (!cmd.online) return 'Power up your Command Ship at your base.';
+  if (p.fleet.locationId === target.planetId) return 'Your fleet is already here.';
+  if (p.planetId === target.planetId || target.playerId === p.playerId) return 'This is your own planet.';
+  return '';
+}
+
+export function raidBlock(p: PlayerState, target: Scout, moving: boolean): string {
+  return departureBlock(p, target, moving) || (queueFull(target) ? 'Visitor slots full. Wait for a fleet to leave or pick another target.' : '');
+}
+
+/** Watch advice only. Being away permits onward travel, but it costs
+ * the current visit. A guard link alone doesn't prove readiness. */
+export function raidAssessment(p: PlayerState | null, t: Scout, moving: boolean, friendly: boolean) {
+  const fleet = p?.fleet;
+  const confirmed = p && fleet && fleet.id === p.fleetId && fleet.owner === p.playerId;
+  const at = confirmed && (fleet.status === 'away' || (fleet.status === 'onStation' && fleet.locationId === p.planetId))
+    ? fleet.locationId : '';
+  const here = at === t.planetId;
+  const leaving = fleet?.status === 'away' && at && !here ? at : '';
+  const home = p?.planet?.Planet;
+  const visitors = !!home?.locationListStart || num(home?.locationListCount) > 0;
+  const weapons = confirmed ? fleetWeapons(p, t.layer, t.hidden) : { ships: [], guns: [], escorts: [] };
+  const hold: string[] = [];
+  const block = p && departureBlock(p, t, moving);
+  if (block) hold.push(block);
+  if (friendly) hold.push('Friendly planet. Check with your crew.');
+  if (queueFull(t) && !here) hold.push('All visitor slots are occupied. Wait for a departure.');
+  if (!t.ore) hold.push('No ore to take.');
+  if (!t.firstBlock) hold.push('The raid puzzle cannot open at this shield level.');
+  if (visitors) hold.push('Visitors at home. Check your defenses.');
+  if (p?.ore) hold.push(p.ore + ' ore exposed at home · ' + t.ore + ' at target. Refine before sailing.');
+  if (confirmed && p.online && t.defence === 'armed' && !weapons.escorts.length) hold.push(weapons.guns.length ?
+    'Only your flagship has range. Losing it ends the raid.' :
+    t.hidden ? 'Concealed flagship. Bring an escort in ' + t.layer + '.' : 'No online ship can reach the flagship.');
+  if (p && (!confirmed || !at || !home || home.id !== p.planetId || home.owner !== p.playerId || t.defence === 'unknown'))
+    hold.push('Incomplete readings. Verify both planets.');
+  return { ...weapons, hold, here, leaving, at, visitors };
+}
+
+/** Re-read the moving commander and their flagship directly. Never assume that
+ * the UI's last empire update is still accurate when reviewing a live order. */
+export async function checkFleet(p: PlayerState) {
+  const { Player: owner, gridAttributes: grid } = await lcd.player(p.playerId);
+  if (owner.id !== p.playerId || owner.fleetId !== p.fleetId || owner.planetId !== p.planetId || owner.guildId !== p.guildId)
+    throw new Error('Your commander changed. Refresh your base.');
+  const fleet = await fleetOf(owner);
+  if (!fleet?.commandStruct || fleet.commandStruct !== p.fleet?.commandStruct || fleet.locationId !== p.fleet.locationId || fleet.status !== p.fleet.status)
+    throw new Error('Your fleet moved or its Command Ship changed. Refresh your base.');
+  const [ship, home] = await Promise.all([lcd.struct(fleet.commandStruct), p.planetId ? lcd.planet(p.planetId) : null]);
+  if ((home?.Planet.locationListStart || '') !== (p.planet?.Planet.locationListStart || ''))
+    throw new Error('The visitor queue at home changed. Check your base before sailing.');
+  if (ship.Struct.owner !== owner.id || ship.Struct.locationId !== fleet.id || ship.Struct.id !== fleet.commandStruct ||
+      shipState(fleet, ship) !== 'armed')
+    throw new Error('Your Command Ship must be online to sail.');
+  const need = big(grid?.load) + big(grid?.structsLoad) - big(grid?.capacity);
+  if (need > 0n) {
+    const sub = owner.substationId ? await lcd.entity<{ gridAttributes?: { connectionCapacity?: string } }>('substation', owner.substationId) : null;
+    if (need > big(sub?.gridAttributes?.connectionCapacity)) throw new Error('Your base needs more power.');
+  }
+  const ore = num(grid?.ore);
+  if (!Number.isSafeInteger(ore)) throw new Error('Could not verify your stored ore.');
+  return ore;
+}
+
+/** Compare only the parts of a report that change a raid decision. The owner's
+ * last move is shown in blocks and naturally ages as the user reads the card. */
+export function sameRaid(a: Scout, b: Scout) {
+  return (['playerId', 'planetId', 'guildId', 'ore', 'visitor', 'visitors', 'capacity', 'shield', 'defence', 'command', 'layer',
+    'health', 'guards', 'hidden', 'cannons'] as const).every(k => a[k] === b[k]);
 }

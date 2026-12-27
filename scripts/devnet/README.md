@@ -76,3 +76,19 @@ The vault passphrase the scripts use is `devnet-pass-123`.
   session cookie is `SameSite=Lax` like a real guild's, so the browser sends it only within the same
   site, and 127.0.0.1 on any port is one site.
 - `pnpm devnet:vite` runs with `VITE_GRASS_URL=off` (no public GRASS feed).
+
+## Campaign journey on a disposable devnet
+
+This optional write test creates fresh identities with the local guild. Use a **new disposable devnet home** and a local binary built from v0.24.0. The setup script resets the home it is given. For the short test days used here, start the chain with these environment values in the same shell.
+
+```bash
+export DEVNET_HOME="$(mktemp -d)/node"
+export STRUCTSD=/tmp/bin/structsd
+BLOCK_TIME=210ms DAY_SECONDS=24 STEP_WORK=10000000 bash scripts/devnet/setup.sh all
+npm run test:devnet:campaign
+bash scripts/devnet/setup.sh stop
+```
+
+The test requires the default local ports, the devnet chain ID and the loopback mock guild. It supplies its own private Vite build and Chrome profiles. The first profile claims a planet, orders both rigs and repeats real activations until one ore becomes one Alpha. Then it builds a Tank through the shipyard, activates it only if needed and goes on patrol. The second profile scouts a local planet outside the ore shortlist, checks the friendly warning, deploys and verifies the move on chain. It ends at arrival. The test does not sell a ship or claim raid loot.
+
+To run only the deployment check, use `node scripts/devnet/campaign.mjs --sortie`. The legacy `e2e.mjs` walkthrough predates the hangar and campaign.

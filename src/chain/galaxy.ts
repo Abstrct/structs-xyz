@@ -113,6 +113,12 @@ export class Snapshot {
     const r = this.structs.get(id);
     if (!r) return false;
     this.at.get(r.locationId)?.delete(id);
+    // A sold hull leaves both ends of its defence assignments immediately.
+    const protectedIndex = this.sattrs.get(id)?.[S_PROTECTED];
+    if (protectedIndex) this.guards.get(protectedIndex)?.delete(id);
+    const index = idIndex(id);
+    for (const defender of this.guards.get(index) ?? []) this.setStructAttr(defender, S_PROTECTED, 0);
+    this.guards.delete(index);
     this.sattrs.delete(id);
     return this.structs.delete(id);
   }
@@ -257,6 +263,14 @@ export class Snapshot {
         }
         // Sold to a Fleet Depot: gone at once, its slot free (a destroyed one leaves a wreck).
         case 'EventFleetDepotShipOut': changed = this.dropStruct(String(rec('eventFleetDepotShipOutDetail').structId ?? '')) || changed; break;
+        case 'EventStructDestroyed': {
+          const id = String(rec('eventStructDestroyedDetail').structId ?? '');
+          if (!this.structs.has(id)) break;
+          const status = this.sattrs.get(id)?.[S_STATUS] ?? 0;
+          changed = this.setStructAttr(id, S_STATUS, (status | 32) & ~ONLINE) || changed;
+          break;
+        }
+        case 'EventDelete': changed = this.dropStruct(String(d.objectId ?? ev.data)) || changed; break;
         case 'EventStructAttribute': { const r = rec('structAttributeRecord'); changed = this.putAttribute('struct', String(r.attributeId ?? ''), r.value) || changed; break; }
         case 'EventPlanetAttribute': { const r = rec('planetAttributeRecord'); changed = this.putAttribute('planet', String(r.attributeId ?? ''), r.value) || changed; break; }
         case 'EventGrid': { const r = rec('gridRecord'); changed = this.putAttribute('grid', String(r.attributeId ?? ''), r.value) || changed; break; }
@@ -386,6 +400,8 @@ class Galaxy {
   private listeners = new Set<() => void>();
   /** A live feed dropped since the copy was walked: changes may have been missed. */
   private broken = false;
+  /** A disconnect invalidates both the current copy and any read already underway. */
+  private gaps = 0;
   /** Failed walks in a row, and when the next may start. */
   private failures = 0;
   private nextTry = 0;
@@ -414,7 +430,7 @@ class Galaxy {
     if (!this.enabled) return null;
     this.wantedUntil = Date.now() + WANT_MS;
     this.listen();
-    if (!this.snap && !this.walking && Date.now() >= this.nextTry) void this.refresh();
+    if ((!this.snap || this.broken) && !this.walking && Date.now() >= this.nextTry && live.state === 'live') void this.refresh();
     return this.ready ? this.snap : null;
   }
 
@@ -437,13 +453,13 @@ class Galaxy {
     // Neither feed replays what it missed while down: a drop distrusts the copy, and coming back
     // walks again (while a screen still wants it).
     live.onState((st) => {
-      if (st !== 'live') { if (this.snap || this.walking) this.broken = true; }
-      else if (this.broken && Date.now() < this.wantedUntil) void this.refresh();
+      if (st !== 'live') { this.broken = true; this.gaps++; }
+      else if (this.broken && Date.now() < this.wantedUntil && Date.now() >= this.nextTry) void this.refresh();
     });
     if (typeof setInterval !== 'undefined') setInterval(() => {
       const visible = typeof document === 'undefined' || !document.hidden;
       const due = Date.now() - this.takenAt >= REFRESH_MS || this.broken;
-      if (visible && due && Date.now() < this.wantedUntil && Date.now() >= this.nextTry) void this.refresh();
+      if (visible && due && live.state === 'live' && Date.now() < this.wantedUntil && Date.now() >= this.nextTry) void this.refresh();
       // Nobody has asked for a while: let the memory go.
       if (this.snap && Date.now() > this.wantedUntil + REFRESH_MS) { this.snap = null; this.takenAt = 0; }
     }, 30_000);
@@ -481,8 +497,8 @@ class Galaxy {
     this.pending = [];
     this.overflowed = false;
     const resets = this.resets;
-    // A drop from here on is a gap in the new copy too.
-    this.broken = false;
+    // Never trust the pre-disconnect copy just because its replacement has started.
+    const gaps = this.gaps;
     const api = session.api();
     await this.measureSkew(api);
     const begin = (minHeight: number) => {
@@ -510,14 +526,17 @@ class Galaxy {
         next = s;
       }
       if (this.overflowed) throw new Error('too much happened during the walk to replay');
+      if (gaps !== this.gaps) return;
       if (this.resets !== resets) next.lapse(RIG_TYPES);
       // What happened during the walk, onto the new copy, before anyone reads it.
       for (const f of this.pending || []) apply(next, f);
       this.snap = next;
+      this.broken = false;
       // Rows from before the reset may still be in there: due again at once.
       this.takenAt = this.resets === resets ? Date.now() : Date.now() - REFRESH_MS;
       this.error = '';
       this.failures = 0;
+      this.nextTry = 0;
       this.emit();
     } catch (e) {
       this.error = String((e as Error).message || e);

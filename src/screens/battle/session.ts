@@ -2,7 +2,7 @@
  * deciding after its reaction delay, one order per block from the player,
  * the simulator's stalemate rules, and the debrief tallies. Driven from the
  * frame loop so pause is just "stop calling update". */
-import { Chain, type Block, type Msg } from '../../sim/chain';
+import { Chain, type AttackDetail, type Block, type Msg } from '../../sim/chain';
 import { Ai, type Difficulty } from '../../sim/ai';
 import { CPU, YOU } from '../../sim/fleets';
 
@@ -43,6 +43,8 @@ export class BattleSession {
   executed: { height: number; signer: string; msg: Msg }[] = [];
   /** Damage dealt per struct, for the debrief's standout. */
   dealt: Record<string, number> = {};
+  /** Counterfire by target or guard, separate from ordered volleys. */
+  returned: Record<string, number> = {};
   fielded: Record<string, number> = {};
   elapsedMs = 0;
   private quietMoves = 0;
@@ -173,17 +175,22 @@ export class BattleSession {
     this.scheduleAi();
   }
 
-  private tallyAttack(d: any) {
+  private tallyAttack(d: AttackDetail) {
     const st = this.stats[d.attackerPlayerId];
     if (!st) return;
     st.attacks++;
+    const counter = (id: string, amount?: number) => {
+      const damage = Number(amount || 0);
+      st.countered += damage;
+      if (damage) this.returned[id] = (this.returned[id] || 0) + damage;
+    };
     // Multi-shot rows repeat the target's block/evade flags: count once per target.
     const perTarget = new Map<string, { blocked: boolean; evaded: boolean }>();
     for (const r of d.eventAttackShotDetail || []) {
       st.damage += Number(r.damage || 0);
       this.dealt[d.attackerStructId] = (this.dealt[d.attackerStructId] || 0) + Number(r.damage || 0);
-      st.countered += Number(r.targetCounteredDamage || 0);
-      for (const cd of r.eventAttackDefenderCounterDetail || []) st.countered += Number(cd.counterDamage || 0);
+      counter(r.targetStructId, r.targetCounteredDamage);
+      for (const cd of r.eventAttackDefenderCounterDetail || []) counter(cd.counterByStructId, cd.counterDamage);
       const t = perTarget.get(r.targetStructId) || { blocked: false, evaded: false };
       t.blocked ||= !!r.blocked; t.evaded ||= !!r.evaded;
       perTarget.set(r.targetStructId, t);

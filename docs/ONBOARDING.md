@@ -16,7 +16,7 @@ the page; `server/serve.mjs` only serves static files.
 | Vault (key storage) | `src/wallet/vault.ts`, `src/wallet/devicekey.ts`, `src/wallet/wallet.ts` |
 | Guild signup | `src/game/onboard.ts` → `joinGuild()` |
 | Background enlist | `src/game/enlist.ts` |
-| UI: lobby setup | `src/screens/lobby/setup.ts` (droid → name → guild → arrival) |
+| UI: lobby setup | `src/screens/lobby/setup.ts` (droid → name → guild → review → arrival) |
 | UI: vault modal | `src/ui/vault.ts` (enlist, import, unlock, accounts) |
 | Signing in to a guild later | `src/guild/session.ts` |
 | Local test guild | `scripts/devnet/mock-guild.mjs` |
@@ -27,19 +27,27 @@ the page; `server/serve.mjs` only serves static files.
 
 ```
 lobby setup (src/screens/lobby/setup.ts)
-  droid   – roll a portrait (pfp attrs), kept in sessionStorage as a draft
-  name    – 2–20 chars [A-Za-z0-9 _.-], "a game name, never your real name"
+  droid   – step through layers or roll a portrait, kept in sessionStorage as a draft
+  name    – 3–20 characters [A-Za-z0-9_-], a public game name
   guild   – guilds that can take signups, biggest first, already selected
-  launch  → enlist(name, guildId, guildName, index, pfpAttrs)
-  arrival – the guild's steps tick by; the player can practise meanwhile; the lift opens when the player id lands
+  review  – check the account, guild and amount sent before signing
+  launch  – Join & launch calls enlist(name, guildId, guildName, index, pfpAttrs)
+  arrival – follow the guild's progress, try a lesson or practice, retry a stalled request
+  landed  – save the recovery phrase, then choose Go to base or Concourse
 ```
 
-The vault modal (`openVault()`) has the same form in a smaller layout, plus **Import** and
-**Restore** for players who already have a recovery phrase.
+The vault modal (`openVault()`) also offers a compact name and guild form and an import flow.
+Both forms use `src/game/commanderName.ts`. The reference web app checks Unicode letters in
+JavaScript, while its PHP `RegexPattern::USERNAME` lacks the UTF-8 flag. The shared validator
+uses the ASCII alphabet accepted by both for new signups. Existing names are left alone.
+Field keys open the account switcher so a player can choose their commander.
 
-There's no separate account-creation step and no phrase to copy first. Clicking Launch creates
+There's no separate account-creation step and no phrase to copy first. Clicking **Join & launch** creates
 the key if there isn't one. After the commander lands, the lobby reminds the player to save the
 recovery phrase until they've backed it up (`wallet.backedUp`).
+
+**Go to base** opens the campaign at `/command`. Its **Map** button opens the planet at
+`/planet/<id>`. **Concourse** takes the lift up to the social plaza.
 
 ---
 
@@ -207,7 +215,8 @@ signature the player made.
       every 3 s ×5, then every 6 s, ~4 min total
       → playerId lands → wallet.setAccount(index, { playerId })
 
-6. If the player has no planet: queue MsgPlanetExplore, which the player signs from now on
+6. Read the new player. If the matching account still has no planet and no pending
+   Explore, queue MsgPlanetExplore. A failed read leaves Claim home to the campaign.
 ```
 
 ### Signature format (shared by every guild-stack message)
@@ -225,7 +234,10 @@ compressed public key. See `wallet.signMessage()`.
 - `navigator.locks` (`'structs-enlist'`) makes sure only one tab talks to the guild. Other tabs
   just poll for the player.
 - A `GuildBlockedError` (the guild refuses this site) isn't retried. The UI offers another guild.
-- The droid portrait goes with the signup, so the commander has it from the first block.
+- The request includes the droid portrait and sends zero Alpha. The guild's
+  `joinInfusionMinimum` is separate from this proxy request. A portrait fallback is
+  scoped to the completed signup. Unlocking or restoring a commander cannot publish a
+  random draft from the hangar.
 
 ### Replicants use the same path
 

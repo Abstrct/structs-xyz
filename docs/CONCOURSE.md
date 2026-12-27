@@ -5,12 +5,13 @@ The lobby at `/lobby`. Your PFP is a droid you walk around a round plaza in, the
 ## Getting in
 
 - **A commander with a player:** PRESS START goes straight to the lobby. Settings › Start in the lobby switches it off, so the title's doors show instead (`startIn` in `src/core/settings.ts`).
-- **A visitor:** keeps the title's doors, with Battle focused (the playtest bot needs this). The first door is **Join**, which opens player setup in the hangar under the plaza:
-  1. Build a droid: each PFP layer can be stepped through, or press Roll.
-  2. Pick a name.
-  3. Pick a guild.
-  4. Launch. The guild signup carries the droid as `pfp_client_render_attributes`, so it's on chain from the player's first block.
-- **The arrival bay:** shows the signup's steps while the guild creates the player, and offers a practice battle and a lesson while you wait. When the player lands, *Rise to the Concourse* takes the lift up.
+- **A visitor** starts with Battle focused. **Join** opens the hangar under the plaza. Choose **Restore** if you already have a recovery phrase.
+  1. Build a droid. Step through each portrait layer, roll a new combination or undo the last change. Drag the model to turn it around and tap it for an emote.
+  2. Pick a public game name using 3–20 letters (A–Z), numbers, hyphens or underscores.
+  3. Choose a guild. The largest eligible guild appears first.
+  4. Review the commander, guild and Alpha sent. **Join & launch** signs the guild request. The request carries the selected droid in `pfp_client_render_attributes`.
+- **The arrival bay** shows the guild's progress. Try a lesson or practice battle while waiting. Return to the lobby to check a stalled request, retry or pick another guild.
+- **Once the commander lands**, save the recovery phrase in the vault. **Concourse** takes the lift upstairs. **Go to base** opens the campaign at `/command`. If the automatic planet check fails, retry from the base with **Claim home**. **Map** opens the planet at `/planet/<id>`.
 - **Players only:** a Matrix user without a commander (`@1-…`) gets no droid, balloon or log line here. The full Comms panel is unchanged.
 
 ## Code
@@ -30,9 +31,12 @@ The lobby at `/lobby`. Your PFP is a droid you walk around a round plaza in, the
 | `src/screens/lobby/tags.ts` | Nameplates, balloons, typing dots and edge chips, in the DOM. |
 | `src/screens/lobby/menus.ts` | The window kit: station dialogs, the ring menu, decks, stamps, emotes, phrases, profile cards, part rows. |
 | `src/screens/lobby/setup.ts` | Player setup and the arrival bay. |
-| `src/styles/dc-concourse.css` | The window kit, HUD, balloons and setup. |
+| `src/styles/dc-concourse.css` | The window kit, HUD and balloons. |
+| `src/styles/hangar.css` | The setup console and preview stage. The camera frames the space beside the console on desktop and above it on phones. |
 
 Tests: `scripts/droid.test.ts` covers every family combination (inside 1,800 triangles) and the family tables. `scripts/lobby.test.ts` covers room state, stamps, and the plaza plan.
+
+Run `node scripts/studio/hangar.mjs` for the offline browser journey from a fresh profile to the campaign. Set `STUDIO_HANGAR_SHOTS` to a directory to capture each step. The test uses a simulated guild directory, a keyless account and an in-memory queue.
 
 ## The look
 
@@ -43,6 +47,10 @@ Bloom only takes the lamps. Light strips burn at `LAMP` (2.6× white) and the lo
 The HUD has my plate (aura gem, name, power in use, charge) at the top left, the deck plate under it, and the three nearest droids under the map.
 
 ## Controls
+
+In the hangar, use the arrow keys or D-pad to change parts and select a guild. X rolls a droid or a name. Escape or B goes back. Start advances to review. On the review screen, Start focuses **Join & launch**. A, Enter or a tap on the button confirms.
+
+### Plaza controls
 
 | Action | Keyboard | Pad | Touch |
 |---|---|---|---|

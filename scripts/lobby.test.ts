@@ -1,7 +1,9 @@
 /* The Concourse, offline: the chat model keeps the lobby's own room state (where each droid last
  * stood) and reads stamps; outgoing stamps carry their field and a readable body; the plaza's plan
  * gives everyone a stable home spot clear of the stations, and nobody walks through a wall. */
+import { deepStrictEqual } from 'node:assert/strict';
 import * as THREE from 'three';
+import { chevron } from '../src/screens/lobby/chevron';
 import { applySync, emptyState } from '../src/chat/model';
 import { messageContent } from '../src/chat/format';
 import { STATIONS, COLLIDERS, WALK_R, SPAWN, INSTRUCTOR, ACADEMY, homeSpot, clampWalk } from '../src/screens/lobby/layout';
@@ -45,6 +47,26 @@ ok(r.byId.get('$b')?.stamp === undefined, 'a malformed stamp is dropped');
 const c = messageContent({ msgtype: 'm.emote', body: 'waves', stamp: 'hi' });
 ok(c['xyz.structs.stamp'] === 'hi' && c.body === 'waves' && c.msgtype === 'm.emote', 'stamps go out with a readable body');
 ok(!('xyz.structs.stamp' in messageContent({ msgtype: 'm.text', body: 'hi' })), 'plain text carries no stamp');
+
+// The two capsule pieces must keep the original triangles, bevel lighting and UVs.
+// Keep the polygon extruder here, out of the engine downloaded on every screen.
+for (const part of ['hull', 'cut'] as const) {
+  const outline = part === 'hull'
+    ? [[2.5, 3.5], [10, 3.5], [13.5, 8], [10, 12.5], [2.5, 12.5], [6, 8]]
+    : [[6, 8], [3.8, 5.2], [8.1, 5.2], [10.3, 8], [8.1, 10.8], [3.8, 10.8]];
+  const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x - 8, 8 - y)));
+  const reference = new THREE.ExtrudeGeometry(shape, {
+    depth: part === 'hull' ? 1.2 : 1.8, bevelThickness: 0.25, bevelSize: 0.2, bevelSegments: 1,
+  });
+  const mesh = chevron(part);
+  deepStrictEqual(mesh.index, reference.index);
+  deepStrictEqual(mesh.groups, reference.groups);
+  for (const name of ['position', 'normal', 'uv']) {
+    deepStrictEqual(mesh.getAttribute(name).array, reference.getAttribute(name).array, part + ' ' + name);
+  }
+  mesh.dispose();
+  reference.dispose();
+}
 
 // The plan: a kiosk per hub, everything inside the rim.
 ok(HUBS.every((h) => STATIONS.some((s) => s.kind === 'kiosk' && s.hub === h.id)), 'every hub has a kiosk');

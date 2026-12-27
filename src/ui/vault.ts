@@ -1,7 +1,6 @@
 /* The Vault: enlist (a name and a guild — the key is made for you), import, unlock, manage
  * accounts, back up the recovery phrase, send alpha. One modal that changes shape with the
  * wallet's state. Every secret stays in this tab. */
-import '../styles/deck.css';
 import { canReach, reachableNow } from '../guild/transport';
 import { h, toast, copyText, confirmBox, portrait } from '../core/dom';
 import { audio } from '../core/audio';
@@ -12,8 +11,10 @@ import { balances } from '../wallet/tx';
 import { txq } from '../wallet/queue';
 import { formatAlpha } from '../core/util';
 import { loadGuilds, type GuildEntry } from '../game/onboard';
+import { NAME_RULE, validCommanderName } from '../game/commanderName';
 import { enlist, enlisting, retryEnlist } from '../game/enlist';
 import { store } from '../chain/store';
+import { lcd } from '../chain/lcd';
 import { empire } from '../game/empire';
 import { goTo } from '../core/nav';
 import { icon } from './icons';
@@ -54,6 +55,9 @@ export function openVault(view?: 'send' | 'join' | 'restore') {
     if (st === 'empty') { if (view === 'restore') { view = undefined; return renderImport(body, setBusy); } return renderEnlist(body, 0, setBusy); }
     if (st === 'locked') return renderUnlock(body, setBusy);
     if (view === 'send') { view = undefined; return renderSend(body, () => render()); }
+    // A field key acts for another player. Let the owner switch accounts even
+    // when this key itself has no player and the vault opens from a Join link.
+    if (wallet.active?.role === 'key') { view = undefined; return renderAccounts(body, render, setBusy); }
     if (view === 'join') { view = undefined; return renderEnlist(body, wallet.activeIndex, setBusy); }
     const e = enlisting.current;
     if (e && e.status !== 'done' && e.index === wallet.activeIndex && !wallet.active?.playerId) { showingProgress = true; return renderProgress(body, setBusy); }
@@ -251,7 +255,7 @@ function renderSend(body: HTMLElement, back: () => void) {
     if (/^0-\d+$/.test(q)) { resolved = q; who.textContent = `→ ${store.guildName(q) || q}’s guild vault`; return; }
     let pid = /^1-\d+$/.test(q) ? q : '';
     if (!pid && q.length > 1) for (const p of store.players.values()) if (p.name && p.name.toLowerCase() === q.toLowerCase()) { pid = p.id; break; }
-    const p = pid ? store.players.get(pid) || (await import('../chain/lcd').then((m) => m.lcd.player(pid)).then((r) => r.Player).catch(() => undefined)) : undefined;
+    const p = pid ? store.players.get(pid) || (await lcd.player(pid).then((r) => r.Player).catch(() => undefined)) : undefined;
     if (p) { resolved = p.id; who.textContent = `→ ${p.name || pid}’s vault (${pid})`; }
     else who.textContent = q ? 'Unknown recipient' : '';
   };
@@ -301,7 +305,7 @@ function renderEnlist(body: HTMLElement, index: number, setBusy: (b: boolean) =>
   // A page the browser doesn't trust can't hold a vault: said before anyone fills the form in.
   const insecure = insecurePage();
   if (insecure) err.textContent = insecure;
-  const ready = () => { go.disabled = !!insecure || !pick || name.value.trim().length < 2; };
+  const ready = () => { go.disabled = !!insecure || !pick || !name.value.trim(); };
   name.addEventListener('input', ready);
   // Drawn again once member counts arrive (the roster can load after the registry): the
   // biggest guild leads, and stays picked unless the player chose another.
@@ -334,9 +338,9 @@ function renderEnlist(body: HTMLElement, index: number, setBusy: (b: boolean) =>
   }).catch(() => list.replaceChildren(h('div', { class: 't-tiny c-enemy' }, 'Can’t reach the guilds right now, so you can’t enlist yet. Try again in a minute. Training battles and the Academy work without it.',
     h('span', { class: 'x-only' }, ' (The guild list could not be read from the chain.)'))));
   const submit = async () => {
-    if (!pick) return;
+    if (!pick || wallet.account(index)?.role === 'key') return;
     const nm = name.value.trim();
-    if (!/^[A-Za-z0-9 _.-]{2,20}$/.test(nm)) { err.textContent = 'Names are 2–20 letters, digits, spaces, _ . -'; audio.play('deny'); return; }
+    if (!validCommanderName(nm)) { err.textContent = NAME_RULE; audio.play('deny'); return; }
     go.disabled = true; go.textContent = 'Enlisting…'; setBusy(true);
     try {
       await enlist(nm, pick.id, pick.meta?.name || pick.id, index);
@@ -358,7 +362,7 @@ function renderEnlist(body: HTMLElement, index: number, setBusy: (b: boolean) =>
     h('label', { class: 'col' }, h('span', { class: 't-label c-hint' }, 'Name'), h('div', { class: 'row' }, name,
       h('button', { type: 'button', class: 'btn ghost', title: 'Pick a random game name', onclick: (e: Event) => { e.preventDefault(); name.value = randomName(); ready(); audio.play('select'); name.focus(); } }, h('span', { html: icon('replay', 16) }), 'Random')),
       // Safety stays on screen, in plain words.
-      h('span', { class: 't-tiny c-warn', title: 'Everyone in the galaxy will see it.' }, 'A game name, never your real name.')),
+      h('span', { class: 't-tiny c-warn', title: 'Everyone in the galaxy will see it.' }, 'A game name, never your real name. ', NAME_RULE)),
     h('span', { class: 't-label c-hint', title: 'Your guild is your team. The biggest one is picked for you: more people to help. Tap another to choose it instead. You can switch later.' }, 'Team'), pickHint, list, err,
     h('div', { class: 'row' },
       fresh ? h('button', { class: 'btn ghost', title: 'I already have a recovery phrase', onclick: () => renderImport(body, setBusy) }, h('span', { html: icon('lock', 16) }), 'Import')

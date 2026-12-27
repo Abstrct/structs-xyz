@@ -1,13 +1,13 @@
 {
   "id": "./",
-  "name": "Structs Command Deck",
+  "name": "Structs XYZ",
   "short_name": "Structs",
   "description": "Play Structs, the space strategy game on the Cosmos blockchain: train, learn, meet other commanders, then build, mine and raid for real. Phones, keyboards and gamepads.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0B1240",
-  "theme_color": "#0B1240",
+  "background_color": "#060f1f",
+  "theme_color": "#060f1f",
   "categories": ["games", "entertainment"],
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },

@@ -4,9 +4,9 @@
 
 import { TRACKS } from './learn';
 
-export const SITE_NAME = 'Structs Command Deck';
+export const SITE_NAME = 'Structs XYZ';
 export const SITE_TAGLINE = 'Play Structs, the space strategy game on the Cosmos blockchain, in your browser: a Dreamcast-style client that works on phones, keyboards and gamepads, with an Academy that teaches strategy, economics and technology as you play.';
-export const SITE_DESCRIPTION = 'Structs Command Deck: play Structs, the space strategy game on the Cosmos blockchain, free in your browser. Train in battles, learn strategy, economics and technology in the Academy, meet other commanders in the Concourse, then build, mine, refine and raid for real on chain. Works on phones, keyboards and gamepads.';
+export const SITE_DESCRIPTION = 'Structs XYZ: play Structs, the space strategy game on the Cosmos blockchain, free in your browser. Train in battles, learn strategy, economics and technology in the Academy, meet other commanders in the Concourse, then build, mine, refine and raid for real on chain. Works on phones, keyboards and gamepads.';
 
 export interface RouteDoc {
   /** The route's path, as linked and prerendered. */
@@ -117,6 +117,13 @@ export const ROUTES: RouteDoc[] = [
     description: 'The guild data layer: the live GRASS event stream, guild dossiers, leaderboards, raids and a ledger for any commander.',
     body: [
       'Intel reads the guild data layer. Activity is the GRASS event stream, live and public. Guild dossiers combine profile, power, bank and roster; leaderboards rank commanders; raids and the ledger follow the alpha.',
+    ],
+  },
+  {
+    path: '/watch', image: 'intel', title: 'Guild Watch',
+    description: 'Scout planets, test countermeasures and coordinate fleet decisions between guild shifts.',
+    body: [
+      'Compare two sightings, choose a hull that covers the threat and check the risk of leaving home. Save a handoff for the next shift or practise at all three stations.',
     ],
   },
   {

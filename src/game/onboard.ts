@@ -39,8 +39,13 @@ export async function guildCall<T = unknown>(guildId: string, path: string, init
 export async function joinGuild(index: number, guildId: string, username: string, onStep: (s: string) => void = () => {}, pfp?: Record<string, number>): Promise<string> {
   const acct = wallet.account(index);
   if (!acct) throw new Error('No such account');
+  // A replacement vault can reuse the same account index during a slow signup.
+  const checkAddress = () => {
+    if (wallet.account(index)?.address !== acct.address) throw new Error('Account changed during signup.');
+  };
   onStep('Checking the game');
   const known = await lcd.address(acct.address).catch(() => null);
+  checkAddress();
   if (known?.playerId && known.playerId !== '1-0') { wallet.setAccount(index, { playerId: known.playerId }); return known.playerId; }
   // A fresh address has proxyNonce 0; the chain checks the nonce it holds.
   const message = joinProxyProofInput(guildId, acct.address);
@@ -59,6 +64,7 @@ export async function joinGuild(index: number, guildId: string, username: string
   for (let i = 0; i < 40; i++) {
     await sleep(i < 5 ? 3000 : 6000);
     const a = await lcd.address(acct.address).catch(() => null);
+    checkAddress();
     if (a?.playerId && a.playerId !== '1-0') {
       wallet.setAccount(index, { playerId: a.playerId });
       onStep(`You are ${a.playerId}`);

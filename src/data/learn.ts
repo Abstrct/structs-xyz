@@ -36,7 +36,7 @@ export const HUBS: Hub[] = [
   {
     id: 'base', label: 'Base', tagline: 'Your planet, your robots, your next move', color: '#43CDB6',
     items: [
-      { path: '/command', label: 'My Base', desc: 'Build, mine and give orders. The advisor says what to do next.', needsKeys: true },
+      { path: '/command', label: 'My Base', desc: 'Build your colony, mine ore, refine alpha and launch a raid.', needsKeys: true },
       { path: '/ops/record', label: 'Rank & Missions', desc: 'Your rank, your XP and the mission ladder from first build to first raid.' },
       { path: '/ops/queue', label: 'Moves in Progress', desc: 'Every move you have sent, and whether it landed.', needsKeys: true },
     ],
@@ -64,6 +64,7 @@ export const HUBS: Hub[] = [
       { path: '/economy/power', label: 'Power', desc: 'How much energy you make versus how much you use.', needsKeys: true },
       { path: '/economy/fuel', label: 'Fuel', desc: 'Reactors, and the alpha you can put in them to make power.' },
       { path: '/economy/market', label: 'Energy Market', desc: 'Buy or sell energy. Compare prices to find a good deal.' },
+      { path: '/economy/depot', label: 'Fleet Depot', desc: 'Build and deliver your first shipment or outfit your fleet.' },
       { path: '/economy/banks', label: 'Banks', desc: 'Guild tokens, the alpha behind them, and swapping between them.' },
       { path: '/economy/transfers', label: 'Send & Balances', desc: 'What you own, and sending alpha to another player.', needsKeys: true },
     ],
@@ -72,6 +73,7 @@ export const HUBS: Hub[] = [
     id: 'team', label: 'Team', tagline: 'Your guild and your friends', color: '#B794F0',
     items: [
       { path: '/lobby', label: 'Concourse', desc: 'Walk the lobby as your droid and talk with other commanders out loud.' },
+      { path: '/watch', label: 'Guild Watch', desc: 'Scout a planet, test a ship or call a hold. Pass the watch to your guild.' },
       { path: '/comms', label: 'Chat', desc: 'Talk with your guild. Every planet and fleet has its own channel too.' },
       { path: '/guild', label: 'Guild Hall', desc: 'Your team: members, ranks, invites and who may act for you.' },
       { path: '/intel/guilds', label: 'All Guilds', desc: 'Every guild in the galaxy, with its members and power.' },
@@ -101,7 +103,7 @@ export function hubFor(path: string, homePlanet?: string | null): HubId | null {
   if (p.startsWith('/forge')) return 'lab';
   if (p.startsWith('/sim') || p.startsWith('/combat') || p.startsWith('/codex')) return 'battle';
   if (p.startsWith('/economy')) return 'trade';
-  if (p.startsWith('/comms') || p.startsWith('/guild') || p.startsWith('/intel/guild') || p.startsWith('/lobby')) return 'team';
+  if (p.startsWith('/watch') || p.startsWith('/comms') || p.startsWith('/guild') || p.startsWith('/intel/guild') || p.startsWith('/lobby')) return 'team';
   return 'explore';
 }
 
@@ -215,9 +217,9 @@ export const GUIDES: Record<string, Guide> = {
     { keys: 'Drag the model to turn it.', touch: 'Drag the model to turn it.', pad: 'A on Fly tries it in battle.' },
     'Matchups: who beats whom.'], 'units'),
   command: guide('My Base', 'Your base and fleet.', [
-    'No commander? Enlist: free, in seconds.',
-    press('an empty + slot', 'to build.', 'builds there.'),
-    'The big card is your best next move.']),
+    'Create a droid and choose a guild.',
+    'Select an operation for your next move.',
+    'Map opens the world. Deck shows every slot.']),
   economy: guide('Trade', 'Energy, fuel, the market, banks and sending alpha.', [
     'Power: is supply bigger than use?',
     'Market: compare prices before you buy.',
@@ -230,6 +232,10 @@ export const GUIDES: Record<string, Guide> = {
     'Use Matrix already? Paste its token here.',
     'Be kind. Never share your recovery phrase.',
     'Type @ to mention someone.'], 'keys'),
+  watch: guide('Guild Watch', 'Take a shift for your guild.', [
+    'Choose Brief me to catch up on recent crew activity.',
+    'Pick a station. Try a drill or work in the field.',
+    'Use Handoffs to share reports. Recheck before acting.']),
   guild: guide('Guild Hall', 'Your team and its ranks.', [
     'See every member and their rank.',
     'Ask to join another guild.',

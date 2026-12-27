@@ -1,0 +1,41 @@
+.gw-verdict {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  --tint: var(--ice);
+  border-left: 3px solid var(--tint);
+  background: linear-gradient(95deg, #53cbb219, transparent);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.gw-verdict.wait { --tint: #ffc18b; background: linear-gradient(95deg, #ff9e551f, transparent); }
+.gw-verdict h2 { font-size: clamp(21px, 2vw, 29px); margin-top: 3px; }
+.gw-roster .gw-row { border-top: 1px solid var(--edge); }
+.gw-roster .gw-row span:last-child { color: var(--ice); }
+.gw-verdict ~ .gw-buttons { margin-bottom: 0; }
+.gw-after {
+  padding: 15px; margin: 10px 0; border: 1px solid var(--edge); border-left: 3px solid var(--tint);
+  border-radius: 3px 12px 12px 3px; background: linear-gradient(100deg,#061522,#081c31ec 69%,#071829ab),var(--scene) center / cover;
+}
+.gw-after h2 { margin: 10px 0 6px; }
+.gw-after .gw-row { flex-wrap: wrap; gap: 5px 10px; }
+.gw-after .gw-row b { font-size: 15px; display: flex; align-items: center; gap: 6px; color: var(--tint); }
+.gw-after .gw-note { margin: 0 0 12px; color: #e6f1fc; }
+.gw-both .gw-compare td { font-variant-numeric: tabular-nums; vertical-align: top; }
+.gw-both td b { color: var(--ice); }
+@media (max-width: 420px) {
+  .gw-both .gw-compare :is(th,td) { font-size: 13px; padding-inline: 3px; }
+  .gw-both.gw-entry { padding-inline: 6px; }
+}
+.gw-save .gw-both + .gw-buttons .gw-btn { flex: 1 1 138px; }
+.gw-save .gw-both + .gw-buttons [aria-pressed=true] { background: #17473e; color: var(--ice); }
+.gw-prepare { border-top: 1px solid var(--edge); padding-top: 12px; margin-top: 12px; }
+.gw-prepare .gw-buttons { margin-top: 5px; }
+.gw-prepare .gw-btn { flex: 1 1 155px; }
+.gw-draft:not(:empty) { max-width: 320px; margin: 12px 0; padding: 10px; background: #062033; border-left: 2px solid var(--tint); }
+.gw-draft .gw-note { margin: 4px 0; }
+@media (max-width: 460px) {
+  .gw-verdict ~ .gw-buttons { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,105px),1fr)); align-items: stretch; }
+  .gw-verdict ~ .gw-buttons .gw-btn { padding-inline: 6px; }
+  .gw-verdict .gw-icon { display: none; }
+}

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { StreakPass } from '../gfx/streaks';
 import { rumble } from './pad';
+import { FrameBudget, renderRatio, type Look, type Quality } from './render';
+export type { Look } from './render';
 
 /** The renderer's current pixel ratio, shared by every point-sprite shader
  * (gl_PointSize is in device pixels). Updated on resize and quality change. */
@@ -32,6 +32,10 @@ export interface Screen {
   readonly bloom?: { strength: number; radius: number; threshold: number };
   /** Anamorphic lens streak strength through hot highlights (default 0.22; 0 for none). */
   readonly streaks?: number;
+  /** A fully opaque overlay is covering the scene. Keep the screen ticking for input and timers. */
+  readonly occluded?: boolean;
+  /** The scene is still. Preserve its last frame until resize, capture or motion resumes. */
+  readonly atRest?: boolean;
   enter(params: Record<string, string>): void | Promise<void>;
   exit(): void;
   update(dt: number, time: number): void;
@@ -65,10 +69,12 @@ const SanitizeShader = {
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
+    uLinear: { value: false },
+    uDither: { value: false },
     uTime: { value: 0 },
     uVignette: { value: 0.9 },
-    uAberration: { value: 0.00055 },
-    uGrain: { value: 0.03 },
+    uAberration: { value: 0.00028 },
+    uGrain: { value: 0.02 },
     uSharpen: { value: 0.22 },
     uMaterialize: { value: 0 },
     uFlash: { value: 0 },
@@ -81,12 +87,16 @@ const GradeShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
+    uniform bool uLinear, uDither;
     uniform float uTime, uVignette, uAberration, uGrain, uFlash, uSharpen, uMaterialize;
     uniform vec3 uFlashColor;
     uniform vec2 uResolution;
     varying vec2 vUv;
     float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
     float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+    float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+    float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+    float ok(float x) { return isnan(x) || isinf(x) ? 0.0 : x; }
     vec3 grade(vec3 c) {
       float l = luma(c);
       // Split tone: shadows sink toward deep teal-navy, highlights warm a hair.
@@ -107,17 +117,23 @@ const GradeShader = {
       }
       vec2 c = uv - 0.5;
       float r2 = dot(c, c);
-      vec2 off = c * r2 * (uAberration + m * 0.01) * 12.0;
       vec3 col;
-      col.r = texture2D(tDiffuse, uv + off).r;
-      col.g = texture2D(tDiffuse, uv).g;
-      col.b = texture2D(tDiffuse, uv - off).b;
-      vec2 px = 1.0 / uResolution;
-      vec3 nb = texture2D(tDiffuse, uv + vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, uv - vec2(px.x, 0.0)).rgb
-              + texture2D(tDiffuse, uv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, uv - vec2(0.0, px.y)).rgb;
-      col = max(col + (col - nb * 0.25) * uSharpen, 0.0);
+      if (uLinear) {
+        // One tap on the compact path. Three injects the screen's ACES and sRGB functions.
+        vec3 raw = texture2D(tDiffuse, uv).rgb;
+        col = linearToOutputTexel(vec4(toneMapping(vec3(ok(raw.r), ok(raw.g), ok(raw.b))), 1.0)).rgb;
+      } else {
+        vec2 off = c * r2 * (uAberration + m * 0.01) * 12.0;
+        col.r = texture2D(tDiffuse, uv + off).r;
+        col.g = texture2D(tDiffuse, uv).g;
+        col.b = texture2D(tDiffuse, uv - off).b;
+        vec2 px = 1.0 / uResolution;
+        vec3 nb = texture2D(tDiffuse, uv + vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, uv - vec2(px.x, 0.0)).rgb
+                + texture2D(tDiffuse, uv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, uv - vec2(0.0, px.y)).rgb;
+        col = max(col + (col - nb * 0.25) * uSharpen, 0.0);
+      }
       col = grade(col);
-      float vig = smoothstep(0.95, 0.18, r2 * uVignette * 1.6);
+      float vig = 1.0 - smoothstep(0.18, 0.95, r2 * uVignette * 1.6);
       col *= mix(0.5, 1.0, vig);
       float scan = 0.992 + 0.008 * sin(vUv.y * uResolution.y * 1.5 + uTime * 6.0);
       col *= scan;
@@ -131,57 +147,41 @@ const GradeShader = {
         float n = hash(cell + 0.37) * 0.7 + (1.0 - vUv.y) * 0.3;
         float th = m * 1.15 - 0.075;
         float vis = smoothstep(th, th + 0.03, n);
-        float edge = smoothstep(0.03, 0.0, abs(n - th - 0.012)) * step(0.001, m);
+        float edge = (1.0 - smoothstep(0.0, 0.03, abs(n - th - 0.012))) * step(0.001, m);
         col = col * vis + vec3(0.26, 0.80, 0.71) * edge * 0.55;
       }
       col = mix(col, uFlashColor, uFlash);
+      if (uDither) {
+        // Dreamcast RGB565 with a 4×4 ordered dither in drawing-buffer pixels.
+        vec3 levels = vec3(31.0, 63.0, 31.0);
+        col = floor(clamp(col, 0.0, 1.0) * levels + bayer4(gl_FragCoord.xy)) / levels;
+      }
       gl_FragColor = vec4(col, 1.0);
     }
   `,
 };
 
-/* The Dreamcast look, last in the chain: the picture is drawn at about 480 lines (the console's
- * 640×480) and leaves in 16-bit colour (RGB565), with a 4×4 ordered dither standing in for the
- * banding, as the PowerVR's framebuffer did. Dither cells are in drawing-buffer pixels. */
-const DcShader = {
-  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uOn: { value: 1 } },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float uOn;
-    varying vec2 vUv;
-    float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
-    float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
-    void main() {
-      vec3 c = clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1.0);
-      vec3 levels = vec3(31.0, 63.0, 31.0);
-      vec3 q = floor(c * levels + bayer4(gl_FragCoord.xy)) / levels;
-      gl_FragColor = vec4(mix(c, min(q, 1.0), uOn), 1.0);
-    }
-  `,
-};
-
-export type Look = 'dc' | 'modern';
-/** The look in force, for builders that size their meshes by it (Dreamcast budgets: ~60k triangles
- * a frame). Objects built before a change keep their detail; new ones follow. */
+/** Mesh budget only. Auto pairs the compact Dreamcast meshes (~60k triangles a frame)
+ * with a sharp modern display. Objects built before a change keep their detail. */
 export const LOOK = { dc: true };
 
 export class Engine {
   readonly renderer: THREE.WebGLRenderer;
   readonly canvas: HTMLCanvasElement;
-  private composer: EffectComposer;
-  private renderPass: RenderPass;
-  private bloomPass: UnrealBloomPass;
-  private streakPass: StreakPass;
+  private sceneTarget: THREE.WebGLRenderTarget;
+  private lightTarget: THREE.WebGLRenderTarget;
+  private displayTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  private sanitizePass = new ShaderPass(SanitizeShader);
+  private bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 1.0, 0.6, 0.2);
+  private streakPass = new StreakPass();
   private streakTarget = 0.22;
-  private gradePass: ShaderPass;
-  private dcPass: ShaderPass;
-  /** 'dc': ~480 lines, 16-bit dithered colour, no film effects. 'modern': full resolution and the film grade. */
-  look: Look = 'dc';
+  private outputPass = new OutputPass();
+  private gradePass = new ShaderPass(GradeShader);
+  look: Look = 'modern';
+  private quality: Quality = 'auto';
   private screen: Screen | null = null;
+  /** The router keeps one scene per screen, including screens off stage. */
+  private scenes = new Set<THREE.Scene>();
   /** Last frame's timestamp (ms); 0 until the first frame. */
   private lastFrame = 0;
   private elapsed = 0;
@@ -193,11 +193,14 @@ export class Engine {
   private soft = false;
   private materializeT = 0;
   private bloomTarget = { strength: 1.0, radius: 0.6, threshold: 0.2 };
-  private placeholderScene = new THREE.Scene();
-  /** Adaptive resolution: drop to 1× if frames stay slow. */
-  private maxPixelRatio = Math.min(window.devicePixelRatio, 2);
-  private perf = { t: 0, frames: 0, slow: 0 };
-  private placeholderCamera = new THREE.PerspectiveCamera();
+  private perf = new FrameBudget();
+  private needsDraw = true;
+  private lost = false;
+  private compact = false;
+  private samples: number;
+  private hdr: boolean;
+  private viewSize = new THREE.Vector2();
+  private beforeShake = new THREE.Vector3();
   /** Accessibility: no camera shake, no full-screen flashes. */
   reduceMotion = false;
   private bloomEnabled = true;
@@ -209,52 +212,118 @@ export class Engine {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.setClearColor(0x0b0f15, 1);
     // Counted per frame (all passes), not per render call: see stats.
     this.renderer.info.autoReset = false;
 
-    // A software rasteriser (SwiftShader, llvmpipe) shades and compiles on the CPU, starving the page
-    // itself: it renders at 1×, without MSAA, bloom or lens streaks.
+    // Multisample only the geometry. Fullscreen filters have no geometry edges,
+    // need no depth and never need to resolve a multisampled framebuffer.
     this.soft = softwareGL(this.renderer);
-    if (this.soft) { this.maxPixelRatio = 1; this.renderer.setPixelRatio(1); }
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: this.soft ? 0 : 4 });
-    this.composer = new EffectComposer(this.renderer, target);
-    this.renderPass = new RenderPass(this.placeholderScene, this.placeholderCamera);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 1.0, 0.6, 0.2);
-    this.gradePass = new ShaderPass(GradeShader);
-    this.dcPass = new ShaderPass(DcShader);
-    this.streakPass = new StreakPass();
-    this.composer.addPass(this.renderPass);
-    this.composer.addPass(new ShaderPass(SanitizeShader));
-    this.composer.addPass(this.streakPass);
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
-    this.composer.addPass(this.gradePass);
-    this.composer.addPass(this.dcPass);
-
-    if (this.soft) { this.streakPass.enabled = false; this.bloomPass.enabled = false; }
-
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    const type = this.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    const supported: Int32Array | null = gl.getInternalformatParameter(gl.RENDERBUFFER, this.hdr ? gl.RGBA16F : gl.RGBA8, gl.SAMPLES);
+    this.samples = this.soft ? 0 : supported?.find(n => n <= 4) ?? 0;
+    this.sceneTarget = new THREE.WebGLRenderTarget(1, 1, { type, resolveDepthBuffer: false });
+    this.lightTarget = new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false });
+    this.gradePass.renderToScreen = true;
+    document.addEventListener('visibilitychange', () => {
+      this.lastFrame = 0;
+      this.perf.reset();
+    });
+    canvas.addEventListener('webglcontextlost', () => {
+      this.lost = true;
+      this.releaseContext();
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = false;
+      this.lastFrame = 0;
+      this.perf.reset();
+      this.renderer.info.autoReset = false;
+      this.resize();
+    });
     window.addEventListener('resize', () => this.resize());
+    matchMedia('(pointer: coarse)').addEventListener('change', () => this.resize());
     this.resize();
   }
 
+  /** Three attaches disposal listeners to each geometry, texture and target it uploads.
+   * Release those listeners while the old context is lost. Otherwise the first screen
+   * change after recovery tries to delete old WebGL handles in the new context.
+   * This leaves the CPU copies intact for Three to upload on the next draw. */
+  private releaseContext() {
+    const releaseTexture = (v: unknown) => {
+      if (v instanceof THREE.Texture) (v.renderTarget ?? v).dispose();
+    };
+    const materials = new Set<THREE.Material>();
+    for (const scene of this.scenes) scene.traverse(obj => {
+      obj.userData.releaseContext?.();
+      const { geometry, material } = obj as THREE.Mesh;
+      geometry?.dispose();
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
+      if (Array.isArray(material)) material.forEach(m => materials.add(m));
+      else if (material) materials.add(material);
+    });
+    for (const mat of materials) {
+      Object.values(mat).forEach(releaseTexture);
+      if (mat instanceof THREE.ShaderMaterial) Object.values(mat.uniforms).forEach(u => releaseTexture(u.value));
+      mat.dispose();
+    }
+    this.sceneTarget.dispose();
+    this.lightTarget.dispose();
+    this.displayTarget.dispose();
+    this.sanitizePass.dispose();
+    this.streakPass.dispose();
+    this.bloomPass.dispose();
+    this.outputPass.dispose();
+    this.gradePass.dispose();
+  }
+
   resize() {
-    const w = window.innerWidth, h = window.innerHeight;
-    // The Dreamcast look draws about 480 lines whatever the window (never more than the cap).
-    const ratio = this.look === 'dc' ? Math.min(this.maxPixelRatio, Math.max(0.25, 480 / Math.max(1, h))) : this.maxPixelRatio;
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(ratio);
-    this.composer.setSize(w, h);
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    this.gradePass.uniforms.uResolution.value.set(size.x, size.y);
-    PIXEL_RATIO.value = this.renderer.getPixelRatio();
+    const w = Math.max(window.innerWidth, 1), h = Math.max(window.innerHeight, 1);
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const dc = this.look === 'dc';
+    LOOK.dc = dc || this.soft || this.quality !== 'high';
+    const ratio = renderRatio({ width: w, height: h, dpr: window.devicePixelRatio,
+      maxSide: this.renderer.capabilities.maxTextureSize, coarse, software: this.soft,
+      quality: this.quality, look: this.look }, this.perf.scale);
+    const size = this.renderer.getSize(this.viewSize);
+    if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
+      this.renderer.setDrawingBufferSize(w, h, ratio);
+    }
+    PIXEL_RATIO.value = ratio;
+    this.needsDraw = true;
+    const width = Math.max(1, this.canvas.width), height = Math.max(1, this.canvas.height);
+    const low = this.quality === 'low' || this.perf.strained;
+    this.compact = dc || this.soft || low || (coarse && this.quality === 'auto');
+    const samples = low ? 0 : this.samples;
+    if (this.sceneTarget.samples !== samples) {
+      this.sceneTarget.dispose();
+      this.sceneTarget.samples = samples;
+    }
+    this.sceneTarget.setSize(width, height);
+    // Shrinking unused targets releases their storage. Three allocates only on first draw.
+    const glow = this.bloomEnabled && !this.soft && this.hdr;
+    // Keep the hull paint readable in direct light. The gradual threshold lets
+    // engine trails and weapon flashes bloom without turning white armour into a lamp.
+    this.renderer.toneMappingExposure = dc ? 1 : 0.96;
+    this.bloomPass.materialHighPassFilter.uniforms.smoothWidth.value = dc ? 0.01 : 2.9;
+    this.bloomPass.enabled = glow;
+    this.streakPass.enabled = glow && !this.compact;
+    this.lightTarget.setSize(glow || !this.compact ? width : 1, glow || !this.compact ? height : 1);
+    this.displayTarget.setSize(this.compact ? 1 : width, this.compact ? 1 : height);
+    this.streakPass.setSize(this.streakPass.enabled ? width : 1, this.streakPass.enabled ? height : 1);
+    // Glow is low frequency. Bound the blur pyramid independently of display DPI.
+    const scale = glow ? Math.min(1, Math.sqrt((this.compact ? 480_000 : 1_200_000) / (width * height))) : 0;
+    this.bloomPass.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+    const u = this.gradePass.uniforms;
+    u.uResolution.value.set(width, height);
+    u.uLinear.value = this.compact;
+    u.uDither.value = dc;
+    u.uGrain.value = this.compact ? 0 : 0.02;
+    u.uVignette.value = dc ? 0.55 : 0.9;
     if (this.screen) {
       this.screen.camera.aspect = w / h;
       this.screen.camera.updateProjectionMatrix();
@@ -266,30 +335,25 @@ export class Engine {
   /** Grab the next rendered frame as a PNG (read right after render, so the buffer is intact). */
   capture(): Promise<Blob | null> { return new Promise((r) => { this.captureCb = r; }); }
 
-  setBloom(on: boolean) { this.bloomEnabled = on; this.bloomPass.enabled = on && !this.soft; this.streakPass.enabled = on && !this.soft && this.look !== 'dc'; }
+  setBloom(on: boolean) {
+    if (this.bloomEnabled === on) return;
+    this.bloomEnabled = on;
+    this.resize();
+  }
   /** The picture: the Dreamcast's (low resolution, 16-bit dither, no lens or film effects) or the modern grade. */
   setLook(look: Look) {
     this.look = look;
-    const dc = look === 'dc';
-    LOOK.dc = dc;
-    this.dcPass.enabled = dc;
-    const u = this.gradePass.uniforms;
-    u.uAberration.value = dc ? 0 : 0.00055;
-    u.uGrain.value = dc ? 0 : 0.03;
-    u.uSharpen.value = dc ? 0 : 0.22;
-    u.uVignette.value = dc ? 0.55 : 0.9;
-    this.canvas.classList.toggle('dc', dc);
-    this.setBloom(this.bloomEnabled);
+    this.canvas.classList.toggle('dc', look === 'dc');
+    this.perf.reset(true);
     this.resize();
   }
-  /** 'high' renders at up to 2× device pixels, 'low' at 1×. */
-  setQuality(q: 'high' | 'low') { this.maxPixelRatio = q === 'high' && !this.soft ? Math.min(window.devicePixelRatio, 2) : 1; this.resize(); }
+  setQuality(q: Quality) { this.quality = q; this.perf.reset(true); this.resize(); }
   get bloomOn() { return this.bloomEnabled; }
 
   setScreen(screen: Screen) {
     this.screen = screen;
-    this.renderPass.scene = screen.scene;
-    this.renderPass.camera = screen.camera;
+    this.scenes.add(screen.scene);
+    this.perf.reset();
     if (screen.bloom) Object.assign(this.bloomTarget, screen.bloom);
     this.streakTarget = screen.streaks ?? 0.22;
     this.resize();
@@ -328,60 +392,73 @@ export class Engine {
   }
 
   private frame(fixedDt?: number) {
+    if (this.lost || (fixedDt === undefined && document.hidden)) return;
     const raw = fixedDt ?? this.delta();
     const dt = Math.min(raw, 1 / 20);
     // Animation steps are capped so a stall never teleports anything; clocks that
     // must keep wall time (a battle's block timer) read this instead.
     this.realDt = Math.min(raw, 0.25);
-    // Sample real frame times while visible; sustained < ~38 fps at 2× drops to 1×.
-    if (!document.hidden && raw < 0.5) {
-      this.perf.t += raw; this.perf.frames++;
-      if (this.perf.t > 2) {
-        const fps = this.perf.frames / this.perf.t;
-        this.perf.slow = fps < 38 ? this.perf.slow + 1 : 0;
-        if (this.perf.slow >= 2 && this.maxPixelRatio > 1) {
-          this.maxPixelRatio = 1;
-          this.resize();
-          console.info('[engine] lowering resolution to keep the frame rate up');
-        }
-        this.perf.t = 0; this.perf.frames = 0;
-      }
-    }
     this.elapsed += dt;
     const screen = this.screen;
     if (!screen) return;
     screen.update(dt, this.elapsed);
+    const covered = (screen.occluded || screen.atRest) && !this.needsDraw && !this.captureCb && fixedDt === undefined;
+    if (!covered && fixedDt === undefined && this.look === 'modern' && this.perf.sample(raw)) this.resize();
 
     // Ease bloom toward the screen's preference.
     const b = this.bloomPass;
-    b.strength += (this.bloomTarget.strength - b.strength) * Math.min(1, dt * 3);
+    const modern = this.look === 'modern';
+    b.strength += (this.bloomTarget.strength * (modern ? 0.8 : 1) - b.strength) * Math.min(1, dt * 3);
     b.radius += (this.bloomTarget.radius - b.radius) * Math.min(1, dt * 3);
-    b.threshold += (this.bloomTarget.threshold - b.threshold) * Math.min(1, dt * 3);
+    b.threshold += (Math.max(this.bloomTarget.threshold, modern ? 0.82 : 0) - b.threshold) * Math.min(1, dt * 3);
     this.streakPass.strength += (this.streakTarget - this.streakPass.strength) * Math.min(1, dt * 3);
+
+    // Keep transitions and idle tours on time while an opaque title covers the galaxy.
+    this.flash *= Math.exp(-dt * 9);
+    this.materializeT = Math.max(0, this.materializeT - this.realDt / 0.75);
+    if (covered) { this.shake = 0; return; }
+    this.needsDraw = false;
 
     // Shake: offset the camera for the render only, then restore.
     const cam = screen.camera;
     let restore: THREE.Vector3 | null = null;
     if (this.shake > 0.001) {
-      restore = cam.position.clone();
+      restore = this.beforeShake.copy(cam.position);
       const s = this.shake * this.shake;
       cam.position.x += (Math.random() - 0.5) * s;
       cam.position.y += (Math.random() - 0.5) * s;
       this.shake *= Math.exp(-dt * 7);
     }
-    this.flash *= Math.exp(-dt * 9);
-    // Real time, so a slow first frame after a switch doesn't stretch the dissolve.
-    this.materializeT = Math.max(0, this.materializeT - this.realDt / 0.75);
     this.gradePass.uniforms.uMaterialize.value = this.materializeT * this.materializeT * (3 - 2 * this.materializeT);
-    this.gradePass.uniforms.uTime.value = this.elapsed;
+    this.gradePass.uniforms.uTime.value = this.reduceMotion ? 0 : this.elapsed;
     this.gradePass.uniforms.uFlash.value = this.flash;
     this.renderer.info.reset();
-    this.composer.render(dt);
+    this.draw(screen, dt);
     const info = this.renderer.info, st = this.stats;
     st.calls = info.render.calls; st.triangles = info.render.triangles; st.points = info.render.points; st.lines = info.render.lines;
     st.textures = info.memory.textures; st.geometries = info.memory.geometries;
     st.width = this.canvas.width; st.height = this.canvas.height;
     if (this.captureCb) { const cb = this.captureCb; this.captureCb = null; this.canvas.toBlob((b) => cb(b), 'image/png'); }
     if (restore) cam.position.copy(restore);
+  }
+
+  private draw(screen: Screen, dt: number) {
+    const { renderer, sceneTarget, lightTarget, displayTarget } = this;
+    renderer.setRenderTarget(sceneTarget);
+    renderer.render(screen.scene, screen.camera);
+    let source = sceneTarget;
+    if (this.bloomPass.enabled || !this.compact) {
+      this.sanitizePass.render(renderer, lightTarget, source, dt, false);
+      source = lightTarget;
+    }
+    // Both light effects add into the sanitized image itself.
+    if (this.streakPass.enabled && this.streakPass.strength > 0.001) this.streakPass.render(renderer, displayTarget, source);
+    if (this.bloomPass.enabled) this.bloomPass.render(renderer, displayTarget, source, dt, false);
+    if (!this.compact) {
+      // The film grade needs neighbours in display space for the unsharp mask.
+      this.outputPass.render(renderer, displayTarget, source, dt, false);
+      source = displayTarget;
+    }
+    this.gradePass.render(renderer, sceneTarget, source, dt, false);
   }
 }

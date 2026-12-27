@@ -4,10 +4,11 @@
 import { h } from '../../core/dom';
 import { audio } from '../../core/audio';
 import { comms, type Unread } from '../../chat/matrix';
-import { CommsPanel } from './panel';
-import { setCommsOpener, startCommsAlerts } from './alerts';
+import '../../styles/dock.css';
+import type { CommsPanel } from './panel';
+import { activeComms, setCommsOpener, startCommsAlerts } from './alerts';
 import type { Nav } from './rich';
-import { goTo } from '../../core/nav';
+import { currentRoute, goTo } from '../../core/nav';
 
 export interface CommsDock {
   /** The drawer (already in the document). */
@@ -31,6 +32,31 @@ export function mountCommsDock(navigate: Nav = (path) => { goTo(path); }): Comms
   document.body.appendChild(el);
   let panel: CommsPanel | null = null;
   let isOpen = false;
+  let loading = false;
+  let room: string | undefined, draft: string | undefined;
+  const status = h('span', { role: 'status' });
+  const wait = h('div', { class: 'cp-wait' }, status,
+    h('button', { class: 'btn ghost', onclick: () => d.close() }, 'Close'));
+
+  // Lobby commands can open a room and draft a message in the same tick. Preserve that order.
+  const loadPanel = async () => {
+    el.append(wait);
+    if (loading) return;
+    loading = true;
+    status.textContent = 'Opening chat…';
+    try {
+      const { CommsPanel } = await import('./panel');
+      if (!isOpen || activeComms.full) { d.close(); return; }
+      panel = new CommsPanel(el, { mode: 'dock', nav: (hash) => { d.close(); navigate(hash); }, key: 'dock', onClose: () => d.close() });
+      wait.remove();
+      panel.setVisible(true);
+      if (room) panel.openRoom(room);
+      if (draft !== undefined) panel.draft(draft);
+      room = draft = undefined;
+    } catch {
+      if (isOpen) status.replaceChildren(h('button', { class: 'btn', onclick: () => void loadPanel() }, 'Retry chat'));
+    } finally { loading = false; }
+  };
 
   const badge = h('span', { class: 'cp-dock-badge' });
   const button = h('button', {
@@ -54,25 +80,27 @@ export function mountCommsDock(navigate: Nav = (path) => { goTo(path); }): Comms
     isOpen: () => isOpen,
     open(roomId?: string) {
       // The full comms screen is up: it takes the room instead of a second panel.
-      if (CommsPanel.full) { if (roomId) CommsPanel.full.openRoom(roomId); return; }
-      if (!panel) panel = new CommsPanel(el, { mode: 'dock', nav: (hash) => { d.close(); navigate(hash); }, key: 'dock', onClose: () => d.close() });
+      if (activeComms.full) { if (roomId) activeComms.full.openRoom(roomId); return; }
       if (!isOpen) {
         isOpen = true;
         el.classList.add('open');
         el.setAttribute('aria-hidden', 'false');
         button.classList.add('active');
-        panel.setVisible(true);
+        panel?.setVisible(true);
       }
-      if (roomId) panel.openRoom(roomId);
+      if (panel) { if (roomId) panel.openRoom(roomId); }
+      else { if (roomId) room = roomId; void loadPanel(); }
     },
     draft(text: string) {
-      if (CommsPanel.full) { CommsPanel.full.draft(text); return; }
+      if (activeComms.full) { activeComms.full.draft(text); return; }
       d.open();
-      panel?.draft(text);
+      if (panel) panel.draft(text); else draft = text;
     },
     close() {
       if (!isOpen) return;
       isOpen = false;
+      room = draft = undefined;
+      wait.remove();
       el.classList.remove('open');
       el.setAttribute('aria-hidden', 'true');
       button.classList.remove('active');
@@ -86,10 +114,10 @@ export function mountCommsDock(navigate: Nav = (path) => { goTo(path); }): Comms
   // close button (shown only there, by CSS), and going to another screen puts it away.
   const phone = () => matchMedia('(max-width: 760px)').matches;
   el.appendChild(h('button', { type: 'button', class: 'cp-dock-close', 'aria-label': 'Close chat', title: 'Close chat', onclick: () => { audio.play('select'); d.close(); } }, '×'));
-  const away = () => { if (isOpen && phone()) d.close(); };
+  const away = () => { if (isOpen && (!panel || phone() || /^\/comms(?:\/|$)/.test(currentRoute()))) d.close(); };
   window.addEventListener('structs:navigate', away);
   window.addEventListener('popstate', away);
-  setCommsOpener((id) => { if (CommsPanel.full) CommsPanel.full.openRoom(id); else d.open(id); });
+  setCommsOpener((id) => d.open(id));
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen && !e.defaultPrevented && !el.contains(e.target as Node)) d.close(); });
   dock = d;
   return d;

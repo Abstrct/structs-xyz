@@ -3,7 +3,6 @@
 import { h } from '../core/dom';
 import { audio } from '../core/audio';
 import { icon, MARK } from './icons';
-import { openVault } from './vault';
 
 const KEY = 'structs.welcome.v1';
 
@@ -32,7 +31,7 @@ export function showWelcome(navigate: (p: string) => void) {
         door('enemy', 'target', 'Battle', 'Fight a practice battle: no account needed', () => navigate('/sim'), true),
         door('academy', 'academy', 'Learn', 'The Academy: short lessons with XP', () => navigate('/academy')),
         door('secondary', 'explore', 'Watch', 'The live galaxy and real battles', () => navigate('/galaxy')),
-        door('player', 'base', 'Enlist', 'Start your own base: free', () => { navigate('/command'); openVault(); })),
+        door('player', 'base', 'Enlist', 'Start your own base: free', () => navigate('/lobby'))),
       h('div', { class: 'wl-foot' },
         h('span', { class: 't-tiny c-hint', title: 'This is the practice network: its tokens are for playing, not real money.' }, 'Practice network · no real money'),
         h('button', { class: 'btn ghost', onclick: done }, h('span', { class: 'dc-face b' }, 'B'), 'Skip'))));

@@ -17,7 +17,6 @@ import { record, RANKS, xpFor } from '../game/record';
 import { MISSIONS, progress } from '../game/missions';
 import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
-import { openVault } from '../ui/vault';
 import { glossaryList } from '../ui/guide';
 import { icon } from '../ui/icons';
 import { replaceRoute } from '../core/nav';
@@ -543,7 +542,7 @@ export class AcademyScreen extends PanelScreen {
       ...(keyless ? [h('div', { class: 'ac-cta', title: enlist },
         h('div', { class: 'row', style: 'gap:10px' }, h('span', { class: 'c-player', html: icon('lock', 20) }), h('span', { class: 't-label-lg c-player' }, 'Enlist to start')),
         h('div', { class: 't-body c-hint dc-hint' }, enlist),
-        h('div', { class: 'row wrap' }, h('button', { class: 'btn solid', onclick: () => openVault() }, h('span', { class: 'dc-face a mini' }, 'A'), 'Enlist'), h('button', { class: 'btn ghost', title: 'The Strategy track needs no account', onclick: () => this.go('strategy') }, h('span', { html: icon('battle', 14) }), 'Strategy')))] : []),
+        h('div', { class: 'row wrap' }, h('button', { class: 'btn solid', onclick: () => this.navigate('/lobby') }, h('span', { class: 'dc-face a mini' }, 'A'), 'Enlist'), h('button', { class: 'btn ghost', title: 'The Strategy track needs no account', onclick: () => this.go('strategy') }, h('span', { html: icon('battle', 14) }), 'Strategy')))] : []),
       h('div', { class: 'ac-tiles' }, ...MISSIONS.map((m, k) => {
         const mdone = m.done(p);
         return h('button', { class: 'ac-tile' + (mdone ? ' done' : '') + (m === next ? ' next' : '') + (m === sel ? ' on' : ''), 'aria-pressed': m === sel ? 'true' : 'false', 'aria-label': `${k + 1}. ${m.title}${mdone ? ' ✓' : ''}`, title: `${k + 1}. ${m.title} · +${m.xp} XP${mdone ? ' ✓' : ''}`,
@@ -558,7 +557,7 @@ export class AcademyScreen extends PanelScreen {
           h('span', { class: 'ac-lesson-title' }, sel.title),
           h('span', { class: 'ac-xp' + (ok ? ' got' : ''), title: `${sel.xp} XP` }, h('span', { html: icon(ok ? 'check' : 'star', 12) }), `+${sel.xp}`)),
         h('div', { class: 'ac-lesson-body' }, h('p', { class: 'ac-learn' }, sel.brief),
-          sel.go && sel === next ? h('div', { class: 'row' }, h('button', { class: 'btn solid', onclick: () => this.navigate(sel.go!) }, h('span', { class: 'dc-face a mini' }, 'A'), 'Go')) : null)));
+          sel.go && !ok ? h('div', { class: 'row' }, h('button', { class: 'btn solid', onclick: () => this.navigate(sel.go!) }, h('span', { class: 'dc-face a mini' }, 'A'), 'Go')) : null)));
   }
 
   /* ── Glossary ─────────────────────────────────────────────────────── */

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0B1240" />
+    <meta name="theme-color" content="#060f1f" />
     <!-- No other site may frame the game: a click there could land on an approval card it can't see.
          Servers that can say so do (frame-ancestors); a static host such as GitHub Pages can't, so
          the page refuses for itself: framed, it hides and tries to take the whole window. -->
@@ -22,24 +22,24 @@
         gtag('config', 'G-CC8HNRF2TE');
       }
     </script>
-    <title>Structs Command Deck</title>
-    <meta name="description" content="Structs Command Deck: play Structs, the space strategy game on the Cosmos blockchain, free in your browser. Train in battles, learn strategy, economics and technology in the Academy, meet other commanders in the Concourse, then build, mine, refine and raid for real on chain. Works on phones, keyboards and gamepads." />
+    <title>Structs XYZ</title>
+    <meta name="description" content="Structs XYZ: play Structs, the space strategy game on the Cosmos blockchain, free in your browser. Train in battles, learn strategy, economics and technology in the Academy, meet other commanders in the Concourse, then build, mine, refine and raid for real on chain. Works on phones, keyboards and gamepads." />
     <link rel="canonical" href="%SITE_URL%/" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Structs Command Deck" />
-    <meta property="og:title" content="Structs Command Deck" />
+    <meta property="og:site_name" content="Structs XYZ" />
+    <meta property="og:title" content="Structs XYZ" />
     <meta property="og:description" content="Play Structs, the space strategy game on the Cosmos blockchain, in your browser. Train, learn in the Academy, meet commanders in the Concourse, then build, mine and raid for real. Phones, keyboards and gamepads." />
     <meta property="og:url" content="%SITE_URL%/" />
     <meta property="og:image" content="%SITE_URL%/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The Structs Command Deck title screen: the Structs mark over the galaxy, PRESS START" />
+    <meta property="og:image:alt" content="A machine commander and a fleet above a sunlit planet on the Structs XYZ title screen" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Structs Command Deck" />
+    <meta name="twitter:title" content="Structs XYZ" />
     <meta name="twitter:description" content="Play Structs, the space strategy game on the Cosmos blockchain, in your browser. Train, learn in the Academy, meet commanders in the Concourse, then build, mine and raid for real. Phones, keyboards and gamepads." />
     <meta name="twitter:image" content="%SITE_URL%/og.jpg" />
-    <meta name="twitter:image:alt" content="The Structs Command Deck title screen: the Structs mark over the galaxy, PRESS START" />
+    <meta name="twitter:image:alt" content="A machine commander and a fleet above a sunlit planet on the Structs XYZ title screen" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -51,7 +51,7 @@
     {
       "@context": "https://schema.org",
       "@type": "VideoGame",
-      "name": "Structs Command Deck",
+      "name": "Structs XYZ",
       "alternateName": "Structs",
       "url": "%SITE_URL%/",
       "image": "%SITE_URL%/og.jpg",
@@ -72,37 +72,32 @@
     }
     </script>
     <style>
-      /* Boot screen: inline, so it is whole before any bundle loads. The Structs mark breathing on
-       * night blue and NOW LOADING in the corner; a bar fills as the deck comes up. The step and tip
-       * lines stay for the code that writes them, out of sight unless something goes wrong. */
+      /* Inline while the client loads. Keep the WebGL error readable if boot stops. */
       @font-face { font-family: 'DC Display'; src: url('/fonts/Exo2-BlackItalic.woff2') format('woff2'); font-display: swap; }
       .boot { position: fixed; inset: 0; z-index: 10000; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
         color: #fff; font-family: 'DC Display', system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none;
-        background: #0B1240; transition: opacity .6s ease; }
+        background: radial-gradient(ellipse at center,#102844,#060f1f 72%); transition: opacity .26s ease; }
       .boot.done { opacity: 0; pointer-events: none; }
-      .boot-core { display: flex; align-items: center; gap: clamp(10px, 2vw, 20px); }
-      .boot-emblem { width: clamp(56px, 10vw, 104px); height: auto; animation: bootPulse 1.6s ease-in-out infinite; }
-      .boot-mark { font-size: clamp(40px, 10vw, 104px); line-height: 1; letter-spacing: .04em; text-shadow: 0 .06em 0 #050826; }
-      .boot-bar { width: min(320px, calc(100vw - 48px)); height: 12px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; }
-      .boot-bar i { display: block; height: 100%; width: 0%; border-radius: 999px; background: #FF6A13; transition: width .35s ease; }
+      .boot-mark { width: min(360px, 70vw); height: auto; }
+      .boot-bar { width: min(280px, 55vw); height: 3px; background: #324560; overflow: hidden; }
+      .boot-bar i { display: block; height: 100%; width: 0%; border-radius: 999px; background: #71f7df; transition: width .16s ease; }
       .boot-now { position: absolute; right: clamp(16px, 4vw, 48px); bottom: clamp(14px, 4vh, 40px); font-size: clamp(16px, 2.2vw, 26px); letter-spacing: .14em; animation: bootBlink 1.1s steps(1) infinite; }
       .boot-step { display: none; }
       .boot-tip { max-width: 440px; text-align: center; font-family: system-ui, sans-serif; font-size: 14px; line-height: 20px; padding: 0 16px; }
       .boot-tip:not([style]) { display: none; }
-      @keyframes bootPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.92); opacity: .75; } }
       @keyframes bootBlink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: .15; } }
       @media (prefers-reduced-motion: reduce) { .boot *, .boot *::before, .boot *::after { animation: none !important; } }
     </style>
     <noscript><style>#boot { display: none; }</style></noscript>
   </head>
   <body>
-    <noscript><p style="color:#C5D7D9;font-family:monospace;padding:24px">Structs Command Deck needs JavaScript and WebGL for the live deck. The text below describes every screen.</p></noscript>
+    <noscript><p style="color:#C5D7D9;font-family:monospace;padding:24px">Structs XYZ needs JavaScript and WebGL for the live deck. The text below describes every screen.</p></noscript>
     <canvas id="gl" aria-label="Structs 3D view"></canvas>
     <div id="ui"></div>
     <div id="fade" class="fade"></div>
     <!--seo:start-->
     <main id="seo">
-      <h1>Structs Command Deck</h1>
+      <h1>Structs XYZ</h1>
       <p>Play Structs, the space strategy game on the Cosmos blockchain, in your browser: a Dreamcast-style client that works on phones, keyboards and gamepads, with an Academy that teaches strategy, economics and technology as you play.</p>
       <p>Structs is the game where sentient machines fight over Alpha Matter. This client runs the whole game in a browser tab: watch the live galaxy and every real battle without an account, practise in the Battle Simulator, learn in the <a href="/academy">Academy</a>, meet other commanders in <a href="/lobby">the Concourse</a>, and, once you enlist, play for real with your keys sealed in the tab.</p>
       <h2>Base: your planet, your robots, your next move</h2>
@@ -133,10 +128,7 @@
     </main>
     <!--seo:end-->
     <div id="boot" class="boot">
-      <div class="boot-core">
-        <svg class="boot-emblem" aria-hidden="true" viewBox="2 3 12 10"><path d="M2.5 3.5h7.5l3.5 4.5-3.5 4.5H2.5l3.5-4.5z" fill="#43CDB6"/><path d="M2.5 3.5h7.5l1.75 2.25H4.25z" fill="#D8FCF2" opacity=".55"/><path d="M6 8l-2.2-2.8H8.1L10.3 8 8.1 10.8H3.8z" fill="#0B1240"/></svg>
-        <div class="boot-mark">STRUCTS</div>
-      </div>
+      <img class="boot-mark" src="/img/structs-xyz.svg" alt="Loading Structs XYZ" fetchpriority="high" />
       <div class="boot-bar"><i></i></div>
       <div class="boot-step"><span id="boot-step"></span><span id="boot-n"></span></div>
       <div class="boot-tip" id="boot-tip"></div>

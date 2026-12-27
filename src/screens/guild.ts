@@ -2,6 +2,7 @@
  * (requests, invites, approvals, kicks), joining another guild, and the permission system —
  * who may do what with your objects — down to the bit.
  *   #/guild                 your guild
+ *   #/guild/all             guild directory
  *   #/guild/<guildId>       another guild (request to join)
  *   #/guild/perms           permissions on your player and objects */
 import '../styles/ops.css';
@@ -68,7 +69,7 @@ export class GuildScreen extends PanelScreen {
     // A fresh visit starts on the first page with no filter (the screen object is reused).
     this.filter = ''; this.page = 0;
     this.view = params.guild === 'perms' ? 'perms' : 'hall';
-    this.guildId = params.guild && params.guild !== 'perms' ? params.guild : this.myGuild() || '';
+    this.guildId = params.guild === 'all' ? '' : params.guild && params.guild !== 'perms' ? params.guild : this.myGuild();
     this.nav = h('div', { class: 'ops-nav dct-tabs' });
     this.body = h('div', { class: 'ops-page scroll' });
     this.live = h('span');
@@ -106,18 +107,30 @@ export class GuildScreen extends PanelScreen {
   // (A control that is gone, such as a lobby card just pressed, hands the cursor to the active pill.)
   private paint() { if (this.root?.isConnected) keepFocus(this.root, () => this.paintNow(), () => this.root.querySelector<HTMLElement>('.dct-tab.active')); }
 
+  private openHall(id: string) {
+    if (id !== this.guildId) { this.filter = ''; this.page = 0; }
+    this.view = 'hall';
+    this.guildId = id;
+    replaceRoute('/guild/' + (id || 'all'));
+    audio.play('select');
+    this.paint();
+    this.body.scrollTop = 0;
+  }
+
   private paintNow() {
     const token = ++this.paintToken;
-    const guilds = [...store.guilds.values()];
-    // Icon pills: the Hall, Permissions, then one pill per guild (its colour and tag; the name is the hover).
-    const pill = (key: string, on: boolean, ico: string | HTMLElement, label: string, title: string, run: () => void) => h('button', { class: 'btn dct-tab' + (on ? ' active' : ''), title, 'data-k': 'tab:' + key, onclick: run },
+    const home = this.myGuild();
+    const current = store.guilds.get(this.guildId);
+    // Keep the current hall and home one press away. Every other guild is in the
+    // directory, with full names and member counts even on a narrow screen.
+    const pill = (key: string, on: boolean, ico: string | HTMLElement, label: string, title: string, run: () => void) => h('button', { class: 'btn dct-tab' + (on ? ' active' : ''), title, 'aria-label': title, 'aria-current': on ? 'page' : null, 'data-k': 'tab:' + key, onclick: run },
       typeof ico === 'string' ? h('span', { class: 'dct-tab-ico', html: icon(ico, 18) }) : ico, h('span', { class: 'dct-word' }, label));
-    this.nav.replaceChildren(
-      // Hall is your own guild's hall (or the way to pick one); a guild's pill shows any guild.
-      pill('hall', this.view === 'hall' && this.guildId === this.myGuild(), 'team', 'Hall', 'Guild Hall: your guild', () => { this.view = 'hall'; this.guildId = this.myGuild(); this.page = 0; replaceRoute('/guild' + (this.guildId ? '/' + this.guildId : '')); this.paint(); }),
-      pill('perms', this.view === 'perms', 'lock', 'Permissions', 'Permissions: who may act for your commander', () => { this.view = 'perms'; replaceRoute('/guild/perms'); this.paint(); }),
-      ...guilds.map((g) => pill(g.id, this.view === 'hall' && g.id === this.guildId, h('span', { class: 'dct-gdot', style: `--gc:#${store.guildColor(g.id).toString(16).padStart(6, '0')}` }), guildLabel(g.id).tag, this.name(g.id),
-        () => { this.view = 'hall'; this.guildId = g.id; this.page = 0; replaceRoute('/guild/' + g.id); audio.play('select'); this.paint(); })));
+    this.nav.replaceChildren(...kids(
+      pill('guilds', this.view === 'hall' && !current, 'find', 'Guilds', 'Browse all guilds', () => this.openHall('')),
+      home ? pill('hall', this.view === 'hall' && this.guildId === home, 'team', 'My guild', 'My guild', () => this.openHall(home)) : null,
+      current && current.id !== home ? pill(current.id, this.view === 'hall', h('span', { class: 'dct-gdot', style: `--gc:#${store.guildColor(current.id).toString(16).padStart(6, '0')}` }),
+        guildLabel(current.id).tag, this.name(current.id), () => this.openHall(current.id)) : null,
+      pill('perms', this.view === 'perms', 'lock', 'Permissions', 'Permissions for your commander', () => { this.view = 'perms'; replaceRoute('/guild/perms'); this.paint(); })));
     if (this.view === 'perms') { void this.paintPerms(token); return; }
     this.paintHall();
   }
@@ -154,7 +167,7 @@ export class GuildScreen extends PanelScreen {
         h('div', { class: 'dct-gcards' }, ...list.map((x) => {
           const name = this.name(x.id), tag = guildLabel(x.id).tag;
           return h('button', { class: 'dct-gcard', 'data-k': 'guild:' + x.id, style: `--gc:#${store.guildColor(x.id).toString(16).padStart(6, '0')}`, title: `Look inside ${name}`,
-            onclick: () => { this.view = 'hall'; this.guildId = x.id; this.page = 0; replaceRoute('/guild/' + x.id); audio.play('select'); this.paint(); } },
+            onclick: () => this.openHall(x.id) },
             h('span', { class: 'dct-gmono' }, tag.slice(0, 4)),
             h('span', { class: 'dct-gcard-name' }, name),
             h('span', { class: 'dct-num', title: `${store.members(x.id)} members` }, h('span', { class: 'dct-num-ico', html: icon('team', 16) }), String(store.members(x.id))),
@@ -193,6 +206,7 @@ export class GuildScreen extends PanelScreen {
             h('a', { class: 'dct-num dct-leader', href: '/player/' + g.owner, title: `Led by ${owner?.name || g.owner}` }, h('span', { class: 'dct-num-ico', html: icon('crown', 16) }), owner?.name || g.owner),
             h('span', { class: 'x-only t-tiny c-hint' }, `entry rank ${g.entryRank} · join minimum ${g.joinInfusionMinimum} ualpha · reactor ${g.primaryReactorId} · entry substation ${g.entrySubstationId}`))),
         h('div', { class: 'col dct-gacts', style: 'gap:6px' },
+          mine ? h('button', { class: 'btn ghost', title: 'Guild Watch', onclick: () => this.navigate('/watch') }, h('span', { html: icon('eye', 16) }), 'Watch') : null,
           mine ? h('button', { class: 'btn ghost', title: 'Guild chat', onclick: () => this.navigate('/comms') }, h('span', { html: icon('chat', 16) }), 'Chat') : null,
           me && !mine && !myApp && closed ? h('span', { title: 'This guild takes members by invitation only (requests are closed).' }, h('span', { class: 'chip warn' }, h('span', { html: icon('lock', 12) }), 'invite only')) : null,
           me && !mine && !myApp && !closed ? h('button', { class: 'btn solid', title: `Ask ${this.name(g.id)} to take you in`, onclick: async () => {

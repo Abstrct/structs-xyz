@@ -1,0 +1,14 @@
+.cp-dock { position: fixed; top: 44px; right: 0; bottom: 0; width: min(440px, 100vw); z-index: calc(var(--hud-z) + 20);
+  transform: translateX(104%); transition: transform .28s cubic-bezier(.2,.9,.2,1), visibility 0s linear .28s; display: flex; pointer-events: none;
+  box-shadow: -18px 0 40px rgba(0,0,0,.45); visibility: hidden; }
+/* Closed, it is hidden outright (not just slid away), so it isn't focusable or "on screen". */
+.cp-dock.open { transform: none; pointer-events: auto; visibility: visible; transition: transform .28s cubic-bezier(.2,.9,.2,1), visibility 0s; }
+.cp-dock-btn { position: relative; }
+.cp-dock-btn.cp-dock-live { color: var(--accent-primary); }
+.cp-dock-badge { position: absolute; top: -5px; right: -6px; min-width: 15px; height: 15px; padding: 0 3px; display: none; align-items: center; justify-content: center;
+  font-family: var(--font-ticker); font-size: 11px; line-height: 15px; background: var(--accent-primary); color: var(--text-player-inverted); pointer-events: none; }
+.cp-dock-badge.on { display: inline-flex; }
+.cp-dock-badge.hot { background: var(--accent-destructive); color: #fff; animation: cpHot 1.6s ease-in-out infinite; }
+@keyframes cpHot { 50% { box-shadow: 0 0 10px var(--accent-destructive); } }
+.cp-dock .cp-wait { flex: 1; background: var(--dc-deep); display: grid; place-content: center; justify-items: center; gap: 16px; }
+.topbar .btn.cp-dock-btn { border-radius: 6px; }

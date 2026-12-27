@@ -2,19 +2,24 @@
 
 How Structs is made: one art bible, a set of gates every build passes, and the tools that measure them. Everything here runs on a laptop and in CI.
 
-## Art bible: the DC kit
+## Campaign checks
 
-The design canvas **Structs Dreamcast Direction** holds the kit and the key screens (title, menu, battle HUD, base). In code it is `src/styles/dc.css`, `src/ui/icons.ts`, `src/ui/vmu.ts` and the Dreamcast picture in `src/core/engine.ts`.
+Run `npm run test:campaign` for the droid bay and guild retry, colony days and construction, live raid planner and Fleet Depot. The four journeys use isolated data and intercept writes. Set `STUDIO_HANGAR_SHOTS` and `STUDIO_LANDFALL_SHOTS` to a screenshot directory to inspect critical states. The regular cert includes the guest base and depot. [Landfall](CAMPAIGN.md) covers actions, artwork and live verification.
 
-- **Show it, don't say it.** Icons and numbers come first. A label is one to three words, and screens carry no paragraphs. Explanations live in hover titles, in the `?` card, and in Expert mode (`x-only`); none of them are deleted.
-- **Ground and glass.** A night-blue ground (`#0B1240`) under glass-blue rounded panels with a gloss along the top. There is one orange accent (`#FF6A13`, `--dc-accent`), which is also the focus cursor.
-- **The logo is Structs' own.** The Structs chevron (`MARK` in `src/ui/icons.ts`, the same emblem as the app icon) beside the STRUCTS wordmark, in the top bar, on the title and on the boot screen. The kit borrows the console's feel, never its logo.
+## Art and controls
+
+[The XYZ design notes](XYZ.md) cover the reference client, cover illustration and load budgets. The shared visual rules live in `src/styles/dc.css`, `src/ui/icons.ts` and `src/ui/vmu.ts`. Title, fleet setup and combat each have a dedicated style sheet.
+
+- **Clarity.** Keep actions short. Give numbers a unit or icon and make the meaning available by touch, hover and keyboard. More detail belongs in the help card or Expert mode.
+- **Colour.** Deep navy instruments use fine blue-grey edges. Mint marks friendly ships and red marks enemies. Gold crowns identify the objective. Orange draws attention to a primary action.
+- **Identity.** The boot and title screens use the XYZ wordmark. The in-game bar and app icon carry the Structs chevron.
 - **Face buttons are verbs.** A (red) goes, B (blue) backs out, X (yellow) is the alternate, Y (green) opens the menu. The same color does the same job on every screen, and `.dc-face.a|b|x|y` draws the badge. A badge always sits next to a word or icon, never alone, because on a touch-only screen badges are hidden until a pad is used (`body.pad`).
 - **Type.** Exo 2 Black Italic for labels and numbers, M PLUS Rounded for words. Both are OFL fonts kept in `public/fonts`.
 - **Hardware.**
-  - The 3D view draws about 480 lines (the console's 640×480) in 16-bit color with a 4×4 ordered dither, scaled up crisp.
-  - There is no film grain, lens streak or chromatic aberration.
-  - Settings › Dreamcast picture switches to the modern full-resolution grade.
+  - Modern and Auto are the defaults for a new browser. Auto keeps the console mesh budget and caps the 3D view at 2.5 million pixels on desktop and 1 million on coarse pointers. Controls stay at native resolution.
+  - Settings › Picture quality cycles through Auto, High and Low. High allows larger buffers and more detailed meshes on newly built screens. Low caps resolution at 1× and skips multisampling. Software rendering caps the scene at 480,000 pixels and disables glow.
+  - In Modern, two slow intervals below 42 fps lower the resolution. Six intervals at 56 fps or better recover one step. Each interval lasts about 1.5 seconds. Hidden tabs, the covered title and scripted time steps don't count toward recovery.
+  - Settings › Dreamcast picture draws about 480 lines in 16-bit color with a 4×4 ordered dither. This mode omits film grain, lens streaks and chromatic aberration.
 - **The controller.** Any standard gamepad plays the whole game (`src/core/pad.ts`):
   - A presses the control in focus, or Enter. B is Escape.
   - X is guard, Y is drift, L/R are previous/next ship, Start is Space.
@@ -54,7 +59,7 @@ The design canvas **Structs Dreamcast Direction** holds the kit and the key scre
 
 ### Cert budgets (`studio/budgets.json`)
 
-- **words**: visible words on a screen at desktop and TV sizes (numbers are free). The default is 40, and reading screens (Academy, Code Lab, News) get 90.
+- **words**: visible words on a screen at desktop and TV sizes (numbers are free). The default is 46 including hub names, and reading screens (Academy, Code Lab, News) get 90.
 - **minFontPx**: the smallest text a player must read.
 - **tiny**: buttons smaller than 24 px (40 px on touch screens).
 - **tris / calls**: one frame's GPU cost, summed over every pass (`Engine.stats`). 60k triangles is the Dreamcast's ~3M polygons a second at 50–60 fps.
@@ -66,6 +71,7 @@ The first cert run is the baseline (`studio/baseline/cert.json`), and every repo
 
 ## Tools
 
+- `node scripts/studio/render.mjs` checks the covered title, a training battle at desktop and phone sizes, all picture settings, and recovery after simulated WebGL context loss. Use `STUDIO_GL=swiftshader` to test software rendering.
 - `pnpm shoot /route@tv+9 /sim@phone` saves screenshots to `studio/reports/shots/` for art review.
   - `STUDIO_EVAL` runs a page action first, and `STUDIO_AFTER` waits that many ms after it.
 - `STUDIO_URL=http://localhost:5173` points cert, shoot and playtest at a running dev server instead of a fresh build. A dev server hot-reloads while files change, so use a build for gate runs. It also injects CSS in import order, while the build links CSS chunks in its own order. A rule that wins in dev can lose in the build: `.panel-screen` lost to `.screen` and slid eight screens under the top bar. Selectors that must win carry the extra class (`.screen.panel-screen`), and gates always run on a build.

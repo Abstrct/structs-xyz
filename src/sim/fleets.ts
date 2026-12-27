@@ -129,6 +129,11 @@ export function encodeBattle(c: BattleCode): string {
   return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function validOpening(u: Unit) {
+  return Number.isInteger(u.slot) && typeof u.id === 'string' && (u.health == null ||
+    (Number.isInteger(u.health) && u.health >= 1 && u.health <= TYPES_BY_ID[u.type]?.maxHealth));
+}
+
 export function decodeBattle(code: string): BattleCode | null {
   try {
     const o = JSON.parse(decodeURIComponent(escape(atob(code.replace(/-/g, '+').replace(/_/g, '/')))));
@@ -138,10 +143,7 @@ export function decodeBattle(code: string): BattleCode | null {
       health: r[5] == null ? undefined : r[5],
     }));
     // Shared links are untrusted: whole slots, unique ids, a sane block time, health within the hull.
-    if (units.some((u) => !Number.isInteger(u.slot) || typeof u.id !== 'string')) return null;
-    if (units.some((u) => u.health != null && (!Number.isInteger(u.health) || u.health < 1 || !TYPES_BY_ID[u.type] || u.health > TYPES_BY_ID[u.type].maxHealth))) return null;
-    if (new Set(units.map((u) => u.id)).size !== units.length) return null;
-    if (validate(units)) return null;
+    if (!units.every(validOpening) || validate(units)) return null;
     const blockMs = o.b === 2000 || o.b === 6000 ? o.b : undefined;
     const difficulty = o.d === 'easy' || o.d === 'difficult' || o.d === 'hard' ? o.d : undefined;
     return { units, difficulty, blockMs, title: typeof o.t === 'string' ? o.t.slice(0, 80) : undefined };
@@ -284,8 +286,7 @@ export function decodeReplay(code: string): ReplayCode | null {
     }));
     // Shared links are untrusted: the same unit checks as battle codes, a chain that starts
     // where chainSetup starts it, and tx rows that are well-formed and in block order.
-    if (units.some((u) => typeof u.id !== 'string' || !Number.isInteger(u.slot) || (u.health != null && !Number.isInteger(u.health)))) return null;
-    if (new Set(units.map((u) => u.id)).size !== units.length) return null;
+    if (!units.every(validOpening)) return null;
     if (validate(units) || typeof o.s !== 'string' || o.s.length > 200 || o.h !== 1000 || !Array.isArray(o.x)) return null;
     let prev = 1;
     const txs = o.x.map((row: unknown[]) => {

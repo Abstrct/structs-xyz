@@ -52,6 +52,23 @@ export function recordsOf(t: TxResponse): CombatRecord[] {
   return out;
 }
 
+/** In a batch, a crew receipt identifies an attacker. A copied replay
+ * identifies one attack even if the same ship fired several times. */
+export function linkedAttack(rows: readonly CombatRecord[], hash: string, pick = '') {
+  const by = /^by\/(1-[1-9]\d{0,19})$/.exec(pick)?.[1];
+  if (by ? by.length === 22 && by.slice(2) > '18446744073709551615' : pick && !/^event\/(0|[1-9]\d*)$/.test(pick))
+    throw new Error('Invalid attack link');
+  const row = by ? rows.find(r => r.attack?.attackerPlayerId === by) :
+    pick ? rows.find(r => pick === 'event/' + r.evt) : rows[0];
+  if (!row?.attack?.attackerPlayerId) throw new Error(by ? 'No attack by ' + by + ' in this transaction' :
+    pick ? 'Attack not found in this transaction' : 'That transaction holds no attack');
+  if (typeof row.hash !== 'string' || row.hash.toUpperCase() !== hash.toUpperCase())
+    throw new Error('Transaction does not match this link');
+  return row;
+}
+
+export const attackPath = ({ hash, evt }: CombatRecord) => '/combat/' + hash + (evt ? '/event/' + evt : '');
+
 /* ── Order inside a block ───────────────────────────────────────────────
  * Tx search sorts by height, and a descending search also reverses the transactions inside a
  * block, so positions from different queries can't be compared. When two attacks share a block,

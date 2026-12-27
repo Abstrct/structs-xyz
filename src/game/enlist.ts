@@ -2,6 +2,7 @@
  * the player, and a planet is claimed — while the commander is already in the game. The guild's
  * signer takes a block or several; this tracks the steps for whoever wants to show them, and
  * survives a reload (the pending request is kept and resumed on boot). */
+import { txq } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
 import { GuildBlockedError } from '../guild/transport';
 import { explore, joinGuild } from './onboard';
@@ -25,8 +26,9 @@ export interface Enlistment {
 }
 
 const KEY = 'structs.enlist.pending';
-type Pending = Pick<Enlistment, 'index' | 'name' | 'guildId' | 'guildName' | 'pfp'>;
+type Pending = Pick<Enlistment, 'index' | 'name' | 'guildId' | 'guildName' | 'pfp'> & { address?: string };
 
+let stalled: AbortController | undefined;
 let current: Enlistment | null = null;
 const listeners = new Set<() => void>();
 const emit = () => safeEach(listeners, (f) => f());
@@ -46,7 +48,7 @@ export async function enlist(name: string, guildId: string, guildName: string, i
   if (!wallet.unlocked && wallet.deviceSealed) await wallet.restore();
   if (!wallet.unlocked) throw new Error('Unlock the vault to enlist');
   wallet.setAccount(index, { label: name });
-  const p: Pending = { index, name, guildId, guildName, pfp };
+  const p: Pending = { index, name, guildId, guildName, pfp, address: wallet.account(index)?.address };
   try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* resumes only this visit */ }
   void run(p);
 }
@@ -58,6 +60,7 @@ export function resumeEnlist() {
   if (!p || current) return;
   const a = wallet.account(p.index);
   if (!a || !wallet.unlocked) { if (!a) clear(); return; }
+  if (p.address && p.address !== a.address) { clear(); return; }
   void run(p);
 }
 
@@ -71,6 +74,7 @@ function clear() { try { localStorage.removeItem(KEY); } catch { /* ignore */ } 
 /** One tab at a time talks to the guild (a second signup or a second explore would misfire). A tab
  * that finds another already at it just watches for the player to land. */
 function run(p: Pending): Promise<void> {
+  stalled?.abort(); stalled = undefined;
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   if (!locks?.request) return work(p);
   return locks.request('structs-enlist', { ifAvailable: true }, (lock) => (lock ? work(p) : watch(p))).catch(() => undefined);
@@ -85,6 +89,11 @@ async function watch(p: Pending) {
     await wallet.resolvePlayers();
     const pid = wallet.account(p.index)?.playerId;
     if (pid && current === job) { job.playerId = pid; job.status = 'done'; emit(); void empire.refresh(pid); return; }
+  }
+  if (current === job) {
+    job.status = 'failed';
+    job.error = 'Signup has not finished in the other tab. Check the guild again.';
+    emit();
   }
 }
 
@@ -102,7 +111,12 @@ async function work(p: Pending) {
     // A player that landed while the page was closed may not have claimed its planet yet.
     const pl = await lcd.player(pid).catch(() => null);
     if (!live()) return;
-    if (!pl?.Player?.planetId) { step('Claiming a planet'); explore(p.index, pid); }
+    // A failed read can hide an existing planet. Leave the claim to the base's
+    // retry path in that case. A resumed signup may already have a claim queued.
+    if (pl?.Player?.id === pid && !pl.Player.planetId && wallet.account(p.index)?.playerId === pid
+      && !txq.active.some(j => j.playerId === pid && j.msgs.some(m => m.typeUrl.endsWith('.MsgPlanetExplore')))) {
+      step('Claiming a planet'); explore(p.index, pid);
+    }
     clear();
     job.status = 'done';
     emit();
@@ -116,9 +130,10 @@ async function work(p: Pending) {
     emit();
     // A guild that refuses this website will refuse again: don't retry it on every visit.
     if (e instanceof GuildBlockedError) { clear(); toast(job.error + ' Try another guild.', 'enemy', 7000); return; }
-    toast('Enlisting stalled: ' + job.error, 'enemy', 7000, { label: 'Retry', run: retryEnlist });
+    stalled = new AbortController();
+    toast('Enlisting stalled: ' + job.error, 'enemy', 7000, { label: 'Retry', run: retryEnlist, signal: stalled.signal });
   }
 }
 
 /** Off the vault's forget: nothing to resume. */
-wallet.onForget(() => { clear(); current = null; emit(); });
+wallet.onForget(() => { stalled?.abort(); clear(); current = null; emit(); });

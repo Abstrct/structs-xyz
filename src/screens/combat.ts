@@ -11,7 +11,7 @@ import { audio } from '../core/audio';
 import { ago, blocksToDuration, clamp, damp, formatInt, hash32, humanize } from '../core/util';
 import { store } from '../chain/store';
 import { commander } from '../chain/commander';
-import { attacksBetween, attacksInTx, inChainOrder, latestAttacks, missed, recentAttacks, summarize, type CombatRecord, type RawAttack } from '../chain/combat';
+import { attackPath, attacksBetween, attacksInTx, inChainOrder, latestAttacks, linkedAttack, missed, recentAttacks, summarize, type CombatRecord, type RawAttack } from '../chain/combat';
 import { battlefieldAt, type Battlefield } from '../chain/history';
 import { currentRoute, replaceRoute, routeUrl } from '../core/nav';
 import { type Ambit, AMBITS, AMBIT_NAME, COMMAND_SHIP_ID, TYPES_BY_ID, weaponLabel, type WeaponSystem } from '../data/catalogue';
@@ -54,7 +54,7 @@ function tally(a: RawAttack) {
 }
 
 /** The same attack, whichever fetch the record object came from (a tx may hold several attacks). */
-const sameRec = (a: CombatRecord | null, b: CombatRecord | null) => !!a && !!b && a.hash === b.hash && a.attack.attackerStructId === b.attack.attackerStructId;
+const sameRec = (a: CombatRecord | null, b: CombatRecord | null) => !!a && !!b && a.hash === b.hash && a.evt === b.evt;
 
 /** Chain JSON carries uint64 as strings; the choreography wants numbers. */
 function numeric<T>(v: T): T {
@@ -217,14 +217,17 @@ export class CombatScreen implements Screen {
       try {
         const recs = await attacksInTx(params.hash);
         if (visit !== this.visit) return;
-        if (!recs.length) throw new Error('That transaction holds no attack');
-        linked = recs[0];
+        linked = linkedAttack(recs, params.hash, params.pick);
         // Show the linked attack at once; an engagement link upgrades to the whole fight below.
         void this.select(linked);
       } catch (e) {
         // A bad link says why; an unreachable testnet is already said by the archive and the top bar.
         linkUnreachable = e instanceof TypeError || (e as Error).name === 'AbortError';
-        if (visit === this.visit && !linkUnreachable) toast(String((e as Error).message || e), 'warn', 3200);
+        if (visit === this.visit && !this.current) {
+          const why = linkUnreachable ? 'Could not read this attack' : String((e as Error).message || e);
+          if (params.pick) this.els.detail.replaceChildren(h('div', { class: 'panel-head', role: 'status' }, why));
+          else if (!linkUnreachable) toast(why, 'warn', 3200);
+        }
       }
     }
     if (visit !== this.visit) return;
@@ -679,7 +682,7 @@ export class CombatScreen implements Screen {
     this.teal = this.tealOf(attacks);
     this.renderList();
     this.renderDetail(recs[0], recs.length > 1 ? { i: 0, n: recs.length } : undefined);
-    if (fromList && !this.filter && currentRoute().startsWith('/combat')) replaceRoute('/combat/' + rec.hash + (recs.length > 1 ? '/e' : ''));
+    if (fromList && !this.filter && currentRoute().startsWith('/combat')) replaceRoute(recs.length > 1 ? '/combat/' + rec.hash + '/e' : attackPath(rec));
     // The whole field as it stood the block before the first shot (cached per block, so replays are instant).
     // A kept board stays on screen while it is read.
     if (!sameField && this.view) { this.scene.remove(this.view.group); this.view.dispose(); this.view = null; hideTooltip(); this.hovered = null; }
@@ -936,7 +939,7 @@ export class CombatScreen implements Screen {
         targetPlanet ? h('button', { class: 'btn ghost mini', title: `Open planet ${targetPlanet}`, onclick: () => this.navigate('/planet/' + targetPlanet) }, ico('planet', 15), 'Planet') : null,
         this.filter?.playerId === a.attackerPlayerId ? null : h('button', { class: 'btn ghost mini', title: `${name(a.attackerPlayerId)}’s record: every attack they have made`, onclick: () => this.navigate('/combat/by/' + a.attackerPlayerId) }, ico('record', 14), 'Record'),
         h('button', { class: 'btn ghost mini', title: 'Fight it yourself: fly these fleets against the computer, as they stood (planetary structs stay home)', onclick: () => this.refight() }, ico('target', 14), 'Refight'),
-        h('button', { class: 'btn ghost mini dw-ibtn', title: 'Copy a link to this attack', 'aria-label': 'Copy link', onclick: () => copyText(routeUrl('/combat/' + rec.hash), 'Link copied', 1400) }, ico('link', 15))));
+        h('button', { class: 'btn ghost mini dw-ibtn', title: 'Copy a link to this attack', 'aria-label': 'Copy link', onclick: () => copyText(routeUrl(attackPath(rec)), 'Link copied', 1400) }, ico('link', 15))));
   }
 
   /** The chip that folds or unfolds the list or the narration (shown on short screens only). */

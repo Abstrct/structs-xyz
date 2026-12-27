@@ -126,13 +126,13 @@ body > .ops-dock { margin-bottom: calc(var(--sa-b) + var(--tabbar-h)); }
   :root { --tabbar-h: 64px; }
   html body .shell .topbar .hubs { position: fixed; left: 0; right: 0; bottom: 0; height: calc(var(--tabbar-h) + var(--sa-b)); padding: 4px calc(6px + var(--sa-r)) var(--sa-b) calc(6px + var(--sa-l));
     display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; align-items: center; overflow: visible;
-    background: rgba(8, 13, 50, 0.97); border-top: 3px solid var(--dc-accent); box-shadow: 0 -10px 30px -14px rgba(0, 0, 0, 0.8); }
+    background: #071322fa; border-top: 1px solid #a1c4e342; box-shadow: 0 -10px 30px -14px rgba(0, 0, 0, 0.8); }
   html body .shell .topbar[data-fit] .hubs .hub { width: auto; min-width: 0; height: 56px; min-height: 56px; padding: 2px 0 0; gap: 3px; flex-direction: column; justify-content: center;
     border: 0; border-radius: 16px; background: none; box-shadow: none; }
-  html body .shell .topbar[data-fit] .hubs .hub .hub-ico { display: flex; align-items: center; justify-content: center; width: 50px; height: 30px; border-radius: 999px;
-    background: color-mix(in srgb, var(--hub) 14%, transparent); transition: background-color 0.15s; }
+  html body .shell .topbar[data-fit] .hubs .hub .hub-ico { display: flex; align-items: center; justify-content: center; width: 46px; height: 30px; border-radius: 7px;
+    background: transparent; transition: background-color 0.15s; }
   html body .shell .topbar[data-fit] .hubs .hub .hub-label { display: block; font-size: 12px; letter-spacing: 0.02em; font-style: italic; color: rgba(255, 255, 255, 0.72); }
-  html body .shell .topbar[data-fit] .hubs .hub:is(.active, [aria-expanded="true"]) .hub-ico { background: var(--hub); color: var(--dc-void); box-shadow: 0 0 0 2px #fff; }
+  html body .shell .topbar[data-fit] .hubs .hub:is(.active, [aria-expanded="true"]) .hub-ico { background: color-mix(in srgb, var(--hub) 22%, transparent); color: var(--hub); box-shadow: inset 0 2px var(--hub); }
   html body .shell .topbar[data-fit] .hubs .hub:is(.active, [aria-expanded="true"]) .hub-label { color: #fff; }
   html body .shell .topbar[data-fit] .hubs .hub::after { display: none; }
   html body .shell .topbar[data-fit] .hubs .hub:focus-visible { outline-offset: -2px; }
@@ -169,4 +169,8 @@ body > .toasts > .toast { max-width: 100%; }
 @media (max-width: 760px) and (pointer: coarse) and (min-height: 561px) {
   body:has(> .hub-menu) > .toasts { top: calc(var(--sa-t) + 54px); bottom: auto; margin-bottom: 0; }
   body:has(> .hub-menu) > .toasts > .toast:not(:last-child) { display: none; }
+}
+
+@media (max-width: 359px) and (pointer: coarse) and (min-height: 561px) {
+  html body .shell .topbar[data-fit] .hubs .hub .hub-label { font-size: 11px; letter-spacing: 0; }
 }

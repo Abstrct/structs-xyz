@@ -3,12 +3,14 @@
  * and re-read on reconnect. Also turns raw chain events into feed items a
  * person can read. */
 import { LCD_URL, lcd, type RawFleet, type RawGuild, type RawPlanet, type RawPlayer } from './lcd';
-import { live, type ChainTxEvent, type LiveTx } from './live';
+import { live, txEvents, type LiveTx } from './live';
 import { idIndex, safeEach } from '../core/util';
 import { typeOf } from '../data/catalogue';
 import { missed } from './combat';
 
-export interface PlanetLite { id: string; index: number; owner: string; active: boolean; structs: number; maxOre: number; name: string }
+/** row is the local, dense slot in the survey. index is the chain's discovery number. */
+export interface PlanetLite { id: string; index: number; row: number; owner: string; active: boolean; structs: number; maxOre: number; name: string }
+const byActivity = (a: PlanetLite, b: PlanetLite) => b.structs - a.structs || a.index - b.index;
 
 export type FeedKind = 'attack' | 'raid' | 'build' | 'mine' | 'refine' | 'explore' | 'fleet' | 'player' | 'theft' | 'infuse' | 'guild' | 'other';
 export interface FeedItem {
@@ -33,6 +35,11 @@ class Store {
   fleets = new Map<string, RawFleet>();
   guilds = new Map<string, RawGuild>();
   planets = new Map<string, PlanetLite>();
+  private active = new Set<PlanetLite>();
+  private busiest: PlanetLite[] = [];
+  private planetChanges: Set<string> | null = null;
+  private guildColors = new Map<string, number>();
+  private memberCounts: Map<string, number> | null = null;
   /** Planet id → player id living there (from player.planetId). */
   homeOf = new Map<string, string>();
   maxPlanetIndex = 0;
@@ -43,6 +50,9 @@ class Store {
   /** Struct id → type id, learned from EventStruct payloads as they pass. */
   private structTypes = new Map<string, number>();
   private coreP: Promise<void> | null = null;
+  /** Rows that changed live during a paged roster read, by id. */
+  private rosterChanges: Set<string> | null = null;
+  private rosterRetryAt = 0;
   /** Transactions already narrated live (backfill skips them). */
   private liveSeen = new Set<string>();
   private planetsP: Promise<void> | null = null;
@@ -53,7 +63,13 @@ class Store {
 
   constructor() {
     live.onTx((tx) => { if (tx.hash) { this.liveSeen.add(tx.hash); if (this.liveSeen.size > 2000) this.liveSeen.delete(this.liveSeen.values().next().value!); } this.ingest(tx); });
-    live.onReconnect(() => { void this.refreshCore(); });
+    live.onReconnect(() => {
+      this.coreP = null;
+      void this.loadCore().catch(() => { /* retry when the LCD has had a chance to recover */ });
+    });
+    live.onBlock(() => {
+      if (this.rosterRetryAt && Date.now() >= this.rosterRetryAt) void this.loadCore().catch(() => { /* another block will retry */ });
+    });
   }
 
   onCore(f: Fn<void>) { this.coreL.add(f); if (this.coreLoaded) f(); return () => this.coreL.delete(f); }
@@ -73,9 +89,9 @@ class Store {
    * read replaces it moments later. */
   hydrate(snap: { players: RawPlayer[]; fleets: RawFleet[]; guilds: RawGuild[] }) {
     if (this.coreLoaded) return;
-    for (const p of snap.players) this.putPlayer(p);
-    for (const f of snap.fleets) this.fleets.set(f.id, f);
-    for (const g of snap.guilds) this.guilds.set(g.id, g);
+    for (const p of snap.players) if (!this.players.has(p.id)) this.putPlayer(p);
+    for (const f of snap.fleets) if (!this.fleets.has(f.id)) this.fleets.set(f.id, f);
+    for (const g of snap.guilds) if (!this.guilds.has(g.id)) this.guilds.set(g.id, g);
     this.coreLoaded = true;
     safeEach(this.coreL, (f) => f());
   }
@@ -83,33 +99,73 @@ class Store {
   onRosterRead: ((snap: { players: RawPlayer[]; fleets: RawFleet[]; guilds: RawGuild[] }) => void) | null = null;
   guildColor(id: string) {
     if (!id) return 0x7394a5;
-    const ids = [...this.guilds.keys()].sort((a, b) => idIndex(a) - idIndex(b));
-    const i = ids.indexOf(id);
-    return GUILD_COLORS[(i < 0 ? idIndex(id) : i) % GUILD_COLORS.length];
+    // Thousands of beacons share a handful of guilds. Sort once per roster.
+    if (this.guildColors.size !== this.guilds.size) {
+      this.guildColors.clear();
+      const ids = [...this.guilds.keys()].sort((a, b) => idIndex(a) - idIndex(b));
+      ids.forEach((gid, i) => this.guildColors.set(gid, GUILD_COLORS[i % GUILD_COLORS.length]));
+    }
+    return this.guildColors.get(id) ?? GUILD_COLORS[idIndex(id) % GUILD_COLORS.length];
   }
   playerName(id: string) {
     const p = this.players.get(id);
     return p?.name ? p.name : id || 'unknown';
   }
-  members(guildId: string) { let n = 0; for (const p of this.players.values()) if (p.guildId === guildId) n++; return n; }
+  members(guildId: string) {
+    if (!this.memberCounts) {
+      this.memberCounts = new Map();
+      for (const p of this.players.values()) this.memberCounts.set(p.guildId, (this.memberCounts.get(p.guildId) ?? 0) + 1);
+    }
+    return this.memberCounts.get(guildId) ?? 0;
+  }
 
   loadCore(): Promise<void> {
-    // A failed load is forgotten, so the next caller retries instead of inheriting the failure.
-    if (!this.coreP) this.coreP = this.refreshCore().catch((e) => { this.coreP = null; throw e; });
+    if (!this.coreP) {
+      this.rosterRetryAt = 0;
+      const changes = this.rosterChanges = new Set<string>();
+      this.coreP = this.refreshCore(changes).catch((e) => {
+        // Another reconnect may have started a newer read already.
+        if (this.rosterChanges === changes) {
+          this.rosterChanges = null;
+          this.coreP = null;
+          this.rosterRetryAt = Date.now() + 15_000;
+        }
+        throw e;
+      });
+    }
     return this.coreP;
   }
 
-  private async refreshCore() {
+  private async refreshCore(changes: Set<string>) {
     const [players, fleets, guilds] = await Promise.all([
       lcd.list<RawPlayer>('player', 'Player'),
       lcd.list<RawFleet>('fleet', 'Fleet'),
       lcd.list<RawGuild>('guild', 'Guild'),
     ]);
+    if (changes !== this.rosterChanges) return;
+    this.rosterChanges = null;
+    // An explorer, a fleet in transit or a new guild might have landed while a later
+    // page was in flight. Keep the newest row both on screen and in the saved roster.
+    if (changes.size) {
+      const merge = <T extends { id: string }>(rows: T[], current: Map<string, T>) => {
+        const pending = new Set(changes);
+        for (let i = 0; i < rows.length; i++) {
+          const id = rows[i].id;
+          if (pending.delete(id)) rows[i] = current.get(id) ?? rows[i];
+        }
+        for (const id of pending) { const row = current.get(id); if (row) rows.push(row); }
+      };
+      merge(players, this.players);
+      merge(fleets, this.fleets);
+      merge(guilds, this.guilds);
+    }
     this.players.clear(); this.byAddress.clear(); this.homeOf.clear();
+    this.memberCounts = null;
     for (const p of players) this.putPlayer(p);
     this.fleets.clear();
     for (const f of fleets) this.fleets.set(f.id, f);
     this.guilds.clear();
+    this.guildColors.clear();
     for (const g of guilds) this.guilds.set(g.id, g);
     this.coreLoaded = true;
     safeEach(this.coreL, (f) => f());
@@ -117,36 +173,70 @@ class Store {
   }
 
   private putPlayer(p: RawPlayer) {
+    const old = this.players.get(p.id);
+    if (p.guildId !== old?.guildId) this.memberCounts = null;
+    if (old) {
+      if (old.planetId && this.homeOf.get(old.planetId) === p.id) this.homeOf.delete(old.planetId);
+      for (const address of [old.primaryAddress, old.creator]) {
+        if (address && this.byAddress.get(address) === p.id) this.byAddress.delete(address);
+      }
+    }
     this.players.set(p.id, p);
     if (p.primaryAddress) this.byAddress.set(p.primaryAddress, p.id);
     if (p.creator) this.byAddress.set(p.creator, p.id);
     if (p.planetId) {
       this.homeOf.set(p.planetId, p.id);
       const idx = idIndex(p.planetId);
-      if (idx > this.maxPlanetIndex) this.maxPlanetIndex = idx;
+      if (Number.isSafeInteger(idx) && idx > this.maxPlanetIndex) this.maxPlanetIndex = idx;
     }
   }
 
   loadPlanets(): Promise<void> {
     if (!this.planetsP) {
       this.planetsProgress = 0;
+      const changes = this.planetChanges = new Set<string>();
       this.planetsP = lcd.list<RawPlanet>('planet', 'Planet', {
-        limit: 10000,
+        limit: 10000, streamOnly: true,
         onPage: (rows) => {
-          const lite = rows.map((r) => this.putPlanet(r));
+          const lite = rows.map((r) => changes.has(r.id) ? this.planets.get(r.id)! : this.putPlanet(r));
           this.planetsProgress += rows.length;
           safeEach(this.planetL, (f) => f(lite));
         },
-      }).then(() => { this.planetsLoaded = true; }, (e) => { this.planetsP = null; throw e; });
+      }).then(() => { this.planetsLoaded = true; }, (e) => { this.planetsP = null; throw e; })
+        .finally(() => { this.planetChanges = null; });
     }
     return this.planetsP;
   }
 
+  get activePlanets(): ReadonlySet<PlanetLite> { return this.active; }
+  get busiestPlanets(): readonly PlanetLite[] { return this.busiest; }
+
+  /** Keep the eight tour stops as worlds arrive. Revisit the active set only
+   * when one of those eight drops out of contention. */
+  private rankPlanet(p: PlanetLite) {
+    if (!p.owner || (this.busiest.length === 8 && byActivity(p, this.busiest[7]) >= 0)) return;
+    this.busiest.push(p);
+    this.busiest.sort(byActivity);
+    if (this.busiest.length > 8) this.busiest.pop();
+  }
+
   private putPlanet(r: RawPlanet): PlanetLite {
-    const structs = [...(r.space || []), ...(r.air || []), ...(r.land || []), ...(r.water || [])].filter(Boolean).length;
-    const p: PlanetLite = { id: r.id, index: idIndex(r.id), owner: r.owner, active: r.status === 'active' || r.status === '0', structs, maxOre: Number(r.maxOre || 0), name: r.name || '' };
+    const old = this.planets.get(r.id);
+    let structs = 0;
+    for (const slots of [r.space, r.air, r.land, r.water]) if (slots) for (const id of slots) if (id) structs++;
+    const p: PlanetLite = { id: r.id, index: idIndex(r.id), row: old?.row ?? this.planets.size, owner: r.owner, active: r.status === 'active' || r.status === '0', structs, maxOre: Number(r.maxOre || 0), name: r.name || '' };
     this.planets.set(r.id, p);
-    if (p.index > this.maxPlanetIndex) this.maxPlanetIndex = p.index;
+    if (old?.active) this.active.delete(old);
+    if (p.active) this.active.add(p);
+    const rank = old?.active ? this.busiest.indexOf(old) : -1;
+    if (old && rank >= 0 && (!p.active || !p.owner || p.structs < old.structs)) {
+      this.busiest.length = 0;
+      for (const world of this.active) this.rankPlanet(world);
+    } else {
+      if (rank >= 0) this.busiest.splice(rank, 1);
+      if (p.active) this.rankPlanet(p);
+    }
+    if (Number.isSafeInteger(p.index) && p.index > this.maxPlanetIndex) this.maxPlanetIndex = p.index;
     return p;
   }
 
@@ -170,38 +260,25 @@ class Store {
     this.backfilled = true;
     try {
       const latest = live.height || (await lcd.latestHeight()).height;
-      const res = await fetch(`${LCD_URL}/cosmos/tx/v1beta1/txs?query=${encodeURIComponent(`tx.height>${latest - blocks}`)}&order_by=ORDER_BY_DESC&limit=100`);
+      const res = await fetch(`${LCD_URL}/cosmos/tx/v1beta1/txs?query=${encodeURIComponent(`tx.height>${latest - blocks}`)}&order_by=ORDER_BY_DESC&limit=100`, { signal: AbortSignal.timeout(30_000) });
       if (!res.ok) { this.backfilled = false; return; }
       const body = await res.json() as { tx_responses?: { height: string; txhash: string; timestamp: string; code: number; events: { type: string; attributes: { key: string; value: string }[] }[] }[] };
-      const txs = (body.tx_responses || []).filter((t) => !t.code).sort((a, b) => Number(a.height) - Number(b.height));
+      const txs = (body.tx_responses || []).map((t) => ({
+        hash: t.txhash, time: Date.parse(t.timestamp) || Date.now(), height: Number(t.height), ...txEvents(t),
+      })).sort((a, b) => a.height - b.height);
       // Name what was built: completions of structs started before this window need one lookup each (capped).
       const built = new Set<string>(), seen = new Set<string>();
-      for (const t of txs) for (const e of t.events || []) {
-        const a = e.attributes.find((x) => x.key !== 'msg_index');
-        if (!a) continue;
-        if (e.type === 'structs.structs.EventStruct') { try { seen.add(JSON.parse(a.value).id); } catch { /* skip */ } }
-        if (e.type === 'structs.structs.EventHashSuccess') { try { const d = JSON.parse(a.value); if (d.category === 'build') built.add(d.objectId); } catch { /* skip */ } }
+      for (const t of txs) for (const e of t.events) {
+        if (e.type === 'EventStruct' && e.data?.id) seen.add(e.data.id);
+        if (e.type === 'EventHashSuccess' && e.data?.category === 'build' && e.data.objectId) built.add(e.data.objectId);
       }
       // Newest first: those land at the top of the feed.
       const unknown = [...built].filter((id) => !seen.has(id) && !this.structTypes.has(id)).reverse().slice(0, 30);
       await Promise.all(unknown.map((id) => lcd.struct(id).then((r) => { this.structTypes.set(id, Number(r.Struct.type)); }).catch(() => { /* leave it unnamed */ })));
       for (const t of txs) {
-        if (this.liveSeen.has(t.txhash)) continue;
-        const events: ChainTxEvent[] = [];
-        let signer: string | undefined, action: string | undefined;
-        for (const e of t.events || []) {
-          if (e.type === 'message') {
-            for (const a of e.attributes) { if (a.key === 'sender' && !signer) signer = a.value; if (a.key === 'action' && !action) action = a.value; }
-            continue;
-          }
-          if (!e.type.startsWith('structs.structs.')) continue;
-          const attr = e.attributes.find((a) => a.key !== 'msg_index');
-          let data: unknown = null;
-          if (attr) { try { data = JSON.parse(attr.value); } catch { data = attr.value; } }
-          events.push({ type: e.type.slice('structs.structs.'.length), data });
-        }
-        this.replayAt = Date.parse(t.timestamp) || Date.now();
-        this.ingest({ height: Number(t.height), hash: t.txhash, events, signer, action, time: this.replayAt });
+        if (this.liveSeen.has(t.hash)) continue;
+        this.replayAt = t.time;
+        this.ingest(t);
       }
     } catch (e) {
       console.warn('[store] backfill failed', e);
@@ -239,6 +316,7 @@ class Store {
           if (!p.id || this.replayAt) break;
           // Before the roster loads every commander looks new; only after it do arrivals count.
           const isNew = this.coreLoaded && !this.players.has(p.id);
+          this.rosterChanges?.add(p.id);
           this.putPlayer(p);
           safeEach(this.changeL, (f) => f({ kind: 'player', id: p.id }));
           if (isNew) this.push({ kind: 'player', text: `New commander ${p.name || p.id} came online`, playerId: p.id, planetId: p.planetId || undefined, height: h, tone: 'player' });
@@ -253,6 +331,7 @@ class Store {
             break;
           }
           const isNew = (this.coreLoaded || this.planetsLoaded) && !this.planets.has(r.id) && idIndex(r.id) > frontier;
+          this.planetChanges?.add(r.id);
           const lite = this.putPlanet(r);
           safeEach(this.planetL, (f) => f([lite]));
           safeEach(this.changeL, (f) => f({ kind: 'planet', id: r.id }));
@@ -265,6 +344,7 @@ class Store {
           // History can't be compared with today's fleet state: skip it rather than invent moves.
           if (!f.id || this.replayAt) break;
           const prev = this.fleets.get(f.id);
+          this.rosterChanges?.add(f.id);
           this.fleets.set(f.id, f);
           safeEach(this.changeL, (fn) => fn({ kind: 'fleet', id: f.id }));
           if (prev && (prev.status !== f.status || prev.locationId !== f.locationId)) {
@@ -289,6 +369,17 @@ class Store {
           }
           break;
         }
+        case 'EventFleetDepotShipIn':
+        case 'EventFleetDepotShipOut': {
+          const buy = e.type === 'EventFleetDepotShipIn';
+          const trade = d[buy ? 'eventFleetDepotShipInDetail' : 'eventFleetDepotShipOutDetail'] || d;
+          if (!trade.playerId || !trade.structId || !trade.depotId) break;
+          const hull = typeOf(trade.typeId)?.type || 'ship';
+          const article = /^[AEIOU]/.test(hull) ? 'an' : 'a';
+          this.push({ kind: 'fleet', text: `${this.playerName(trade.playerId)} ${buy ? 'bought' : 'sold'} ${article} ${hull} at depot ${trade.depotId}`,
+            playerId: trade.playerId, planetId: trade.planetId, height: h, tone: 'neutral' });
+          break;
+        }
         case 'EventAttack': {
           const a = d.eventAttackDetail || d;
           const shots: any[] = a.eventAttackShotDetail || [];
@@ -300,7 +391,9 @@ class Store {
             if (s.blocked) blocked++;
           }
           const target = shots[0];
-          const planet = this.planetOfLocation(a.attackerStructLocationId) || this.planetOfLocation(target?.targetStructLocationId);
+          // A fleet may have moved since this attack. Prefer a planet named by the event.
+          const planet = [a.attackerStructLocationId, target?.targetStructLocationId].find((id) => /^2-\d+$/.test(id))
+            || this.planetOfLocation(a.attackerStructLocationId) || this.planetOfLocation(target?.targetStructLocationId);
           const who = this.playerName(a.attackerPlayerId);
           const tgt = target ? `${target.targetStructType || 'struct'} of ${this.playerName(target.targetPlayerId)}` : 'a target';
           let text = `${who}'s ${a.attackerStructType || 'struct'} fired on ${tgt}`;
@@ -326,6 +419,18 @@ class Store {
         case 'EventOreTheft': {
           const t = d.eventOreTheftDetail || d;
           this.push({ kind: 'theft', text: `${this.playerName(t.thiefPlayerId)} stole ${t.amount} ore from ${this.playerName(t.victimPlayerId)}`, planetId: this.playerPlanet(t.victimPlayerId), playerId: t.thiefPlayerId, height: h, tone: 'enemy' });
+          break;
+        }
+        case 'EventProduction': {
+          // v0.24 credits daily progress separately. Only the actual payout events below
+          // may increase the mined/refined totals in News.
+          const result = d.action ? d : d.production;
+          if (result?.action !== 'credited' || result.payout) break;
+          const rig = result.production;
+          const step = Number(result.creditedStep), required = Number(rig?.required), kind = Number(rig?.kind);
+          if (!rig?.playerId || (kind !== 1 && kind !== 2) || !(step > 0 && step <= required)) break;
+          this.push({ kind: 'other', text: `${this.playerName(rig.playerId)} finished ${kind === 1 ? 'mining' : 'refining'} step ${step}/${required}`,
+            playerId: rig.playerId, planetId: rig.planetId, height: h, tone: 'hint' });
           break;
         }
         case 'EventOreMine': {
@@ -360,7 +465,19 @@ class Store {
               lcd.struct(x.objectId).then((r) => { this.structTypes.set(x.objectId, Number(r.Struct.type)); say(Number(r.Struct.type)); }).catch(() => say());
             } else say(known);
           }
-          else if (x.category === 'raid') this.push({ kind: 'raid', text: `${name} breached planet ${x.planetId}`, planetId: x.planetId, playerId: player, height: h, tone: 'enemy' });
+          else if (x.category === 'raid') {
+            // The matching raid outcome names the attacking fleet. The proof may
+            // have been submitted by a helper, and should not trigger a second alert.
+            const reported = tx.events.some((ev) => {
+              if (ev.type !== 'EventRaid') return false;
+              const raid = ev.data?.eventRaidDetail || ev.data;
+              return raid?.status === 'raidSuccessful' && raid.fleetId === x.objectId && raid.planetId === x.planetId;
+            });
+            if (!reported) {
+              const owner = this.fleets.get(x.objectId)?.owner || player;
+              this.push({ kind: 'raid', text: `${owner ? this.playerName(owner) : name} breached planet ${x.planetId}`, planetId: x.planetId, playerId: owner, height: h, tone: 'enemy' });
+            }
+          }
           else if (x.category === 'mine' || x.category === 'refine') { /* EventOreMine / EventAlphaRefine narrate these */ }
           break;
         }
@@ -369,6 +486,7 @@ class Store {
           const g = ((d as { guild?: RawGuild }).guild ?? d) as RawGuild;
           if (!g.id || this.replayAt) break;
           const isNew = this.coreLoaded && !this.guilds.has(g.id);
+          this.rosterChanges?.add(g.id);
           this.guilds.set(g.id, g);
           if (isNew) this.push({ kind: 'guild', text: `A new guild is founded: ${g.id}`, height: h, tone: 'neutral' });
           if (this.coreLoaded) safeEach(this.coreL, (f) => f());

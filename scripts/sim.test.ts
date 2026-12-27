@@ -4,11 +4,41 @@ import { Ai } from '../src/sim/ai';
 import { BattleSession, DECIDE_AT, OVERTIME_AT, QUIET_BLOCKS, type Outcome } from '../src/screens/battle/session';
 import { formatAlpha, formatPower } from '../src/core/util';
 import { layout, chainSetup, validate, YOU, CPU, type Preset, encodeBattle, decodeBattle, unitsFromChainFleet, mirrorUnits, encodeReplay, decodeReplay, dailyScenario } from '../src/sim/fleets';
+import { flagshipCoverage, FORMATIONS, formation, sameFleet, shuffleHulls } from '../src/sim/formations';
 import { TYPES_BY_ID } from '../src/data/catalogue';
-import { betterDaily, describeDaily, dailyStreak } from '../src/screens/battle/record';
+import { betterDaily, describeDaily, dailyStreak, trainingBest } from '../src/screens/battle/record';
 
 let failures = 0;
 const check = (cond: unknown, msg: string) => { if (!cond) { failures++; console.error('FAIL', msg); } };
+
+// Formations are ordinary, shareable fleets. The numbers shown before launch must
+// agree with the chain's actual range and guard rules in every standard matchup.
+for (const size of ['easy', 'difficult', 'hard'] as const) {
+  const preset = layout(size, 'test');
+  const opponent = preset.filter(u => u.side === 'computer');
+  for (const { name } of FORMATIONS) {
+    const fleet = formation(size, name);
+    const draft = [...fleet, ...opponent];
+    check(fleet.length === 9 && !validate(draft), size + ' ' + name + ' valid fleet');
+    check(sameFleet(decodeBattle(encodeBattle({ units: draft }))!.units, draft), name + ' travels in a battle link');
+    const { attackers, guards } = flagshipCoverage(draft);
+    const { setup, idMap } = chainSetup(draft, 'test', { player: 30, computer: 30 });
+    const c = new Chain(setup);
+    const target = c.structs[idMap['computer-cmd']];
+    const inRange = fleet.filter(u => !c.canAttack(c.structs[idMap[u.id]], target, 'primaryWeapon') ||
+      !c.canAttack(c.structs[idMap[u.id]], target, 'secondaryWeapon'));
+    check(inRange.length === attackers && c.defendersOf(idMap['player-cmd']).length === guards, name + ' preview matches the board');
+    if (name === 'Line') check(sameFleet(draft, preset), 'original learning fleet preserved');
+    if (name === 'Strike') check(attackers === 9 && !guards, 'full strike package');
+    if (name === 'Escort') check(guards === 3, 'three guards in the right layer');
+  }
+  for (let n = 0; n < 40; n++) {
+    const draft = shuffleHulls(size, String(n));
+    check(draft.length === preset.length && !validate(draft), 'shuffle preserves size and valid slots');
+    check(sameFleet(draft, shuffleHulls(size, String(n))), 'shuffle is reproducible');
+  }
+  check(!sameFleet(shuffleHulls(size, '1'), shuffleHulls(size, '2')), 'shuffle varies the ships');
+}
 
 // 1. Charge gating: an attack with too little charge fails and reverts.
 {
@@ -195,6 +225,11 @@ for (const p of ['easy', 'hard', 'random'] as Preset[]) {
   check(back?.end === 1120 && back.stalemate === 'time', `replay keeps its end: ${back?.end} ${back?.stalemate}`);
   const old = decodeReplay(encodeReplay({ ...rc, end: undefined, stalemate: undefined }));
   check(!!old && old.end === undefined && old.stalemate === undefined, 'an older replay link decodes without an end');
+  for (const health of [1, 0, -1, 1.5, 99999]) {
+    const units = rc.units.map((u, i) => i === 1 ? { ...u, health } : u);
+    const replay = decodeReplay(encodeReplay({ ...rc, units }));
+    check(health === 1 ? replay?.units[1].health === 1 : replay === null, 'replay opening health ' + health);
+  }
 }
 
 // Daily engagements: valid every day, identical for everyone, and every twist shows up.
@@ -264,6 +299,23 @@ check(formatAlpha(999_600) === '1 g' && formatAlpha(999_960_000) === '1.0 kg' &&
   check(betterDaily(loss(50, 1), null), 'anything beats no result');
   check(describeDaily(loss(100, 11, true)).startsWith('Stalemate') && describeDaily(loss(70, 1)) === 'Defeat after 70 turns · 1 enemy ship left', 'daily wording');
   check(dailyStreak('2026-10-08') === 0, 'no storage, no streak');
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
+    const data = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    } });
+    check(trainingBest('easy', 'easy').best === 0, 'training has no record before a win');
+    check(trainingBest('easy', 'easy', 12).improved && !trainingBest('easy', 'easy', 12).improved, 'a first win sets the record, a tie keeps it');
+    check(trainingBest('easy', 'easy', 14).best === 12 && trainingBest('easy', 'easy', 9).previous === 12, 'training counts the fewest turns to win');
+    check(trainingBest('easy', 'easy').best === 9 && !trainingBest('hard', 'easy').best && !trainingBest('easy', 'hard').best, 'training records stay with the opposing fleet and skill');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw Error('storage unavailable'); } });
+    check(trainingBest('hard', 'hard', 20).best === 20, 'training still works with storage disabled');
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'localStorage', saved);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 }
 
 if (failures) { console.error(failures + ' failure(s)'); process.exit(1); }

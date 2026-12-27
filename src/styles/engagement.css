@@ -1,0 +1,247 @@
+/* Flight instruments. Keep the 3D board visible in the gap between the fleets and controls.
+ * A lit filled segment is always current hull or charge. The gold crown marks the objective. */
+.screen.battle:has(.battle-top), .debrief-back, body > .tooltip:has(.battle-tip) {
+  --accent-primary: #69f6dc;
+  --text-player-primary: #69f6dc;
+  --accent-destructive: #ff7778;
+  --text-enemy-primary: #ff8587;
+  --dc-x: #ffd36b;
+  --dc-accent: #ff8152;
+  --dc-void: #071222;
+  --text-hint: #bacde3;
+  --deck-edge: #45647f;
+  --deck: linear-gradient(158deg, #122338fa, #060e20f7);
+}
+.screen.battle .battle-top > .panel,
+.screen.battle .battle-top ~ .panel,
+body > .tooltip:has(.battle-tip) {
+  border: 1px solid var(--deck-edge);
+  border-radius: 10px;
+  background: var(--deck);
+  box-shadow: 0 5px 16px #0209176e, inset 0 1px #d5f5ff14;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.screen.battle .battle-top .fleet-card, .screen.battle .battle-top ~ .action-bar.player {
+  --team: var(--accent-primary);
+  background: linear-gradient(120deg, #0a353ffe, #091426fa 70%);
+  border-color: #3f908c;
+  box-shadow: inset 3px 0 var(--team), 0 5px 16px #0209176e;
+}
+.screen.battle .battle-top .fleet-card.enemy {
+  --team: var(--accent-destructive);
+  background: linear-gradient(240deg, #432234fe, #101627fa 70%);
+  border-color: #a75864;
+  box-shadow: inset -3px 0 var(--team), 0 5px 16px #0209176e;
+}
+.screen.battle .battle-top .fc-guard-count, .screen.battle .battle-top .num { font-variant-numeric: tabular-nums; }
+.screen.battle .battle-top .fc-guards {
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px;
+  min-width: 20px; margin-left: auto; color: var(--team);
+  font: 900 14px/1 var(--font-chrome);
+}
+.screen.battle .battle-top .fc-guards > span { display: inline-flex; }
+.screen.battle .battle-top .fc-cmd .pips { flex: 1; }
+.screen.battle .battle-top .fc-cmd .pips i { flex: 1; border-radius: 1px; height: 6px; background: #f6de99; box-shadow: none; }
+.screen.battle .battle-top .fc-cmd .pips.critical i { background: #ff976e; }
+.screen.battle .battle-top .fc-cmd .pips i.lost { background: #ffffff1e; }
+.screen.battle .battle-top .fc-cmd .pips i.hit { animation: hull-hit .64s ease-out; }
+@keyframes hull-hit { from { background: #fff; box-shadow: 0 0 14px #ffd27d; } 50% { background: #ff5232; } }
+.screen.battle .battle-top .battery i { border-radius: 2px; background: #ffffff1a; }
+.screen.battle .battle-top .battery i.on { background: var(--team); box-shadow: inset 0 -2px #040d2924; }
+.screen.battle .battle-top .battery i.mark { box-shadow: 0 0 0 2px #fff, 0 0 6px #fff; }
+.screen.battle .battle-top .block-card .bar { height: 4px; border: 0; border-radius: 1px; background: #879db840; }
+.screen.battle .battle-top .block-card .bar > i {
+  width: 100%; background: var(--dc-accent); border-radius: 0; transform-origin: left; transition: none;
+}
+.screen.battle .battle-top .block-card .btn.mini, .debrief-back .dc-debrief .btn {
+  color: #daedff; background: #172a42; border: 1px solid #476689; border-radius: 7px; box-shadow: none;
+}
+.screen.battle .battle-top .block-card .hud-retreat { color: #ffa295; background: #421a29; border-color: #904350; }
+.screen.battle .battle-top .block-card .hud-pause[aria-label="Resume"] { color: var(--dc-void); background: var(--dc-x); }
+.screen.battle .battle-top .block-card .btn.mini:hover, .debrief-back .dc-debrief .btn:hover { border-color: #e1f8ff; }
+@media (min-width: 761px) and (min-height: 561px) {
+  .screen.battle .battle-top { top: 60px; }
+  .screen.battle .battle-top .fleet-card { padding: 11px 14px; }
+  .screen.battle .battle-top .block-card { padding: 6px 9px; }
+  .screen.battle .battle-top .block-num { font-size: 29px; margin: 0 0 5px; letter-spacing: .04em; text-shadow: none; }
+  .screen.battle .battle-top .block-card > .spread { position: absolute; top: 14px; left: 12px; right: 12px; }
+  .screen.battle .battle-top .block-card.dc-ot > .spread, body.expert .screen.battle .battle-top .block-card > .spread { position: static; }
+  .screen.battle .battle-top .block-ctl { margin-top: 7px !important; }
+  .screen.battle .battle-top .block-ctl .btn { flex: 1; padding: 4px; min-width: 0; }
+}
+@media (max-height: 560px) {
+  .screen.battle .battle-top .fc-guards { display: none; }
+  .screen.battle .battle-top .fc-cmd .pips { flex: none; }
+}
+@media (max-width: 400px) {
+  .screen.battle .battle-top .fc-guards, .screen.battle .battle-top .fc-n { min-width: 15px; }
+  .screen.battle .battle-top .fc-meter { gap: 4px; }
+  .screen.battle .battle-top .fleet-card { padding: 6px 7px; }
+}
+@media (max-width: 354px) {
+  .screen.battle .battle-top .fc-guards, .screen.battle .battle-top .fc-stat > span:first-child { display: none; }
+  .screen.battle .battle-top .block-card { padding-inline: 4px; }
+  .screen.battle .battle-top .fc-stat { font-size: 12px; }
+}
+
+/* Pips ride on the hull. The focused hull gets a bright keel and the chosen target an
+ * illuminated link. Animate one glint over a fixed texture rather than repainting a path. */
+.screen.battle .unit-tag { --team: #66ffe3; }
+.screen.battle .unit-tag.enemy { --team: #ff8375; }
+.screen.battle .unit-tag .pips { background: #061124e8; border-color: #829aab85; border-radius: 3px; gap: 2px; }
+.screen.battle .unit-tag .pips i { background: var(--team); border-radius: 1px; box-shadow: none; }
+.screen.battle .unit-tag .pips .lost { background: #546170; }
+.screen.battle .unit-tag.dimmed { opacity: .42; }
+.screen.battle .unit-tag.acting .pips { box-shadow: 0 0 0 1px white, 0 0 8px var(--team); }
+.screen.battle .unit-tag .flagship-mark {
+  display: inline-flex; flex: none; padding: 2px; color: #ffda72;
+  background: #091629; border: 1px solid #ffd36bb8; border-radius: 4px;
+}
+.screen.battle .unit-tag.cmd .badges:empty { display: none; }
+.screen.battle .aim-ray {
+  position: absolute; left: 0; top: -1px; width: 128px; height: 2px; color: #ffd98c;
+  transform-origin: 0 50%; background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 7px);
+  box-shadow: 0 0 0 1px #121422a6, 0 0 7px #ff902566;
+}
+.screen.battle .aim-ray.guard { color: var(--accent-primary); }
+.screen.battle .aim-ray::after {
+  content: ""; position: absolute; left: 0; top: -1px; height: 4px; width: 8px; border-radius: 50%;
+  background: white; box-shadow: 0 0 8px currentColor; animation: aim-sweep 1.25s linear infinite;
+}
+@keyframes aim-sweep { 0% { opacity: 0; } 20%, 80% { opacity: 1; } 100% { transform: translateX(120px); opacity: 0; } }
+.screen.battle .battle-top ~ .dc-cursor.aim .dc-cursor-arrow { display: none; }
+.screen.battle .battle-top ~ .dc-cursor.aim .dc-cursor-mark { border-width: 2px; box-shadow: 0 0 0 2px #051729cc, inset 0 0 0 1px #fff, 0 0 14px var(--dc-accent); }
+@media (max-width: 760px) {
+  .screen.battle .unit-tag .flagship-mark { padding: 1px; }
+  .screen.battle .unit-tag .flagship-mark .ico { width: 12px; height: 12px; }
+  .screen.battle .unit-tag .pips { gap: 1px; }
+  .screen.battle .unit-tag .dc-reach, .screen.battle .unit-tag .dc-guard-mark { width: 12px; height: 12px; }
+  .screen.battle .unit-tag .dc-reach { right: 50%; top: auto; bottom: calc(100% + 3px); translate: 50% 0; }
+}
+
+/* Actions retain the controller's face-button colours. A warm filled key always commits. */
+.screen.battle .battle-top ~ .action-bar .unit-card:not(.aim-card) { align-items: center; }
+.screen.battle .battle-top ~ .action-bar .sprite.big { border-radius: 6px; }
+.screen.battle .battle-top ~ .action-bar .chip, body > .tooltip .battle-tip .chip { border-width: 1px; border-radius: 4px; color: #c5d8ed; }
+.screen.battle .battle-top ~ .action-bar :is(.btn.action, .drift) {
+  border-width: 1px; border-radius: 7px; border-color: #5e899f; background: linear-gradient(#244663, #10223c);
+  box-shadow: inset 0 1px #ffffff26, inset 0 -3px #020c1a80;
+}
+.screen.battle .battle-top ~ .action-bar .btn.action.guard-btn { background: linear-gradient(#27354e, #171d34); }
+.screen.battle .battle-top ~ .action-bar .guard-btn:not(.active) .a-ico { color: var(--dc-x); }
+.screen.battle .battle-top ~ .action-bar .weapon.a-first:not(:disabled) { border-color: var(--dc-accent); }
+.screen.battle .battle-top ~ .action-bar .btn.action:not(:disabled):hover { border-color: #fff; }
+.screen.battle .battle-top ~ .action-bar .btn.action.short:not(.active) .a-cost { color: var(--dc-x); }
+.screen.battle .battle-top ~ .action-bar .btn.action.active,
+.debrief-back .dc-debrief .btn.solid, body > .tooltip .battle-tip .tip-fire {
+  color: #101826; border: 1px solid #ffc497; background: linear-gradient(115deg, #ffb76d, #ff774e);
+  box-shadow: inset 0 -3px #74240738, 0 0 18px #ff732a35; text-shadow: none; border-radius: 7px;
+}
+.screen.battle .battle-top ~ .action-bar .btn.action.active:hover,
+.debrief-back .dc-debrief .btn.solid:hover, body > .tooltip .battle-tip .tip-fire:hover { background: #ffd490; }
+.screen.battle .battle-top ~ .action-bar .targeting-hint,
+.screen.battle .battle-top ~ .dc-order { background: #091627f5; border-width: 1px; border-radius: 6px; box-shadow: 0 4px 14px #0006; }
+.screen.battle .battle-top ~ .action-bar .targeting-hint.win { color: var(--dc-x); border-color: var(--dc-x); animation: none; }
+.screen.battle .battle-top ~ .coach.dc-callout { background: #0c192bfa; border: 1px solid #ffcf63; border-radius: 8px; }
+.screen.battle .battle-top ~ .coach .coach-tip { background: #0c192b; border-width: 0 1px 1px 0; }
+.screen.battle .battle-top ~ .coach.below .coach-tip { border-width: 1px 0 0 1px; }
+.screen.battle .battle-top ~ .coach .coach-ok { color: #ffda76; background: #ffcb5414; border: 1px solid #efcb766b; border-radius: 5px; box-shadow: none; }
+.screen.battle .battle-top ~ .coach .coach-ok:hover { background: #ffda76; color: #0c192b; }
+body > .tooltip:has(.battle-tip) { background: #081426fb; border-color: var(--tone); }
+body > .tooltip .battle-tip .pf-row { font-variant-numeric: tabular-nums; }
+
+/* Portrait touch has no pointer hover. The forecast has a stable place just above the
+ * triggers, leaving the other targets visible. The button never covers the weapon row. */
+@media (max-width: 760px) and (pointer: coarse) and (min-height: 561px) {
+  .screen.battle .battle-top ~ .action-bar:not(.empty) { width: calc(100% - 16px); max-width: none; padding: 7px; }
+  .screen.battle .battle-top ~ .action-bar .actions { width: 100%; }
+  .screen.battle .battle-top ~ .action-bar .unit-card { flex-basis: 100%; }
+  .screen.battle .battle-top ~ .action-bar .unit-card .sprite.big { width: 42px; height: 42px; }
+  .screen.battle .battle-top ~ .action-bar .unit-card .unit-name { font-size: 15px; }
+  .screen.battle .battle-top ~ .action-bar .drift { flex: 1; }
+  .screen.battle .battle-top ~ .action-bar .drift > .row + .row { grid-template-columns: repeat(4, 1fr) !important; gap: 3px !important; }
+  .screen.battle .battle-top ~ .action-bar .drift .btn.mini { min-width: 0; min-height: 38px; padding: 1px 4px; border-radius: 4px; }
+  body:has(> .tooltip.on .tip-fire) .screen.battle .battle-top ~ .action-bar .unit-card { height: var(--forecast-h, 70px); visibility: hidden; }
+  body > .tooltip.on:has(.battle-tip .tip-fire) {
+    width: calc(100vw - var(--sa-l) - var(--sa-r) - 32px); max-width: none; padding: 6px 8px; box-shadow: none;
+  }
+  .battle-tip:has(.tip-fire) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; }
+  .battle-tip:has(.tip-fire) > :not(.tip-fire) { grid-column: 1; }
+  .battle-tip:has(.tip-fire) > .spread { justify-content: flex-start; gap: 6px; }
+  .battle-tip:has(.tip-fire) > .spread .t-label { font-size: 13px; letter-spacing: .03em; }
+  .battle-tip:has(.tip-fire) > .spread .chip { font-size: 11px; padding: 0 4px; }
+  .battle-tip:has(.tip-fire) .row { margin: 0 !important; }
+  .battle-tip:has(.tip-fire) .pips i { height: 5px; }
+  .battle-tip:has(.tip-fire) .predict { flex-flow: row wrap; margin: 0; padding: 0; gap: 1px 9px; border: 0; }
+  .battle-tip:has(.tip-fire) .pf-row { display: flex; align-items: baseline; gap: 3px; }
+  .battle-tip:has(.tip-fire) .pf-ico { display: none; }
+  .battle-tip:has(.tip-fire) .pf-row b { font-size: 15px; }
+  body > .tooltip .battle-tip .tip-fire { grid-column: 2; grid-row: 1 / span 4; padding: 6px 10px; margin: 0; min-height: 48px; }
+}
+@media (max-width: 364px) {
+  body > .tooltip .battle-tip .tip-fire { padding-inline: 7px; }
+  body > .tooltip .battle-tip .tip-fire .ico { display: none; }
+}
+
+/* After-action review. Put the result, personal record and fleet's performance on
+ * separate lines. Short displays keep the whole main row within thumb reach. */
+.debrief-back { background: radial-gradient(ellipse at 50% 50%, #04112191, #040916e3); }
+.debrief-back .modal.panel {
+  overflow: hidden; border: 1px solid var(--tone); border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 0, color-mix(in srgb, var(--tone) 18%, transparent), transparent 60%), #081325fa;
+  box-shadow: 0 22px 96px #010712c9;
+}
+.debrief-back .dc-debrief .db-call { text-shadow: 0 3px 7px #0208128c; }
+.debrief-back .dc-debrief { overflow-y: auto; min-height: 0; }
+.debrief-back .dc-debrief > * { flex-shrink: 0; }
+.debrief-back .dc-debrief .db-next-size { color: white; background: #45202acc; }
+.debrief-back .dc-debrief .db-stars { align-items: center; margin: -6px 0 0; }
+.debrief-back .dc-debrief .db-stars .on { filter: drop-shadow(0 0 8px #ffbb3a69); }
+.debrief-back .dc-debrief .db-pace {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  font: 900 14px/1.2 var(--font-chrome); text-transform: uppercase; color: #c0d4e9;
+}
+.debrief-back .dc-debrief .db-pace.record b { color: var(--dc-x); }
+.debrief-back .dc-debrief .db-stats { width: 100%; gap: 6px; flex-wrap: nowrap; }
+.debrief-back .dc-debrief .db-stat {
+  flex: 1; display: grid; grid-template-columns: auto auto; align-items: center; justify-content: center;
+  gap: 4px 8px; padding: 10px 4px; border: 1px solid #b3dcff2b; border-radius: 7px; background: #b3dcff0c;
+}
+.debrief-back .dc-debrief .db-stat small {
+  grid-column: 1 / -1; font-weight: 800; text-transform: uppercase;
+  font-size: 12px; color: var(--text-hint); letter-spacing: .06em;
+}
+.debrief-back .dc-debrief .db-xp { padding: 0; background: transparent; }
+.debrief-back .dc-debrief .db-xp-bar, .debrief-back .dc-debrief .db-xp-bar i { height: 6px; border-radius: 1px; }
+.debrief-back .dc-debrief .mvp { font-size: 14px; font-weight: 800; background: none; padding: 0; box-shadow: none; }
+.debrief-back .dc-debrief .mvp span { display: inline-flex; }
+.debrief-back .dc-debrief .db-minor { justify-content: center; }
+.debrief-back .dc-debrief .db-minor .btn { min-width: 42px; }
+@media (max-width: 560px) {
+  .debrief-back .panel-body.dc-debrief { padding: 16px 12px; gap: 10px; }
+  .debrief-back .dc-debrief .db-stat { gap: 3px; }
+  .debrief-back .dc-debrief .db-stat b { font-size: 22px; }
+  .debrief-back .dc-debrief .db-ico svg { width: 16px; height: 16px; }
+  .debrief-back .dc-debrief .db-stat small { letter-spacing: 0; }
+  .debrief-back .dc-debrief .db-stats:has(.db-lost) .db-ico { display: none; }
+  .debrief-back .dc-debrief .db-minor .btn { padding-inline: 6px; }
+  .debrief-back .dc-debrief .db-minor .btn:not(.db-ico-btn) { flex: 1; }
+  .debrief-back .dc-debrief .db-pace { font-size: 12px; }
+}
+@media (max-height: 560px) {
+  .debrief-back .dc-debrief .db-stat { padding: 4px; gap: 2px 6px; }
+  .debrief-back .dc-debrief .db-stat small { font-size: 11px; }
+  .debrief-back .dc-debrief .db-pace { font-size: 12px; }
+  .debrief-back .panel-body.dc-debrief { padding-block: 8px; gap: 5px; }
+  .debrief-back .dc-debrief .db-call { font-size: 36px; }
+}
+@media (max-height: 680px) {
+  body:has(.screen.battle):has(.debrief-back) > .toasts { top: calc(var(--sa-t) + 2px); }
+  body:has(.screen.battle):has(.debrief-back) > .toasts .toast { padding: 3px 12px; font-size: 13px; line-height: 16px; }
+  body:has(.screen.battle):has(.debrief-back) > .toasts .toast .toast-act { display: none; }
+}
+.screen.battle.still .aim-ray::after, .screen.battle.still .battle-top .fc-cmd .pips i.hit { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .screen.battle .aim-ray::after, .screen.battle .battle-top .fc-cmd .pips i.hit { animation: none; }
+}

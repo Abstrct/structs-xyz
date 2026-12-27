@@ -319,7 +319,7 @@
 @media (pointer: coarse) {
   .screen:is(.combat, .grid, .galaxy) .btn.mini, .screen.combat .dw-acts .btn { min-height: 40px; }
   .screen.combat .btn.dw-ibtn, .screen.grid .btn.dw-ibtn { width: 40px; min-width: 40px; }
-  .screen.combat .linkish.dw-name, .screen.grid .linkish.dw-name { min-height: 40px; }
+  .screen.combat .linkish.dw-name, .screen.grid .linkish.dw-name { min-height: 40px; min-width: 40px; }
   .screen:is(.grid, .galaxy) .guild-row { min-height: 40px; }
   .screen.galaxy .dw-tile { min-height: 40px; }
   .screen.galaxy .feed-watch { width: 40px; height: 40px; }
@@ -459,3 +459,15 @@ body:has(.dc-title:not(.out)):has(> .banner:not(.out)) > .toasts { visibility: h
     color: var(--text-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 }
 
+
+/* The map reveals worlds page by page. Guild bars show each team's share of the roster. */
+.screen.galaxy .chart-progress:not(:empty) { display: flex; align-items: center; gap: 12px; }
+.screen.galaxy .chart-progress:not(:empty)::after {
+  content: ''; flex: 1; height: 3px; border-radius: 2px;
+  background: linear-gradient(90deg, currentColor var(--charted, 0%), #85acdc44 var(--charted, 0%));
+}
+.screen.galaxy .guild-row.membership {
+  position: relative; min-height: 42px; border-radius: 6px;
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--guild) 13%, transparent) var(--share), #83bbe608 var(--share));
+}
+.screen.galaxy .guild-row.membership:is(:hover, :focus-visible) { border-color: var(--guild); }

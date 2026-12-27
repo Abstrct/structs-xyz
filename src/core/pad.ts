@@ -45,18 +45,29 @@ function press(key: string, shift = false): boolean {
   return free;
 }
 
-function visible(el: HTMLElement) {
+function visible(el: HTMLElement, scroll: boolean) {
   const r = el.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return false;
+  if (r.width < 2 || r.height < 2 || r.right < 0 || r.left > innerWidth || (!scroll && (r.bottom < 0 || r.top > innerHeight))) return false;
   const cs = getComputedStyle(el);
   return cs.visibility !== 'hidden' && cs.display !== 'none' && el.closest('[inert]') === null;
+}
+
+/** A vertically scrolling page can opt into revealing controls beyond its
+ * viewport. Menus and windows above it keep their own focus rules. */
+function scrollPanel() {
+  const cur = document.activeElement;
+  return cur && cur !== document.body ? cur.closest<HTMLElement>('[data-pad-scroll]') : document.querySelector<HTMLElement>('[data-pad-scroll]');
+}
+
+function stops(scope: HTMLElement) {
+  const scroll = scope.hasAttribute('data-pad-scroll');
+  return [...scope.querySelectorAll<HTMLElement>(scroll ? FOCUSABLE + ', summary' : FOCUSABLE)].filter(el => visible(el, scroll));
 }
 
 /** Move focus to the nearest control in a direction, preferring the open window on top. */
 export function moveFocus(dir: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight') {
   const backs = document.querySelectorAll<HTMLElement>('.modal-back');
-  const scope = backs[backs.length - 1] || document.body;
-  const all = [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(visible);
+  const all = stops(backs[backs.length - 1] || scrollPanel() || document.body);
   if (!all.length) return;
   const cur = document.activeElement as HTMLElement | null;
   const from = cur && all.includes(cur) ? cur.getBoundingClientRect() : null;
@@ -137,6 +148,17 @@ function poll() {
       const [key, shift] = name.split('#')[0].split('+');
       const free = press(key, !!shift);
       if (free && key.startsWith('Arrow')) moveFocus(key as 'ArrowUp');
+      // A synthetic Tab does not move the browser's focus. L/R step through
+      // the panel in document order, including awkward diagonal layouts.
+      if (free && key === 'Tab' && !document.querySelector('.modal-back')) {
+        const panel = scrollPanel();
+        if (!panel) return;
+        const all = stops(panel);
+        if (!all.length) return;
+        const at = all.indexOf(document.activeElement as HTMLElement);
+        const next = shift ? Math.max(0, at) - 1 : at + 1;
+        focus(all[(next + all.length) % all.length]);
+      }
     });
   }
   for (const name of [...held.keys()]) if (!now.has(name)) held.delete(name);
