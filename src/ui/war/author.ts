@@ -1,4 +1,5 @@
 import { h } from '../../core/dom';
+import { formatPower } from '../../core/util';
 import { routeUrl } from '../../core/nav';
 import { store } from '../../chain/store';
 import { AMBITS, type Ambit, typeOf } from '../../data/catalogue';
@@ -10,7 +11,8 @@ import { changes, observe, sightingStatus } from '../../game/watch/scout';
 import { journal } from '../../game/watch/store';
 import { challengePath } from '../../game/turnLinks';
 import type { TurnInvite } from '../../game/warTurn';
-import { btn, crest, date, exercise, fail, glyph, label, name, nightfall, roles, row, sim, stations, text, type Table } from './kit';
+import { btn, crest, date, effects, exercise, fail, glyph, label, name, nightfall, roles, row, shortRole, sim, stations, text, type Table } from './kit';
+import { rememberAuthor } from './signals';
 
 const field = (title: string, control: HTMLElement) => h('label', { class: 'wt-line' }, label(title), control);
 const input = (key: string, placeholder: string, maxLength: number) =>
@@ -105,18 +107,47 @@ export async function answer(table: Table, invite: TurnInvite, parent?: Entry) {
   compose(table, parent, 'pilot', { invite, order });
 }
 
-type Attachment = { invite?: TurnInvite; order?: string; report?: Brief };
+const prompts: Record<Station, string> = {
+  scout: 'Check the flagship and visitor slots. Is the approach still clear?',
+  maker: 'Choose an escort that can reach the threat. Which layer should we cover?',
+  pilot: 'Fly the approach and send back your order. Can you protect the flagship?',
+  captain: 'Should we hold or review the raid? Tell us what would change your call.',
+};
+type Attachment = { invite?: TurnInvite; order?: string; report?: Brief; request?: Station; answering?: boolean };
 export function compose(table: Table, parent?: Entry, initial: Station = 'scout', options: Attachment = {}) {
-  const { invite, order, report } = options;
+  const { invite, order, report, request } = options;
+  const answering = parent?.request === initial && (options.answering || invite);
   if (report && sim(table.world)) return fail(Error('Choose a network campaign to attach this report.'));
   const { op, scope } = table;
   const author = input('author', 'Your callsign', MAX_AUTHOR);
   const callsign = 'xyz.callsign:' + scope;
   author.value = formName(callsign);
   const note = h('textarea', { class: 'wt-note', rows: 3, maxLength: MAX_NOTE });
+  const credit = h('select', { class: 'wt-effect' }, opt('', 'Reply only'),
+    Object.entries(effects).map(([id, title]) => opt(id, title)));
+  const ask = h('select', { class: 'wt-request' }, !request && opt('', 'No request'),
+    roles.map(r => opt(r, stations[r].name)));
+  ask.value = request || '';
+  const drill = h('select', { class: 'wt-challenge' });
+  const flight = field('Flight recorder', drill);
+  const source = h('select', { class: 'wt-source' }, roles.map(r => opt(r, stations[r].name)));
+  source.value = initial;
+  let role = initial;
+  function updateFlight() {
+    flight.hidden = ask.value !== 'pilot' || !!invite || !request && role === 'pilot';
+    const testHull = request ? parent?.hull : role === 'maker';
+    drill.replaceChildren(...testHull ? [opt('escort', 'Test this escort')] : [], ...drills.map(([id, name]) => opt(id, name)));
+  }
+  let suggested = '';
+  ask.onchange = () => {
+    updateFlight();
+    const prompt = prompts[ask.value as Station] || '';
+    if (!note.value.trim() || note.value === suggested) note.value = prompt;
+    suggested = prompt;
+  };
+  if (request) ask.dispatchEvent(new Event('change'));
   const rolesBar = h('div', { class: 'wt-stations' });
   const desk = h('div', { class: 'wt-desk' });
-  let role = initial;
   const fake = sim(op.world);
   const planets = () => distinct([op.world, ...op.entries.map(e => e.world)]);
   const place = fake ? h('select', { class: 'wt-place' },
@@ -135,6 +166,7 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
   function change(r: Station, supplied?: Brief) {
     pending?.abort();
     role = r;
+    updateFlight();
     for (const el of rolesBar.querySelectorAll('button')) el.setAttribute('aria-pressed', String(el.dataset.role === role));
     note.placeholder = { scout: 'What changed since the last watch?', maker: 'What can this hull do for the crew?',
       captain: 'What would change your call?', pilot: 'Give the next pilot a hint. Keep the order secret.' }[role];
@@ -144,11 +176,22 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
     if (role === 'maker') {
       const layer = h('select', { class: 'wt-layer' }, AMBITS.map(a => opt(a, a)));
       const hull = h('select', { class: 'wt-hull' });
-      layer.value = parent?.layer || 'space';
-      const fill = () => hull.replaceChildren(...hullsFor(layer.value as Ambit).map(id => opt(String(id), typeOf(id).type)));
+      const target = parent?.brief && parent.world === world() ? unpack(parent.brief)?.sight?.target : undefined;
+      layer.value = target?.layer || parent?.layer || 'space';
+      const power = text('');
+      const compare = () => {
+        const t = typeOf(+hull.value);
+        power.textContent = 'Build ' + formatPower(t.buildDraw) + ' · ' + t.buildCharge + ' charge · Online ' + formatPower(t.passiveDraw);
+      };
+      const fill = () => {
+        hull.replaceChildren(...hullsFor(layer.value as Ambit, target?.hidden).map(id => opt(String(id), typeOf(id).type)));
+        compare();
+      };
+      hull.onchange = compare;
       layer.onchange = fill;
       fill();
-      desk.append(row(field('Target layer', layer), field('Escort design', hull)));
+      if (target?.layer) desk.append(text('Reported flagship · ' + target.layer + (target.hidden ? ' · Concealed, match its layer' : '')));
+      desk.append(row(field('Target layer', layer), field('Escort design', hull)), power);
       read = () => ({ layer: layer.value as Ambit, hull: +hull.value });
     } else if (role === 'captain') {
       const call = h('select', { class: 'wt-call' }, opt('hold', 'Hold the fleet'), opt('review', 'Review the raid'));
@@ -191,7 +234,7 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
       read = () => putBrief(b);
     };
     if (supplied) { attach(supplied); return; }
-    if (role === 'scout') {
+    if (role === 'scout' || role === 'captain') {
       const scan = btn('scan', 'Scan planet', 'eye', async () => {
         scan.disabled = true;
         scan.querySelector('span')!.textContent = 'Scanning…';
@@ -202,7 +245,14 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
           const earlier = [...op.entries].reverse().find(e => e.world === world() && e.brief && unpack(e.brief)?.sight);
           const prior = earlier?.brief ? unpack(earlier.brief)?.sight : undefined;
           const pair = comparable(prior, sight);
-          attach({ role: 'scout', at: Date.now(), sight, ...(pair && { prior }) });
+          if (role === 'captain') {
+            const recommendation = read;
+            read = () => putBrief({ role: 'captain', at: Date.now(), sight, call: recommendation().call! });
+            desk.append(label('Attached · ' + date(sight.at) + ' · block ' + sight.height),
+              text(sightingStatus(sight) + ' · ' + sight.target.ore + ' ore'),
+              btn('detach', 'Remove attachment', 'back', () => change(role)));
+            tools.replaceChildren();
+          } else attach({ role: 'scout', at: Date.now(), sight, ...(pair && { prior }) });
           if (pair) {
             const diff = changes(prior, sight);
             desk.append(label('Since ' + earlier!.author + ' · block ' + prior.height),
@@ -227,18 +277,33 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
     }
   }
 
-  if (!invite) for (const r of roles) {
+  if (!invite && !request && !answering) for (const r of roles) {
     const key = h('button', { type: 'button', 'data-role': r, onclick: () => change(r) }, glyph(stations[r].glyph, 23),
-      h('span', null, { scout: 'Scout', maker: 'Maker', captain: 'Command', pilot: 'Pilot' }[r]));
+      h('span', null, shortRole[r]));
     rolesBar.append(key);
   }
-  planet.oninput = () => change(role);
-  change(initial, report);
-  const save = btn('save', 'Log dispatch', 'check', async () => {
+  if (!request) {
+    planet.oninput = () => change(role);
+    change(initial, report);
+  }
+  const save = btn('save', request ? 'Log call' : 'Log dispatch', 'check', async () => {
     try {
       if (!fake && !validId(world(), '2-')) throw Error('Enter a planet ID such as 2-42.');
       const e: Entry = { id: uid(), at: Math.max(Date.now(), (op.entries.at(-1)?.at || 0) + 1),
-        role, world: world(), parent: parent?.id, author: author.value, note: note.value, ...read() };
+        role: request ? source.value as Station : role, world: world(), parent: parent?.id, author: author.value, note: note.value, ...read() };
+      if (credit.value && parent) e.effect = credit.value as Entry['effect'];
+      if (ask.value) {
+        e.request = ask.value as Station;
+        if (e.request === 'pilot' && !e.turn) {
+          if (drill.value === 'escort') {
+            const blueprint = request ? parent : e;
+            if (!blueprint?.hull || !blueprint.layer) throw Error('Pick an escort first.');
+            const { escortTurn } = await import('../../sim/escortTurn');
+            if (!save.isConnected || !table.valid()) return;
+            e.turn = escortTurn(blueprint.hull, blueprint.layer).code;
+          } else e.turn = drill.value;
+        }
+      }
       if (e.turn && !invite) {
         const { openTurn } = await import('../../sim/turning');
         if (!save.isConnected || !table.valid()) return;
@@ -247,10 +312,8 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
       table.save({ ...op, entries: [...op.entries, e] }, e.id);
       const saved = table.op.entries.find(v => v.id === e.id);
       if (!saved) return;
-      try {
-        localStorage.setItem(callsign, author.value.trim());
-        localStorage.setItem('xyz.authored:' + scope + ':' + op.id + ':' + e.id, String(saved.at));
-      } catch { /* The entry remains playable. */ }
+      try { localStorage.setItem(callsign, author.value.trim()); } catch { /* Optional. */ }
+      rememberAuthor(scope, table.op, saved);
       table.celebrate();
     } catch (e) { fail(e); }
   }, true);
@@ -270,7 +333,14 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
     };
     header.replaceChildren(field('Destination', list));
   }
-  const dialog = table.modal(invite ? 'Flight recorder' : 'New dispatch', header, field('Callsign', author),
-    place ? field('Exercise world', place) : real!.content, rolesBar, desk, tools, field('Dispatch', note), save);
+  const title = request ? 'Raise a call' : invite ? 'Flight recorder' : answering ? 'Answer as ' + shortRole[initial] : 'New dispatch';
+  if (answering && parent) header.append(label(name(parent.world)), text(parent.note));
+  const where = place ? field('Exercise world', place) : real!.content;
+  const target = field(request ? 'Request help from' : 'Ask the next station', ask);
+  const detail = request ? [row(field('Your station', source), target)] : [rolesBar, desk, tools, target];
+  detail.push(flight);
+  if (parent && !request) detail.push(field('Credit ' + parent.author, credit));
+  const dialog = table.modal(title, header, field('Callsign', author),
+    ...answering ? [] : [where], ...detail, field(request ? 'What do you need?' : 'Dispatch', note), save);
   dialog.addEventListener('wt-close', () => pending?.abort(), { once: true });
 }

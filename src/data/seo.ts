@@ -128,6 +128,18 @@ export const ROUTES: RouteDoc[] = [
     ],
   },
   {
+    path: '/mastery', image: 'deck', title: 'Struct Mastery',
+    description: 'Operate the extractor, fly a jamming satellite and pilot a sweeper in nine browser minigames. Practice, play the daily challenge or race a guildmate.',
+    body: ['Build a machine on Homeworld to unlock its competitions. Every station offers a thirty-second practice drill. Your score is independent of mining, power and fleet orders.'],
+  },
+  {
+    path: '/sunrise', image: 'battle', title: 'Black Sunrise · The Living War',
+    description: 'Take four roles in a playable operation. Scout, build, fly and decide the fate of the fleet in this free browser strategy game.',
+    body: [
+      'Every station changes what the next player faces. Bring your flight recorder to the War Table and challenge a crewmate to find another way through.',
+    ],
+  },
+  {
     path: '/war', image: 'intel', title: 'War Table · Guild Campaigns',
     description: 'Chart a guild campaign across the galaxy. Share scouting reports, test fleet plans and replay the moment your crew made the call.',
     body: [

@@ -72,15 +72,21 @@ async function bundle() {
   const watchArt = ['watch', 'watch-landfall', 'watch-shipyard', 'watch-sortie'].reduce(
     (sum, f) => sum + statSync(join(dist, 'img', f + '.webp')).size, 0);
   const b = BUDGETS.bundle;
+  const drills = ['cleanup','containment','convoy','defense','jam','reconnect','refinery','wave']
+    .map(n => 'src/game/mastery/' + n + '.ts').concat('src/ui/mastery/rig.ts');
+  const stationArt = Array.from({length:9},(_, i) => statSync(join(dist,'img/mastery/',(i+1)+'.webp')).size);
   const measures = [
+    ['largest drill', Math.max(...drills.map(path => routeBytes('mastery', path))), b.masteryGzKB],
+    ['station art', Math.max(...stationArt), b.sceneKB],
     ['entry', entryGz, b.entryGzKB], ['galaxy', routeBytes('galaxy'), b.galaxyGzKB],
-    ['training', routeBytes('battle/battle'), b.trainingGzKB], ['turn', routeBytes('battle/turn'), b.turnGzKB], ['all', totalGz, b.totalGzKB],
+    ['training', routeBytes('battle/battle'), b.trainingGzKB], ['turn', routeBytes('battle/turn'), b.turnGzKB],
+    ['sunrise route', routeBytes('sunrise'), b.sunriseGzKB], ['all', totalGz, b.totalGzKB],
     ['lobby', routeBytes('lobby/lobby'), b.lobbyGzKB], ['command', routeBytes('command'), b.commandGzKB],
     ['trade', routeBytes('economy'), b.tradeGzKB], ['watch route', routeBytes('watch'), b.watchGzKB], ['war', routeBytes('war'), b.warGzKB],
     ['depot', routeBytes('economy', 'src/ui/economy/depot.ts'), b.depotGzKB], ['cover', art, b.coverKB], ['watch art', watchArt, b.watchArtKB],
-    ...['homeworld', 'observatory', 'last-light', 'landfall', 'sortie', 'shipyard', 'watch'].map(id => [id, statSync(join(dist, 'img', id + '.webp')).size, b.sceneKB]),
+    ...['homeworld', 'sunrise', 'observatory', 'last-light', 'landfall', 'sortie', 'shipyard', 'watch'].map(id => [id, statSync(join(dist, 'img', id + '.webp')).size, b.sceneKB]),
   ];
-  const results = measures.map(([id, bytes]) => id + ' ' + kb(bytes) + (['cover', 'watch art', 'homeworld', 'observatory', 'last-light', 'landfall', 'sortie', 'shipyard', 'watch'].includes(id) ? ' KB' : ' KB gz'));
+  const results = measures.map(([id, bytes]) => id + ' ' + kb(bytes) + (['cover', 'station art', 'watch art', 'homeworld', 'sunrise', 'observatory', 'last-light', 'landfall', 'sortie', 'shipyard', 'watch'].includes(id) ? ' KB' : ' KB gz'));
   const over = measures.flatMap(([, bytes, limit], i) => bytes > limit * 1024 ? [results[i] + ' > ' + limit] : []);
   const biggest = files.sort((a, z) => z.gz - a.gz).slice(0, 5).map((x) => x.f + ' ' + kb(x.gz) + ' KB').join(', ');
   return { code: over.length ? 1 : 0, tail: results.join(' · ') + ' · biggest: ' + biggest + (over.length ? '\nover budget: ' + over.join('; ') : '') };

@@ -204,6 +204,38 @@ async function run(base, view) {
     })()`);
     await station('mine');
     await wait("$('.lf h1').textContent === 'Step secured'");
+    const production=await read('JSON.stringify([...f.p.steps])');
+    for (const [k,id,slug] of [['mine',14,'mine-blaster'],['refine',15,'machine-chemical-romance']]) {
+      if(k==='refine') await station(k);
+      await tap('mastery');
+      await wait(`location.pathname.endsWith('/mastery/${slug}/5-${id}') && $('.mastery [data-m=daily]')?.offsetWidth`);
+      assert.match(await read("$('.sm-id').innerText"), /Helion/i);
+      if(shots){
+        await sleep(k==='mine'?3800:650);
+        writeFileSync(shots+'/owned-'+k+'-'+view.w+'.jpg',await b.shot('jpeg',91));
+      }
+      if (k==='mine') {
+        await tap('.mastery [data-m=daily]');
+        await wait('api.screens().mastery?.flight?.mine?.tick>0');
+        // Lock at the first clear frame of each row. Timing a real pointer
+        // from a second process would make this sensitive to machine load.
+        assert.equal(await read(`(() => {
+          const flight=api.screens().mastery.flight, m=flight.mine;
+          while(!m.done && m.shot!=='fire') flight.step({press:m.shot==='aim'&&m.segments[m.cursor].clear?1:0});
+          for(let i=0;i<18;i++) flight.step({press:0});
+          return m.cleanLocks;
+        })()`),4);
+        if (shots) writeFileSync(shots+'/strike-'+view.w+'.jpg',await b.shot('jpeg',91));
+        await wait('api.screens().mastery.flight.mine.blasts===1');
+        assert.equal(await read('api.screens().mastery.flight.mine.score'),100);
+        await tap('.mastery [data-m=pause]');
+        await tap('.mastery [data-m=leave]');
+      }
+      await tap('.mastery [data-m=home]');
+      await wait(`location.pathname.endsWith('/command/${k}') && get('mastery')?.offsetWidth`);
+      assert.equal(await read('JSON.stringify([...f.p.steps])'), production);
+      assert.equal(await read('f.orders.length'), 0);
+    }
     await station('depot');
     await wait("!!get('go:/economy/depot')");
     await tap('preview-3');

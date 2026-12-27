@@ -6,6 +6,10 @@
 
 Start with **Battle**, try the **Daily challenge**, or pick **Last engagement** to watch a real fight and try your own orders with **Refight**. Training runs locally. Enlist when you want to build a base and give real orders on the Structs testnet.
 
+Try **Base → [Struct Mastery](docs/STRUCT-MASTERY.md)** for nine hands-on drills. Select an extractor on Homeworld to line up its laser in **Mine Blaster**. Build the matching machine to race a daily ghost or challenge your guild. Practice is free.
+
+Play **Team → [Black Sunrise](docs/LIVING-WAR.md)** to scout two approaches, fit an escort and decide whether to risk your fleet. In **War Table → Calls**, ask another station for help. Come back to **Homeworld → Briefing** to see who answered and replay the decisions that followed.
+
 Open **Team → [War Table](docs/WAR-TABLE.md)** to play **Guild Campaigns**. Follow the crew across five worlds in Nightfall. Try the pilot’s last order, then create a campaign around a network planet and pass it to your guild. Guests can play the entire exercise.
 
 Open **Battle → [Turning Point](docs/TURNING-POINT.md)** for a one-minute duel. Save a flagship on its last two hull points, compare your order with the original and challenge a guildmate. **Battle Stations** brings Aim and Guard to contested planets. **Last volley** on Homeworld lets you predict a recorded attack before watching it play out.
@@ -40,7 +44,7 @@ How it is made and tested (the art bible, `pnpm studio` and its gates: soak, cer
 
 The client is built so a curious thirteen-year-old can find their way in and keep going: easy to start, deep enough to stay. Nothing was taken out to make it simple. It is grouped and explained instead.
 
-- **Six hubs** hold every screen, each with its own icon and colour. **Base** (Homeworld, Rank & Missions, Practice flight, Moves in Progress), **Battle** (Training Battles, Daily Challenge, Turning Point, Battle Replays, Unit Guide), **Explore** (Galaxy Map, Power Grid, News & Rankings), **Trade** (Power, Fuel, Energy Market, Banks, Send & Balances, Fleet Depot), **Team** (Concourse, War Table, Guild Watch, Chat, Guild Hall, All Guilds) and **Lab** (Command Line, Code Lab, Robot Helpers, Robot Rules, Proof Engine, System Health). A hub opens a menu of picture tiles with one word each. What a screen is for is in its hover title. The menu marks the screen you're on, puts a lock on screens that need a commander, and links the Academy track that teaches them with your progress. <kbd>1</kbd>–<kbd>9</kbd> pick a tile, and arrows (or a pad's d-pad) walk the grid.
+- **Six hubs** hold every screen, each with its own icon and colour. **Base** (Homeworld, Rank & Missions, Practice flight, Moves in Progress), **Battle** (Training Battles, Daily Challenge, Turning Point, Battle Replays, Unit Guide), **Explore** (Galaxy Map, Power Grid, News & Rankings), **Trade** (Power, Fuel, Energy Market, Banks, Send & Balances, Fleet Depot), **Team** (Concourse, War Table, Black Sunrise, Guild Watch, Chat, Guild Hall, All Guilds) and **Lab** (Command Line, Code Lab, Robot Helpers, Robot Rules, Proof Engine, System Health). A hub opens a menu of picture tiles with one word each. What a screen is for is in its hover title. The menu marks the screen you're on, puts a lock on screens that need a commander, and links the Academy track that teaches them with your progress. <kbd>1</kbd>–<kbd>9</kbd> pick a tile, and arrows (or a pad's d-pad) walk the grid.
 - **Academy** (`/academy`): three tracks of short lessons, with a quiz or a task in each.
   - **Strategy:** units, ambits, charge, guards, stealth, Command Ships, replays, the Daily and the Gauntlet.
   - **Economics:** Alpha Matter, risk, power supply and demand, scarcity, the energy market, price per unit and exchange rates.

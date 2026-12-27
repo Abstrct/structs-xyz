@@ -221,7 +221,8 @@
   .wt-banner p { font-size:14px; margin-top:5px; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .wt-field { margin-inline:-6px; }
   .wt-ticker { display:none; }
-  .wt-panel { max-height:33vh; padding:12px 14px; border-radius:5px; }
+  /* Keep the map stationary when a different report has more lines or orders. */
+  .wt-panel { height:min(33vh,280px); padding:12px 14px; border-radius:5px; }
   .wt-signal-line,.war .wt-signal-line { float:right; margin:0; height:38px; max-width:41%; }
   .wt-panel .wt-frequency { display:none; }
   .wt-by > i { width:37px; }
@@ -264,7 +265,7 @@
   .wt-head .wt-row { gap:2px; }
   .wt-head .wt-row .wt-btn { width:40px; }
   .wt-banner :is(h1,.wt-kicker) { width:calc(100% - 170px); }
-  .wt-panel { padding:7px; max-height:35vh; }
+  .wt-panel { padding:7px; height:35vh; }
   .wt-dialog .wt-btn { padding-inline:10px; gap:5px; }
   .wt-dialog .wt-row { gap:6px; }
 }

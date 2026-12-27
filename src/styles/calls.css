@@ -1,0 +1,44 @@
+/* Bright radio rings mark unanswered requests. Orange points are reserved
+   for observed network activity. The station is named on the map as well. */
+.wt-world.wt-distress::before {
+  content:""; position:absolute; inset:1%; border:2px dashed #ffe49d; border-radius:50%;
+  filter:drop-shadow(0 0 5px #ffaf32); pointer-events:none;
+}
+.wt-world.wt-distress .wt-sign { --ink:#ffe39d; }
+.wt-step.wt-waiting i,.war .wt-calls i,.war .wt-all i { color:var(--gold); }
+.war .wt-calls,.war .wt-all { border-color:#ffcc796b; }
+.war .wt-head .wt-calls.lit,.war .wt-head .wt-all {
+  background:linear-gradient(110deg,#ffe8a1,#ffbf6c); color:#141c33;
+  border-color:#ffe0a8; box-shadow:0 0 24px #ffb52230;
+}
+.war .wt-calls.lit i,.war .wt-all i { color:inherit; }
+@media (max-width:760px) and (orientation:portrait), (max-width:940px) and (min-height:800px) {
+  .wt-banner :is(h1,.wt-kicker) { width:calc(100% - 238px); }
+  .war .wt-head .wt-row { gap:3px; }
+  .war .wt-head .wt-row .wt-btn { width:40px; }
+}
+@media (max-width:420px) {
+  .wt-banner :is(h1,.wt-kicker) { width:calc(100% - 216px); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  body:not(.reduce-motion) .wt-world.wt-distress::before { animation:wt-radio 3.2s ease-out infinite; }
+  @keyframes wt-radio { 0% { transform:scale(.94); opacity:.15 } 26% { opacity:1 } 98%,100% { transform:scale(1.36); opacity:0 } }
+}
+.wt-head .wt-share.wt-ready {
+  color:#8cffdf; border-color:currentColor; box-shadow:0 0 14px #38edba36,inset 0 0 14px #38edba24;
+}
+.wt-bar .wt-close { flex:none; }
+.wt-chart .wt-distress .wt-sign { max-width:min(35cqw,200px); }
+@container (height < 170px) {
+  .wt-chart .wt-distress .wt-sign { display:block; }
+  .wt-chart .wt-distress .wt-sign small { font-size:11px; }
+}
+@media (max-width:370px) {
+  .wt-head .wt-banner h1 { font-size:17px; }
+  .wt-head .wt-banner .wt-kicker { font-size:11px; letter-spacing:0; }
+  .war .wt-head .wt-row { gap:1px; }
+  .wt-banner :is(h1,.wt-kicker) { width:calc(100% - 208px); }
+  .wt-dialog .wt-close i { display:none; }
+  .wt-step i svg { width:14px; }
+  .war .wt-step { gap:3px; padding-inline:4px; }
+}

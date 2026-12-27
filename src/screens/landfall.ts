@@ -12,6 +12,7 @@ import { txq, type TxJob } from '../wallet/queue';
 import { pow } from '../pow/pow';
 import { empire, type PlayerState, type OwnedStruct } from '../game/empire';
 import type { View } from './homeScene';
+import type { HomeBriefing } from './homeBriefing';
 import { HomeDrill } from '../game/homeDrill';
 import { lastVolley } from '../game/lastVolley';
 import { observeHome, saveHome, recallFleet, recallReason } from '../game/homeworld';
@@ -69,6 +70,9 @@ export class Landfall {
 
   private session = '';
   private log: string[] = [];
+  private briefing?: HomeBriefing;
+  private opening = false;
+  private noBriefing = false;
   private entered = Date.now();
   private waitingForRead = true;
   private outbound = false;
@@ -81,6 +85,30 @@ export class Landfall {
 
   constructor(private nav: (path: string) => void, private repaint: () => void, start?: Track, readonly practice = false) {
     this.track = start;
+  }
+
+  leave() {
+    this.briefing?.dispose();
+    this.briefing = undefined;
+  }
+
+  /** Keep campaign reads and the transmission artwork off the practice flight. */
+  private transmissions(p?: PlayerState) {
+    if (this.briefing) {
+      this.briefing.bind(p, this.log);
+    } else if (!this.opening && !this.noBriefing) {
+      this.opening = true;
+      void import('./homeBriefing').then(({ HomeBriefing }) => {
+        this.opening = false;
+        if (!this.el.isConnected) return;
+        this.briefing = new HomeBriefing(this.el, (t) => this.select(t));
+        this.briefing.bind(this.player ? empire.commander ?? undefined : undefined, this.log);
+      }, () => {
+        // Keep the colony usable when the optional briefing cannot load.
+        this.noBriefing = true;
+        this.el.querySelector('[data-k=hw-brief]')?.remove();
+      });
+    }
   }
 
   private go(label: string, ico: string, path: string) { return btn('go:' + path, label, ico, () => this.nav(path)); }
@@ -141,6 +169,14 @@ export class Landfall {
       extras, ...tracks.map(station));
     this.view = { ...scene, world };
     this.el.dataset.track = t;
+    if (!this.practice && !this.noBriefing) {
+      const radio = btn('hw-brief', '', 'news', () => this.briefing?.open(), !this.briefing);
+      radio.append(h('span', { class: 'hw-radio-name' }, 'Briefing'));
+      radio.title = 'Shift briefing';
+      radio.setAttribute('aria-label', 'Shift briefing');
+      radio.setAttribute('aria-haspopup', 'dialog');
+      hud.querySelector('.lf-tools')!.prepend(radio);
+    }
     const log = this.log.length ? h('aside', { class: 'hw-log' }, h('b', null, 'Since your last visit'),
       ...this.log.map(line => h('span', null, line)), btn('hw-dismiss', 'OK', 'check', () => { this.log = []; this.repaint(); })) : null;
     this.el.replaceChildren(h('div', { class: 'lf-wrap' + (!this.player && !this.practice ? ' lf-guest' : '') },
@@ -176,7 +212,10 @@ export class Landfall {
       copy(title, words, btn('hw-practice', 'Practice flight', 'play', () => this.nav('/command/practice')), this.go('Create droid', 'robot', '/lobby')),
       h('header', { class: 'lf-hud' }, h('b', { class: 'hw-tag' }, glyph('planet'), 'Homeworld'),
         h('div', { class: 'lf-tools' }, this.go('Academy', 'academy', '/academy'), btn('restore', 'Restore', 'key', () => openVault('restore')))),
-      'Training world');
+      'Training world', h('button', { class: 'hw-sunrise', 'data-k': 'go:/sunrise', onclick: () => {
+        audio.play('warp'); this.nav('/sunrise');
+      } }, glyph('space', 23), h('span', null, h('small', null, 'Answer the call'), h('b', null, 'Black Sunrise'))));
+    this.transmissions();
   }
 
   /** An isolated walk-through, including when entered with a real wallet. */
@@ -299,6 +338,11 @@ export class Landfall {
     const review = volley && this.go('Last volley', 'replay', volley.path);
     if (review) review.title = 'Predict the last observed attack involving this commander · block ' + volley.height;
     const alerts = h('div', { class: 'hw-horizon' }, visitors ? this.go('Visitors', 'alert', '/planet/' + p.planetId) : review, toggle);
+    const station = t === 'mine' ? mine.rig : t === 'refine' ? refine.rig : null;
+    if (!landing && !this.plan && station?.built && !station.destroyed && p.playerId === wallet.active?.playerId) {
+      const path = '/mastery/' + (t === 'mine' ? 'mine-blaster' : 'machine-chemical-romance') + '/' + station.id;
+      alerts.append(btn('mastery', t === 'mine' ? 'Mine Blaster' : 'Refinery drill', 'target', () => this.nav(path)));
+    }
     const footer = h('div', { class: 'hw-links' },
       p.day ? h('span', { class: 'lf-reset', title: 'Daily steps reset at midnight UTC' }, glyph('clock', 15),
         'Reset in ', h('b', { class: 'lf-clock' })) : null,
@@ -311,6 +355,7 @@ export class Landfall {
     { mine: rig(mine), refine: rig(refine), raid: label, depot: this.plan?.type === yard && this.plan?.site ? siteName(this.plan.site) : unfinished ? 'Building' : shipped[shipment.stage] },
     task, hud, this.outbound || away(p) ? (this.outbound ? 'Preview' : 'Away') + ' · ' + p.ore + ' ore held · ' + guns + (guns === 1 ? ' cannon' : ' cannons') :
       'Homeworld' + (planet?.name ? ' / ' + planet.id : ''), alerts);
+    this.transmissions(p);
     this.expired = !!p.day && Number(p.day.deadline) * 1000 <= now;
     this.tick(p);
     this.work(p);

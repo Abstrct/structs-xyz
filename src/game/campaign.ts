@@ -10,6 +10,10 @@ export type Entry = {
   id: string; at: number; author: string; role: Station; world: string; note: string;
   parent?: string; brief?: string; turn?: string; choice?: number;
   call?: 'hold' | 'review'; hull?: number; layer?: Ambit; attack?: string;
+  /** Ask the specified station for a reply on this world. */
+  request?: Station;
+  /** Optional acknowledgement by the replying player. */
+  effect?: 'changed' | 'confirmed' | 'tested';
 };
 export type Operation = {
   id: string; title: string; goal: string; emblem: number; at: number;
@@ -106,6 +110,15 @@ function cleanEntry(e: Entry, sim: boolean, checked: Attachments): Entry {
       challengePath(attack, '/') === attack, 'Choose a recorded attack.');
     out.attack = attack;
   }
+  if (e.request !== undefined) {
+    check(['scout', 'maker', 'captain', 'pilot'].includes(e.request));
+    check(note, 'Tell the next shift what you need.');
+    out.request = e.request;
+  }
+  if (e.effect !== undefined) {
+    check(parent && ['changed', 'confirmed', 'tested'].includes(e.effect), 'Choose a report to acknowledge.');
+    out.effect = e.effect;
+  }
   check(note || brief || turn || call || hull || attack, 'Add a dispatch or attach a report.');
   return out;
 }
@@ -143,7 +156,7 @@ function snapshot(op: Operation) {
   }
   const rows = op.entries.map(e => {
     const row = [e.id, e.at, e.author, e.role, e.world, e.note, e.parent, ref(e.brief),
-      ref(e.turn), e.choice, e.call, e.hull, e.layer, ref(e.attack)];
+      ref(e.turn), e.choice, e.call, e.hull, e.layer, ref(e.attack), e.request, e.effect];
     while (row.at(-1) == null) row.pop();
     return row;
   });
@@ -164,11 +177,11 @@ function restore(data: unknown) {
     return items[i] as string;
   }
   const entries = rows.map(row => {
-    check(Array.isArray(row) && row.length >= 6 && row.length <= 14);
-    const [id, at, author, role, world, note, parent, brief, turn, choice, call, hull, layer, attack] = row;
+    check(Array.isArray(row) && row.length >= 6 && row.length <= 16);
+    const [id, at, author, role, world, note, parent, brief, turn, choice, call, hull, layer, attack, request, effect] = row;
     return { id, at, author, role, world, note, parent: parent ?? undefined, brief: deref(brief),
       turn: deref(turn), choice: choice ?? undefined, call: call ?? undefined,
-      hull: hull ?? undefined, layer: layer ?? undefined, attack: deref(attack) };
+      hull: hull ?? undefined, layer: layer ?? undefined, attack: deref(attack), request: request ?? undefined, effect: effect ?? undefined };
   });
   return clean({ id, title, goal, emblem, at, world, closed: closed === 1, entries });
 }

@@ -12,10 +12,13 @@ import { validId } from '../game/depotId';
 import { watchKey } from '../game/watch/store';
 import { unpack } from '../game/watch/brief';
 import { decodeOp, libraryKey, MAX_ENTRIES, readLibrary, saveOp, type Entry, type Operation, type Station } from '../game/campaign';
-import { playInvite, readInvite } from '../game/warTurn';
+import { readInvite } from '../game/warTurn';
+import { answers, openCalls } from '../game/calls';
 import { answer, compose, create, handoff, homeSector } from '../ui/war/author';
-import { library, mine, review, roster, share, updatesFor } from '../ui/war/library';
-import { action, btn, crest, date, exercise, fail, glyph, label, name, nightfall, row, sim, stations, text, time, type Table } from '../ui/war/kit';
+import { library, mine, review, reviewIncoming, roster, share, updatesFor } from '../ui/war/library';
+import { action, btn, crest, date, exercise, fail, glyph, label, name, nightfall, row, shortRole, sim, stations, text, time, type Table } from '../ui/war/kit';
+import { answerButton, calls, debrief, fly } from '../ui/war/calls';
+import { markSeen } from '../ui/war/signals';
 import { WarChart } from './warChart';
 import type { World } from './warScene';
 
@@ -55,11 +58,12 @@ export class WarScreen implements Screen, Table {
   private playing = false;
   private savedFocus?: HTMLElement;
   private inboxTimer = 0;
-  private notice?: AbortController;
   private fresh = new Set<string>();
   private freshFor = '';
   private sector: string[] = [];
-  private get entry() { return this.op.entries[this.index] as Entry | undefined; }
+  private thread?: Entry[];
+  private get entries() { return this.thread || this.op.entries; }
+  private get entry() { return this.entries[this.index] as Entry | undefined; }
 
   constructor(private engine: Engine) {}
 
@@ -67,7 +71,8 @@ export class WarScreen implements Screen, Table {
     this.scope = watchKey();
     const { op, entry, hash } = params;
     const invite = hash.startsWith('#reply=') ? readInvite(hash) : null;
-    const shared = decodeOp(hash);
+    const inbox = op === 'inbox' && hash.startsWith('#op=');
+    const shared = inbox ? null : decodeOp(hash);
     const all = readLibrary(this.scope);
     const planning = op === 'plan' && validId(entry, '2-');
     const id = invite?.op || (planning ? '' : op) || resume(this.scope);
@@ -103,6 +108,9 @@ export class WarScreen implements Screen, Table {
       this.markActivity();
     }), comms.onChange(this.checkInbox));
     if (shared) return;
+    if (inbox) return reviewIncoming(this, hash);
+    if (hash === '#calls') return calls(this, this.entry);
+    if (hash === '#impact' && local && entry && this.entry?.id === entry) return debrief(this, this.entry);
     const report = unpack(hash);
     if (report && !(report.role === 'maker' && report.depot)) return handoff(this, report);
     if (hash) {
@@ -173,7 +181,7 @@ export class WarScreen implements Screen, Table {
 
   select(op: Operation, entry?: string) {
     this.close();
-    this.notice?.abort();
+    this.thread = undefined;
     this.preview = false;
     this.op = op;
     this.sector = homeSector();
@@ -198,52 +206,74 @@ export class WarScreen implements Screen, Table {
   }
 
   celebrate() {
-    this.notice = new AbortController();
-    toast('Logged for ' + name(this.world), 'player', 3400, { label: 'Share', run: () => share(this), signal: this.notice.signal });
+    const badge = this.head.querySelector('.wt-banner .wt-kicker')!;
+    badge.textContent = 'Local copy · ' + (sim(this.world) ? 'Exercise' : 'Network');
+    const pass = this.head.querySelector('.wt-share')!;
+    pass.classList.add('wt-ready');
+    pass.setAttribute('aria-label', 'Saved locally · Share with your crew');
+    pass.setAttribute('title', 'Saved locally · Share with your crew');
   }
 
   private draw(entry?: string) {
     const { op, preview } = this;
     const kind = sim(op.world) ? 'Exercise' : 'Network';
-    const mode = preview ? 'Preview' : op.closed ? 'Archived' : 'War Table';
+    const mode = this.thread ? 'Debrief' : preview ? 'Preview' : op.closed ? 'Archived' : 'War Table';
     const banner = h('button', { class: 'wt-banner', 'aria-label': op.title + ' · ' + op.goal, onclick: () => roster(this) },
       crest(op.emblem), h('div', null, label(mode + ' / ' + kind), h('h1', null, op.title), text(op.goal)));
-    const actions = row(btn('library', 'Campaigns', 'book', () => library(this)),
+    const pending = openCalls(op);
+    const beacon = btn('calls', 'Calls' + (pending.length ? ' · ' + pending.length : ''), 'news', () => calls(this, this.entry));
+    if (pending.length) beacon.classList.add('lit');
+    const actions = row(this.thread ? btn('all', 'All reports', 'back', () => this.jump(this.entry!.id)) : beacon,
+      btn('library', 'Campaigns', 'book', () => library(this)),
       btn('crew', 'Crew', 'team', () => roster(this)), btn('new', 'New', 'flag', () => create(this)),
       preview ? btn('follow', 'Review', 'check', () => review(this, op), true) : btn('share', 'Share', 'send', () => share(this)));
     this.head.replaceChildren(banner, actions);
     this.checkInbox();
-    const entries = op.entries;
+    const entries = this.entries;
     this.deck = h('div', { class: 'wt-deck' });
     this.strip = h('div', { class: 'wt-strip' }, entries.map((e, i) => h('button', {
-      class: 'wt-step', 'data-role': e.role, title: e.author + ' · ' + action(e) + ' · ' + name(e.world),
+      class: 'wt-step' + (pending.includes(e) ? ' wt-waiting' : ''), 'data-role': e.role, title: e.author + ' · ' + action(e) + ' · ' + name(e.world),
       onclick: () => this.seek(i),
-    }, glyph(stations[e.role].glyph, 21), h('div', null, h('b', null, e.author), h('small', null, time(e.at), h('span', null, ' · ' + name(e.world)))),
+    }, glyph(pending.includes(e) ? 'news' : stations[e.role].glyph, 21), h('div', null, h('b', null, e.author), h('small', null, time(e.at), h('span', null, ' · ' + name(e.world)))),
     op.id === this.freshFor && this.fresh.has(e.id) ? h('em', { title: 'New dispatch' }) : null)));
     this.cursor = h('input', { class: 'wt-scrub', type: 'range', min: '0', max: String(Math.max(0, entries.length - 1)),
       'aria-label': 'Dispatch timeline', oninput: () => this.seek(+this.cursor.value) });
     this.log.replaceChildren(this.deck, this.strip, this.cursor);
     const i = entries.findIndex(v => v.id === entry);
-    this.ticker.replaceChildren(label('Dispatch routes · ' + (sim(op.world) ? 'Simulation' : 'Schematic')));
-    this.seek(i < 0 ? entries.length - 1 : i);
+    this.ticker.replaceChildren(label(sim(op.world) ? 'Simulation' : 'Dispatch routes · Schematic'));
+    this.seek(i < 0 ? entries.length - 1 : i, false, undefined, i >= 0 && !this.thread);
   }
 
   private focusWorld = (id: string) => {
-    const i = this.op.entries.map(v => v.world).lastIndexOf(id);
+    const call = !this.thread && openCalls(this.op).find(e => e.world === id);
+    const i = call ? this.entries.indexOf(call) : this.entries.map(v => v.world).lastIndexOf(id);
+    if (this.thread && i < 0) return;
     this.seek(i, false, id);
   };
 
+  replay(path: Entry[]) {
+    this.close();
+    this.thread = path;
+    this.draw(path[0].id);
+    this.seek(0, true);
+  }
+
   jump(entry: string) {
     this.close();
+    if (this.thread) {
+      this.thread = undefined;
+      return this.draw(entry);
+    }
     this.seek(this.op.entries.findIndex(v => v.id === entry));
   }
 
-  private seek(index: number, playing = false, focus?: string) {
-    const entries = this.op.entries;
+  private seek(index: number, playing = false, focus?: string, acknowledge = !playing) {
+    const entries = this.entries;
     this.index = Math.max(-1, Math.min(index, entries.length - 1));
     this.playing = playing && this.index < entries.length - 1;
     this.elapsed = 0;
     this.world = focus || this.entry?.world || this.op.world;
+    if (acknowledge && this.entry && !this.preview) markSeen(this.scope, this.op, this.entry);
     if (this.index >= 0 && this.index < entries.length) audio.play('tick');
     this.plot();
     this.dispatch();
@@ -274,21 +304,24 @@ export class WarScreen implements Screen, Table {
 
   private plot() {
     const { op, world } = this;
-    const past = this.index < 0 ? op.entries : op.entries.slice(0, this.index + 1);
+    const past = this.index < 0 ? this.entries : this.entries.slice(0, this.index + 1);
     const fake = sim(world);
     const others = fake ? exercise.map((_, i) => 'sim-' + (i + 1)) : this.sector;
-    const ids = [...new Set([op.world, ...op.entries.map(e => e.world), ...others, world])].slice(0, 5);
+    const ids = [...new Set(this.thread ? this.thread.map(e => e.world) :
+      [op.world, ...op.entries.map(e => e.world), ...others, world])].slice(0, 5);
     if (!ids.includes(world)) ids[4] = world;
     const origin = past.find(e => e.id === this.entry?.parent)?.world || past[this.index - 1]?.world;
     if (origin && !ids.includes(origin)) ids[ids[4] === world ? 3 : 4] = origin;
     const labels = new Map<string, { name: string; by?: string }>();
+    const pending = openCalls({ ...op, entries: this.playing || this.thread ? past : op.entries });
     const worlds = ids.map((id, i): World => {
       const [x, y] = layout[i];
       const report = [...past].reverse().find(e => e.world === id);
       const tone = id === 'sim-3' || report?.call === 'hold' ? 'rival' : report ? 'ally' : 'neutral';
       const owner = !fake && store.homeOf.get(id);
       const caption = id === op.world ? 'Rally point' : owner ? store.playerName(owner) : '';
-      labels.set(id, { name: name(id), by: report?.author || caption });
+      const call = pending.find(e => e.world === id);
+      labels.set(id, { name: name(id), by: call ? shortRole[call.request!] + ' needed' : report?.author || caption });
       return { id, x, y, kind: biome[(fake ? +id.slice(4) - 1 : hash32(id)) % biome.length], tone, size: i === 0 ? 1.35 : 1 };
     });
     const links = new Map<string, { from: string; to: string; tone: World['tone'] }>();
@@ -300,6 +333,8 @@ export class WarScreen implements Screen, Table {
       links.set([from, to].sort().join(':'), { from, to, tone });
     }
     this.chart?.set(worlds, world, [...links.values()], labels);
+    for (const marker of this.root.querySelectorAll<HTMLElement>('.wt-world'))
+      marker.classList.toggle('wt-distress', pending.some(e => e.world === marker.dataset.world));
   }
 
   private dispatch() {
@@ -308,11 +343,13 @@ export class WarScreen implements Screen, Table {
     const replies = e ? op.entries.filter(v => v.parent === e.id) : [];
     const canAdd = !preview && !op.closed && op.entries.length < MAX_ENTRIES;
     const tools = row();
-    const job = e && stations[e.role];
+    const job = e && stations[e.request || e.role];
+    const request = e?.request;
+    const status = request ? shortRole[request] + (answers(op, e).length ? ' · Answered' : ' requested') : '';
     const brief = e?.brief ? unpack(e.brief) : null;
     const meta = name(world) + (e ? '  /  ' + time(e.at) + ' UTC' : '');
     const head = h('div', { class: 'wt-by' }, glyph(job?.glyph || 'flag', 30),
-      h('div', null, label(e?.call || e?.hull ? action(e) : job?.name || (world === op.world ? 'Rally point' : 'Unreported')), h('strong', null, e?.author || name(world))));
+      h('div', null, label(status || (e?.call || e?.hull ? action(e) : job?.name || (world === op.world ? 'Rally point' : 'Unreported'))), h('strong', null, e?.author || name(world))));
     let summary = op.goal;
     if (e) {
       if (e.note) summary = e.note;
@@ -326,14 +363,13 @@ export class WarScreen implements Screen, Table {
       h('div', { class: 'wt-signal-line' }, label(meta), h('i', { class: 'wt-frequency', 'aria-hidden': 'true' })),
       head, h('h2', null, e ? e.call || e.hull ? stations[e.role].name : action(e) : op.entries.length ? 'New frontier' : 'Take first watch'),
       text(summary));
-    if (e?.turn) tools.append(btn('play', 'Fly the order', 'play', () => {
-      const path = playInvite({ code: e.turn!, author: e.author, choice: e.choice, ...(canAdd && { op: op.id, entry: e.id }) });
-      if (path) goTo(path); else fail(Error('This flight recorder could not be read.'));
-    }, true));
-    if (e?.brief) tools.append(btn('brief', 'Read report', 'book', () => goTo('/watch/report' + e.brief), true));
-    if (e?.hull) tools.append(btn('test', 'Test escort', 'build', () => goTo('/watch/maker/' + e.layer + '-' + e.hull), !e.brief));
+    if (request && canAdd) tools.append(answerButton(this, e));
+    if (e?.turn && !(request === 'pilot' && canAdd)) tools.append(btn('play', 'Fly the order', 'play', () => fly(this, e), !request));
+    if (e?.brief) tools.append(btn('brief', 'Read report', 'book', () => goTo('/watch/report' + e.brief), !request));
+    if (e?.hull) tools.append(btn('test', 'Test escort', 'build', () => goTo('/watch/maker/' + e.layer + '-' + e.hull), !e.brief && !request));
     if (e?.attack) tools.append(btn('attack', 'Predict attack', 'battle', () => goTo(e.attack!), true));
     if (!sim(world)) tools.append(btn('inspect', 'Planet', 'planet', () => goTo('/planet/' + world)));
+    if (e && (e.parent || replies.length)) tools.append(btn('trace', 'Debrief', 'replay', () => debrief(this, e)));
     if (canAdd) tools.append(btn('add', 'Add dispatch', 'record', () => compose(this, e, e ? next[e.role] : 'scout'), !tools.childElementCount));
     else if (preview) tools.append(btn('merge', 'Review copy', 'check', () => review(this, op), true));
     else tools.append(btn('archive-info', op.closed ? 'Archived' : 'Table full', 'book', () => library(this)));
@@ -355,7 +391,7 @@ export class WarScreen implements Screen, Table {
       if (canAdd && e) lines.push(btn('independent', 'Write without replying', 'record', () => compose(this)));
       this.modal(op.title, ...lines);
     }));
-    this.panel.dataset.role = e?.role || 'pilot';
+    this.panel.dataset.role = request || e?.role || 'pilot';
     this.panel.replaceChildren(info, h('div', { class: 'wt-under' }, chain, foot), tools);
     this.panel.scrollTop = 0;
     this.markActivity();
@@ -364,7 +400,6 @@ export class WarScreen implements Screen, Table {
   modal(title: string, ...body: HTMLElement[]) {
     if (this.playing) this.seek(this.index);
     this.close();
-    this.notice?.abort();
     this.savedFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const back = h('div', { class: 'wt-shade', onclick: (e: MouseEvent) => { if (e.target === back) this.close(); } });
     const dialog = h('section', { class: 'wt-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': title,
@@ -413,6 +448,7 @@ export class WarScreen implements Screen, Table {
     if (e.key === 'ArrowLeft') this.seek(Math.max(0, this.index - 1));
     else if (e.key === 'ArrowRight') this.seek(this.index + 1);
     else if (e.key === 'Escape' && this.playing) this.seek(this.index);
+    else if (e.key === 'Escape' && this.thread) this.jump(this.entry!.id);
     else return;
     e.preventDefault();
   };
@@ -425,7 +461,6 @@ export class WarScreen implements Screen, Table {
   exit() {
     clearTimeout(this.inboxTimer);
     this.inboxTimer = 0;
-    this.notice?.abort();
     dismissConfirms();
     this.close();
     for (const fn of this.off.splice(0)) fn();
@@ -435,6 +470,7 @@ export class WarScreen implements Screen, Table {
     this.chart?.dispose();
     this.chart = undefined;
     this.playing = false;
+    this.thread = undefined;
     this.root.remove();
   }
 }

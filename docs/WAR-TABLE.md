@@ -4,6 +4,10 @@ Mika sees a Starfighter that should have left orbit. Tunde has one escort to spa
 
 ![The Nightfall exercise with its five worlds, flight recorder and dispatch timeline](war-table.jpg)
 
+## Answer the Call
+
+Open **Calls** at the top of the chart. Choose **Raise a call** to request a scout, manufacturer, pilot or commander on this world. Use **Debrief** to follow a chain of replies or **Your impact** to find a reply across campaigns. [Play Black Sunrise and try the four stations](LIVING-WAR.md).
+
 ## Play Nightfall
 
 Choose **Team → War Table** or open `/war`. Nightfall is a fictional exercise you can play as a guest. If you have a campaign underway, find Nightfall in **Campaigns**.

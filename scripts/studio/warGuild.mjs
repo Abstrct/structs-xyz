@@ -1,7 +1,7 @@
 /** Offline Guild Campaigns round trip. Test-only joined Matrix room, no
  * account keys. Install the hook only in a temporary production build. */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { tsImport } from 'tsx/esm/api';
@@ -14,13 +14,24 @@ const { decodeOp, encodeOp, libraryKey } = await tsImport('../../src/game/campai
 
 function installLobby(comms, newRoom) {
   const { wallet, empire, txq } = window.__structs;
-  const pilot = { playerId: '1-17', address: 'fixture', guildId: '0-3' };
+  const pilot = { playerId: '1-17', address: 'fixture', guildId: '0-3', index: 0, account: 0, label: 'Mira', name: 'Mira',
+    planetId: '2-80', fleetId: '9-123', pfp: '', ore: 1, alpha: 0n, load: 0n, structsLoad: 0n,
+    capacity: 1000000n, connectionCapacity: 0n, readHeight: 820, readAt: Date.now(), online: true, lastAction: 800,
+    structs: new Map(), steps: new Map(), builds: new Map(),
+    planet: { Planet: { id:'2-80', name:'Helion', owner:'1-17', status:'active', land:[''], water:[''] }, gridAttributes: { ore:'5' } },
+    fleet: { id:'9-123', owner:'1-17', status:'onStation', locationId:'2-80' },
+  };
   const me = '@1-17:chat.invalid', alias = '#guild:chat.invalid';
   const room = newRoom('!guild:chat.invalid', 'join');
   const test = window.lobby = { pilot, commander: pilot, comms, sent: [], room };
-  Object.defineProperties(wallet, { active: { get: () => pilot }, unlocked: { value: true } });
+  Object.defineProperties(wallet, { active: { get: () => pilot }, unlocked: { value: true }, state: { value: 'unlocked' },
+    backedUp: { value: true }, accounts: { value: [pilot] } });
   Object.defineProperty(empire, 'commander', { get: () => test.commander });
+  empire.players.set(pilot.playerId, pilot);
+  empire.refresh = async () => {};
   txq.enqueue = () => { scoutWorld.writes++; throw Error('Unexpected order'); };
+  comms.autoSignIn = () => {};
+  wallet.emit();
   test.receive = (body, extra = {}) => {
     room.timeline.push({ kind: 'text', msgtype: 'm.text', body, sender: '@astrid:chat.invalid',
       id: '$' + room.timeline.length, ts: Date.now(), ...extra });
@@ -67,6 +78,15 @@ async function play(base, view) {
   }
   const saved = () => read('Object.keys(localStorage).filter(k=>k.startsWith(' + JSON.stringify(libraryKey('')) + ')).map(k=>localStorage.getItem(k))');
   const receive = (body, extra) => read('lobby.receive(' + JSON.stringify(body) + ',' + JSON.stringify(extra) + ')');
+  const shot = async label => {
+    const dir = process.env.STUDIO_WAR_SHOTS;
+    if (!dir) return;
+    mkdirSync(dir, { recursive: true });
+    if (!view.mobile) await b.send('Input.dispatchMouseEvent', { type:'mouseMoved', x:2, y:2 });
+    await wait("!$('.toast')");
+    await sleep(800);
+    writeFileSync(join(dir, 'guild-' + label + '-' + view.w + '.jpg'), await b.shot('jpeg', 92));
+  };
   const share = async () => {
     await tap('.wt-share');
     const url = await wait("$('.wt-dialog .wt-url')?.value");
@@ -169,10 +189,80 @@ async function play(base, view) {
     await wait("$('.wt-dialog')?.textContent.includes('conflict')");
     assert.equal(await read("!!$('.wt-follow')"), false);
     assert.deepEqual(await saved(), merged);
+    await dismiss();
+
+    // Raise a call in this copy. A peer answers it, then a second pilot
+    // follows that reply. A stale lobby read must never merge silently.
+    await tap('.wt-calls');
+    await tap('.wt-raise');
+    await wait("$('.wt-request')?.offsetWidth");
+    await read("$('.wt-author').value='Mira', $('.wt-request').value='maker', $('.wt-request').dispatchEvent(new Event('change')), $('.wt-note').value='Which escort can cover our approach?'");
+    await tap('.wt-save');
+    await wait("!$('.wt-dialog') && $('.wt-answer')?.offsetWidth");
+    const local = (await share()).op;
+    const call = local.entries.at(-1);
+    assert.equal(call.request, 'maker');
+    await dismiss();
+    const design = { id:'escort', at:call.at + 1, author:'Tunde', role:'maker', world:call.world,
+      hull:3, layer:'space', parent:call.id, note:'One fighter left. Try the approach before we launch.' };
+    const order = { id:'decision', at:call.at + 2, author:'Ana', role:'captain', world:call.world,
+      call:'hold', parent:design.id, note:'We’ll wait for a second escort. Keep that fighter at home.' };
+    const reply = { ...local, entries: [...local.entries, design, order] };
+    const link = base + '/war' + encodeOp(reply);
+    const savedCall = await saved();
+    await receive(link);
+    await read("void __structs.navigate('/command')");
+    const card = '.hw-story[data-kind=incoming]';
+    await wait("$('" + card + "')?.offsetWidth");
+    assert.match(await read("$('" + card + "').textContent"), /Tunde.*your call/i);
+    await shot('incoming');
+    await read('void lobby.room.timeline.pop()');
+    await tap(card);
+    await wait("!$('.hw-transmission') && location.pathname.endsWith('/command')");
+    assert.deepEqual(await saved(), savedCall);
+    await receive(link);
+    await tap('.lf [data-k=hw-brief]');
+    await wait("$('" + card + "')?.offsetWidth");
+    await tap(card);
+    await wait("location.pathname.endsWith('/war/inbox') && $('.wt-dialog .wt-follow')?.offsetWidth");
+    assert.equal(await read('location.hash'), encodeOp(reply));
+    assert.deepEqual(await saved(), savedCall);
+    for (const race of ['retracted', 'session']) {
+      if (race === 'retracted') await read('void lobby.room.timeline.pop()');
+      else await read('void (lobby.comms.session = { ...lobby.comms.session })');
+      await tap('.wt-follow');
+      await wait("$('.wt-dialog[data-library]') && !$('.wt-follow')");
+      assert.match(await read("$('.wt-dialog [role=alert]').textContent"), /changed/);
+      assert.deepEqual(await saved(), savedCall, race);
+      await dismiss();
+      if (race === 'retracted') await receive(link);
+      await tap('.wt-library');
+      await tap(proposal);
+      await wait("$('.wt-dialog .wt-follow')?.offsetWidth");
+    }
+    await tap('.wt-follow');
+    await wait("!$('.wt-dialog') && location.pathname.endsWith('/war/astrid/escort')");
+    assert.deepEqual((await share()).op, reply);
+    await dismiss();
+    await read("void __structs.navigate('/command')");
+    await wait("$('.hw-story[data-kind=impact]')?.offsetWidth");
+    assert.match(await read("$('.hw-story[data-kind=impact]').textContent"), /Ana.*your call/i);
+    await shot('impact');
+    await tap('.hw-story[data-kind=impact]');
+    await wait("location.pathname.endsWith('/war/astrid/decision') && $('.wt-trace-list')?.textContent.includes('Mira (you)')");
+    assert.match(await read("$('.wt-trace-list').textContent"), /Mira.*Tunde.*Ana/);
+    await shot('debrief');
+    await dismiss();
+    await tap('.wt-calls');
+    await tap('.wt-history');
+    await wait("$('.wt-memory')?.textContent.includes('Tunde')");
+    await tap('.wt-memory');
+    await wait("$('.wt-trace-list')?.textContent.includes('Mira (you)')");
+    assert.equal(await read("!!$('.hw-transmission')"), false);
     assert.deepEqual(await read('lobby.sent'), one);
     assert.equal(await read('scoutWorld.writes + __structs.txq.jobs.length'), 0);
     assert.deepEqual(b.problems, []);
-    console.log(view.w, '· Reviewed one post, blocked identity and room changes, previewed and merged a peer campaign offline.');
+    console.log(view.w, '· One post, stale reviews blocked, Homeworld handoff and personal campaign debrief passed offline.');
   } finally { await b.close(); }
 }
 

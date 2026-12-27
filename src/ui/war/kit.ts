@@ -10,6 +10,8 @@ export const stations = {
   ...station, pilot: { name: 'Pilot', glyph: 'battle', goal: 'Fly the drill', medal: 'First flight' },
 };
 export const roles = Object.keys(stations) as Station[];
+export const shortRole: Record<Station, string> = { scout: 'Scout', maker: 'Maker', captain: 'Command', pilot: 'Pilot' };
+export const effects = { changed: 'Changed my plan', confirmed: 'Confirmed my plan', tested: 'I tested it' };
 export const sim = (world: string) => world.startsWith('sim-');
 export const exercise = ['Vesper', 'Lyra', 'Cinder', 'Saffron', 'Eden'];
 export const name = (id: string) => sim(id) ? exercise[+id.slice(4) - 1] || 'Sim ' + id.slice(4) : id;
@@ -18,7 +20,7 @@ export const date = (at: number) => new Date(at).toLocaleDateString(undefined, {
 export const glyph = (k: string, size = 18) => h('i', { html: icon(k, size), 'aria-hidden': 'true' });
 export const label = (text: string) => h('small', { class: 'wt-kicker' }, text);
 export const text = (value: string) => h('p', null, value);
-export const row = (...kids: (Node | null | false)[]) => h('div', { class: 'wt-row' }, ...kids);
+export const row = (...kids: (Node | string | null | false)[]) => h('div', { class: 'wt-row' }, ...kids);
 export const btn = (key: string, title: string, pic: string, act: () => void, primary = false) =>
   h('button', { class: 'wt-btn wt-' + key + (primary ? ' wt-primary' : ''), type: 'button', 'aria-label': title, title,
     onclick: () => { audio.play('select'); act(); } }, pic && glyph(pic), h('span', null, title));
@@ -38,6 +40,7 @@ export function action(e: Entry) {
   }
   if (e.attack) return 'Recorded attack';
   if (e.turn) return e.choice === undefined ? 'Flight challenge' : 'Flight recorder';
+  if (e.request) return shortRole[e.request] + ' requested';
   return { scout: 'Sighting', maker: 'Blueprint', captain: 'Fleet report', pilot: 'Flight log' }[e.role];
 }
 
@@ -66,6 +69,7 @@ export type Table = {
   modal(title: string, ...body: HTMLElement[]): HTMLElement;
   celebrate(): void;
   jump(entry: string): void;
+  replay(path: Entry[]): void;
   select(op: Operation, entry?: string): void;
   save(op: Operation, entry?: string): void;
   valid(): boolean;

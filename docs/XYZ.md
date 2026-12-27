@@ -6,6 +6,10 @@ XYZ is a browser game for the same network as Structs Desktop. The design starts
 
 [The raid we called off](2036.md) imagines ten years of interface design on this same network. It is a design exercise. [Landfall](CAMPAIGN.md) covers the solo campaign. [Guild Campaigns](WAR-TABLE.md) lets the crew write and replay a shared story.
 
+[The Living War](LIVING-WAR.md) connects a returning player to the specific call, flight or follow-up their crew shared. The solo route at `/sunrise` uses the same local simulator as Turning Point.
+
+[Struct Mastery](STRUCT-MASTERY.md) uses seven types of built structures to unlock nine local games. The guild stores Classic records through its existing mini-game API. Players can race a daily run by sharing a replay through Guild Watch.
+
 ## What the two clients share
 
 The reference checkout is `../structs-universe`. Its Tauri shell hosts the web client, native integrations and tools for agents. XYZ uses browser storage, browser rendering and a local simulator. Each client must agree on the same authoritative game state.

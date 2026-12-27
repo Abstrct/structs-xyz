@@ -78,7 +78,7 @@ try { engineOrNull = new Engine(document.getElementById('gl') as HTMLCanvasEleme
 const engine: Engine = engineOrNull;
 (window as unknown as { __structs: unknown }).__structs = { engine, navigate: (p: string) => navigate(p), screens: () => screens, store, live, wallet, txq, empire, pow, replicants, step: (s: number) => engine.advance(s) };
 
-type RouteName = 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch' | 'war';
+type RouteName = 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch' | 'war' | 'sunrise' | 'mastery';
 const screens: Partial<Record<RouteName, Screen>> = {};
 /* Screens load on first visit (separate chunks), then stay alive. */
 const LOADERS: Record<RouteName, () => Promise<Screen>> = {
@@ -95,6 +95,8 @@ const LOADERS: Record<RouteName, () => Promise<Screen>> = {
   comms: () => import('./screens/comms').then((m) => new m.CommsScreen(engine, navigate)),
   intel: () => import('./screens/intel').then((m) => new m.IntelScreen(engine, navigate)),
   war: () => import('./screens/war').then(m => new m.WarScreen(engine)),
+  sunrise: () => import('./screens/sunrise').then(m => new m.SunriseScreen(engine)),
+  mastery: () => import('./screens/mastery').then(m => new m.MasteryScreen(engine)),
   watch: () => import('./screens/watch').then(m => new m.WatchScreen(navigate)),
   guild: () => import('./screens/guild').then((m) => new m.GuildScreen(engine, navigate)),
   economy: () => import('./screens/economy').then((m) => new m.EconomyScreen(engine, navigate)),
@@ -125,6 +127,9 @@ function parse(path: string): { name: RouteName; params: Record<string, string> 
   if (head === 'planet' && arg) return { name: 'planet', params: { id: arg } };
   if (head === 'player' && arg) return { name: 'planet', params: { player: arg } };
   if (head === 'war') return { name: 'war', params: { op: arg || '', entry: parts[2] || '', hash: location.hash.slice(0, 49153) } };
+  if (head === 'sunrise') return { name: 'sunrise', params: {} };
+  if (head === 'mastery') return { name:'mastery', params:{ station:arg || '', machine:parts[2] || '',
+    code:location.hash.startsWith('#run=') ? location.hash.slice(5, 202006) : '' } };
   if (head === 'turn' && !arg && location.hash.startsWith('#crew=')) {
     return { name: 'turn', params: { code: readInvite(location.hash)?.code || 'invalid', invite: location.hash.slice(0, MAX_TURN_CODE + 671) } };
   }
@@ -197,7 +202,7 @@ async function route() {
     // The Academy counts screens seen; a screen opened for the first time explains itself.
     academy.visit(currentRoute());
     // (The Academy explains itself; its card is one ? away.)
-    if (!sameScreen && name !== 'academy') showGuide(name, currentRoute(), navigate);
+    if (!sameScreen && name !== 'academy' && name !== 'mastery') showGuide(name, currentRoute(), navigate);
     // A screen loaded fine: a later chunk failure (a new deploy) may reload once again.
     try { sessionStorage.removeItem('structs.reloaded'); } catch { /* ignore */ }
   } catch (e) {

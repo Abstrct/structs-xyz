@@ -38,6 +38,7 @@ export const HUBS: Hub[] = [
     items: [
       { path: '/command', label: 'Homeworld', desc: 'Build your colony, mine ore, refine alpha and launch a raid.' },
       { path: '/ops/record', label: 'Rank & Missions', desc: 'Your rank, your XP and the mission ladder from first build to first raid.' },
+      { path: '/mastery', label: 'Struct Mastery', desc: 'Operate your machines. Try nine drills, race a ghost and challenge your guild.' },
       { path: '/command/practice', label: 'Practice flight', desc: 'Play a simulated first raid on Helion without a wallet.' },
       { path: '/ops/queue', label: 'Moves in Progress', desc: 'Every move you have sent, and whether it landed.', needsKeys: true },
     ],
@@ -76,6 +77,7 @@ export const HUBS: Hub[] = [
     items: [
       { path: '/lobby', label: 'Concourse', desc: 'Walk the lobby as your droid and talk with other commanders out loud.' },
       { path: '/war', label: 'War Table', desc: 'Build a guild campaign together. Rewind the story and play a crewmate’s orders.' },
+      { path: '/sunrise', label: 'Black Sunrise', desc: 'Answer the call at four stations. Fly the approach and bring your story to the War Table.' },
       { path: '/watch', label: 'Guild Watch', desc: 'Scout a planet, test a ship or call a hold. Pass the watch to your guild.' },
       { path: '/comms', label: 'Chat', desc: 'Talk with your guild. Every planet and fleet has its own channel too.' },
       { path: '/guild', label: 'Guild Hall', desc: 'Your team: members, ranks, invites and who may act for you.' },
@@ -101,12 +103,12 @@ export function hubFor(path: string, homePlanet?: string | null): HubId | null {
   const p = path.replace(/\/+$/, '') || '/';
   if (homePlanet && p === '/planet/' + homePlanet) return 'base';
   if (p.startsWith('/academy')) return null;
-  if (p.startsWith('/command') || p === '/ops' || p.startsWith('/ops/record') || p.startsWith('/ops/queue')) return 'base';
+  if (p.startsWith('/command') || p.startsWith('/mastery') || p === '/ops' || p.startsWith('/ops/record') || p.startsWith('/ops/queue')) return 'base';
   if (p.startsWith('/ops')) return 'lab';
   if (p.startsWith('/forge')) return 'lab';
   if (p.startsWith('/sim') || p.startsWith('/turn') || p.startsWith('/combat') || p.startsWith('/codex')) return 'battle';
   if (p.startsWith('/economy')) return 'trade';
-  if (p.startsWith('/war') || p.startsWith('/watch') || p.startsWith('/comms') || p.startsWith('/guild') || p.startsWith('/intel/guild') || p.startsWith('/lobby')) return 'team';
+  if (p.startsWith('/sunrise') || p.startsWith('/war') || p.startsWith('/watch') || p.startsWith('/comms') || p.startsWith('/guild') || p.startsWith('/intel/guild') || p.startsWith('/lobby')) return 'team';
   return 'explore';
 }
 
@@ -240,9 +242,19 @@ export const GUIDES: Record<string, Guide> = {
     'Be kind. Never share your recovery phrase.',
     'Type @ to mention someone.'], 'keys'),
   war: guide('War Table', 'Write a campaign with your guild.', [
-    'Pick a planet or rewind to an earlier dispatch.',
-    'Play a pilot’s decision. Send your answer back to the table.',
-    'Start a new campaign and share a copy for the next shift.',
+    'Pick a planet. Open Calls to ask a station for help.',
+    'Answer a call and share a copy with your crew.',
+    'Merge their replies and follow the decisions you helped shape.',
+  ]),
+  mastery: guide('Struct Mastery', 'Operate a machine in a local simulation.', [
+    'Practice any drill for thirty seconds. Build the matching Struct to play Classic and Daily.',
+    'Race your best recording on today’s course. Everyone gets the same setup until midnight UTC.',
+    'Review a score or replay before sharing with your guild. Playing never changes production.',
+  ]),
+  sunrise: guide('Black Sunrise', 'Take four stations in a fictional operation.', [
+    'Scout the approach and fit an escort.',
+    'Fly a test and decide whether to risk the fleet.',
+    'Take the debrief to the War Table to challenge a friend.',
   ]),
   watch: guide('Guild Watch', 'Take a shift for your guild.', [
     'Choose Brief me to catch up on recent crew activity.',

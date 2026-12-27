@@ -256,3 +256,34 @@ body:has(.lf) > .toasts { top:calc(46% - 40px); bottom:auto; left:50%; transform
   body:has(.lf) > .toasts .toast { font-size: 12px; padding: 6px 12px; }
   body:has(.lf) > .toasts .toast:not(:last-child):not(.enemy):not(.has-action) { display: none; }
 }
+
+/* A guest's first call. Keep the ship and all four sites clear. */
+.hw-sunrise {
+  position:absolute; right:var(--side); top:5%; z-index:1; max-width:40%; min-height:46px;
+  display:flex; align-items:center; gap:12px; padding:10px 16px; text-align:left; appearance:none;
+  border:1px solid #ffcf866b; border-left:3px solid #ffd38a; border-radius:3px;
+  background:linear-gradient(116deg,#0c2142f7,#0f1839d6); color:#ffd692;
+}
+.hw-sunrise small { display:block; color:#ffda94; font-size:clamp(11px,.93vw,15px); font-weight:800; letter-spacing:.1em; }
+.hw-sunrise b { display:block; color:white; font-size:clamp(14px,1.5vw,24px); line-height:1.15; }
+.hw-sunrise:hover { background:#173960; border-color:white; }
+.lf .lf-tools [data-k=hw-brief] { color:var(--mint); position:relative; }
+.lf .lf-tools [data-k=hw-brief].unread { color:#ffdf8e; border-color:#ffdf8e; }
+.lf .lf-tools [data-k=hw-brief].unread::after {
+  content:''; position:absolute; top:2px; right:2px; width:7px; height:7px; border-radius:50%; background:#ffdc86; box-shadow:0 0 8px #ffab47;
+}
+@media (max-width:500px), (max-height:560px) {
+  .lf .lf-tools [data-k=hw-brief] { padding:0; gap:0; width:44px; }
+  .lf .hw-radio-name { display:none; }
+  .lf .lf-tools [data-k=hw-brief] .lf-icon { display:inline-flex; }
+}
+@media (max-width:370px) {
+  .lf-guest .hw-tag { font-size:13px; letter-spacing:.03em; }
+  .lf-hud .lf-tools .btn { padding-inline:4px; }
+  .lf-pilot .pfp { width:32px; height:32px; }
+}
+@container (max-width:600px) {
+  .hw-sunrise { top:3%; padding:6px 7px; max-width:43%; }
+  .hw-sunrise small { letter-spacing:.02em; }
+  .hw-sunrise .lf-icon { display:none; }
+}

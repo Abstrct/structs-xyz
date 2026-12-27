@@ -4,6 +4,8 @@ Choose **Homeworld** on the title or **Base → Homeworld** in the game. The act
 
 ![The command ship above Helion’s extractor, refinery and shipyard](homeworld.jpg)
 
+Select a built extractor or refinery to enter [Struct Mastery](STRUCT-MASTERY.md) on that machine. **Mine Blaster** takes you down the shaft. **Refinery drill** puts you in charge of the mixing floor. Use **Homeworld** to return to the same production station. The drills leave your ore and live orders alone.
+
 ## First flight
 
 Open **Practice flight** at `/command/practice`. Helion is a fictional colony. You can try it with an empty vault or a connected commander. Leaving the exercise resets it.
@@ -31,6 +33,8 @@ Open **Practice flight** at `/command/practice`. Helion is a fictional colony. Y
 The landing apron shows the two production rigs, a yard preview, fixed cannon and a representative formation of up to four airborne escorts with the flagship. The fleet count includes other online escorts. **Map** shows the actual battlefield and **Deck** opens the complete boards at `/command/<playerId>`. The sky traffic is decorative. A hologram marks a proposed build.
 
 ## Returning
+
+**Briefing** opens [The Living War](LIVING-WAR.md#come-home). Pick a request, review a shared update or revisit a reply to your work. Your colony can also bring a production step or a visitor to your attention. Close the briefing to stay on the planet.
 
 Homeworld keeps the last visible reading per network, player and planet in browser storage. It compares fleet location, visitor count, ore and alpha across observed blocks. The recap reports up to three changes. It cannot infer who moved ore or whether a raid succeeded. Use receipts to check the outcome. A blocked or cleared store leaves the game playable without that history.
 

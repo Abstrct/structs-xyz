@@ -291,6 +291,7 @@ export class CommandScreen extends PanelScreen {
     }, 60);
   }
   private leaveWorld() {
+    this.campaign?.leave();
     this.home?.dispose();
     this.home = undefined;
     this.drift = .15;
@@ -738,6 +739,8 @@ export class CommandScreen extends PanelScreen {
           s.defenders.length ? vital('shield', `×${s.defenders.length}`, 'Defended by', s.defenders.join(', '), 'c-secondary') : null),
         rigKind(t) && s.built && p.steps.get(s.id) ? this.stepLine(p, s) : null,
         task ? taskRow(task) : null,
+        s.built && !s.destroyed && p.playerId === wallet.active?.playerId && t.id >= 14 && t.id <= 20 ?
+          verbBtn('Struct Mastery', 0, () => this.navigate('/mastery/station/' + s.id), 'secondary', 'Practice on this machine') : null,
         actionBlock(p) ? h('div', { class: 't-tiny c-enemy' }, actionBlock(p)!) : null,
         h('div', { class: 'cd-verbs' + (actionBlock(p) ? ' blocked' : '') },
           ...verbs.map((v) => verbBtn(v.label, v.cost, () => this.guard(v.run), v.danger ? 'danger' : '', v.hint)),

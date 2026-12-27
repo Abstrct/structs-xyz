@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import type { Entry, Operation } from '../src/game/campaign';
 import type { Sighting } from '../src/game/watch/scout';
+import { openCalls, answers, thread } from '../src/game/calls';
 
 let fetches = 0;
 globalThis.fetch = async () => { fetches++; throw Error('Unexpected network read'); };
@@ -33,6 +34,45 @@ const captain: Entry = { ...entry, id: 'c', at: at + 2, role: 'captain', call: '
   brief: pack({ at, role: 'captain', call: 'hold', sight }), attack: '/combat/' + '7A'.repeat(32) + '/call/0' };
 const pilot: Entry = { ...entry, id: 'd', at: at + 2, role: 'pilot', world: '2-18446744073709551615', turn: 'riptide', choice: 0 };
 const full = record(first, maker, captain, pilot);
+const call: Entry = { ...first, request: 'maker' };
+const design: Entry = { ...maker, effect: 'confirmed', request: 'captain', note: 'Review the escort.' };
+const hold: Entry = { ...captain, parent: design.id, effect: 'changed' };
+const otherDesign: Entry = { ...maker, id: 'e', effect: 'tested', at: at + 10 };
+const linked = record(call, design, hold, otherDesign);
+assert.deepEqual(decodeOp(encodeOp(linked)), linked);
+assert.deepEqual(openCalls(record(call, captain)), [call]);
+assert.deepEqual(openCalls(record(call, { ...maker, world:'2-5' })), [call]);
+assert.deepEqual(openCalls(record(call, design)), [design]);
+assert.deepEqual(openCalls({ ...record(call), closed:true }), []);
+assert.deepEqual(openCalls(linked), []);
+assert.deepEqual(answers(linked, call), [design, otherDesign]);
+assert.deepEqual(thread(linked, hold), [call, design, hold]);
+assert.deepEqual(thread(linked, design), [call, design, hold]);
+assert.deepEqual(thread(linked, call), [call, otherDesign]);
+assert.deepEqual(mergeOps(record(call, design, hold), record(call, otherDesign)), linked);
+assert.equal(mergeOps(linked, record({ ...call, request:'scout' })), null);
+assert.equal(mergeOps(linked, record(call, { ...design, effect: 'tested' })), null);
+assert.throws(() => encodeOp(record({ ...call, note: '' })));
+assert.throws(() => encodeOp(record({ ...call, effect: 'changed' })));
+assert.throws(() => encodeOp(record(call, { ...design, effect: 'invalid' } as unknown as Entry)));
+assert.throws(() => encodeOp(record({ ...call, request: 'invalid' } as unknown as Entry)));
+
+// A crew can try the exact hull and target layer selected by its maker.
+const { escortTurn } = await import('../src/sim/escortTurn');
+const { openTurn, playTurn } = await import('../src/sim/turning');
+let pairings = 0;
+for (const layer of ['space','air','land','water'] as const) for (const hull of hullsFor(layer)) {
+  const trial = escortTurn(hull, layer);
+  const brief = record({ ...call, request:'pilot', turn:trial.code });
+  const sent = openTurn(decodeOp(encodeOp(brief))!.entries[0].turn!)!;
+  assert.equal(sent.replay.units[1].type, hull);
+  assert.equal(sent.replay.units[3].ambit, layer);
+  const results = sent.choices.map(c => playTurn(sent, c.msg).success);
+  assert.ok(results.includes(true) && results.includes(false));
+  pairings++;
+}
+assert.equal(pairings, 23);
+assert.throws(() => escortTurn(3, 'land'));
 const code = encodeOp(full);
 assert.deepEqual(decodeOp(code), full);
 assert.equal(encodeOp(record(pilot, captain, first, maker)), code);
