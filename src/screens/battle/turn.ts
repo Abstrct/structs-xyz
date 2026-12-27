@@ -8,7 +8,10 @@ import { icon } from '../../ui/icons';
 import { TURNING_CASES, openTurn, playTurn, type Turn, type Exchange, type Choice } from '../../sim/turning';
 import { encodeReplay } from '../../sim/fleets';
 import { turnPath } from '../../game/turnLinks';
+import { answerPath, readInvite, type TurnInvite } from '../../game/warTurn';
 import { TurnStage } from './turnStage';
+
+type Film = 'ours' | 'original' | 'peer';
 
 const glyph = (k: string, size = 18) => h('i', { html: icon(k, size) });
 const button = (k: string, text: string, image: string, action: () => void) =>
@@ -57,23 +60,37 @@ export class TurnScreen implements Screen {
   private index = -1;
   private picked = -1;
   private attempt?: Exchange;
-  private playing: 'ours' | 'original' | null = null;
-  private showing: 'ours' | 'original' = 'ours';
+  private invite?: TurnInvite;
+  private peer?: { label: string; result: Exchange };
+  private playing: Film | null = null;
+  private showing: Film = 'ours';
   private slow = false;
   private sharing = false;
   private busy = false;
   private paused = false;
   private timer = 0;
   private get choice(): Choice | undefined { return this.t.choices[this.picked]; }
+  private get comparison() {
+    return this.peer ?? { label: this.t.originalLabel, result: this.t.original };
+  }
+
+  private orderLabel(choice: Choice) {
+    // Two weapons in a generated drill can share the same target.
+    return this.t.choices.some(c => c !== choice && c.label === choice.label)
+      ? choice.label + ' · ' + choice.detail : choice.label;
+  }
 
   constructor(private engine: Engine) {}
 
-  async enter({ code }: Record<string, string>) {
+  async enter({ code, invite }: Record<string, string>) {
     loadMarks();
     this.root = h('div', { class: 'screen turning' });
     ui().append(this.root);
     const t = openTurn(code);
-    if (!t) {
+    const crew = invite?.startsWith('#crew=') ? readInvite(invite) : null;
+    this.invite = crew ?? undefined;
+    this.peer = undefined;
+    if (!t || (invite && crew?.code !== code) || (crew?.choice !== undefined && !t.choices[crew.choice])) {
       this.root.append(h('div', { class: 'tp-error' }, glyph('alert', 36), h('h2', null, 'Challenge unavailable'),
         h('p', null, 'This link is incomplete or uses a different set of rules.'),
         button('restart', 'Play Last Light', 'play', () => goTo('/turn'))));
@@ -87,13 +104,16 @@ export class TurnScreen implements Screen {
     this.sharing = this.busy = this.paused = this.slow = false;
     this.root.dataset.case = this.index < 0 ? 'custom' : t.code;
     const layer = h('div', { class: 'tags-layer' }), field = h('div', { class: 'tp-field' });
+    const exit = crew?.op ? '/war/' + crew.op + (crew.entry ? '/' + crew.entry : '') : this.index === -1 ? '/sim' : '/command';
     const tools = h('div', { class: 'tp-tools' },
       button('share', 'Challenge guild', 'send', () => this.share()),
-      button('exit', 'Exit', 'back', () => goTo(this.index === -1 ? '/sim' : '/command')));
-    const nav = h('nav', { class: 'tp-chapters', 'aria-label': 'Fleet challenges' },
-      ...TURNING_CASES.map((c, i) => h('a', { href: turnPath(c.id), 'data-id': c.id, title: c.title,
-        'aria-label': c.title, 'aria-current': i === this.index ? 'page' : null },
-        h('b', null, '0' + (i + 1)), h('span', null, c.title))));
+      button('exit', crew?.op ? 'War Table' : 'Exit', 'back', () => goTo(exit)));
+    const nav = crew ? h('div', { class: 'tp-crew' }, glyph('team'),
+      h('bdi', { title: crew.author }, crew.author || 'War Table'), h('span', { class: 'tp-seal' }))
+      : h('nav', { class: 'tp-chapters', 'aria-label': 'Fleet challenges' },
+        ...TURNING_CASES.map((c, i) => h('a', { href: turnPath(c.id), 'data-id': c.id, title: c.title,
+          'aria-label': c.title, 'aria-current': i === this.index ? 'page' : null },
+          h('b', null, '0' + (i + 1)), h('span', null, c.title))));
     const title = h('div', { class: 'tp-title' },
       h('div', { class: 'tp-kicker' }, glyph('battle'), 'Turning Point'),
       h('h1', null, t.title));
@@ -138,8 +158,17 @@ export class TurnScreen implements Screen {
       h('span', null, 'Simulation', h('i'), 'Turn ' + (this.t.height - this.t.replay.start)));
   }
 
+  private seal() {
+    const seal = this.root.querySelector<HTMLElement>('.tp-seal');
+    if (!seal || !this.invite) return;
+    if (this.invite.choice === undefined) seal.replaceChildren(glyph('flag', 15), 'Campaign drill');
+    else if (!this.peer) seal.replaceChildren(glyph('lock', 15), 'Order sealed');
+    else seal.replaceChildren(glyph('eye', 15), this.picked === this.invite.choice ? 'Same order' : 'Orders differ');
+  }
+
   private orders() {
     const t = this.t;
+    this.seal();
     this.flag('Give one order');
     const commit = button('commit', 'Execute', 'play', () => {
       if (!this.choice || this.busy || this.playing || this.sharing) return;
@@ -168,14 +197,14 @@ export class TurnScreen implements Screen {
     if (document.body.classList.contains('pad')) this.dock.querySelector<HTMLElement>('.tp-commit')?.focus();
   }
 
-  private async play(source: 'ours' | 'original', ready = false) {
+  private async play(source: Film, ready = false) {
     const stage = this.stage;
     if (!stage || this.busy || this.playing || !this.attempt) return;
     this.busy = true;
     this.playing = source;
     this.paused = false;
     this.timer = 0;
-    this.flag(source === 'ours' ? 'Your order' : 'Original order', 'play');
+    this.flag(source === 'ours' ? 'Your order' : source === 'peer' ? 'Crew order' : 'Original order', 'play');
     const pause = button('pause', 'Pause', 'pause', () => this.pause());
     const rates = button('speed', this.slow ? '½×' : '1×', 'clock', () => {
       this.slow = !this.slow;
@@ -186,14 +215,14 @@ export class TurnScreen implements Screen {
     });
     rates.title = 'Toggle half speed';
     this.dock.replaceChildren(h('div', { class: 'tp-film' },
-      h('h2', null, source === 'ours' ? this.choice!.label : this.t.originalLabel), pause, rates,
+      h('h2', null, source === 'ours' ? this.orderLabel(this.choice!) : this.comparison.label), pause, rates,
       button('skip', 'Skip', 'play', () => this.finish())));
     this.root.querySelector<HTMLButtonElement>('.tp-share')!.disabled = true;
     if (!ready && !await stage.reset()) return;
     if (stage !== this.stage) return;
     this.busy = false;
     audio.play('confirm');
-    stage.play(source === 'ours' ? this.attempt : this.t.original);
+    stage.play(source === 'ours' ? this.attempt : this.comparison.result);
     pause.focus({ preventScroll: true });
   }
 
@@ -214,9 +243,16 @@ export class TurnScreen implements Screen {
     if (!this.playing || this.busy || !this.attempt) return;
     const ours = this.playing === 'ours', v = this.stage!.view;
     v.paused = this.paused = false;
-    this.stage!.settle(ours ? this.attempt : this.t.original);
+    this.stage!.settle(ours ? this.attempt : this.comparison.result);
     this.showing = this.playing;
     this.playing = null;
+    // Rebuild the crew's call only after the player has seen their own
+    // outcome, using the very same frozen exchange and random stream.
+    if (!this.peer && this.invite?.choice !== undefined) {
+      const choice = this.t.choices[this.invite.choice];
+      this.peer = { label: this.orderLabel(choice), result: playTurn(this.t, choice.msg) };
+      this.seal();
+    }
     if (ours && this.attempt.success) {
       if (!wins.has(this.t.code)) audio.play('ping');
       earned(this.t.code);
@@ -224,32 +260,37 @@ export class TurnScreen implements Screen {
     }
     this.root.querySelector<HTMLButtonElement>('.tp-share')!.disabled = false;
     this.results();
-    this.dock.querySelector<HTMLElement>(ours ? '.tp-original' : '.tp-ours')?.focus({ preventScroll: true });
+    this.dock.querySelector<HTMLElement>(ours ? '.tp-original,.tp-peer' : '.tp-ours')?.focus({ preventScroll: true });
   }
 
   private results() {
-    const t = this.t, ours = this.showing === 'ours', x = ours ? this.attempt! : t.original;
+    const t = this.t, ours = this.showing === 'ours', other = this.comparison, x = ours ? this.attempt! : other.result;
     if (ours) this.flag(x.success ? 'Objective complete' : 'Try a different order', x.success ? 'check' : 'replay');
-    else this.flag('Original replay', 'replay');
-    const replay = (source: 'ours' | 'original', name: string, order: string, result: Exchange) =>
+    else this.flag(this.peer ? 'Crew replay' : 'Original replay', 'replay');
+    const replay = (source: Film, name: string, order: string, result: Exchange) =>
       h('button', { class: 'tp-choice tp-' + source, 'data-tp': source, 'aria-pressed': String(this.showing === source), onclick: () => void this.play(source) },
         glyph('replay', 23), h('span', null, h('small', null, name + ' · ' + order), h('b', null, result.summary)));
     const next = TURNING_CASES[this.index + 1];
-    const forward = this.index === -1
+    const forward = this.invite ? null : this.index === -1
       ? button('full', 'Full replay', 'play', () => goTo('/sim#replay=' + encodeReplay(t.replay)))
       : next ? button('next', next.title, 'play', () => goTo(turnPath(next.id)))
         : button('fly', 'Fly a fleet', 'battle', () => goTo('/sim'));
+    const reply = button('reply', 'Send my order', 'send', () =>
+      goTo(answerPath({ code: t.code, op: this.invite?.op, entry: this.invite?.entry, choice: this.picked })));
+    reply.title = 'Review your order at the War Table';
     this.dock.replaceChildren(h('div', { class: 'tp-brief' }, h('h2', null, x.success ? 'Mission secured' : 'Mission missed'),
       h('p', null, reason(t, x))),
       h('div', { class: 'tp-actions' }, h('div', { class: 'tp-list' },
-        replay('ours', 'Your call', this.choice!.label, x), replay('original', 'Original', t.originalLabel, t.original)),
-        h('div', { class: 'tp-continue' }, button('retry', 'Retry', 'refresh', () => void this.reset()), forward)));
+        replay('ours', 'Your call', this.orderLabel(this.choice!), this.attempt!),
+        replay(this.peer ? 'peer' : 'original', this.peer ? 'Crew call' : 'Original', other.label, other.result)),
+        h('div', { class: 'tp-continue' }, button('retry', 'Retry', 'refresh', () => void this.reset()), reply, forward)));
   }
 
   private async reset() {
     if (this.busy || this.playing) return;
     this.busy = true;
     this.attempt = undefined;
+    this.peer = undefined;
     this.picked = -1;
     this.orders();
     if (!await this.stage!.reset()) return;
@@ -284,8 +325,10 @@ export class TurnScreen implements Screen {
         post.disabled = false;
       }
     });
+    const table = button('table', 'War Table', 'flag', () => goTo(answerPath({ code: this.t.code })));
+    table.title = 'Add the challenge without your order';
     this.dock.replaceChildren(h('div', { class: 'tp-brief' }, h('h2', null, this.t.title), h('p', null, text)),
-      h('div', { class: 'tp-continue' }, copy, post, button('back', 'Back', 'back', () => this.share())));
+      h('div', { class: 'tp-continue tp-share-options' }, copy, table, post, button('back', 'Back', 'back', () => this.share())));
     copy.focus({ preventScroll: true });
   }
 

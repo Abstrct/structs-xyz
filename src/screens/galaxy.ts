@@ -1070,6 +1070,7 @@ export class GalaxyScreen implements Screen {
           h('div', { class: 'row wrap', style: 'margin-top:4px; gap:6px' },
             h('button', { class: 'btn solid', title: 'Open the planet map', onclick: () => { audio.play('confirm'); this.dive(planetId); } }, ico('planet', 16), 'Open'),
             player ? h('button', { class: 'btn ghost', title: 'Their base (look, don’t touch)', onclick: () => { audio.play('select'); this.navigate('/command/' + player.id); } }, ico('base', 16), 'Base') : null,
+            h('button', { class: 'btn ghost', title: 'Plan a campaign here', onclick: () => this.navigate('/war/plan/' + planetId) }, ico('flag', 16), 'Plan'),
             player ? h('button', { class: 'btn ghost x-only', title: 'Copy the player id', onclick: () => copyText(player.id, 'Copied ' + player.id, 1200) }, player.id) : null),
         )));
     this.root.appendChild(card);

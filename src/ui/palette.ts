@@ -33,6 +33,7 @@ const SCREENS: [string, string, string, 1?][] = [
   ['turn', '/turn', 'Turning Point · Command one exchange and challenge your guild'], ['battle stations', '/turn', 'Turning Point', 1],
   ['sim', '/sim', 'Training Battles against the computer'], ['training', '/sim', 'Training Battles', 1], ['codex', '/codex', 'Unit Guide: every struct type'], ['units', '/codex', 'Unit Guide', 1], ['ops', '/ops', 'Engine room: moves, proofs, robots, orders'],
   ['forge', '/forge', 'Code Lab: every chain message as a form'], ['code', '/forge', 'Code Lab', 1], ['economy', '/economy', 'Trade: power, fuel, market, banks'], ['trade', '/economy', 'Trade', 1], ['market', '/economy/market', 'Energy Market'], ['banks', '/economy/banks', 'Guild banks'],
+  ['war', '/war', 'War Table · Start or follow a guild campaign'], ['campaign', '/war', 'Guild Campaigns', 1],
   ['watch', '/watch', 'Guild Watch · Scout, manufacture or command a fleet'],
   ['guild', '/guild', 'Guild Hall: roster, membership desk'], ['team', '/guild', 'Guild Hall', 1], ['permissions', '/guild/perms', 'Who may act for you'], ['queue', '/ops/queue', 'Moves in progress'], ['moves', '/ops/queue', 'Moves in progress', 1], ['proofs', '/ops/proofs', 'Proof engine: hash puzzles'],
   ['replicants', '/ops/replicants', 'Robot Helpers: the replicant foundry'], ['robots', '/ops/replicants', 'Robot Helpers', 1], ['orders', '/ops/orders', 'Robot Rules: standing orders'], ['rules', '/ops/orders', 'Robot Rules', 1],

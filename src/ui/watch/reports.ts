@@ -118,7 +118,8 @@ export function share(b: Brief, remove?: HTMLElement) {
       toast('Post unconfirmed. Check the message in Chat before retrying.', 'warn', 6000);
     } finally { post.disabled = post.textContent !== 'Post to guild'; }
   });
-  return buttons(remove ? link('Open report', reportPath + hash, true) : null, copy, post, link('Chat', '/comms'), remove || null);
+  return buttons(remove ? link('Open report', reportPath + hash, true) : null, copy, post,
+    b.role === 'maker' && b.depot ? null : link('War Table', '/war' + hash), link('Chat', '/comms'), remove || null);
 }
 
 export function save(b: Brief, current?: () => boolean, prior?: Sighting): HTMLElement {

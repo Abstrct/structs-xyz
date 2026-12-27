@@ -128,6 +128,13 @@ export const ROUTES: RouteDoc[] = [
     ],
   },
   {
+    path: '/war', image: 'intel', title: 'War Table · Guild Campaigns',
+    description: 'Chart a guild campaign across the galaxy. Share scouting reports, test fleet plans and replay the moment your crew made the call.',
+    body: [
+      'Follow the story across planets, play a crewmate’s order in Turning Point or write the next dispatch. Try the Nightfall exercise without an account.',
+    ],
+  },
+  {
     path: '/watch', image: 'intel', title: 'Guild Watch',
     description: 'Scout planets, test countermeasures and coordinate fleet decisions between guild shifts.',
     body: [

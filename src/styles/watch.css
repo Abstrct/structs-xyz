@@ -280,3 +280,6 @@
   .gw-guest { gap: 0; }
   .gw-guest .gw-note { flex: 1 1 145px; }
 }
+
+@media (max-width:520px) { .gw-nav .gw-clock { display:none; } }
+@media (max-width:359px) { .gw .gw-nav { gap:8px; } .gw .gw-nav a { font-size:13px; } }

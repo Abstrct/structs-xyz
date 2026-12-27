@@ -18,6 +18,7 @@ import { empire } from './game/empire';
 import { pow } from './pow/pow';
 import { replicants } from './game/replicants';
 import { startAlerts } from './game/alerts';
+import { readInvite } from './game/warTurn';
 import { MAX_TURN_CODE } from './game/turnLinks';
 import { record } from './game/record';
 import { startMissions } from './game/missions';
@@ -77,7 +78,7 @@ try { engineOrNull = new Engine(document.getElementById('gl') as HTMLCanvasEleme
 const engine: Engine = engineOrNull;
 (window as unknown as { __structs: unknown }).__structs = { engine, navigate: (p: string) => navigate(p), screens: () => screens, store, live, wallet, txq, empire, pow, replicants, step: (s: number) => engine.advance(s) };
 
-type RouteName = 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch';
+type RouteName = 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch' | 'war';
 const screens: Partial<Record<RouteName, Screen>> = {};
 /* Screens load on first visit (separate chunks), then stay alive. */
 const LOADERS: Record<RouteName, () => Promise<Screen>> = {
@@ -93,6 +94,7 @@ const LOADERS: Record<RouteName, () => Promise<Screen>> = {
   forge: () => import('./screens/forge').then((m) => new m.ForgeScreen(engine, navigate)),
   comms: () => import('./screens/comms').then((m) => new m.CommsScreen(engine, navigate)),
   intel: () => import('./screens/intel').then((m) => new m.IntelScreen(engine, navigate)),
+  war: () => import('./screens/war').then(m => new m.WarScreen(engine)),
   watch: () => import('./screens/watch').then(m => new m.WatchScreen(navigate)),
   guild: () => import('./screens/guild').then((m) => new m.GuildScreen(engine, navigate)),
   economy: () => import('./screens/economy').then((m) => new m.EconomyScreen(engine, navigate)),
@@ -122,6 +124,10 @@ function parse(path: string): { name: RouteName; params: Record<string, string> 
   const [head, arg] = parts;
   if (head === 'planet' && arg) return { name: 'planet', params: { id: arg } };
   if (head === 'player' && arg) return { name: 'planet', params: { player: arg } };
+  if (head === 'war') return { name: 'war', params: { op: arg || '', entry: parts[2] || '', hash: location.hash.slice(0, 49153) } };
+  if (head === 'turn' && !arg && location.hash.startsWith('#crew=')) {
+    return { name: 'turn', params: { code: readInvite(location.hash)?.code || 'invalid', invite: location.hash.slice(0, MAX_TURN_CODE + 671) } };
+  }
   if (head === 'turn') {
     // Keep shared local battle orders in a fragment, out of HTTP requests.
     const code = location.hash.startsWith('#play=') ? location.hash.slice(6, 7 + MAX_TURN_CODE) : arg;

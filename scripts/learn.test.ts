@@ -12,8 +12,8 @@ let fails = 0;
 const ok = (cond: unknown, msg: string) => { if (!cond) { fails++; console.error('FAIL', msg); } };
 
 /** Route heads the router in src/main.ts understands (anything else falls back to the galaxy). */
-const HEADS = new Set(['galaxy', 'planet', 'player', 'sim', 'turn', 'codex', 'combat', 'grid', 'command', 'ops', 'forge', 'comms', 'guild', 'economy', 'intel', 'academy', 'lobby', 'watch']);
-const SCREENS = ['galaxy', 'planet', 'sim', 'turn', 'codex', 'combat', 'grid', 'command', 'ops', 'forge', 'comms', 'intel', 'economy', 'guild', 'academy', 'lobby', 'watch'];
+const HEADS = new Set(['galaxy', 'planet', 'player', 'sim', 'turn', 'codex', 'combat', 'grid', 'command', 'ops', 'forge', 'comms', 'guild', 'economy', 'intel', 'academy', 'lobby', 'watch', 'war']);
+const SCREENS = ['galaxy', 'planet', 'sim', 'turn', 'codex', 'combat', 'grid', 'command', 'ops', 'forge', 'comms', 'intel', 'economy', 'guild', 'academy', 'lobby', 'watch', 'war'];
 const routes = (p: string) => p.startsWith('/') && HEADS.has(p.split('/')[1]);
 
 /* ── Hubs ───────────────────────────────────────────────────────────────── */

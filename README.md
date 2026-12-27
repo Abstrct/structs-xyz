@@ -6,6 +6,8 @@
 
 Start with **Battle**, try the **Daily challenge**, or pick **Last engagement** to watch a real fight and try your own orders with **Refight**. Training runs locally. Enlist when you want to build a base and give real orders on the Structs testnet.
 
+Open **Team → [War Table](docs/WAR-TABLE.md)** to play **Guild Campaigns**. Follow the crew across five worlds in Nightfall. Try the pilot’s last order, then create a campaign around a network planet and pass it to your guild. Guests can play the entire exercise.
+
 Open **Battle → [Turning Point](docs/TURNING-POINT.md)** for a one-minute duel. Save a flagship on its last two hull points, compare your order with the original and challenge a guildmate. **Battle Stations** brings Aim and Guard to contested planets. **Last volley** on Homeworld lets you predict a recorded attack before watching it play out.
 
 Choose [**Homeworld**](docs/HOMEWORLD.md) from the title or the **Base** menu. Select the extractor, refinery, shipyard and fleet directly on the planet. **Practice flight** lets you try a raid without a wallet. For a live colony, build a droid and join a guild in [Landfall](docs/CAMPAIGN.md). **Trade → Fleet Depot** opens Captain Kestrel’s **First Shipment**. Try all twelve escort designs in training, even before signing up.
@@ -38,7 +40,7 @@ How it is made and tested (the art bible, `pnpm studio` and its gates: soak, cer
 
 The client is built so a curious thirteen-year-old can find their way in and keep going: easy to start, deep enough to stay. Nothing was taken out to make it simple. It is grouped and explained instead.
 
-- **Six hubs** hold every screen, each with its own icon and colour. **Base** (Homeworld, Rank & Missions, Practice flight, Moves in Progress), **Battle** (Training Battles, Daily Challenge, Battle Replays, Unit Guide), **Explore** (Galaxy Map, Power Grid, News & Rankings), **Trade** (Power, Fuel, Energy Market, Banks, Send & Balances, Fleet Depot), **Team** (Concourse, Guild Watch, Chat, Guild Hall, All Guilds) and **Lab** (Command Line, Code Lab, Robot Helpers, Robot Rules, Proof Engine, System Health). A hub opens a menu of picture tiles with one word each. What a screen is for is in its hover title. The menu marks the screen you're on, puts a lock on screens that need a commander, and links the Academy track that teaches them with your progress. <kbd>1</kbd>–<kbd>9</kbd> pick a tile, and arrows (or a pad's d-pad) walk the grid.
+- **Six hubs** hold every screen, each with its own icon and colour. **Base** (Homeworld, Rank & Missions, Practice flight, Moves in Progress), **Battle** (Training Battles, Daily Challenge, Turning Point, Battle Replays, Unit Guide), **Explore** (Galaxy Map, Power Grid, News & Rankings), **Trade** (Power, Fuel, Energy Market, Banks, Send & Balances, Fleet Depot), **Team** (Concourse, War Table, Guild Watch, Chat, Guild Hall, All Guilds) and **Lab** (Command Line, Code Lab, Robot Helpers, Robot Rules, Proof Engine, System Health). A hub opens a menu of picture tiles with one word each. What a screen is for is in its hover title. The menu marks the screen you're on, puts a lock on screens that need a commander, and links the Academy track that teaches them with your progress. <kbd>1</kbd>–<kbd>9</kbd> pick a tile, and arrows (or a pad's d-pad) walk the grid.
 - **Academy** (`/academy`): three tracks of short lessons, with a quiz or a task in each.
   - **Strategy:** units, ambits, charge, guards, stealth, Command Ships, replays, the Daily and the Gauntlet.
   - **Economics:** Alpha Matter, risk, power supply and demand, scarcity, the energy market, price per unit and exchange rates.
@@ -135,6 +137,12 @@ This section uses each feature's full name. In the game's hubs they appear in pl
 | ![My Base: vitals as icon chips, planet and fleet slot boards as tiles](docs/deck.jpg) | ![A battle mid-aim: the weapon on A, the enemy Command Ship in reach, the forecast beside the target](docs/battlefield.jpg) |
 | ![Trade: reactors and their fuel as icon rows, stopped ones folded away](docs/economy.jpg) | ![News: every guild as icon tiles and numbers](docs/intel.jpg) |
 | ![The Code Lab: a chain message as a form, and the same move as code](docs/forge.jpg) | ![Rank: rank pips, XP and the mission tiles](docs/record.jpg) |
+
+## Guild Campaigns
+
+Choose **Plan** on a planet in the Galaxy Map or start at `/war`. Give your operation an objective and insignia. Connect sightings, escort designs, fleet decisions and playable challenges across shifts. Open **Crew** to see who answered each report. Share a snapshot by link or review a post to your guild lobby, then preview and merge replies.
+
+See [War Table controls and sharing](docs/WAR-TABLE.md) for the walkthrough and storage limits. Run `npm run test:war` for isolated mouse, keyboard, touch and Matrix checks.
 
 ## Guild Watch
 

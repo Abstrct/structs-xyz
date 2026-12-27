@@ -33,6 +33,11 @@ export function renderBody(body: string, pills: Pill[], nav: Nav, opts: { onObje
         out.push(h('a', { class: 'cp-link', href: turn }, turn.startsWith('/combat') ? 'Predict the recorded attack' : 'Play Turning Point'));
         continue;
       }
+      const campaign = routeUrl('/war') + '#op=';
+      if (s.href.startsWith(campaign) && /^[A-Za-z0-9_-]{1,49148}$/.test(s.href.slice(campaign.length))) {
+        out.push(h('a', { class: 'cp-link', href: '/war#op=' + s.href.slice(campaign.length) }, 'Preview guild campaign'));
+        continue;
+      }
       const watch = routeUrl('/watch/report') + '#brief=';
       if (s.href.startsWith(watch) && /^[A-Za-z0-9_-]{1,4096}$/.test(s.href.slice(watch.length))) {
         out.push(h('a', { class: 'cp-link', href: '/watch/report' + s.href.slice(watch.length - 7) }, 'Open Guild Watch'));

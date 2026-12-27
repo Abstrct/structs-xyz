@@ -46,7 +46,7 @@ export class WatchScreen implements Screen {
     const clock = h('time', { class: 'gw-clock' });
     const menu = h('nav', { class: 'gw-nav', 'aria-label': 'Guild Watch' },
       ...[['Bridge', ''], ['Handoffs', 'inbox'], ['Crew log', 'log']].map(([text, path]) =>
-        h('a', { href: '/watch' + (path ? '/' + path : ''), 'aria-current': tab === path ? 'page' : undefined }, text)), clock);
+        h('a', { href: '/watch' + (path ? '/' + path : ''), 'aria-current': tab === path ? 'page' : undefined }, text)), h('a', { href: '/war' }, 'War Table'), clock);
     this.root = h('div', { class: 'screen panel-screen watch', 'data-pad-scroll': '' }, h('main', { class: 'gw', 'aria-label': 'Guild Watch' },
       h('div', { class: 'gw-wrap' }, menu, body)));
     document.getElementById('ui')!.append(this.root);

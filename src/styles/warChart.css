@@ -1,0 +1,59 @@
+.wt-chart {
+  position: absolute; inset: 0; overflow: clip; container-type: size;
+  touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
+  pointer-events: auto; -webkit-tap-highlight-color: transparent;
+}
+.wt-chart .wt-world {
+  --ink: var(--ice, #78f3ff);
+  appearance: none; position: absolute; transform: translate(-50%, -50%);
+  display: block; width: max(42px, var(--orbit) * 2); aspect-ratio: 1;
+  min-width: 0; min-height: 0; padding: 0; margin: 0;
+  border: 0; border-radius: 50%; background: none; box-shadow: none; overflow: visible;
+  cursor: pointer; color: #fff;
+}
+.wt-chart .wt-world[data-tone="rival"] { --ink: #ff9072; }
+.wt-chart .wt-world[data-tone="neutral"] { --ink: var(--gold, #ffd27c); }
+.wt-chart .wt-sign {
+  position: absolute; left: 50%; top: calc(50% + var(--orbit) + 4px);
+  transform: translateX(-50%); width: max-content; max-width: min(30cqw, 194px);
+  box-sizing: border-box; padding: 4px 12px 5px; text-align: center;
+  background: linear-gradient(100deg, #061b36f2, #031024eb);
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  border-top: 2px solid var(--ink); color: white;
+  font: 900 clamp(12px,1.6cqw,18px)/1.1 var(--font-chrome); text-transform: uppercase;
+  letter-spacing: .035em; transition: background-color .14s, color .14s;
+}
+.wt-chart .wt-sign > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.wt-chart .wt-sign small { font: 700 clamp(11px,1.33cqw,14px)/1.2 var(--font-content); color: var(--ink); text-transform: none; }
+.wt-chart .wt-sign small:empty { display: none; }
+.wt-chart .wt-world[aria-pressed=true] { z-index: 1; }
+.wt-chart .wt-world[aria-pressed=true] .wt-sign {
+  background: var(--ink); color: #051327; border-color: #fff;
+}
+.wt-chart .wt-world[aria-pressed=true] .wt-sign small { color: #132948; }
+.wt-chart .wt-world:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+.wt-chart .wt-world:is(:hover,:focus-visible) .wt-sign { background: #fff; color: #031628; }
+.wt-chart .wt-world:is(:hover,:focus-visible) .wt-sign small { color: #183358; }
+.wt-chart.wt-drag, .wt-chart.wt-drag .wt-world { cursor: grabbing; }
+.wt-chart .wt-recenter {
+  z-index: 2; position: absolute; top: 3px; left: 50%; transform: translateX(-50%);
+  cursor: pointer; border: 1px solid var(--ice); background: #05152ef2; color: var(--ice);
+  font: 900 13px/1.2 var(--font-chrome); text-transform: uppercase; padding: 8px 13px; min-height: 40px;
+  white-space: nowrap;
+}
+.wt-chart .wt-recenter[hidden] { display: none; }
+@container (max-width: 510px) or (max-height: 310px) {
+  .wt-chart .wt-sign { padding: 2px 6px 3px; letter-spacing: 0; }
+}
+@container (max-height: 260px) {
+  .wt-chart .wt-sign { font-size: 11px; top: calc(50% + var(--orbit) - 2px); padding: 1px 6px; }
+  .wt-chart .wt-sign small { font-size: 11px; }
+}
+@container (height < 170px) {
+  .wt-chart .wt-sign { display: flex; align-items: baseline; font-size: 11px; top: calc(50% + var(--orbit) - 3px); padding: 1px 5px; }
+  .wt-chart .wt-sign small { font-size: 11px; }
+}
+.reduce-motion .wt-chart .wt-sign { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .wt-chart .wt-sign { transition: none; }
+}

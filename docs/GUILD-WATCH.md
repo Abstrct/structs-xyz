@@ -8,6 +8,8 @@ A scout in Manila sees a gap. A manufacturer in Lagos tests a counter for the fl
 
 **First visit?** [Play a patrol](#pass-the-patrol) as a guest or [take a field shift](#try-one-shift) with a pinned planet. Returning players can [catch up](#catch-up-on-a-shift), [pick up a handoff](#pick-up-a-handoff) or [test a saved design](#challenge-a-saved-blueprint). For the studio, see [repeatable checks](#repeatable-checks) and [closing results](#closing-checks).
 
+To add a saved planet report or escort design to a [guild campaign](WAR-TABLE.md), choose **War Table** next to the report. Choose a network campaign and review the dispatch. Fleet Depot orders stay separate.
+
 ## Take the watch
 
 Open **Team → Guild Watch** or type **watch** in the command palette. Pick any station, including as a guest. The bridge clock and daily cases use UTC.

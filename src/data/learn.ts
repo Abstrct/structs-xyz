@@ -75,6 +75,7 @@ export const HUBS: Hub[] = [
     id: 'team', label: 'Team', tagline: 'Your guild and your friends', color: '#B794F0',
     items: [
       { path: '/lobby', label: 'Concourse', desc: 'Walk the lobby as your droid and talk with other commanders out loud.' },
+      { path: '/war', label: 'War Table', desc: 'Build a guild campaign together. Rewind the story and play a crewmate’s orders.' },
       { path: '/watch', label: 'Guild Watch', desc: 'Scout a planet, test a ship or call a hold. Pass the watch to your guild.' },
       { path: '/comms', label: 'Chat', desc: 'Talk with your guild. Every planet and fleet has its own channel too.' },
       { path: '/guild', label: 'Guild Hall', desc: 'Your team: members, ranks, invites and who may act for you.' },
@@ -105,7 +106,7 @@ export function hubFor(path: string, homePlanet?: string | null): HubId | null {
   if (p.startsWith('/forge')) return 'lab';
   if (p.startsWith('/sim') || p.startsWith('/turn') || p.startsWith('/combat') || p.startsWith('/codex')) return 'battle';
   if (p.startsWith('/economy')) return 'trade';
-  if (p.startsWith('/watch') || p.startsWith('/comms') || p.startsWith('/guild') || p.startsWith('/intel/guild') || p.startsWith('/lobby')) return 'team';
+  if (p.startsWith('/war') || p.startsWith('/watch') || p.startsWith('/comms') || p.startsWith('/guild') || p.startsWith('/intel/guild') || p.startsWith('/lobby')) return 'team';
   return 'explore';
 }
 
@@ -238,6 +239,11 @@ export const GUIDES: Record<string, Guide> = {
     'Use Matrix already? Paste its token here.',
     'Be kind. Never share your recovery phrase.',
     'Type @ to mention someone.'], 'keys'),
+  war: guide('War Table', 'Write a campaign with your guild.', [
+    'Pick a planet or rewind to an earlier dispatch.',
+    'Play a pilot’s decision. Send your answer back to the table.',
+    'Start a new campaign and share a copy for the next shift.',
+  ]),
   watch: guide('Guild Watch', 'Take a shift for your guild.', [
     'Choose Brief me to catch up on recent crew activity.',
     'Pick a station. Try a drill or work in the field.',

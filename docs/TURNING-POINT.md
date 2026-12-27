@@ -31,6 +31,12 @@ On a controller, move with the **D-pad**, press **A** to preview and **A** again
 
 A recorded attack shows the participating units, even when the original planet snapshot is unavailable. Its outcome is fixed. **Refight** uses an approximate local fleet setup when available. It leaves out planetary defenses. A single volley cannot establish who won the raid.
 
+## Fly for your guild
+
+Open a [War Table](WAR-TABLE.md) pilot dispatch and choose **Fly the order**. Play before comparing your call with the other pilot’s decision. **Send my order** opens a local draft with your own choice, even when you last watched the crew replay. Choose **Log dispatch** to keep it. Use **Share** at the table to send a copy to the next shift.
+
+To post an unsolved exercise, use **Challenge guild → War Table**.
+
 ## Challenge the next shift
 
 Use **Challenge guild → Copy link** or review **Post to guild**. The latter names your commander and joined guild lobby, which may be public. Changing commanders, rooms or chat sessions during confirmation cancels the post. The archive’s **Guild** button prepares a chat draft. Choose the room and send it yourself. In Guild Watch, open **Handoffs → Turning Point** to find up to five distinct challenges from the last 100 lobby messages.

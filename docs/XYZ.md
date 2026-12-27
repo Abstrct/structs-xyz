@@ -4,7 +4,7 @@ XYZ is a browser game for the same network as Structs Desktop. The design starts
 
 [Desktop cover](title.jpg) · [Phone cover](title-phone.jpg) · [Training](training.jpg) · [Aiming on a phone](battle-phone.jpg)
 
-[The raid we called off](2036.md) imagines ten years of interface design on this same network. It is a design exercise. [Landfall](CAMPAIGN.md) covers the playable campaign today.
+[The raid we called off](2036.md) imagines ten years of interface design on this same network. It is a design exercise. [Landfall](CAMPAIGN.md) covers the solo campaign. [Guild Campaigns](WAR-TABLE.md) lets the crew write and replay a shared story.
 
 ## What the two clients share
 
@@ -42,22 +42,24 @@ The [studio](STUDIO.md) measures independent gzip sizes of production JavaScript
 
 | Measurement | Before at `4252788` | Current | Enforced limit |
 | --- | ---: | ---: | ---: |
-| Initial shell | 423 | 367 | 392 |
-| Shell plus galaxy | — | 444 | 470 |
-| Shell plus training | — | 514 | 528 |
-| Shell plus Turning Point | — | 447 | 456 |
-| Shell plus droid bay | — | 434 | 464 |
-| Shell plus Homeworld | — | 450 | 464 |
-| Shell plus Guild Watch | — | 441 | 448 |
-| Shell plus Trade | — | 422 | 456 |
-| Shell plus Trade and Fleet Depot | — | 454 | 480 |
-| All chunks together | 841 | 968 | 972 |
+| Initial shell | 423 | 368 | 392 |
+| Shell plus galaxy | — | 445 | 470 |
+| Shell plus training | — | 515 | 528 |
+| Shell plus Turning Point | — | 449 | 456 |
+| Shell plus droid bay | — | 435 | 464 |
+| Shell plus Homeworld | — | 451 | 464 |
+| Shell plus War Table | — | 416 | 424 |
+| Shell plus Guild Watch | — | 442 | 448 |
+| Shell plus Trade | — | 423 | 456 |
+| Shell plus Trade and Fleet Depot | — | 455 | 480 |
+| All chunks together | 841 | 998 | 1004 |
 | Cover art and wordmark | — | 140 | 144 |
 | Homeworld artwork | — | 147 | 152 |
+| War Table artwork | — | 61 | 152 |
 | Last Light artwork | — | 101 | 152 |
 | Landfall / Sortie / Shipyard artwork | — | 126 / 98 / 147 | 152 each |
 
-The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB, Guild Watch to 932 KiB and Homeworld to 944 KiB. [Turning Point](TURNING-POINT.md) adds 28 KiB of aggregate allowance for Battle Stations, playback, challenges and sharing. The shell and existing route limits stay unchanged. Each illustration is measured in actual file bytes. The browser requests the art for the visible operation.
+The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB, Guild Watch to 932 KiB and Homeworld to 944 KiB. [Turning Point](TURNING-POINT.md) adds 28 KiB of aggregate allowance for Battle Stations, playback, challenges and sharing. [Guild Campaigns](WAR-TABLE.md) adds 32 KiB across all routes for the chart, authoring, playback and handoffs. The shell and existing route limits stay unchanged. Each illustration is measured in actual file bytes. The browser requests the art for the visible operation.
 
 A sequential Chrome pass on this Mac measured 59–60 fps on the base, hangar, Trade, shipyard and training views at desktop, 640×480 and phone sizes. A parallel full-suite run had ten frame-rate warnings. Treat these numbers as lab measurements. The studio also measures the separate cost of the 3D scene.
 
@@ -67,6 +69,7 @@ On a loaded desktop Power Grid, triangles fell from 94,268 to 37,340 and draw ca
 | --- | --- |
 | Stable rules and data | `pnpm test`, `pnpm test:parity` and `pnpm test:wire`. Parity requires the Desktop checkout and wire tests use the webapp codecs. |
 | Layout, input and simulation | `pnpm studio` runs the deterministic soak, screen checks, controller victories and hub tour. Uneven AI matchups are reported separately from correctness failures. |
+| Guild Campaigns | `npm run test:war` checks the campaign, paired orders and a simulated guild lobby. |
 | Live campaign | `npm run test:campaign` runs isolated browser checks. The [devnet](../scripts/devnet/README.md) offers opt-in local writes. |
 | Network recovery | `pnpm smoke` reads the testnet with fresh profiles, including unavailable and returning connections. |
 | Mobile combat | `node scripts/studio/sortie.mjs` uses touch emulation to open a daily, restore a formation, rotate during aim and reach the debrief. |
