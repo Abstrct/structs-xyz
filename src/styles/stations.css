@@ -1,0 +1,31 @@
+.planet .dossier-kv button.bs-predict { grid-column:1/-1; min-height:44px; padding:6px; color:var(--accent-primary); }
+.planet .action-bar.bs-live { display:flex; flex-direction:row; align-items:center; width:min(740px,calc(100% - 20px));
+  gap:10px; padding:10px; background:linear-gradient(115deg,#0c1c31fa,#0d293ff5); border:1px solid #6daedc88; }
+.bs-live .bs-brief { flex:1; margin-left:8px; }
+.bs-live b,.bs-live i { display:flex; align-items:center; gap:10px; }
+.bs-live b { font:18px var(--font-chrome); letter-spacing:.05em; text-transform:uppercase; color:#ffab70; }
+.bs-live small { display:block; color:#daeaff; font:13px var(--font-content); text-transform:none; letter-spacing:0; }
+.planet .bs-live button.station-pick { min-width:0; flex:1; min-height:58px; max-width:180px; padding:6px; font-size:17px; }
+.planet .bs-live button.attack { color:#ff9e8a; border:1px solid #ff995b; background:linear-gradient(120deg,#672930,#282136); }
+.planet .bs-live button.station-pick:hover { border-color:white; }
+@media(max-width:800px) {
+  .planet .action-bar.bs-live { flex-wrap:wrap; gap:6px; padding:6px; justify-content:center; max-width:390px; }
+  .bs-live .bs-brief { flex:1 0 100%; display:flex; justify-content:space-around; align-items:center; margin:0; gap:8px; }
+  .bs-live b { font-size:14px; letter-spacing:0; white-space:nowrap; }
+  .bs-live small { font-size:12px; line-height:1.15; }
+  .planet .bs-live button.station-pick { font-size:15px; min-height:48px; }
+  .bs-live i { display:none; }
+}
+
+/* Keep the two weapons distinguishable, and leave room to tap the target. */
+.planet .pa-actions .btn.action .a-name { display:block; }
+.planet .pa-actions .btn.action.active .a-cost { color:var(--text-warning); }
+@media (pointer:coarse), (max-width:760px) {
+  .planet .pa-hint button { flex:none; }
+  .planet .pa-hint button, .planet .pa-actions .btn.action { min-height:44px; min-width:44px; }
+  .planet .pa-actions .btn.action { padding:4px 9px; border-radius:10px; }
+  .planet .pa-actions .btn.action kbd { display:none; }
+  .planet .pa-actions .btn.action .a-name { font-size:12px; }
+  .planet .pa-actions .btn.action .a-cost { font-size:12px; }
+  .planet .pa-own.pa-armed .unit-card { display:none; }
+}

@@ -3,6 +3,7 @@
  * from the LCD, with the owner's dossier beside it. Real EventAttack rows
  * from the chain replay through the same choreography as the simulator. */
 import '../styles/dc-base.css';
+import '../styles/stations.css';
 import * as THREE from 'three';
 import { icon } from '../ui/icons';
 import { face, head, pill, tip, vital } from '../ui/dcbase';
@@ -39,7 +40,7 @@ import { type ChainFleetInput, encodeBattle, mirrorUnits, unitsFromChainFleet, v
 import { latestAttacks, summarize } from '../chain/combat';
 import {
   type Arm, type Field, FieldOverlay, type Intent, type Slot, type TileSpec, addPick, asOwned, attackBlock, attackTargets, buildBlock, emptySlots,
-  guardBlock, guardTargets, headroom, idsInMsg, intentBlock, moveDestinations, readyBlock, slotKey, slotOfMsg, tileKey, viewerRaids,
+  guardBlock, guardTargets, stationOptions, headroom, idsInMsg, intentBlock, moveDestinations, readyBlock, slotKey, slotOfMsg, tileKey, viewerRaids,
 } from './planetActions';
 
 const PALETTES = WORLD_PALETTES;
@@ -81,7 +82,7 @@ const hkey = (hash: string) => hash.toUpperCase();
 /** A held order goes stale after this many blocks: the board it was aimed on has moved on. */
 const HOLD_BLOCKS = 40;
 /** What a practice fight is, said once for its every button. */
-const PRACTICE_WHAT = 'Puts these real fleets into a training battle, exactly as they are now: the same ships, layers, guards and damage. Nothing here can be lost.';
+const PRACTICE_WHAT = 'Try these fleets in a local drill. Planetary defenses and home raid rules are excluded. No live orders.';
 
 /** A unit whose colour (`side`: teal = the viewer's) and board half can differ: when the viewer
  * commands the raider, its ships are teal on the right and face left; the defender's red on the left. */
@@ -812,6 +813,9 @@ export class PlanetScreen implements Screen {
       const when = Number.isFinite(at) ? ago(Date.now() - at) + ' ago' : 'at block #' + hit.height;
       kv.append(h('button', { class: 'dcb-vital wide c-enemy dcb-fight', title: 'Last fight: the newest attack by or on this world’s owner, replayed in the combat theatre', 'aria-label': `Watch the last fight, ${when}`, onclick: () => { audio.play('select'); this.navigate('/combat/' + hit.hash + '/e'); } },
         h('span', { class: 'dcb-ico', html: icon('replay', 20) }), h('b', { class: 'dcb-n' }, Number.isFinite(at) ? when : '#' + hit.height), h('span', { class: 'grow' }), face('a')));
+      kv.append(h('button', { class: 'btn bs-predict', title: 'Predict the first volley from this recorded attack',
+        onclick: () => this.navigate('/combat/' + hit.hash + '/call/' + (hit.evt ?? 0)) },
+        h('span', { html: icon('battle', 16) }), 'Turning Point'));
       if (keep) left.scrollTop = keep;
     }).catch(() => { /* the archive is optional here */ });
   }
@@ -887,6 +891,38 @@ export class PlanetScreen implements Screen {
     while (log.children.length > 60) log.lastElementChild?.remove();
   }
 
+  /** At a contested world the active pilot can go straight to targeting.
+   * Never silently choose an alt, queue an order, or target an unseen fleet. */
+  private stations(f: Field) {
+    const player = empire.commander;
+    if (!player || !player.online || !this.view || this.held || !this.data?.raiders.length ||
+        !empire.commands(player.playerId) || !this.shownFleets(f).some(r => r.owner === player.playerId)) return null;
+    const read = () => stationOptions(f, new Set(this.view!.units.keys()), player.playerId, id => empire.commands(id));
+    const { guard, aim, threats, flag } = read();
+    if (!guard && !aim) return null;
+    const pick = (arm: Arm, name: string, glyph: string, cost: number) => {
+      const hull = typeOf(f.structs.get(arm.struct)!.Struct.type);
+      return h('button', { class: 'btn station-pick ' + arm.kind, title: hull.type + ' · ' + arm.struct + ' · select a target on the map',
+        onclick: () => {
+          if (!this.view || this.field()?.structs !== f.structs || empire.commander?.playerId !== player.playerId ||
+              !empire.commander.online || !empire.commands(player.playerId)) { this.refreshField(true); return; }
+          const latest = read();
+          const now = arm.kind === 'attack' ? latest.aim?.arm : latest.guard;
+          if (!now || now.struct !== arm.struct || now.kind !== arm.kind ||
+              (now.kind === 'attack' && arm.kind === 'attack' && now.weapon !== arm.weapon)) {
+            toast('The field changed. Check the new targets.', 'warn'); this.refreshField(true); return;
+          }
+          this.beginArm(arm);
+        } }, h('i', { html: icon(glyph, 20) }), h('span', null, name + ' · ' + cost + '⚡', h('small', null, hull.type)));
+    };
+    const hint = flag && this.view.units.has(flag) ? threats + (threats === 1 ? ' hull in range of your flagship' : ' hulls in range of your flagship') : 'Choose a ship on the map';
+    return h('section', { class: 'action-bar panel bs-live', 'aria-label': 'Battle Stations' },
+      h('div', { class: 'bs-brief', title: 'Visible online weapons with a line of fire. Charge and grid availability may change.' },
+        h('b', null, h('i', { html: icon('battle', 16) }), 'Battle Stations'), h('small', null, hint)),
+      aim && pick(aim.arm, 'Aim', 'target', aim.cost),
+      guard && pick(guard, 'Guard', 'shield', typeOf(f.structs.get(guard.struct)!.Struct.type).defendChangeCharge));
+  }
+
   /* Selected struct card with its chain readout and CLI orders. */
   private renderCard() {
     this.root.querySelector('.action-bar')?.remove();
@@ -898,6 +934,8 @@ export class PlanetScreen implements Screen {
     if (!s) {
       const f = this.field();
       const commanding = !!f && (empire.commands(f.planet.owner) || f.fleets.some((x) => empire.commands(x.owner)));
+      const stations = f && commanding && this.stations(f);
+      if (stations) { this.root.append(stations); return; }
       // Why no slot glows to build in, when it's for a reason the commander can fix.
       const paused = commanding ? this.buildPause() : null;
       const own = 'Click one of your machines to give it orders';

@@ -13,6 +13,7 @@ import { pow } from '../pow/pow';
 import { empire, type PlayerState, type OwnedStruct } from '../game/empire';
 import type { View } from './homeScene';
 import { HomeDrill } from '../game/homeDrill';
+import { lastVolley } from '../game/lastVolley';
 import { observeHome, saveHome, recallFleet, recallReason } from '../game/homeworld';
 import { enlisting } from '../game/enlist';
 import { act, reservedSlots } from '../game/actions';
@@ -294,7 +295,10 @@ export class Landfall {
       if (this.outbound) this.watchPin(p);
     }) : null;
     toggle?.setAttribute('aria-pressed', String(this.outbound));
-    const alerts = h('div', { class: 'hw-horizon' }, visitors ? this.go('Visitors', 'alert', '/planet/' + p.planetId) : null, toggle);
+    const volley = !visitors && !away(p) && !toggle && !this.plan ? lastVolley(p.playerId) : undefined;
+    const review = volley && this.go('Last volley', 'replay', volley.path);
+    if (review) review.title = 'Predict the last observed attack involving this commander · block ' + volley.height;
+    const alerts = h('div', { class: 'hw-horizon' }, visitors ? this.go('Visitors', 'alert', '/planet/' + p.planetId) : review, toggle);
     const footer = h('div', { class: 'hw-links' },
       p.day ? h('span', { class: 'lf-reset', title: 'Daily steps reset at midnight UTC' }, glyph('clock', 15),
         'Reset in ', h('b', { class: 'lf-clock' })) : null,

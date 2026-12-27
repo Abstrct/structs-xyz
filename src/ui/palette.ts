@@ -30,6 +30,7 @@ const SCREENS: [string, string, string, 1?][] = [
   ['homeworld', '/command', 'Your planet, fleet and next moves'], ['practice flight', '/command/practice', 'Homeworld · Training on Helion'],
   ['command', '/command', 'Homeworld', 1], ['base', '/command', 'My Base', 1], ['galaxy', '/galaxy', 'Galaxy Map: the live galaxy'], ['combat', '/combat', 'Battle Replays: every real attack'], ['replays', '/combat', 'Battle Replays', 1],
   ['grid', '/grid', 'Power Grid: where energy flows'], ['intel', '/intel', 'News & Rankings: activity, guilds, leaderboards'], ['news', '/intel', 'News & Rankings', 1], ['leaderboards', '/intel/leaderboards', 'The galaxy’s rankings'], ['comms', '/comms', 'Chat with your guild'], ['chat', '/comms', 'Chat', 1],
+  ['turn', '/turn', 'Turning Point · Command one exchange and challenge your guild'], ['battle stations', '/turn', 'Turning Point', 1],
   ['sim', '/sim', 'Training Battles against the computer'], ['training', '/sim', 'Training Battles', 1], ['codex', '/codex', 'Unit Guide: every struct type'], ['units', '/codex', 'Unit Guide', 1], ['ops', '/ops', 'Engine room: moves, proofs, robots, orders'],
   ['forge', '/forge', 'Code Lab: every chain message as a form'], ['code', '/forge', 'Code Lab', 1], ['economy', '/economy', 'Trade: power, fuel, market, banks'], ['trade', '/economy', 'Trade', 1], ['market', '/economy/market', 'Energy Market'], ['banks', '/economy/banks', 'Guild banks'],
   ['watch', '/watch', 'Guild Watch · Scout, manufacture or command a fleet'],

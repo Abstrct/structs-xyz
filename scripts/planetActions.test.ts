@@ -3,7 +3,7 @@
  * and the empty slots the map offers to build in. A defended world under a two-fleet raid. */
 import type { RawFleet, RawPlanet, StructFull } from '../src/chain/lcd';
 import {
-  addPick, asOwned, attackBlock, attackTargets, buildBlock, emptySlots, type Field, guardBlock, headFleet, headroom, idsInMsg, intentBlock, moveDestinations,
+  addPick, stationOptions, asOwned, attackBlock, attackTargets, buildBlock, emptySlots, type Field, guardBlock, headFleet, headroom, idsInMsg, intentBlock, moveDestinations,
   readyBlock, slotOfMsg, viewerRaids,
 } from '../src/screens/planetActions';
 
@@ -38,6 +38,19 @@ const structs = new Map([
 ].map((s) => [s.Struct.id, s]));
 const f: Field = { planet, fleets: [home, head, queued], structs };
 const has = (r: string | null, word: string) => !!r && r.includes(word);
+
+// Shortcuts inspect visible, powered hulls and never target or submit.
+const visible = new Set(['5-10','5-11','5-12','5-13','5-14','5-20','5-21','5-22','5-25']);
+const stations = stationOptions(f, visible, '1-1', id => id === '1-1');
+ok(stations.guard?.struct === '5-14', 'only a same-layer defender is offered for intercept');
+ok(stations.aim?.arm.kind === 'attack' && stations.aim.arm.picks.length === 0 &&
+  attackBlock(f, stations.aim.arm.struct, '5-20', stations.aim.arm.weapon) === null, 'a weapon that reaches their flagship, without choosing a target');
+ok(stations.threats > 0 && stations.flag === '5-10', 'count hostile hulls covering the visible flagship');
+ok(!stationOptions(f, visible, '1-1', () => true).aim, 'avoid offering an attack against another account you command');
+ok(!stationOptions(f, new Set(['5-10','5-11','5-13','5-23']), '1-1', id => id === '1-1').aim,
+  'a hidden fleet or unfinished escort cannot advertise a shot');
+ok(!stationOptions(f, new Set(['5-10','5-13']), '1-1', id => id === '1-1').guard, 'cross-layer guards cannot intercept');
+ok(!stationOptions(f, new Set(['5-14']), '1-1', id => id === '1-1').guard, 'unseen flagships have no intercept shortcut');
 
 // The raid's head reaches the whole world it raids, in its weapon's battlegrounds.
 ok(attackBlock(f, '5-21', '5-1', 'primaryWeapon') === null, 'raider tank hits a planetary struct on land');

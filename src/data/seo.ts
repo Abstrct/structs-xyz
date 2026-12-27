@@ -63,6 +63,14 @@ export const ROUTES: RouteDoc[] = [
     ],
   },
   {
+    path: '/turn', image: 'battle', title: 'Turning Point',
+    description: 'Take command just before the decisive volley. Change one order and challenge your guild to save the flagship.',
+    body: [
+      'Play a tactical challenge with no wallet. Review each exchange from both angles and send a playable moment to your crew.',
+      'These local drills use the fleet simulator. The combat archive keeps recorded attacks separate from practice.',
+    ],
+  },
+  {
     path: '/sim', image: 'battle', title: 'Battle Simulator',
     description: 'A playable fleet-versus-computer battle running the Structs combat rules: presets, random fleets, your own layouts, or real fleets loaded from the chain.',
     body: [

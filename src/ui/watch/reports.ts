@@ -7,7 +7,7 @@ import { wallet } from '../../wallet/wallet';
 import { empire } from '../../game/empire';
 import { callReason, comparable, pack, type Brief, roles, station, type Role } from '../../game/watch/brief';
 import { replyStation } from '../../game/watch/shift';
-import { channel, postBrief, practiceLinks, reportReader } from './chat';
+import { channel, postBrief, practiceLinks, turnInvites, reportReader } from './chat';
 import { DAY, patrolName, relayPath } from '../../game/watch/patrol';
 import { journal, writeJournal, saveReport, temporaryJournal, watchKey } from '../../game/watch/store';
 import { sightingStatus, type Sighting, changes } from '../../game/watch/scout';
@@ -238,6 +238,10 @@ export function inbox(host: HTMLElement, page: Page, role?: Role) {
   const relayToggle = h('summary', null, symbol('target'), count);
   const practices = h('details', { class: 'gw-entry gw-relays' },
     relayToggle, note('Latest practice link per station. Open a case or pass it on.'), links);
+  const turnList = h('div'), turnCount = h('span');
+  const challenges = h('details', { class: 'gw-entry gw-relays gw-turns' },
+    h('summary', null, symbol('battle'), turnCount), note('Pick a call from the guild lobby. Anyone can edit a shared exercise.'), turnList);
+  let turnKey = '';
   let practiceKey = '';
   const alias = label('Guild lobby');
   const chat = link('Open Chat', '/comms'), incoming = h('div');
@@ -262,7 +266,11 @@ export function inbox(host: HTMLElement, page: Page, role?: Role) {
     const invites = dest ? practiceLinks(dest.room, watchUrl).map(p => ({
       ...p, name: comms.nameOf(p.sender, dest.room),
     })) : [];
-    const key = dest ? JSON.stringify([dest.account, dest.me, dest.guild, dest.alias, dest.roomId, names, invites]) : 'offline';
+    const turns = dest ? turnInvites(dest.room, routeUrl('/')).map(t => ({
+      ...t, name: comms.nameOf(t.sender, dest.room),
+    })) : [];
+    const turnId = JSON.stringify(turns);
+    const key = dest ? JSON.stringify([dest.account, dest.me, dest.guild, dest.alias, dest.roomId, names, invites, turnId]) : 'offline';
     if (previous === key && rows === last && room?.room === dest?.room) return;
     room = dest;
     previous = key;
@@ -272,8 +280,18 @@ export function inbox(host: HTMLElement, page: Page, role?: Role) {
     const scope = dest ? seenKey(dest) : '';
     if (scope !== channelId) {
       filter.value = role || '';
+      challenges.open = false;
       practices.open = false;
       channelId = scope;
+    }
+    if (turnId !== turnKey) {
+      turnKey = turnId;
+      turnCount.textContent = 'Turning Point · ' + turns.length;
+      turnList.replaceChildren(...turns.map(t => h('a', { href: t.path, class: 'gw-signal captain' },
+        symbol('battle'), h('span', null, h('b', null, t.path.startsWith('/combat') ? 'Recorded attack' : 'Fleet challenge'),
+          h('span', null, h('bdi', null, t.name), t.edited && ' · edited')))));
+      if (turns.length) { if (!challenges.isConnected) chooser.before(challenges); }
+      else challenges.remove();
     }
     const listKey = JSON.stringify(invites);
     if (practiceKey !== listKey) {
@@ -344,7 +362,9 @@ export function inbox(host: HTMLElement, page: Page, role?: Role) {
     if (!a || a === chat) return;
     const dest = channel(crew);
     if (document.hidden || !dest || room?.account !== dest.account || room.room !== dest.room ||
-        channelId !== seenKey(dest) || (a.hash && !read(dest.room).some(row => row.hash === a.hash))) {
+        channelId !== seenKey(dest) || (challenges.contains(a)
+          ? !turnInvites(dest.room, routeUrl('/')).some(t => routeUrl(t.path) === a.href)
+          : a.hash && !read(dest.room).some(row => row.hash === a.hash))) {
       event.preventDefault();
       sync();
     }

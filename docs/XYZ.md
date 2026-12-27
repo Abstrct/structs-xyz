@@ -42,20 +42,22 @@ The [studio](STUDIO.md) measures independent gzip sizes of production JavaScript
 
 | Measurement | Before at `4252788` | Current | Enforced limit |
 | --- | ---: | ---: | ---: |
-| Initial shell | 423 | 366 | 392 |
-| Shell plus galaxy | — | 442 | 470 |
-| Shell plus training | — | 510 | 528 |
-| Shell plus droid bay | — | 432 | 464 |
-| Shell plus Homeworld | — | 449 | 464 |
-| Shell plus Guild Watch | — | 439 | 448 |
-| Shell plus Trade | — | 421 | 456 |
-| Shell plus Trade and Fleet Depot | — | 453 | 480 |
-| All chunks together | 841 | 942 | 944 |
+| Initial shell | 423 | 367 | 392 |
+| Shell plus galaxy | — | 444 | 470 |
+| Shell plus training | — | 514 | 528 |
+| Shell plus Turning Point | — | 447 | 456 |
+| Shell plus droid bay | — | 434 | 464 |
+| Shell plus Homeworld | — | 450 | 464 |
+| Shell plus Guild Watch | — | 441 | 448 |
+| Shell plus Trade | — | 422 | 456 |
+| Shell plus Trade and Fleet Depot | — | 454 | 480 |
+| All chunks together | 841 | 968 | 972 |
 | Cover art and wordmark | — | 140 | 144 |
 | Homeworld artwork | — | 147 | 152 |
+| Last Light artwork | — | 101 | 152 |
 | Landfall / Sortie / Shipyard artwork | — | 126 / 98 / 147 | 152 each |
 
-The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB and Guild Watch to 932 KiB. Homeworld adds 12 KiB of aggregate allowance for the scene, practice and return controls. The shell and individual route limits stay unchanged. The independent play paths have their own limits, including the optional depot module. Each illustration is measured in actual file bytes. The browser requests the art for the visible operation.
+The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB, Guild Watch to 932 KiB and Homeworld to 944 KiB. [Turning Point](TURNING-POINT.md) adds 28 KiB of aggregate allowance for Battle Stations, playback, challenges and sharing. The shell and existing route limits stay unchanged. Each illustration is measured in actual file bytes. The browser requests the art for the visible operation.
 
 A sequential Chrome pass on this Mac measured 59–60 fps on the base, hangar, Trade, shipyard and training views at desktop, 640×480 and phone sizes. A parallel full-suite run had ten frame-rate warnings. Treat these numbers as lab measurements. The studio also measures the separate cost of the 3D scene.
 

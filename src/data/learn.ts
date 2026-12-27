@@ -47,6 +47,7 @@ export const HUBS: Hub[] = [
     items: [
       { path: '/sim', label: 'Training Battles', desc: 'Your fleet against the computer. No account needed.' },
       { path: '/sim/daily', label: 'Daily Challenge', desc: 'One new battle a day, the same for every player. Beat it, then share it.' },
+      { path: '/turn', label: 'Turning Point', desc: 'Take command for one exchange, then challenge your guild to play it.' },
       { path: '/combat', label: 'Battle Replays', desc: 'Every real attack in the galaxy, replayed shot by shot.' },
       { path: '/codex', label: 'Unit Guide', desc: 'All 22 units: what each one hits, and what hits it.' },
     ],
@@ -102,7 +103,7 @@ export function hubFor(path: string, homePlanet?: string | null): HubId | null {
   if (p.startsWith('/command') || p === '/ops' || p.startsWith('/ops/record') || p.startsWith('/ops/queue')) return 'base';
   if (p.startsWith('/ops')) return 'lab';
   if (p.startsWith('/forge')) return 'lab';
-  if (p.startsWith('/sim') || p.startsWith('/combat') || p.startsWith('/codex')) return 'battle';
+  if (p.startsWith('/sim') || p.startsWith('/turn') || p.startsWith('/combat') || p.startsWith('/codex')) return 'battle';
   if (p.startsWith('/economy')) return 'trade';
   if (p.startsWith('/watch') || p.startsWith('/comms') || p.startsWith('/guild') || p.startsWith('/intel/guild') || p.startsWith('/lobby')) return 'team';
   return 'explore';
@@ -209,6 +210,10 @@ export const GUIDES: Record<string, Guide> = {
     { keys: 'Point at a beam: who powers whom.', touch: 'Tap a beam: who powers whom.', pad: 'Beams: who powers whom.' },
     { keys: 'Click a substation to see its share.', touch: 'Tap a substation to see its share.', pad: 'Substations share power out.' },
     { keys: 'Click a reactor to see its fuel.', touch: 'Tap a reactor to see its fuel.', pad: 'Reactors turn fuel into power.' }], 'grid'),
+  turn: guide('Turning Point', 'A single decision in a local battle.', [
+    'Preview an order. Play it when ready.',
+    'Replay both outcomes to see the difference.',
+    'Share the challenge with your guild.'], 'guards'),
   sim: guide('Training Battles', 'Practice fights. Nothing can be lost.', [
     'Pick the enemy’s size, then Start.',
     { keys: 'Click a ship, a weapon, then red brackets.', touch: 'Tap a ship, a weapon, then red brackets.', pad: 'D-pad picks, A fires at red brackets.' },

@@ -6,7 +6,7 @@
  * attack the testnet has seen; new ones join the top as blocks land. */
 import * as THREE from 'three';
 import type { Engine, Screen } from '../core/engine';
-import { banner, copyText, h, hideTooltip, showTooltip, toast } from '../core/dom';
+import { banner, copyText, h, hideTooltip, holdRewards, showTooltip, toast } from '../core/dom';
 import { audio } from '../core/audio';
 import { ago, blocksToDuration, clamp, damp, formatInt, hash32, humanize } from '../core/util';
 import { store } from '../chain/store';
@@ -19,11 +19,14 @@ import { encodeBattle, type Side, type Unit, unitId, validate } from '../sim/fle
 import { createNebulaSky, createStarfield, tickSpace } from '../gfx/space';
 import { structPortrait } from '../gfx/hull/portrait';
 import { BattleView, UnitView, type SideV } from './battle/view';
-import { addBattleLights, WORLD_PALETTES } from './battle/env';
+import { addBattleLights, TIER_Y, WORLD_PALETTES } from './battle/env';
 import { BoardZoom, bindPinch, bindTap } from './battle/zoom';
 import type { AttackDetail, SimStruct } from '../sim/chain';
 import { icon } from '../ui/icons';
+import { mountCommsDock } from '../ui/comms/dock';
+import { callPath, explainVolley, firstImpact, pivotal, sightline, type Impact } from '../game/combatCall';
 import '../styles/dc-watch.css';
+import '../styles/combat-call.css';
 
 const PAGE = 20;
 
@@ -121,6 +124,7 @@ export class CombatScreen implements Screen {
   private zoom = new BoardZoom(0.42, 26, 12);
   private fitDist = 50;
   private centerX = 0;
+  private centerY = 0;
   private look = new THREE.Vector3(0, -0.4, 0);
   private zoomLook = new THREE.Vector3();
   private focus = new THREE.Vector3();
@@ -142,6 +146,10 @@ export class CombatScreen implements Screen {
   private punch = 0;
   /** What is on the board: one attack or a whole engagement. */
   private staged: CombatRecord[] = [];
+  private moment?: {
+    rows: CombatRecord[]; index: number; phase: 'aim' | 'play' | 'report'; pick?: Impact;
+    paused: boolean; slow: boolean;
+  };
   /** On a short screen (the TV's 480 px) the list and the narration fold to one-line strips so the
    * battle keeps the middle of the screen; a chip on each unfolds it over the stage. */
   private listOpen = false;
@@ -160,11 +168,14 @@ export class CombatScreen implements Screen {
     this.list = []; this.total = 0; this.page = 0; this.current = null; this.pieces = []; this.playing = false;
     this.filter = null; this.staged = []; this.autoplay = false; this.inflight.clear(); this.retry = null;
     this.listOpen = false; this.detailOpen = false;
+    this.moment = undefined;
     const visit = ++this.visit;
     // A commander's record waits for its filter before taking live attacks.
     this.awaitingFilter = !!params.by;
     audio.setIntensity(0.7);
     this.root = h('div', { class: 'screen combat' });
+    this.root.classList.toggle('calling', !!params.pick?.startsWith('call/'));
+    if (this.root.classList.contains('calling')) holdRewards(true);
     this.layer = h('div', { class: 'tags-layer' });
     this.root.appendChild(this.layer);
     document.getElementById('ui')!.appendChild(this.root);
@@ -192,12 +203,35 @@ export class CombatScreen implements Screen {
         if (this.autoplay && !this.playing) this.later(400, () => { if (this.autoplay && !this.playing) void this.select(fresh[0]); });
       }).catch(() => {}).finally(() => this.inflight.delete(hash));
     }));
-    this.unsub.push(store.onCore(() => { this.renderList(); if (this.current) this.renderDetail(this.current); }));
+    this.unsub.push(store.onCore(() => {
+      if (this.root.classList.contains('calling')) return;
+      this.renderList(); if (this.current) this.renderDetail(this.current);
+    }));
     // Reads happen in the background so the screen appears at once.
     void this.start(params, visit);
   }
 
   private async start(params: Record<string, string>, visit: number) {
+    // No archive results, auto-play or neighbouring records on a prediction link.
+    if (params.hash && params.pick?.startsWith('call/')) {
+      this.els.call.replaceChildren(h('div', { class: 'cc-tray', role: 'status' }, 'Reading the attack…'));
+      try {
+        if (!/^call\/(0|[1-9]\d{0,4})$/.test(params.pick)) throw new Error('Invalid recording link');
+        const recs = await attacksInTx(params.hash);
+        if (visit !== this.visit) return;
+        const rec = linkedAttack(recs, params.hash, 'event/' + params.pick.slice(5));
+        this.aim([rec], 0);
+      } catch (e) {
+        if (visit !== this.visit) return;
+        holdRewards(false);
+        this.els.call.replaceChildren(h('div', { class: 'cc-tray', role: 'status' },
+          h('b', null, e instanceof TypeError ? 'Recording unavailable' : (e as Error).message),
+          h('div', { class: 'cc-actions' },
+            h('button', { class: 'btn', onclick: () => void this.start(params, visit) }, 'Retry'),
+            h('button', { class: 'btn', onclick: () => this.navigate('/combat') }, 'Archive'))));
+      }
+      return;
+    }
     if (params.by && this.awaitingFilter) {
       const rosterRead = await store.loadCore().then(() => true, () => false);
       if (visit !== this.visit) return;
@@ -250,7 +284,7 @@ export class CombatScreen implements Screen {
     ]);
     const pool = [...after, ...before];
     // Only if the user hasn't picked something else while the window was read.
-    if (visit !== this.visit || (this.current && !sameRec(this.current, target))) return;
+    if (visit !== this.visit || this.moment || (this.current && !sameRec(this.current, target))) return;
     const merged = [...this.list];
     for (const r of [target, ...pool]) if (!merged.some((x) => sameRec(x, r))) merged.push(r);
     const at = merged.find((r) => sameRec(r, target))!;
@@ -261,6 +295,7 @@ export class CombatScreen implements Screen {
   }
 
   exit() {
+    holdRewards(false);
     audio.setIntensity(0.3);
     this.token++;
     this.visit++;
@@ -345,7 +380,7 @@ export class CombatScreen implements Screen {
   }
 
   private buildUi(rebuild = false) {
-    if (rebuild) this.root.querySelectorAll('.combat-list, .combat-detail, .combat-bar').forEach((n) => n.remove());
+    if (rebuild) this.root.querySelectorAll('.combat-list, .combat-detail, .combat-bar, .combat-note, .combat-call').forEach((n) => n.remove());
     const rows = h('div', { class: 'feed scroll combat-rows' });
     const more = h('button', { class: 'btn ghost mini combat-more', disabled: true, onclick: () => {
       const r = this.retry;
@@ -366,37 +401,40 @@ export class CombatScreen implements Screen {
         f ? h('div', { class: 'dw-filter' }, ico('record', 16, 'c-player'), h('span', { class: 'grow dw-name c-player' }, store.playerName(f.playerId)),
           h('button', { class: 'btn ghost mini', title: 'Show every commander’s attacks', onclick: () => { audio.play('select'); this.navigate('/combat'); } }, 'All ×')) : null,
         h('div', { class: 't-tiny c-hint x-only' }, f ? 'Every attack this commander has signed, newest first, staged from its EventAttack.' : 'Every attack on the testnet, newest first. Each one is staged from its EventAttack and replayed shot by shot.'),
-        f ? null : this.mostActive()),
+        f || this.root.classList.contains('calling') ? null : this.mostActive()),
       rows, h('div', { class: 'combat-more-row' }, more));
     const detail = h('div', { class: 'combat-detail panel' });
     const bar = h('div', { class: 'combat-bar panel' },
       h('button', { class: 'btn ghost dw-step', title: 'Newer attack (↑)', 'aria-label': 'Newer attack', onclick: () => this.step(-1) }, ico('back', 20)),
-      h('button', { class: 'btn solid', title: 'Replay (R)', onclick: () => { if (this.current) void this.stage(this.current, this.staged.length ? this.staged : [this.current], true); } }, ico('replay', 18), 'Replay'),
+      h('button', { class: 'btn solid', 'aria-label': 'Replay', title: 'Replay (R)', onclick: () => { if (this.current) void this.stage(this.current, this.staged.length ? this.staged : [this.current], true); } }, ico('replay', 18), h('span', { class: 'cc-wide' }, 'Replay')),
       h('button', { class: 'btn ghost dw-step', title: 'Older attack (↓)', 'aria-label': 'Older attack', onclick: () => this.step(1) }, ico('back', 20, 'dw-flip')),
-      h('button', { class: 'btn ghost combat-auto', title: 'Autoplay: the archive plays back one attack after another', 'aria-pressed': 'false', onclick: (e: Event) => {
+      h('button', { class: 'btn cc-open', title: 'Predict the key volley of this fight (T)', onclick: () => this.highlight() }, 'Turning Point'),
+      h('button', { class: 'btn ghost combat-auto', title: 'Autoplay: the archive plays back one attack after another', 'aria-label': 'Auto', 'aria-pressed': 'false', onclick: (e: Event) => {
         this.autoplay = !this.autoplay;
         (e.currentTarget as HTMLElement).classList.toggle('active', this.autoplay);
         // The lit button says it is on; the label stays short enough for a phone's bar.
         (e.currentTarget as HTMLElement).setAttribute('aria-pressed', String(this.autoplay));
         audio.play('select');
         if (this.autoplay && !this.playing) this.step(1);
-      } }, ico('play', 14), 'Auto'));
+      } }, ico('play', 14), h('span', { class: 'cc-wide' }, 'Auto')));
     const note = h('div', { class: 'combat-note t-tiny', role: 'status' });
-    this.root.append(listPanel, detail, bar, note);
-    this.els = { rows, more, count, detail, list: listPanel, bar, note };
+    const call = h('section', { class: 'combat-call', 'aria-label': 'Turning Point' });
+    this.root.append(listPanel, detail, bar, note, call);
+    this.els = { rows, more, count, detail, list: listPanel, bar, note, call };
     // The empty state and the idle transport from the first frame, not only once a read settles.
     this.renderList();
   }
 
   private renderList() {
     const rows = this.els.rows;
-    if (!rows) return;
+    if (!rows || this.root.classList.contains('calling')) return;
     // The count is a number behind the battle icon; what it counts is its title.
     this.els.count.replaceChildren(...(this.total ? [ico('target', 13), formatInt(this.total)] : ['…']));
     this.els.count.title = this.total ? `${formatInt(this.total)} attacks on chain` : '';
     // Nothing loaded and nothing staged: the transport has nothing to drive.
     const idle = !this.list.length && !this.current;
     this.els.bar?.querySelectorAll('button').forEach((b) => { b.disabled = idle; });
+    this.els.bar.querySelector<HTMLButtonElement>('.cc-open')!.disabled = !this.current;
     if (!this.list.length) {
       rows.replaceChildren(h('div', { class: 't-tiny c-hint combat-empty', title: this.retry ? 'The archive could not be read from the testnet. Try again below.' : '' },
         this.retry ? 'Archive could not be read' : this.page ? 'No attacks found' : 'Loading…'));
@@ -441,6 +479,7 @@ export class CombatScreen implements Screen {
   }
 
   private step(dir: number) {
+    if (this.moment) return;
     const cur = this.current;
     const at = () => (cur ? this.list.findIndex((r) => sameRec(r, cur)) : -1);
     const i = at();
@@ -451,7 +490,7 @@ export class CombatScreen implements Screen {
       const visit = this.visit;
       void this.loadPage(this.page + 1, false).then((ok) => {
         // Only if nothing changed meanwhile (another pick, leaving the screen).
-        if (visit !== this.visit || !sameRec(this.current, cur)) return;
+        if (visit !== this.visit || this.moment || !sameRec(this.current, cur)) return;
         if (!ok) { this.stopAutoplay('Autoplay paused: the archive could not be read'); return; }
         // Re-find the current attack: live arrivals may have shifted the list.
         const n = this.list[at() + 1];
@@ -655,11 +694,130 @@ export class CombatScreen implements Screen {
     return same.slice(lo, hi + 1);
   }
 
+  /** Open the highest-impact event in this engagement. The event itself,
+   * rather than its position in a growing archive, is the portable bookmark. */
+  private async highlight() {
+    if (!this.current || this.moment) return;
+    const token = this.token;
+    this.stopAutoplay('Autoplay paused');
+    const rows = this.staged.length > 1 ? this.staged : await inChainOrder(this.engagementOf(this.current));
+    if (token === this.token) this.aim(rows, pivotal(rows));
+  }
+
+  private aim(rows: CombatRecord[], index: number) {
+    const r = rows[index];
+    if (!r) return;
+    this.root.classList.add('calling');
+    this.els.call.setAttribute('data-pad-scroll', '');
+    this.punch = this.focusW = 0;
+    this.zoom.reset(true);
+    this.moment = { rows, index, phase: 'aim', paused: false, slow: true };
+    if (!this.filter) replaceRoute(callPath(r));
+    audio.play('select');
+    void this.stage(r, [r]);
+  }
+
+  private showVolley(pick?: Impact) {
+    const m = this.moment;
+    if (!m || m.phase === 'play') return;
+    if (m.phase === 'aim') m.pick = pick;
+    m.phase = 'play';
+    m.paused = false;
+    audio.play('confirm');
+    void this.stage(m.rows[m.index], [m.rows[m.index]]);
+  }
+
+  private leaveMoment() {
+    const r = this.current;
+    if (!r || !this.moment) return;
+    this.moment = undefined;
+    holdRewards(false);
+    this.root.classList.remove('calling');
+    this.els.call.removeAttribute('data-pad-scroll');
+    this.els.call.replaceChildren();
+    void this.select(r, true);
+    if (!this.page && !this.retry) void this.loadPage(1, false);
+    this.els.bar.querySelector<HTMLButtonElement>('.cc-open')?.focus({ preventScroll: true });
+  }
+
+  private drawMoment(focus = '') {
+    const m = this.moment;
+    if (!m) return;
+    const { rows, index, phase, pick } = m;
+    const rec = rows[index], a = rec.attack, first = a.eventAttackShotDetail?.[0];
+    const link = routeUrl(callPath(rec));
+    const button = (k: string, label: string, run: () => void, glyph = '', help = label) =>
+      h('button', { class: 'btn cc-' + k, 'data-call': k, 'aria-label': help, title: help,
+        onclick: () => { if (m === this.moment) run(); } }, glyph ? ico(glyph, 16) : null, label);
+    const move = (dir: number) => {
+      const prev = dir < 0;
+      const b = button(prev ? 'prev' : 'next', '', () => this.aim(rows, index + dir), 'back', prev ? 'Previous volley' : 'Next volley');
+      b.disabled = !rows[index + dir];
+      return b;
+    };
+    const head = h('div', { class: 'cc-head' },
+      button('exit', 'Archive', () => this.leaveMoment(), 'back'),
+      h('div', { class: 'cc-title' }, h('strong', null, 'Turning Point'),
+        h('small', null, 'Recorded · #' + formatInt(rec.height) + ' · ' + ((rec.evt ?? 0) + 1))),
+      rows.length > 1 ? h('div', { class: 'cc-step' }, move(-1), h('b', null, (index + 1) + '/' + rows.length), move(1)) : null);
+    const actions = h('div', { class: 'cc-actions' });
+    const shots = a.eventAttackShotDetail?.length || 0;
+    const weapon = TYPES_BY_ID[Number(a.attackerStructTypeId)];
+    const attack = weapon ? weaponLabel(weapon, a.weaponSystem === 'secondaryWeapon' ? 'secondaryWeapon' : 'primaryWeapon') : 'Attack';
+    const prompt = first ? a.attackerStructType + ' → ' + first.targetStructType : a.attackerStructType;
+    let title = prompt, caption = attack + ' · ' + shots + (shots === 1 ? ' shot' : ' shots');
+    let focusDefault = 'replay';
+    if (phase === 'aim') {
+      if (firstImpact(a)) {
+        title = 'Who takes the first volley?';
+        caption = prompt + ' · ' + attack;
+        focusDefault = 'Target';
+        for (const name of ['Target', 'Guard', 'Neither'] as const) {
+          actions.append(button(name, name, () => this.showVolley(name),
+            name === 'Target' ? 'target' : name === 'Guard' ? 'shield' : 'explore'));
+        }
+      } else {
+        focusDefault = 'reveal';
+        actions.append(button('reveal', 'Watch volley', () => this.showVolley(), 'play'));
+      }
+    } else if (phase === 'play') {
+      focusDefault = 'pause';
+      const rate = button('rate', m.slow ? '½ speed' : '1× speed', () => {
+        m.slow = !m.slow; this.drawMoment('rate');
+      });
+      actions.append(button('pause', m.paused ? 'Resume' : 'Pause', () => {
+        m.paused = !m.paused;
+        if (this.view) this.view.paused = m.paused;
+        this.drawMoment('pause');
+      }), rate);
+    } else {
+      const report = explainVolley(a);
+      title = pick ? (pick === report.impact ? 'Correct' : 'You chose ' + pick) + ' · ' + report.impact : 'Recorded volley';
+      caption = report.words;
+      actions.append(
+        button('replay', 'Replay', () => this.showVolley(), 'replay'),
+        button('copy', 'Copy', () => copyText(link, 'Prediction link copied'), 'link', 'Copy prediction link'),
+        button('guild', 'Guild', () => mountCommsDock().draft('Guild Watch · Turning Point\n' + link),
+          'team', 'Draft prediction in chat. Choose a room and press send.'),
+      );
+    }
+    const tray = h('div', { class: 'cc-tray', 'data-phase': phase },
+      h('div', { class: 'cc-words', 'aria-live': 'polite' },
+        h('small', null, phase === 'aim' ? 'Attacker and target only' : 'Recorded units only'),
+        h('strong', null, title), h('span', null, caption)), actions);
+    const ui = this.els.call;
+    const shouldFocus = focus || ui.contains(document.activeElement) || this.root.contains(document.activeElement) || document.activeElement === document.body;
+    ui.replaceChildren(head, tray);
+    if (shouldFocus) ui.querySelector<HTMLButtonElement>('[data-call="' + (focus || focusDefault) + '"]')?.focus({ preventScroll: true });
+    this.fit();
+  }
+
   private select(rec: CombatRecord, fromList = false) { return this.stage(rec, [rec], fromList); }
 
   /** Stage the structs of one or more attacks and play them in order. */
   private async stage(rec: CombatRecord, recs: CombatRecord[], fromList = false) {
     const token = ++this.token;
+    const m = this.moment, aim = m?.phase === 'aim';
     // A replay starting folds the strips away: the battle is what to watch.
     if (this.listOpen || this.detailOpen) this.fold(false, false);
     // Claimed at once: a live arrival under autoplay must not replace a fight that is being ordered.
@@ -667,7 +825,7 @@ export class CombatScreen implements Screen {
     this.playing = true;
     // Same-block attacks replay in execution order (the block is read only when two share a height).
     if (recs.length > 1) { recs = await inChainOrder(recs); if (token !== this.token) return; }
-    const attacks = recs.map((r) => r.attack);
+    const attacks = recs.map((r) => aim ? sightline(r.attack) : r.attack);
     this.staged = recs;
     // The same field as the board on screen, with its teal commander still in the fight: keep the board
     // (and its colours) and change only what changed. Otherwise a fresh board.
@@ -678,10 +836,13 @@ export class CombatScreen implements Screen {
     // depending on which side fired, e.g. fleet-on-fleet from a fleet that has since moved).
     const pair = pairOf(recs[0]);
     const near = Math.abs(recs[0].height - this.viewHeight) <= ENGAGEMENT_GAP || Math.abs(recs[recs.length - 1].height - this.viewHeight) <= ENGAGEMENT_GAP;
-    const sameField = !!this.view && players.has(this.teal) && (this.viewKey === key || (this.viewPair === pair && near));
+    const sameField = this.boardReady && !aim && !!this.view && players.has(this.teal) && (this.viewKey === key || (this.viewPair === pair && near));
     this.teal = this.tealOf(attacks);
-    this.renderList();
-    this.renderDetail(recs[0], recs.length > 1 ? { i: 0, n: recs.length } : undefined);
+    if (m) this.drawMoment();
+    else {
+      this.renderList();
+      this.renderDetail(recs[0], recs.length > 1 ? { i: 0, n: recs.length } : undefined);
+    }
     if (fromList && !this.filter && currentRoute().startsWith('/combat')) replaceRoute(recs.length > 1 ? '/combat/' + rec.hash + '/e' : attackPath(rec));
     // The whole field as it stood the block before the first shot (cached per block, so replays are instant).
     // A kept board stays on screen while it is read.
@@ -689,14 +850,16 @@ export class CombatScreen implements Screen {
     this.boardReady = false;
     this.setNote('clock', '…', `Reading the battlefield at block #${formatInt(recs[0].height - 1)}…`);
     // A held arrow key steps many times a second: only the attack it stops on reads its board.
-    await new Promise((r) => setTimeout(r, 120));
+    if (!m) await new Promise((r) => setTimeout(r, 120));
     if (token !== this.token) return;
-    const { board, note } = await this.boardFor(recs);
+    // The close-up shows the participants named by the event. It works even
+    // when the node no longer retains the preceding block.
+    const { board, note } = m ? { board: null, note: null } : await this.boardFor(recs);
     if (token !== this.token) return;
     const seed = hash32(board?.planetId || key);
     const pieces = this.boardPieces(board, attacks, this.teal);
-    const said = note(pieces.length);
-    this.setNote('ship', String(pieces.length), said.plain, said.expert, said.partial);
+    const said = note?.(pieces.length);
+    if (said) this.setNote('ship', String(pieces.length), said.plain, said.expert, said.partial);
     // The stage is as wide as its pieces, so the battleground labels sit just beyond them.
     const reach = Math.max(3.2, ...pieces.map((p) => Math.abs(xFor(p.side, p.slot, p.typeId === 1))));
     const halfWidth = clamp(reach + 6.5, 14, 60);
@@ -742,10 +905,17 @@ export class CombatScreen implements Screen {
     const onBoard = new Set(pieces.map((p) => p.id));
     for (const s of board?.structs || []) for (const d of s.defenders) if (onBoard.has(d) && onBoard.has(s.id)) pairs.push({ from: d, to: s.id });
     view.setTethers(pairs.filter((p, i) => pairs.findIndex((q) => q.from === p.from && q.to === p.to) === i));
+    view.paused = m?.paused || false;
     this.boardReady = true;
     this.fit();
     if (!keep) { this.zoom.reset(); audio.play('warp', 0.5); }
-    this.later(keep ? 250 : 900, () => {
+    if (aim) {
+      const target = attacks[0].eventAttackShotDetail?.[0];
+      if (target) view.showIntent(attacks[0].attackerStructId, target.targetStructId);
+      this.playing = false;
+      return;
+    }
+    this.later(m ? 180 : keep ? 250 : 900, () => {
       if (token !== this.token || this.view !== view) return;
       recs.forEach((r, i) => {
         // Narration follows the volley being played.
@@ -756,6 +926,7 @@ export class CombatScreen implements Screen {
       view.enqueue(async () => {
         if (token !== this.token) return;
         this.playing = false;
+        if (m) { m.phase = 'report'; this.drawMoment(); holdRewards(false); return; }
         if (recs.length > 1) this.renderSummary(recs);
         if (this.autoplay) this.later(2600, () => { if (token === this.token && this.autoplay) this.step(1); });
       });
@@ -794,7 +965,7 @@ export class CombatScreen implements Screen {
           h('tbody', null, rows))),
       h('div', { class: 'dw-acts dw-foot' },
         h('button', { class: 'btn secondary mini', title: 'Replay the whole engagement', onclick: () => { audio.play('confirm'); void this.stage(this.current || recs[0], recs); } }, ico('replay', 14), 'Replay'),
-        h('button', { class: 'btn ghost mini', title: 'Fight it yourself: fly these fleets against the computer, as they stood (planetary structs stay home)', onclick: () => this.refight() }, ico('target', 14), 'Refight'),
+        h('button', { class: 'btn ghost mini', title: 'Local fleet drill. Approximate formation, current rules, no planetary defenses.', onclick: () => this.refight() }, ico('target', 14), 'Refight'),
         h('button', { class: 'btn ghost mini dw-ibtn', title: 'Copy a link that opens this whole engagement', 'aria-label': 'Copy link', onclick: () => copyText(routeUrl('/combat/' + recs[recs.length - 1].hash + '/e'), 'Engagement link copied', 1400) }, ico('link', 15))));
   }
 
@@ -848,7 +1019,8 @@ export class CombatScreen implements Screen {
     if (err) { toast('Could not stage this fight: ' + err, 'warn', 2600); return; }
     const other = this.pieces.find((p) => p.owner !== this.teal)?.owner || '';
     audio.play('confirm');
-    this.navigate('/sim/' + encodeBattle({ units, difficulty: 'difficult', blockMs: 2000, title: `Refight: ${store.playerName(this.teal)} vs ${store.playerName(other)}` }));
+    toast('Local fleet drill · Reconstructed ships, no planetary defenses', '', 4200);
+    this.navigate('/sim/' + encodeBattle({ units, difficulty: 'difficult', blockMs: 2000, title: `Fleet drill (approx.) · ${store.playerName(this.teal)} vs ${store.playerName(other)}` }));
   }
 
   /* ── Narration ────────────────────────────────────────────────────────── */
@@ -911,7 +1083,7 @@ export class CombatScreen implements Screen {
     const sum = tally(a);
     const when = Number.isFinite(at) ? `${new Date(at).toLocaleString()} · ${ago(Date.now() - at)} ago` : `block #${formatInt(rec.height)}`;
     el.replaceChildren(
-      h('div', { class: 'panel-head', title: 'This really happened. Every ship is where it stood just before the fight, and every shot plays exactly as it was fired.' },
+      h('div', { class: 'panel-head', title: 'Recorded shots. The battlefield uses available history. Refight is a local reconstruction.' },
         h('span', { class: 'dw-head' }, ico('battle', 20), h('span', { class: 't-label' }, seq ? 'Fight' : 'Attack'), seq ? h('span', { class: 'dw-seq', title: `Attack ${seq.i + 1} of ${seq.n} in this engagement` }, `${seq.i + 1}/${seq.n}`) : null),
         // Folded (short screens): who hit whom and the result, on the strip itself.
         h('span', { class: 'dw-strip' }, h('b', { class: atkTone }, name(a.attackerPlayerId)), h('span', { class: 'cr-to' }, '▸'), shots[0] ? h('span', { class: toneOf(shots[0].targetPlayerId) }, name(shots[0].targetPlayerId)) : null,
@@ -938,7 +1110,7 @@ export class CombatScreen implements Screen {
         !seq && engagement.length > 1 ? h('button', { class: 'btn secondary mini', title: `Watch the whole fight: ${engagement.length} neighbouring attacks between these two commanders, on one board, in order (E)`, onclick: () => { audio.play('confirm'); void this.stage(rec, engagement, true); } }, ico('play', 12), `Fight ×${engagement.length}`) : null,
         targetPlanet ? h('button', { class: 'btn ghost mini', title: `Open planet ${targetPlanet}`, onclick: () => this.navigate('/planet/' + targetPlanet) }, ico('planet', 15), 'Planet') : null,
         this.filter?.playerId === a.attackerPlayerId ? null : h('button', { class: 'btn ghost mini', title: `${name(a.attackerPlayerId)}’s record: every attack they have made`, onclick: () => this.navigate('/combat/by/' + a.attackerPlayerId) }, ico('record', 14), 'Record'),
-        h('button', { class: 'btn ghost mini', title: 'Fight it yourself: fly these fleets against the computer, as they stood (planetary structs stay home)', onclick: () => this.refight() }, ico('target', 14), 'Refight'),
+        h('button', { class: 'btn ghost mini', title: 'Local fleet drill. Approximate formation, current rules, no planetary defenses.', onclick: () => this.refight() }, ico('target', 14), 'Refight'),
         h('button', { class: 'btn ghost mini dw-ibtn', title: 'Copy a link to this attack', 'aria-label': 'Copy link', onclick: () => copyText(routeUrl(attackPath(rec)), 'Link copied', 1400) }, ico('link', 15))));
   }
 
@@ -971,7 +1143,9 @@ export class CombatScreen implements Screen {
   /* ── Camera ───────────────────────────────────────────────────────────── */
   private fit() {
     const w = window.innerWidth, hgt = window.innerHeight;
-    if (hgt <= 560 && this.els.bar) { this.fitShort(w, hgt); return; }
+    this.centerY = 0;
+    if (this.moment) { this.fitShort(w, hgt); return; }
+    if ((hgt <= 560 || w <= 760 && hgt <= 700) && this.els.bar) { this.fitShort(w, hgt); return; }
     const narrow = w <= 760;
     // The narration panel docks on the right at every desktop width (300 px wide below 1300).
     const left = w > 1100 ? 356 : w > 760 ? 300 : 0, right = w > 1300 ? 356 : w > 760 ? 316 : 0;
@@ -997,8 +1171,10 @@ export class CombatScreen implements Screen {
    * band between them, measured from where the strips really are. */
   private fitShort(w: number, hgt: number) {
     let top = 46, bottom = hgt;
-    for (const el of [this.els.list, this.els.detail, this.els.bar]) {
-      if (!el || el.classList.contains('fold-open') || !el.offsetParent) continue;
+    const dock = this.moment ? this.els.call.children : [this.els.list, this.els.detail, this.els.bar];
+    for (const el of dock) {
+      if (!(el instanceof HTMLElement)) continue;
+      if (el.classList.contains('fold-open') || !el.offsetParent) continue;
       const q = el.getBoundingClientRect();
       if (!q.height) continue;
       if (q.top + q.height / 2 < hgt / 2) top = Math.max(top, q.bottom); else bottom = Math.min(bottom, q.top);
@@ -1008,11 +1184,20 @@ export class CombatScreen implements Screen {
     const minX = -clamp(reach + 6.5, 14, 60) - 1, maxX = -minX;
     this.centerX = (minX + maxX) / 2;
     this.look.x = this.centerX;
-    const halfW = (maxX - minX) / 2, halfH = 11.8;
+    let halfW = (maxX - minX) / 2, halfH = 11.8;
+    if (this.moment && this.pieces.length) {
+      // Frame the occupied layers, leaving room for a guard's approach and
+      // the target reticle even on a narrow or rotated phone.
+      const layers = this.pieces.map(p => TIER_Y[p.ambit]);
+      const lo = Math.min(...layers), hi = Math.max(...layers);
+      this.centerY = (hi + lo) / 2;
+      halfW = Math.max(8, reach + 4.5);
+      halfH = (hi - lo) / 2 + 4.2;
+    }
     const usableW = Math.max(240, w - 16), usableH = Math.max(120, bottom - top - 8);
     const t = Math.tan((this.camera.fov * Math.PI) / 360);
     this.fitDist = Math.max(halfW / (t * (usableW / hgt)), halfH / (t * (usableH / hgt)), 30);
-    this.zoom.center.set(this.centerX, 0);
+    this.zoom.center.set(this.centerX, this.centerY);
     this.zoom.setBounds(halfW, halfH);
     this.camera.aspect = w / hgt;
     // The band's middle is where the stage's middle lands.
@@ -1053,7 +1238,28 @@ export class CombatScreen implements Screen {
     // Two quick taps read as a double-click on touch screens: only a mouse double-click reframes.
     const dbl = () => { if (performance.now() - lastTouch > 700) this.zoom.reset(); };
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || e.metaKey || e.ctrlKey) return;
+      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],.cp-dock') || e.metaKey || e.ctrlKey || e.defaultPrevented) return;
+      if (this.root.classList.contains('calling')) {
+        const m = this.moment;
+        if (!m || document.querySelector('.modal-back,.hub-menu,.more-menu,.palette-back') ||
+            (e.target as HTMLElement)?.closest?.('.topbar')) return;
+        if (e.key === 'Escape') { e.preventDefault(); this.leaveMoment(); return; }
+        // Directional pad presses walk the answer buttons. Keyboard arrows
+        // still step through the engagement.
+        if (document.body.classList.contains('pad') && e.key.startsWith('Arrow')) return;
+        if (e.key === ' ' && m.phase === 'play' && (document.body.classList.contains('pad') || !(e.target as HTMLElement)?.closest?.('button'))) {
+          e.preventDefault();
+          this.els.call.querySelector<HTMLButtonElement>('.cc-pause')?.click();
+          return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault(); this.aim(m.rows, m.index + (e.key === 'ArrowLeft' ? -1 : 1));
+        } else if (e.key.toLowerCase() === 'r' && m.phase === 'report') this.showVolley();
+        else if (e.key.toLowerCase() === 'z') this.zoom.reset();
+        return;
+      }
+      if (e.key === 'Enter' && (e.target as HTMLElement)?.closest?.('button,a')) return;
+      if (e.key.toLowerCase() === 't') { void this.highlight(); return; }
       if (e.key === 'z' || e.key === 'Z') this.zoom.reset();
       else if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); this.step(1); }
       else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); this.step(-1); }
@@ -1100,6 +1306,8 @@ export class CombatScreen implements Screen {
 
   /* ── Frame ────────────────────────────────────────────────────────────── */
   update(dt: number, t: number) {
+    if (this.moment?.paused) dt = 0;
+    else if (this.moment?.slow && this.moment.phase === 'play') dt *= 0.5;
     tickSpace(this.sky, t);
     if (!this.view) return;
     this.view.update(dt, t);
@@ -1113,9 +1321,9 @@ export class CombatScreen implements Screen {
     const zs = z.cur, off = z.offset;
     const cam = this.camera.position;
     cam.x = damp(cam.x, this.centerX + off.x + (px * 2.4 + Math.sin(t * 0.13) * 0.8 + (this.focus.x - this.centerX) * 0.12 * lean) * zs, 2, dt);
-    cam.y = damp(cam.y, off.y + (0.6 + py * 1.3 + Math.sin(t * 0.17) * 0.3 + this.focus.y * 0.1 * lean) * zs, 2, dt);
+    cam.y = damp(cam.y, this.centerY + off.y + (0.6 + py * 1.3 + Math.sin(t * 0.17) * 0.3 + this.focus.y * 0.1 * lean) * zs, 2, dt);
     cam.z = damp(cam.z, this.fitDist * zs * (1 - 0.3 * Math.min(1, this.punch * 1.4)), zs < 0.999 || z.zoomed ? 8 : 3, dt);
-    this.zoomLook.set(this.look.x + off.x + (this.focus.x - this.centerX) * 0.15 * lean * zs, this.look.y + off.y, 0);
+    this.zoomLook.set(this.look.x + off.x + (this.focus.x - this.centerX) * 0.15 * lean * zs, this.centerY + this.look.y + off.y, 0);
     this.camera.lookAt(this.zoomLook);
   }
 }

@@ -245,3 +245,28 @@ body > .tooltip .battle-tip .pf-row { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
   .screen.battle .aim-ray::after, .screen.battle .battle-top .fc-cmd .pips i.hit { animation: none; }
 }
+
+/* Turning Point in the flight report and local replay timeline. */
+.debrief-back .dc-debrief button.bs-turn,.bs-timeline button.bs-turn {
+  min-height:44px; min-width:0; gap:9px; font-size:15px; color:#90ffe6; background:linear-gradient(110deg,#155262,#071c31);
+  border:1px solid #78e5dbab; padding:6px 12px; }
+.debrief-back .dc-debrief button.bs-turn { width:100%; }
+.bs-turn i { display:inline-flex; }
+.bs-turn span { margin-left:auto; font-size:12px; color:#b9e4f6; }
+.bs-timeline { position:absolute; bottom:14px; left:50%; transform:translateX(-50%);
+  width:min(760px,calc(100% - 24px)); display:flex; gap:12px; padding:7px; align-items:center; }
+.bs-timeline .bs-pause { width:44px; height:44px; min-width:44px; padding:0; }
+.bs-scrub { flex:1; position:relative; }
+.bs-scrub input { width:100%; padding:0; height:44px; accent-color:var(--accent-primary); cursor:pointer; display:block; margin:0; }
+.bs-mark { position:absolute; top:50%; translate:-50% -50%; width:10px; height:10px; background:var(--dc-accent);
+  transform:rotate(45deg); pointer-events:none; border:2px solid #442316; }
+.bs-tick { white-space:nowrap; color:var(--text-hint); }
+.bs-jump:empty { display:none; }
+.bs-timeline .bs-turn:hover,.debrief-back .dc-debrief .bs-turn:hover { border-color:white; }
+@media(max-width:680px) {
+  .bs-timeline { gap:6px; bottom:4px; width:calc(100% - 8px); padding:4px; }
+  .bs-tick,.bs-turn i { display:none; }
+  .bs-timeline button.bs-turn { padding:5px 9px; gap:1px; font-size:13px; flex-direction:column; }
+  .bs-timeline .bs-turn span { margin:0; }
+  .bs-scrub { min-width:0; }
+}

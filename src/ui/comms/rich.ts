@@ -2,6 +2,7 @@
  * chips and links built element by element — never innerHTML), faces and name plates
  * for Matrix users who are players, reaction glyphs, and the small popover menu. */
 import { h, portrait } from '../../core/dom';
+import { challengePath } from '../../game/turnLinks';
 import { routeUrl } from '../../core/nav';
 import { store } from '../../chain/store';
 import { comms } from '../../chat/matrix';
@@ -27,6 +28,11 @@ export function renderBody(body: string, pills: Pill[], nav: Nav, opts: { onObje
     else if (s.t === 'url') {
       let ok = false;
       try { ok = /^https?:$/.test(new URL(s.href).protocol); } catch { ok = false; }
+      const turn = challengePath(s.href, routeUrl('/'));
+      if (turn) {
+        out.push(h('a', { class: 'cp-link', href: turn }, turn.startsWith('/combat') ? 'Predict the recorded attack' : 'Play Turning Point'));
+        continue;
+      }
       const watch = routeUrl('/watch/report') + '#brief=';
       if (s.href.startsWith(watch) && /^[A-Za-z0-9_-]{1,4096}$/.test(s.href.slice(watch.length))) {
         out.push(h('a', { class: 'cp-link', href: '/watch/report' + s.href.slice(watch.length - 7) }, 'Open Guild Watch'));

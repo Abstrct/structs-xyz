@@ -1,6 +1,8 @@
 /* Alerts for everyone you command: fire on your structs, raids on your worlds, ore stolen,
  * hostile fleets in orbit, a grid tipping offline. In-app always; a desktop notification
  * too when the tab is hidden and alerts are allowed (Settings → Raid alerts). */
+import { noteVolley } from './lastVolley';
+import { txq } from '../wallet/queue';
 import { live } from '../chain/live';
 import { empire } from './empire';
 import { commander } from '../chain/commander';
@@ -37,7 +39,12 @@ let started = false;
 export function startAlerts() {
   if (started) return;
   started = true;
+  const commanded = (id: string) => empire.players.has(id) && empire.commands(id);
+  txq.onSettled(j => {
+    if (j.status === 'success' && j.hash && j.height && j.events) noteVolley(j.hash, j.height, j.events, commanded);
+  });
   live.onTx((tx) => {
+    noteVolley(tx.hash, tx.height, tx.events, commanded);
     const mine = (pid?: string) => !!pid && empire.players.has(pid) && empire.commands(pid);
     for (const e of tx.events) {
       if (e.type === 'EventAttack') {

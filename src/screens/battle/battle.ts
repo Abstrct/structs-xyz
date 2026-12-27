@@ -31,6 +31,8 @@ import { BattleSession, DECIDE_AT, predictAttack, QUIET_BLOCKS, type Outcome } f
 import { applyRefit, refits, type Refit } from '../../sim/refit';
 import { comparison, refitPanel, refitTitle, type Original, type Rematch } from './refit';
 import { addBattleLights, FIELD, fieldHalfWidth, portraitField, slotStagger, slotX, tierStretch, WORLD_PALETTES } from './env';
+import { turnPath } from '../../game/turnLinks';
+import type { Playback } from './timeline';
 import { currentRoute, replaceRoute, routeUrl } from '../../core/nav';
 import '../../styles/dc-battle.css';
 import '../../styles/sortie.css';
@@ -150,7 +152,7 @@ export class BattleScreen implements Screen {
   private liveSetup: { units: Unit[]; seed: string; start: number } | null = null;
   private refit?: Rematch;
   /** Replay playback state. */
-  private replay: { code: ReplayCode; chain: Chain; i: number; acc: number; speed: number; end: number; done: boolean; ready: boolean } | null = null;
+  private replay: Playback | null = null;
   private seed = 'structs';
   private draft: Unit[] = [];
   private preview: { chain: Chain; idMap: Record<string, string>; reverse: Record<string, string> } | null = null;
@@ -395,6 +397,7 @@ export class BattleScreen implements Screen {
     if (this.gauntlet?.over) { this.gauntlet = null; this.restorePreRun(); }
     this.replay = null;
     this.root.querySelector('.replay-bar')?.remove();
+    this.root.querySelector('.bs-timeline')?.remove();
     this.phase = 'setup';
     this.paused = false;
     this.view.paused = false;
@@ -3681,6 +3684,17 @@ export class BattleScreen implements Screen {
           this.gauntlet || this.daily ? null : h('button', { class: 'btn ghost db-ico-btn x-only', title: 'Share fleets: copy a link to fight these exact fleets', 'aria-label': 'Share the fleets', onclick: () => copyText(routeUrl('/sim/' + this.battleCode()), 'Battle code copied — share the exact fleets', 3200) }, h('span', { html: icon('copy', 18) }))),
       ),
     );
+    // Analyse after the debrief is open. A departed screen or a newer
+    // result must never inherit this challenge or its title.
+    const replay = this.replayCode(o);
+    if (replay) void Promise.all([import('./timeline'), import('../../sim/turning')]).then(([{ turnButton }, { turnFromReplay }]) => {
+      if (this.session !== s || !box.isConnected) return;
+      const moment = turnFromReplay(replay);
+      if (moment) box.querySelector('.db-minor')?.before(turnButton(moment, () => {
+        this.keepDraft = true;
+        this.navigate(turnPath(moment.code));
+      }));
+    }).catch(() => { /* A replay stays available offline without analysis. */ });
     const back = h('div', { 'data-pad-scroll': '',
       class: 'modal-back debrief-back' + ((cleared || conquered) && window.innerHeight <= 560 ? ' dc-late' : '') }, box);
     // Synthetic Tab from a shoulder button has no native focus movement.
@@ -3986,7 +4000,7 @@ export class BattleScreen implements Screen {
     this.session = null;
     this.clearCoach();
     document.querySelectorAll('.debrief-back, .banner, .slot-editor').forEach((n) => n.remove());
-    this.root.querySelectorAll('.setup-panel, .battle-top, .battle-log, .action-bar, .replay-bar').forEach((n) => n.remove());
+    this.root.querySelectorAll('.setup-panel, .battle-top, .battle-log, .action-bar, .replay-bar, .bs-timeline').forEach((n) => n.remove());
     this.clearGhosts();
     this.phase = 'replay';
     this.paused = false;
@@ -4006,7 +4020,7 @@ export class BattleScreen implements Screen {
     const end = code.stalemate && code.end != null && code.end >= last ? code.end : told || last > decided ? last + 6 : Math.min(last + 6, decided);
     this.replay = { code, chain, i: 0, acc: 0, speed: 1, end, done: false, ready: false };
     this.logEl = h('div', { class: 'log-body scroll' });
-    const replay = this.replay;
+    const replay: Playback = this.replay;
     if (!(await this.buildBoard(chain)) || this.replay !== replay || this.phase !== 'replay' || !this.root.isConnected) return;
     replay.ready = true;
     const speedBtns = [1, 2, 4].map((k) => h('button', { class: 'btn ghost mini' + (k === 1 ? ' active' : ''),
@@ -4027,6 +4041,15 @@ export class BattleScreen implements Screen {
       h('button', { class: 'btn', onclick: () => this.exitReplay(code) }, 'Exit replay'));
     const log = h('div', { class: 'battle-log panel' }, h('div', { class: 'panel-head' }, h('span', { class: 't-label' }, 'Battle log'), h('span', { class: 'chip warn' }, 'replay')), this.logEl);
     this.root.append(bar, log);
+    void import('./timeline').then(({ timeline }) => {
+      if (this.replay !== replay || !this.root.isConnected) return;
+      replay.timeline = timeline(replay, this.view, () => this.replay === replay, c => {
+        this.chain = c;
+        this.logEl.replaceChildren();
+        this.els.replayBlock.textContent = 'block ' + (c.height - code.start) + ' / ' + (end - code.start);
+      });
+      this.root.append(replay.timeline.root);
+    }).catch(() => { /* A cached replay can still play. */ });
     banner('REPLAY', (code.title || 'BATTLE').toUpperCase(), 'neutral', 1400);
   }
 
@@ -4034,7 +4057,9 @@ export class BattleScreen implements Screen {
     this.replay = null;
     holdRewards(false);
     this.root.querySelector('.replay-bar')?.remove();
-    if (currentRoute().startsWith('/sim/R')) {
+    this.root.querySelector('.bs-timeline')?.remove();
+    this.view.paused = false;
+    if (currentRoute().startsWith('/sim/R') || location.hash.startsWith('#replay=')) {
       // Opened from a link: leave through the router so its state stays in sync, keeping the fleets.
       if (!this.gauntlet && !this.daily) {
         // Adopt the opening damage and guards, never a previous challenge's
@@ -4053,7 +4078,7 @@ export class BattleScreen implements Screen {
 
   private stepReplay(dt: number) {
     const r = this.replay;
-    if (!r || !r.ready || r.done || this.phase !== 'replay') return;
+    if (!r || !r.ready || r.done || this.view.paused || this.phase !== 'replay') return;
     // Let the animation keep up: hold the clock while more than a block is waiting to play.
     r.acc += dt * 1000 * r.speed * (this.view.busy ? 0.35 : 1);
     if (r.acc < 900) return;
@@ -4072,8 +4097,9 @@ export class BattleScreen implements Screen {
       const told = r.code.stalemate != null || r.code.end != null;
       const onTime = r.code.stalemate === 'time' || (!told && (w === 'you' || w === 'cpu') && c.fleetsAtBattle().length >= 2 && c.height - r.code.start >= DECIDE_AT);
       const standoff = (r.code.stalemate === 'moves' || r.code.stalemate === 'quiet') && (w === 'you' || w === 'cpu');
-      setTimeout(() => { if (this.replay === r) banner('REPLAY COMPLETE', (w === 'you' ? 'VICTORY' : w === 'cpu' ? 'DEFEAT' : w === 'draw' ? 'STALEMATE' : '') + (onTime ? ' · ON TIME' : standoff ? ' · STANDOFF' : ''), w === 'cpu' ? 'enemy' : 'player', 2600); }, 1800);
+      setTimeout(() => { if (this.replay === r && r.done && r.chain === c) banner('REPLAY COMPLETE', (w === 'you' ? 'VICTORY' : w === 'cpu' ? 'DEFEAT' : w === 'draw' ? 'STALEMATE' : '') + (onTime ? ' · ON TIME' : standoff ? ' · STANDOFF' : ''), w === 'cpu' ? 'enemy' : 'player', 2600); }, 1800);
     }
+    r.timeline?.update();
   }
 
   /* ── Input ────────────────────────────────────────────────────────────── */
@@ -4420,6 +4446,11 @@ export class BattleScreen implements Screen {
     if (document.querySelector('.modal-back')) return;
     // Keys in the top bar and its menus are theirs (a pad walking the hubs), not orders.
     if (typing?.closest?.('.topbar, .hub-menu, .more-menu, .slot-editor')) return;
+    if (this.phase === 'replay') {
+      if (e.key === 'Escape' && this.replay) { e.preventDefault(); this.exitReplay(this.replay.code); }
+      if (e.key === ' ' && !e.repeat && !typing?.closest('button')) { e.preventDefault(); this.replay?.timeline?.toggle(); }
+      return;
+    }
     // Backing out of the drift picker leaves the ship selected.
     if (typing?.closest?.('.drift') && e.key === 'Escape') { (typing as HTMLElement).blur(); return; }
     if (typing?.closest?.('.drift') && e.key.startsWith('Arrow')) {

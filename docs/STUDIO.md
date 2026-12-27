@@ -4,6 +4,10 @@ How Structs is made: one art bible, a set of gates every build passes, and the t
 
 ## Campaign checks
 
+Run `npm run test:turn` for [Turning Point](TURNING-POINT.md). It plays three drills, generates a challenge from a training victory, opens the shared turn in another profile, tests a fake guild lobby, predicts an archived volley and returns from Battle Stations to Homeworld. Set `STUDIO_TURN_SHOTS`, `STUDIO_CALL_SHOTS` and `STUDIO_STATION_SHOTS` to screenshot directories. Run `npm run cert -- /turn` for the opening shot at three sizes.
+
+Run `STUDIO_TURN_STRESS=1 node --import tsx scripts/turning.test.ts` to play 60 seeded battles across four presets. The test checks each alternative and rebuilds the chosen exchange from its orders. It times the selection of a playable moment separately from the battle and rendering.
+
 Run `npm run test:homeworld` for [Homeworld](HOMEWORLD.md) practice, launch from a saved sighting, return checks and repeated visits. Set `STUDIO_HOME_SHOTS` to keep screenshots. The guest and practice routes also run in cert.
 
 Run `npm run test:campaign` for the droid bay and guild retry, colony days and construction, live raid planner and Fleet Depot. The four journeys use isolated data and intercept writes. Set `STUDIO_HANGAR_SHOTS` and `STUDIO_LANDFALL_SHOTS` to a screenshot directory to inspect critical states. The regular cert includes the guest base and depot. [Landfall](CAMPAIGN.md) covers actions, artwork and live verification.

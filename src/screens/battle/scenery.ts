@@ -41,10 +41,10 @@ function tones(palette: [number, number, number], spent: boolean) {
   const [sea, low, high] = palette.map((c) => new THREE.Color(c));
   return {
     // Leaned well toward ochre: the board's lights are cool, and sand must still read as sand.
-    sand: norm(high.clone().lerp(new THREE.Color(0.62, 0.38, 0.16), 0.55), 0.34),
-    rock: norm(low.clone().lerp(high, 0.4).lerp(new THREE.Color(0.34, 0.14, 0.06), 0.5), 0.13),
-    dark: norm(low.clone().lerp(new THREE.Color(0.08, 0.04, 0.025), 0.45), 0.035),
-    shallow: norm(sea.clone().lerp(new THREE.Color(0.05, 0.42, 0.55), 0.55), 0.13),
+    sand: norm(high.clone().lerp(new THREE.Color(0.67, 0.29, 0.12), 0.65), 0.19),
+    rock: norm(low.clone().lerp(new THREE.Color(0.12, 0.08, 0.21), 0.68), 0.065),
+    dark: norm(low.clone().lerp(new THREE.Color(0.015, 0.03, 0.12), 0.68), 0.016),
+    shallow: norm(sea.clone().lerp(new THREE.Color(0.01, 0.5, 0.71), 0.65), 0.21),
     deep: norm(sea.clone().lerp(new THREE.Color(0.01, 0.04, 0.12), 0.35), 0.03),
     foam: new THREE.Color(0.55, 0.7, 0.8),
   };
@@ -147,14 +147,15 @@ export class Scenery {
   /* ── Orbit: the station rail ─────────────────────────────────────────── */
   private orbit() {
     const HW = this.halfWidth, y = this.o.tierY.space - 1.9;
-    const hull = this.flat({ color: new THREE.Color(0x8d97ab), roughness: 0.55, metalness: 0.45 });
+    const hull = this.flat({ color: 0x475a88, roughness: 0.55, metalness: 0.45 });
     // Two rails, the front one low enough that no hull's pips hide behind it.
     for (const [z, t] of [[2.4, 0.14], [-3.4, 0.2]] as const) {
       const r = new THREE.Mesh(this.geo(new THREE.BoxGeometry(HW * 2.6, t, t)), hull);
       r.position.set(0, y - 0.15, z);
       this.group.add(r);
     }
-    const ties = new THREE.InstancedMesh(this.geo(new THREE.BoxGeometry(0.1, 0.1, 5.8)), hull, 40);
+    const pitch = HW * 2.6 / 39;
+    const ties = new THREE.InstancedMesh(this.geo(new THREE.BoxGeometry(pitch * .95, 0.1, 5.8)), hull, 40);
     for (let i = 0; i < 40; i++) {
       this.dummy.position.set(-HW * 1.3 + i * (HW * 2.6 / 39), y - 0.15, -0.5);
       this.dummy.rotation.set(0, 0, 0); this.dummy.scale.set(1, 1, 1);
@@ -162,7 +163,11 @@ export class Scenery {
       ties.setMatrixAt(i, this.dummy.matrix);
     }
     this.group.add(ties);
-    this.strip('space', HW * 2.6, 0.035, 0.035, [0, y - 0.06, 2.4]);
+    this.strip('space', HW * 2.6, 0.05, 0.05, [0, y - 0.06, 2.4]);
+    const lamps = new THREE.InstancedMesh(this.geo(new THREE.BoxGeometry(pitch * .54, .055, .11)),
+      this.mat(new THREE.MeshBasicMaterial({ color: new THREE.Color(.16, .68, 1.5), toneMapped: false })), 40);
+    for (let i = 0; i < 40; i++) lamps.setMatrixAt(i, this.dummy.matrix.makeTranslation((i - 19.5) * pitch, y - .15, 2.5));
+    this.group.add(lamps);
     // Rubble drifting along behind the rail.
     this.driftField(this.geo(new THREE.IcosahedronGeometry(1, 0)), this.flat({ color: new THREE.Color(0x4a4650), roughness: 1 }), 46, (it) => {
       it.p.set((this.rnd() - 0.5) * HW * 3, y + (this.rnd() - 0.3) * 4.5, -6 - this.rnd() * 14);
@@ -177,12 +182,12 @@ export class Scenery {
   private clouds() {
     const HW = this.halfWidth, base = this.o.tierY.air - 2.6;
     const puff = this.geo(new THREE.IcosahedronGeometry(1, LOOK.dc ? 0 : 1));
-    const mat = this.flat({ color: new THREE.Color(0xd8dcef), emissive: new THREE.Color(0x3a4370), emissiveIntensity: 0.5, roughness: 1 });
+    const mat = this.flat({ color: 0x7286c2, emissive: 0x203e84, emissiveIntensity: 0.38, roughness: 1 });
     const bank = (n: number, z0: number, z1: number, k0: number, k1: number, speed: number, top: number) => this.driftField(puff, mat, n, (it) => {
       const z = z0 + (z1 - z0) * this.rnd(), k = k0 + (k1 - k0) * this.rnd();
       it.s.set(k * (1.4 + this.rnd()), k * (0.42 + this.rnd() * 0.2), k * (1 + this.rnd() * 0.5));
       // Tops stay under `top`: never up among the hulls.
-      it.p.set((this.rnd() - 0.5) * HW * 3.2, Math.min(top - it.s.y, base + (this.rnd() - 0.5) * 0.8), z);
+      it.p.set((this.rnd() - 0.5) * HW * 3.2, top - it.s.y - this.rnd() * .8, z);
       it.r.set(0, this.rnd() * 3, 0);
       it.v = speed * (0.7 + this.rnd() * 0.6); it.W = HW * 1.6 + -z * 0.6;
     });
@@ -233,16 +238,31 @@ export class Scenery {
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i);
       // Flat where the hulls stand (z > −3); rising behind into rolling hills.
-      const back = Math.max(0, -z - 3) / 9;
+      // Keep the ridge line below the air battle, even on a shallow camera angle.
+      const back = Math.min(1, Math.max(0, -z - 3) / 12);
       const n = Math.sin(x * 0.29 + z * 0.17 + this.o.seed) * 0.55 + Math.sin(x * 0.12 - z * 0.33) * 0.75 + Math.sin(x * 0.7 + z * 0.5) * 0.15;
-      p.setY(i, y + back * back * 2.2 + n * Math.min(1, back) * 1.1);
+      p.setY(i, y + back * back * 1.85 + n * back * 1.25);
     }
     const top = this.faceted(g);
     top.computeVertexNormals();
     // Sand where the hulls stand, rock up the hills, dark on the tops; the back fades into the night.
     this.paintable(top, (_cx, cy, cz) => [Math.min(1, Math.max(0, (cy - y) / 3.2)), Math.min(0.7, Math.max(0, -cz - 12) / 16)],
       (t, h) => h < 0.45 ? t.sand.clone().lerp(t.rock, h / 0.45) : t.rock.clone().lerp(t.dark, (h - 0.45) / 0.55));
-    this.group.add(new THREE.Mesh(top, this.flat({ vertexColors: true })));
+    const hills = this.flat({ vertexColors: true });
+    // Belts of warm window lights trace the contours of the hills. Nothing in
+    // front of the playing pieces and no animated points that look like orders.
+    hills.onBeforeCompile = (sh) => {
+      sh.vertexShader = 'varying vec3 vHill;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vHill = position;');
+      sh.fragmentShader = 'varying vec3 vHill;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', `
+        vec2 q = vHill.xy * vec2(6.5, 6.);
+        vec2 f = fract(q) - 0.5;
+        float lit = fract(sin(dot(floor(q), vec2(51.4, 87.8))) * 981.7);
+        float district = sin(q.x * .22) * .5 + sin(vHill.y * 4.8 - q.x * .06);
+        float lights = smoothstep(.81, .98, lit) * smoothstep(.1, .8, district) * (1. - smoothstep(-9., -5., vHill.z));
+        outgoingLight += vec3(.82, .34, .08) * lights * (1. - smoothstep(.0, .28, dot(f,f)));
+        #include <opaque_fragment>`);
+    };
+    this.group.add(new THREE.Mesh(top, hills));
     // The deck's front, cut away: strata, then a ragged underside. Nothing taller than the ground.
     const strata: [number, (t: Tones) => THREE.Color][] = [[0.35, (t) => t.sand.clone().multiplyScalar(0.8)], [0.6, (t) => t.rock], [0.8, (t) => t.dark.clone().multiplyScalar(1.6)]];
     let yy = y;
@@ -335,7 +355,17 @@ export class Scenery {
     const cp = col.getAttribute('position');
     const cc = new Float32Array(cp.count * 3);
     col.setAttribute('color', new THREE.BufferAttribute(cc, 3));
-    const column = new THREE.Mesh(this.geo(col), this.mat(new THREE.MeshBasicMaterial({ vertexColors: true })));
+    const column = new THREE.Mesh(this.geo(col), this.mat(new THREE.ShaderMaterial({
+      vertexColors: true, uniforms: { uTime: this.seaU.uTime },
+      vertexShader: `varying vec3 c; varying vec2 p;
+        void main(){ c = color; p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      fragmentShader: `uniform float uTime; varying vec3 c; varying vec2 p;
+        void main(){
+          float x = p.x + p.y * .6 + uTime * .17;
+          float rays = sin(x*4.7 + sin(x*.7) * 2.) * sin(x*1.38 - uTime * .42);
+          gl_FragColor = vec4(c * (1. + .46 * rays), 1.);
+        }`,
+    })));
     column.position.set(0, y - 1.6, front);
     this.group.add(column);
     this.wet.push(column);
@@ -354,26 +384,34 @@ export class Scenery {
     this.dry.push(dryBed);
   }
 
-  /* ── A dark band behind orbit and the sky ───────────────────────────── */
-  /** The nebula dimmed behind the space and air decks, so pale hulls stand out from it. Far back,
-   * behind every deck's dressing; it never covers a hull. */
+  /* ── Twilight behind the high decks ─────────────────────────────────── */
+  /** A curved horizon and a backlit moon above the cloud banks. This replaces
+   * the old shade quad and leaves the starfield visible through the night side. */
   private shade() {
-    const T = this.o.tierY, lo = T.land + 0.5, hi = T.space + 4.5;
+    const T = this.o.tierY, lo = T.water - 2., hi = T.space + 11;
     const mat = this.mat(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { uLo: { value: lo }, uHi: { value: hi }, uAir: { value: T.air }, uSpace: { value: T.space } },
-      vertexShader: /* glsl */ `varying float vY; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      uniforms: { uAir: { value: T.air }, uHi: { value: hi }, uSpace: { value: T.space }, uMoon: { value: -this.halfWidth * 0.7 } },
+      vertexShader: /* glsl */ `varying vec2 v; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); v = w.xy; gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: /* glsl */ `
-        uniform float uLo, uHi, uAir, uSpace; varying float vY;
+        uniform float uAir, uHi, uSpace, uMoon; varying vec2 v;
         void main() {
-          float band = smoothstep(uLo, uLo + 3.0, vY) * smoothstep(uHi, uHi - 3.0, vY);
-          // Darkest right behind each deck's hulls.
-          float rows = exp(-pow((vY - uAir) / 2.6, 2.0)) + exp(-pow((vY - uSpace) / 2.6, 2.0));
-          gl_FragColor = vec4(0.01, 0.015, 0.04, band * (0.28 + 0.3 * min(1.0, rows)));
+          float dawn = exp(-abs(v.y - uAir + 1.45 + v.x * v.x * .0019) * .95);
+          float air = 1. - smoothstep(uAir - 1., uSpace + .7, v.y);
+          vec3 sky = mix(vec3(.004,.009,.064), vec3(.017,.086,.34), air);
+          sky += vec3(.45,.092,.094) * dawn * (.65 + .35 * sin(v.x * .24));
+          sky = mix(vec3(.003,.012,.044),sky,smoothstep(-3.,uAir-2.,v.y));
+          vec2 p = (v - vec2(uMoon,uSpace * 1.27 + 1.65)) / 3.1;
+          float r = length(p), disc = 1. - smoothstep(.985,1.,r);
+          float light = max(0., dot(p,vec2(-.8,.6)) - .44 * sqrt(max(0.,1.-r*r)));
+          vec3 moon = vec3(.009,.025,.086) + vec3(.085,.26,.62) * light * (.85 + .15 * sin(32. * p.y + 9. * p.x));
+          sky = mix(sky,moon,disc) + vec3(.14,.45,1.) * exp(-abs(1.-r)*14.) * (.055 + light);
+          float fade = 1.-smoothstep(uHi - 3., uHi, v.y);
+          gl_FragColor = vec4(sky, fade * max(disc, .57 + air * .39));
         }`,
     }));
-    const m = new THREE.Mesh(this.geo(new THREE.PlaneGeometry(this.halfWidth * 9, hi - lo + 40)), mat);
-    m.position.set(0, (lo + hi) / 2, -70);
+    const m = new THREE.Mesh(this.geo(new THREE.PlaneGeometry(this.halfWidth * 5, hi - lo)), mat);
+    m.position.set(0, (lo + hi) / 2, -24);
     m.renderOrder = -1;
     this.group.add(m);
   }

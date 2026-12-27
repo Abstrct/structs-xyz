@@ -18,6 +18,7 @@ import { empire } from './game/empire';
 import { pow } from './pow/pow';
 import { replicants } from './game/replicants';
 import { startAlerts } from './game/alerts';
+import { MAX_TURN_CODE } from './game/turnLinks';
 import { record } from './game/record';
 import { startMissions } from './game/missions';
 import { openVault } from './ui/vault';
@@ -76,12 +77,13 @@ try { engineOrNull = new Engine(document.getElementById('gl') as HTMLCanvasEleme
 const engine: Engine = engineOrNull;
 (window as unknown as { __structs: unknown }).__structs = { engine, navigate: (p: string) => navigate(p), screens: () => screens, store, live, wallet, txq, empire, pow, replicants, step: (s: number) => engine.advance(s) };
 
-type RouteName = 'galaxy' | 'planet' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch';
+type RouteName = 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch';
 const screens: Partial<Record<RouteName, Screen>> = {};
 /* Screens load on first visit (separate chunks), then stay alive. */
 const LOADERS: Record<RouteName, () => Promise<Screen>> = {
   galaxy: () => import('./screens/galaxy').then((m) => new m.GalaxyScreen(engine, navigate)),
   planet: () => import('./screens/planet').then((m) => new m.PlanetScreen(engine, navigate)),
+  turn: () => import('./screens/battle/turn').then(m => new m.TurnScreen(engine)),
   sim: () => import('./screens/battle/battle').then((m) => new m.BattleScreen(engine, navigate)),
   codex: () => import('./screens/codex').then((m) => new m.CodexScreen(engine, navigate)),
   combat: () => import('./screens/combat').then((m) => new m.CombatScreen(engine, navigate)),
@@ -120,6 +122,12 @@ function parse(path: string): { name: RouteName; params: Record<string, string> 
   const [head, arg] = parts;
   if (head === 'planet' && arg) return { name: 'planet', params: { id: arg } };
   if (head === 'player' && arg) return { name: 'planet', params: { player: arg } };
+  if (head === 'turn') {
+    // Keep shared local battle orders in a fragment, out of HTTP requests.
+    const code = location.hash.startsWith('#play=') ? location.hash.slice(6, 7 + MAX_TURN_CODE) : arg;
+    return { name: 'turn', params: { code: parts.length > 2 || arg && code !== arg ? 'invalid' : code ?? 'intercept' } };
+  }
+  if (head === 'sim' && !arg && location.hash.startsWith('#replay=')) return { name: 'sim', params: { code: location.hash.slice(8, 200009) } };
   if (head === 'sim') return { name: 'sim', params: arg ? { code: arg } : {} };
   if (head === 'codex') return { name: 'codex', params: arg ? { type: arg } : {} };
   if (head === 'combat') {

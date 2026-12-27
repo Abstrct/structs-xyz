@@ -6,6 +6,8 @@
 
 Start with **Battle**, try the **Daily challenge**, or pick **Last engagement** to watch a real fight and try your own orders with **Refight**. Training runs locally. Enlist when you want to build a base and give real orders on the Structs testnet.
 
+Open **Battle → [Turning Point](docs/TURNING-POINT.md)** for a one-minute duel. Save a flagship on its last two hull points, compare your order with the original and challenge a guildmate. **Battle Stations** brings Aim and Guard to contested planets. **Last volley** on Homeworld lets you predict a recorded attack before watching it play out.
+
 Choose [**Homeworld**](docs/HOMEWORLD.md) from the title or the **Base** menu. Select the extractor, refinery, shipyard and fleet directly on the planet. **Practice flight** lets you try a raid without a wallet. For a live colony, build a droid and join a guild in [Landfall](docs/CAMPAIGN.md). **Trade → Fleet Depot** opens Captain Kestrel’s **First Shipment**. Try all twelve escort designs in training, even before signing up.
 
 Read the [design and network notes](docs/XYZ.md) for the relationship to `structs-universe`, the performance measurements and the artwork. See [Run it](#run-it) for the local build.

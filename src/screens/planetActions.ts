@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { RawFleet, RawPlanet, StructFull } from '../chain/lcd';
 import type { OwnedStruct } from '../game/empire';
-import { type Ambit, AMBITS, AMBIT_FLAG, AMBIT_NAME, canTargetAmbit, COMMAND_SHIP_ID, reachLabel, typeOf, type WeaponSystem } from '../data/catalogue';
+import { type Ambit, AMBITS, AMBIT_FLAG, AMBIT_NAME, canTargetAmbit, COMMAND_SHIP_ID, reachLabel, typeOf, type WeaponSystem, hasWeapon, WEAPON_SYSTEMS, weaponField } from '../data/catalogue';
 import type { UnitView, SideV } from './battle/view';
 
 /* ── Rules ───────────────────────────────────────────────────────────────── */
@@ -79,6 +79,39 @@ export function attackTargets(f: Field, shooterId: string, ws: WeaponSystem): Se
   const out = new Set<string>();
   for (const id of f.structs.keys()) if (!attackBlock(f, shooterId, id, ws)) out.add(id);
   return out;
+}
+
+/**
+ * Pick a weapon and an available guard on the *visible* fleet. These
+ * shortcuts only arm the ordinary map tools. No target is preselected.
+ * Separate layer coverage from charge and from actual network readiness.
+ */
+export function stationOptions(f: Field, ships: ReadonlySet<string>, owner: string, friendly: (id: string) => boolean) {
+  const flag = f.fleets.find(x => x.owner === owner)?.commandStruct || '';
+  const pilots = [...ships].map(id => f.structs.get(id)).filter((s): s is StructFull => !!s && canAct(s));
+  const options: { arm: Arm; priority: number; cost: number }[] = [];
+  let guard: Arm | undefined;
+  let threats = 0;
+  for (const s of pilots) {
+    const st = s.Struct, t = typeOf(st.type);
+    if (!t) continue;
+    const weapons = WEAPON_SYSTEMS.filter(w => hasWeapon(t, w));
+    if (st.owner !== owner) {
+      if (flag && !friendly(st.owner) && weapons.some(w => !attackBlock(f, st.id, flag, w))) threats++;
+      continue;
+    }
+    if (!guard && t.canDefend && flag && ships.has(flag) && !guardBlock(f, st.id, flag) &&
+        st.operatingAmbit === f.structs.get(flag)?.Struct.operatingAmbit) guard = { kind: 'defend', struct: st.id };
+    for (const weapon of weapons) {
+      const targets = [...attackTargets(f, st.id, weapon)].filter(id => ships.has(id) && !friendly(f.structs.get(id)!.Struct.owner));
+      if (targets.length < (weaponField(t, weapon, 'Targets') || 1)) continue;
+      const command = targets.some(id => Number(f.structs.get(id)?.Struct.type) === COMMAND_SHIP_ID);
+      options.push({ arm: { kind: 'attack', struct: st.id, weapon, picks: [] },
+        priority: (command ? 2 : 0) + Number(t.id !== COMMAND_SHIP_ID), cost: weaponField(t, weapon, 'Charge') || 0 });
+    }
+  }
+  const aim = options.sort((a, b) => b.priority - a.priority || a.cost - b.cost)[0];
+  return { aim, guard, threats, flag };
 }
 
 /** IsProtecting: same location, or a fleet docked at the planet the other stands on. */

@@ -3,6 +3,7 @@
 import type { comms } from '../../chat/matrix';
 import { hiddenRoom, powerOf, type Room } from '../../chat/model';
 import { pack, unpack, type Brief, type Role } from '../../game/watch/brief';
+import { challengePath } from '../../game/turnLinks';
 import { readRelay } from '../../game/watch/patrol';
 
 export interface Crew {
@@ -109,4 +110,25 @@ function readWindow(room: Room, reportUrl: string, previous: Row[]) {
       old : { hash, brief, sender: m.sender, at, edited: !!m.edited });
   }
   return rows.length === previous.length && rows.every((r, i) => r === previous[i]) ? previous : rows;
+}
+
+/** Latest challenge per link in the current lobby. Like patrols these
+ * invitations never affect unread field-work counts or pilot credit. */
+export function turnInvites(room: Room, site: string) {
+  const rows: { path: string; sender: string; edited: boolean }[] = [];
+  const ids = new Set<string>();
+  for (const m of room.timeline.slice(-100).reverse()) {
+    if (typeof m.id !== 'string' || !m.id.startsWith('$') || ids.has(m.id)) continue;
+    ids.add(m.id);
+    if (m.kind !== 'text' || (m.msgtype && m.msgtype !== 'm.text') || m.html !== undefined || m.replyTo || m.stamp ||
+        m.local || m.pending || m.failed || typeof m.sender !== 'string' || !m.sender.trim() ||
+        typeof m.body !== 'string' || m.body.length > 20500) continue;
+    const body = m.body.split('\n');
+    if (body.length > 2 || (body.length === 2 && !body[0].startsWith(prefix + 'Turning Point'))) continue;
+    const path = challengePath(body[body.length - 1], site);
+    if (!path || rows.some(r => r.path === path)) continue;
+    rows.push({ path, sender: m.sender, edited: !!m.edited });
+    if (rows.length === 5) break;
+  }
+  return rows;
 }

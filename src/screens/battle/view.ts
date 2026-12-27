@@ -56,7 +56,9 @@ function padMaterial(color: number) {
         float ring = band(r, 0.8, 0.018, px) * seg;
         float halo = exp(-abs(r - 0.8) * 10.0) * 0.28;
         float inner = band(r, 0.66, 0.004, px) * 0.45;
-        // Selection: an outer ring of four brackets turning the other way.
+        // A bright inner chevron follows the selected hull on each side.
+        vec2 q = abs(p);
+        float arrow = (1.0 - smoothstep(.035,.085,abs(q.x + q.y * .54 - .91))) * (1. - smoothstep(.13,.3,q.y));
         float brk = band(r, 0.93, 0.014, px) * step(0.62, fract(ang * 4.0 - uSpin * 0.5)) * uSel;
         // Target: four ticks closing in, pulsing.
         float pulse = 0.5 + 0.5 * sin(uTime * 7.0);
@@ -67,6 +69,7 @@ function padMaterial(color: number) {
         float foam = band(r, 0.5 + fn * 0.06, 0.05 + 0.03 * sin(uTime * 2.0 + ang * 40.0), px) * (0.4 + 0.6 * fn) * uFoam;
         foam += exp(-abs(r - 0.52) * 7.0) * 0.18 * uFoam;
         vec3 c = uColor * ((ring * 1.25 + halo + inner + brk * 1.4 + tick * 1.6) * uOpacity + pool * 0.6);
+        c += arrow * uSel * vec3(.88,1.,1.);
         c += vec3(0.85, 0.93, 1.0) * foam;
         gl_FragColor = vec4(c, shadow * 0.62);
       }`,
@@ -171,6 +174,8 @@ export class UnitView {
   /** Under construction: drawn as a hologram. */
   building = false;
   exhaust = Math.random() * 0.1;
+  leak = Math.random() * 0.4;
+  bank = 0;
   flash = 0;
   private bobSeed = Math.random() * 100;
   private damagedShown = false;
@@ -282,7 +287,7 @@ export class UnitView {
   private padSize = 3;
   private bounceNow = new THREE.Color();
 
-  update(dt: number, t: number) {
+  update(dt: number, t: number, still = false) {
     if (!this.mesh) return;
     // Idle motion by battleground: drift in orbit, bank in the air, ride the swell at sea.
     const s = this.bobSeed, p = this.pivot;
@@ -304,12 +309,13 @@ export class UnitView {
       }
     } else { p.position.y = 0; p.rotation.set(0, 0, 0); }
 
+    if (!still) p.rotation.z += this.bank;
     this.flash = Math.max(0, this.flash - dt * 3.5);
     const m = this.material, u = this.px;
     // Lights: hover warms them, selection breathes, an offline hull's go dim.
     m.emissiveIntensity = (this.online ? 1.6 : 0.3) + this.hover * 0.6 + (this.selected ? 0.4 + Math.sin(t * 6) * 0.3 : 0);
-    u.uFlash.value = this.flash;
-    u.uRimStrength.value = (this.dimmed ? 0.35 : 1) * (1 + this.hover * 0.6 + (this.selected ? 0.5 : 0));
+    u.uFlash.value = this.flash * (still ? 0.14 : 0.76);
+    u.uRimStrength.value = (this.dimmed ? 0.35 : 1.15) * (1 + this.hover * 0.6 + (this.selected ? 0.8 : 0));
     this.bounceNow.lerp(BOUNCE[this.ambit], Math.min(1, dt * 4));
     u.uBounce.value.copy(this.bounceNow);
     // Stealth and construction are shader states that ease in and out.
@@ -336,7 +342,7 @@ export class UnitView {
     ring.renderOrder = water ? 3 : 0;
     const veil = 1 - this.cloak * 0.75;
     pu.uShadow.value = (land ? 0.9 : water ? 0.35 : 0) * veil * (this.dimmed ? 0.5 : 1);
-    pu.uPool.value = aloft ? (0.35 + this.hover * 0.4) * veil : 0;
+    pu.uPool.value = (this.selected ? .94 : aloft ? 0.35 + this.hover * 0.4 : 0) * veil;
     pu.uFoam.value = water && !this.hidden ? 0.85 : 0;
     pu.uTime.value = t;
     // Ring: team colour; selected brightens; targetable pulses red.
@@ -344,10 +350,10 @@ export class UnitView {
     pu.uTarget.value = this.targetable ? 1 : 0;
     const col = pu.uColor.value as THREE.Color;
     if (this.targetable) { col.set(0xff5a4a); pu.uOpacity.value = 0.75 + 0.25 * Math.sin(t * 7); }
-    else if (this.selected) { col.set(0x9ff5e6); pu.uOpacity.value = 1.2; }
+    else if (this.selected) { col.set(this.side === 'player' ? 0x76ffea : 0xff9a7c); pu.uOpacity.value = 1.12; }
     else { col.set(TEAM[this.side]); pu.uOpacity.value = ((this.dimmed ? 0.18 : 0.5) + this.hover * 0.6) * veil; }
-    pu.uSpin.value += dt * (this.selected ? 0.5 : 0.08);
-    ring.scale.set(this.padSize * (this.targetable ? 1.08 : 1), 2.4, 1);
+    if (!still) pu.uSpin.value += dt * (this.selected ? 0.5 : 0.08);
+    ring.scale.set(this.padSize * (this.selected ? 1.15 : this.targetable ? 1.08 : 1), 2.4, 1);
   }
 }
 
@@ -442,12 +448,12 @@ export class BattleView {
   }
 
   /* ── Sensors: an order seen in the mempool, drawn until its block lands ─ */
-  private intent: { line: THREE.Line; reticle: THREE.Mesh; mat: THREE.LineDashedMaterial; rmat: THREE.ShaderMaterial } | null = null;
+  private intent: { line: THREE.Line; reticle: THREE.Mesh; mat: THREE.LineDashedMaterial; rmat: THREE.ShaderMaterial; a: UnitView; b: UnitView } | null = null;
   /** Target marks over the ships the armed weapon can hit (one shared material and quad). */
   private marks = new Map<string, THREE.Mesh>();
   private markMat: THREE.ShaderMaterial | null = null;
   private markGeo: THREE.PlaneGeometry | null = null;
-  showIntent(attackerId: string, targetId: string) {
+  showIntent(attackerId: string, targetId: string, announce = true) {
     this.clearIntent();
     const a = this.units.get(attackerId), b = this.units.get(targetId);
     if (!a || !b || a.destroyed || b.destroyed) return;
@@ -456,12 +462,13 @@ export class BattleView {
     const mat = new THREE.LineDashedMaterial({ color: new THREE.Color(1.6, 0.42, 0.32), dashSize: 0.5, gapSize: 0.35, transparent: true, opacity: 0.9, depthWrite: false });
     const line = new THREE.Line(geo, mat);
     line.computeLineDistances();
+    line.frustumCulled = false;
     const rmat = reticleMaterial();
     const reticle = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), rmat);
     reticle.position.copy(to);
     this.group.add(line, reticle);
-    this.intent = { line, reticle, mat, rmat };
-    this.floater(this.above(b), 'LOCK-ON', 'warn');
+    this.intent = { line, reticle, mat, rmat, a, b };
+    if (announce) this.floater(this.above(b), 'LOCK-ON', 'warn');
   }
   clearIntent() {
     if (!this.intent) return;
@@ -529,7 +536,12 @@ export class BattleView {
    * its slot at the new heights, and the guard tethers follow. Animations keep playing. */
   restand() {
     for (const u of this.units.values()) if (!u.destroyed) u.root.position.copy(this.slotPosition(u.side, u.ambit, u.slot, u.command, u.halfHeight, u.column));
-    for (const from of [...this.tethers.keys()]) this.rebuildTethersFor(from);
+    this.realignGuards();
+  }
+
+  /** Refit the curves to their endpoints after moving a whole formation. */
+  realignGuards() {
+    for (const { from, to } of [...this.tethers.values()]) this.addTether(from, to, false);
   }
 
   /** Stop whatever is playing but keep the board: queued and running animations are dropped, and
@@ -544,14 +556,22 @@ export class BattleView {
     for (const f of this.floaters) f.el.remove();
     this.floaters = [];
     this.fx.clear();
-    for (const u of this.units.values()) if (!u.destroyed) u.root.position.copy(this.slotPosition(u.side, u.ambit, u.slot, u.command, u.halfHeight, u.column));
-    for (const from of [...this.tethers.keys()]) this.rebuildTethersFor(from);
+    this.wrecks = [];
+    for (const t of this.fading) { this.group.remove(t.mesh); t.mat.dispose(); t.mesh.geometry.dispose(); }
+    this.fading.clear();
+    for (const u of this.units.values()) if (!u.destroyed) {
+      u.root.position.copy(this.slotPosition(u.side, u.ambit, u.slot, u.command, u.halfHeight, u.column));
+      u.mesh.position.set(0, 0, 0);
+      u.flash = u.bank = 0;
+    }
+    this.realignGuards();
   }
 
   /** Take a unit off the board without ceremony: it left, or the board has moved past its wreck. */
   removeUnit(id: string) {
     const u = this.units.get(id);
     if (!u) return;
+    if (this.intent?.a === u || this.intent?.b === u) this.clearIntent();
     for (const [k, t] of [...this.tethers]) if (t.from === id || t.to === id) this.removeTether(k, true);
     this.group.remove(u.root);
     u.tag.remove();
@@ -668,7 +688,7 @@ export class BattleView {
     const a = this.units.get(from), b = this.units.get(to);
     if (!a || !b) return;
     const { mesh, mat } = this.makeTether(a, b);
-    this.tethers.set(from, { mesh, mat, from, to, t: 0, dying: false });
+    this.tethers.set(from, { mesh, mat, from, to, t: animate ? 0 : 1, dying: false });
     this.badgesDirty = true;
     if (!animate) mat.uniforms.uGrow.value = 1;
   }
@@ -778,11 +798,13 @@ export class BattleView {
     const to = this.slotPosition(u.side, ambit, slot, u.command, u.halfHeight, u.column);
     audio.play('warp');
     this.floater(this.above(u), 'ALPHA DRIFT', 'info ' + u.side);
+    if (this.reduceMotion) { u.root.position.copy(to); this.rebuildTethersFor(u.id); return; }
     this.fx.ring(from, TEAM[u.side], 2.5, 0.5);
     const mid = from.clone().lerp(to, 0.5).add(new THREE.Vector3(-u.facing * 3, 0, 3));
     const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
     await this.tween(1.0, (k) => {
       curve.getPoint(k, u.root.position);
+      u.bank = u.facing * Math.sign(to.y - from.y) * .32 * Math.sin(k * Math.PI);
       if (Math.random() < 0.7) this.fx.particles.spawn({ pos: u.root.position.clone(), color: TEAM[u.side], size: 0.5, life: 0.5, drag: 0 });
     }, easeInOutCubic);
     this.fx.ring(to, TEAM[u.side], 2.5, 0.5);
@@ -809,10 +831,14 @@ export class BattleView {
     this.onFocus(A.center(), 0.4);
     // Wind-up: the hull rocks back, the muzzle flares.
     this.set.pulse(A.ambit, 0.6);
-    void this.tween(0.25, (k) => { A.mesh.position.x = -A.facing * Math.sin(k * Math.PI) * 0.35; });
+    if (!this.reduceMotion) void this.tween(0.3, (k) => {
+      const recoil = Math.sin(k * Math.PI);
+      A.mesh.position.x = -A.facing * recoil * (artillery ? .44 : .26);
+      if (A.ambit === 'air' || A.ambit === 'space') A.bank = A.facing * recoil * .09;
+    });
     const muzzle = A.muzzle();
-    this.fx.flare(muzzle, control === 'guided' ? 0xfff0c8 : 0xffd27a, 2.4, 0.25);
-    audio.play(multi ? 'gatling' : control === 'guided' ? 'missile' : artillery ? 'cannon' : 'cannon');
+    if (!this.reduceMotion) this.fx.flare(muzzle, control === 'guided' ? 0xfff0c8 : 0xffd27a, artillery ? 3.1 : 2.4, 0.25);
+    audio.play(multi ? 'gatling' : control === 'guided' ? 'missile' : 'cannon');
     await this.wait(0.12);
 
     for (const g of groups) {
@@ -824,6 +850,7 @@ export class BattleView {
 
       // Defender counters react to the launch and reach the attacker first.
       const counterJobs: Promise<void>[] = [];
+      let fall: Promise<void> | undefined;
       for (const c of last.eventAttackDefenderCounterDetail || []) {
         const C = this.units.get(c.counterByStructId);
         if (!C || !c.counterDamage) continue;
@@ -831,20 +858,34 @@ export class BattleView {
         counterJobs.push(this.wait(delay).then(() => this.counterShot(C, A, c.counterDamage, () => {
           attackerHp = Math.max(0, attackerHp - c.counterDamage);
           A.setHealth(attackerHp);
-          if (c.counterDestroyedAttacker) void this.destroyUnit(A);
+          if (c.counterDestroyedAttacker) fall = this.destroyUnit(A);
         })));
       }
 
-      // Blocker lunges between target and attacker.
-      let blockerHome: THREE.Vector3 | null = null;
+      // A lethal defender counter cancels the volley. Do not stage a phantom miss.
+      if (last.eventAttackDefenderCounterDetail?.some(c => c.counterDestroyedAttacker) && !last.evaded) {
+        await Promise.all(counterJobs);
+        await (fall ?? this.destroyUnit(A));
+        break;
+      }
+
+      // Aim at the point of interception rather than the now-empty guard slot.
+      // At close range stand in front of the ward instead of crossing the line.
+      let intercept: THREE.Vector3 | null = null, berth: THREE.Vector3 | null = null;
       if (blocker && blocker !== T) {
-        blockerHome = blocker.root.position.clone();
-        const guardPos = T.root.position.clone().add(new THREE.Vector3(-T.facing * -1 * (T.halfWidth + 0.6), 0.15, 1.6));
-        // In front of the whole line, not just of its ward: on the staggered compact deck a ward in the
-        // back row would otherwise put its guard in the front row's plane, on top of a neighbour.
-        guardPos.z = Math.max(T.root.position.z, 0) + 1.6;
-        void this.tween(0.35, (k) => { blocker.root.position.lerpVectors(blockerHome!, guardPos, k); }, easeOutCubic);
         this.floater(this.above(T), 'BLOCK', 'info ' + blocker.side);
+        if (!this.reduceMotion) {
+          const from = berth = blocker.root.position.clone(), ward = T.root.position;
+          const gap = Math.max(0, Math.abs(ward.x - A.root.position.x) - A.halfWidth - blocker.halfWidth);
+          const to = intercept = ward.clone();
+          to.x += T.facing * Math.min(T.halfWidth + blocker.halfWidth * .7, gap);
+          to.z = Math.max(ward.z, 0) + 1.65;
+          this.onFocus(to, .8);
+          void this.tween(.32, k => {
+            blocker.root.position.lerpVectors(from, to, k);
+            blocker.bank = blocker.facing * Math.sin(k * Math.PI) * .23;
+          }, easeOutCubic);
+        }
       }
 
       const flights: Promise<void>[] = [];
@@ -854,7 +895,7 @@ export class BattleView {
         const evaded = !!row.evaded;
         const hit = (row.damageDealt ?? 0) > 0 || (isLast && (row.damage ?? 0) > 0);
         const from = A.muzzle().add(new THREE.Vector3(0, (Math.random() - 0.5) * 0.3, 0));
-        const to = dest.center().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, 0));
+        const to = (intercept?.clone() ?? dest.center()).add(new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, 0));
         if (evaded || (!hit && !isLast)) {
           // Overshoot past the target.
           to.add(new THREE.Vector3(dest.facing * -2.5, (Math.random() < 0.5 ? 1 : -1) * 2.2, 2.5));
@@ -862,28 +903,37 @@ export class BattleView {
         const dist = from.distanceTo(to);
         const kind = multi ? 'tracer' : control === 'guided' ? (A.ambit === 'water' && dest.ambit === 'water' ? 'torpedo' : 'missile') : 'shell';
         const speed = kind === 'tracer' ? 55 : kind === 'shell' ? (artillery ? 22 : 40) : 22;
-        const dur = Math.max(0.25, dist / speed) + (kind === 'missile' ? 0.25 : 0);
+        const dur = this.reduceMotion ? .28 : Math.max(intercept ? .4 : .25, dist / speed) + (kind === 'missile' ? 0.25 : 0);
         const arc = kind === 'missile' ? new THREE.Vector3(0, 2 + Math.random() * 2.5, 3 + Math.random() * 3)
           : artillery ? new THREE.Vector3(0, 9, 1) : kind === 'torpedo' ? new THREE.Vector3(0, -1.2, 1.5) : new THREE.Vector3(0, 0.6, 0.6);
         const color = A.side === 'player' ? (control === 'guided' ? 0x7ff0dc : 0xffd27a) : (control === 'guided' ? 0xff8c78 : 0xffb070);
         flights.push(this.wait(i * (multi ? 0.09 : 0)).then(() => new Promise<void>((resolve) => {
           if (multi) audio.play('gatling', 0.7);
           this.fx.projectile({
-            from, to, color, duration: dur, arc, kind, wobble: evaded && control === 'guided' ? 1.4 : 0,
+            from, to, color, duration: dur, arc: this.reduceMotion ? undefined : arc, kind, wobble: !this.reduceMotion && evaded && control === 'guided' ? 1.4 : 0,
             onArrive: () => {
               if (evaded) {
                 this.onEvade(dest, row.evadedCause || '');
               } else if (hit) {
-                this.fx.impact(to, color, isLast ? 1.2 : 0.6);
+                if (!this.reduceMotion) this.fx.impact(to, color, isLast ? 1.05 : 0.5);
                 audio.play('impact', isLast ? 1 : 0.5);
                 dest.flash = 1;
                 this.onShake(isLast ? 0.25 : 0.08);
                 if (isLast) {
+                  this.set.pulse(dest.ambit, .5);
+                  if (!this.reduceMotion && dest.ambit === 'water' && this.set.hasSea) {
+                    this.fx.ring(to, 0x86eaff, 2.8, .72, new THREE.Vector3(0, 1, 0));
+                    this.fx.particles.burst(to, 20, { speed: 4, color: 0x89dcff, sprite: 'bubble', size: .15, gravity: 7, life: .64 });
+                  }
                   const dmg = row.damage ?? row.damageDealt ?? 0;
                   this.floater(this.above(dest), '-' + dmg, 'dmg ' + dest.side);
                   if (row.damageReduction) this.floater(this.above(dest).add(new THREE.Vector3(0, 0.5, 0)), 'ARMOUR −' + row.damageReduction, 'info');
                   if (row.armourPiercing) this.floater(this.above(dest).add(new THREE.Vector3(0, 0.5, 0)), 'PIERCING', 'warn');
-                  if (blocker) { blocker.setHealth(row.blockerHealthAfter ?? blocker.health); this.fx.shield(blocker.center(), TEAM[blocker.side], 1.7, 0.5); audio.play('shield'); }
+                  if (blocker) {
+                    blocker.setHealth(row.blockerHealthAfter ?? blocker.health);
+                    this.fx.shield(blocker.center(), TEAM[blocker.side], Math.max(1.7, blocker.halfWidth * 1.12), .62, from);
+                    audio.play('shield');
+                  }
                   else T.setHealth(row.targetHealthAfter);
                 }
               } else {
@@ -897,19 +947,19 @@ export class BattleView {
       });
       await Promise.all(flights);
       await Promise.all(counterJobs);
+      if (fall) await fall;
 
       // Destruction from the volley.
-      const deaths: Promise<void>[] = [];
-      if (blocker && last.blockerDestroyed) deaths.push(this.destroyUnit(blocker));
-      if (last.targetDestroyed && !blocker) deaths.push(this.destroyUnit(T));
-      if (blocker && blockerHome && !last.blockerDestroyed) {
-        const bh = blockerHome;
-        void this.wait(0.25).then(() => {
-          const from = blocker.root.position.clone();
-          return this.tween(0.45, (k) => { blocker.root.position.lerpVectors(from, bh, k); }, easeInOutCubic);
-        });
+      const settle: Promise<void>[] = [];
+      if (blocker && last.blockerDestroyed) settle.push(this.destroyUnit(blocker));
+      if (last.targetDestroyed && !blocker) settle.push(this.destroyUnit(T));
+      if (blocker && berth && !last.blockerDestroyed) {
+        const from = blocker.root.position.clone();
+        // Resolve home again in case the phone turned during the shot.
+        const home = this.xFor === fieldX ? this.slotPosition(blocker.side, blocker.ambit, blocker.slot, blocker.command, blocker.halfHeight, blocker.column) : berth;
+        settle.push(this.tween(.42, k => blocker.root.position.lerpVectors(from, home, k), easeInOutCubic));
       }
-      await Promise.all(deaths);
+      await Promise.all(settle);
 
       // The target answers.
       if (last.targetCountered && last.targetCounteredDamage && !T.destroyed) {
@@ -936,7 +986,7 @@ export class BattleView {
     if (cause === 'signalJamming') {
       this.fx.shield(u.center(), 0x94a4e4, 1.9, 0.6);
       this.fx.particles.burst(u.center(), 26, { speed: 4, color: [0x94a4e4, 0xffffff], size: 0.12, life: 0.4 });
-    } else {
+    } else if (!this.reduceMotion) {
       const home = u.mesh.position.clone();
       void this.tween(0.4, (k) => { u.mesh.position.z = home.z + Math.sin(k * Math.PI) * 1.6; u.mesh.position.y = home.y + Math.sin(k * Math.PI) * 0.4; }, easeInOutCubic);
     }
@@ -947,12 +997,12 @@ export class BattleView {
       if (C.destroyed || A.destroyed) { resolve(); return; }
       const from = C.muzzle(), to = A.center();
       const color = C.side === 'player' ? 0x86dfc6 : 0xf4a990;
-      this.fx.flare(from, color, 1.6, 0.2);
+      if (!this.reduceMotion) this.fx.flare(from, color, 1.6, 0.2);
       audio.play('laser', 0.7);
       this.fx.projectile({
-        from, to, color, kind: 'tracer', duration: Math.max(0.2, from.distanceTo(to) / 45), arc: new THREE.Vector3(0, 0.4, 0.4),
+        from, to, color, kind: 'tracer', duration: .35, arc: new THREE.Vector3(0, 0.4, 0.4),
         onArrive: () => {
-          this.fx.impact(to, color, 0.7);
+          if (!this.reduceMotion) this.fx.impact(to, color, 0.7);
           A.flash = 1;
           this.floater(this.above(A).add(new THREE.Vector3(0.4, 0.3, 0)), 'COUNTER −' + damage, 'dmg ' + A.side);
           onHit();
@@ -967,19 +1017,27 @@ export class BattleView {
     u.destroyed = true;
     u.setHealth(0);
     const c = u.center();
-    const big = u.command ? 2.2 : 1;
-    this.fx.explosion(c, big, u.side === 'player' ? 0x43cdb6 : 0xff7a50);
-    this.fx.debris.shatter(u.material.map === u.dmg.map ? u.dmg : u.base, u.mesh.matrixWorld, c.clone().add(new THREE.Vector3(0, -0.2, -0.5)), u.command ? 9 : 6, this.set.tiers[u.ambit] - 2.0);
+    const big = u.command ? 1.8 : 1;
+    if (!this.reduceMotion) {
+      if (u.command) {
+        this.onCinematic(c);
+        this.slowmo = 1.45;
+        // The shock front spreads along the deck while the hull breaks apart.
+        this.fx.ring(c, TEAM[u.side], 8, .92, new THREE.Vector3(0, 1, .22), { width: .4, intensity: .6 });
+      }
+      this.fx.explosion(c, big, u.side === 'player' ? 0x43cdb6 : 0xff7a50);
+      this.fx.debris.shatter(u.material.map === u.dmg.map ? u.dmg : u.base, u.mesh.matrixWorld, c.clone().add(new THREE.Vector3(0, -0.2, -0.5)), u.command ? 9 : 6, this.set.tiers[u.ambit] - 2.0);
+    }
     audio.play('explosion', big);
     this.onShake(u.command ? 1.1 : 0.45);
-    this.onFlash(u.command ? 0.35 : 0.08, u.side === 'player' ? 0xee7d69 : 0xffffff);
+    this.onFlash(u.command ? 0.16 : 0.025, u.side === 'player' ? 0xee7d69 : 0xffffff);
     u.mesh.visible = false;
     u.ring.visible = false;
     u.tag.remove();
-    this.wrecks.push({ pos: c.clone().add(new THREE.Vector3(0, -u.halfHeight * 0.4, 0)), left: 11, acc: 0, big: u.command });
+    if (!this.reduceMotion) this.wrecks.push({ pos: c.clone().add(new THREE.Vector3(0, -u.halfHeight * 0.4, 0)), left: 8, acc: 0, big: u.command });
     this.floater(this.above(u), u.command ? (u.side === 'player' ? 'COMMAND SHIP LOST' : 'FLAGSHIP DOWN!') : 'DESTROYED', 'kill ' + u.side, 1.8);
     for (const [k, t] of [...this.tethers]) if (t.from === u.id || t.to === u.id) this.removeTether(k);
-    if (u.command) { this.onCommandDestroyed(u.side); if (!this.reduceMotion) this.slowmo = 1.6; this.onCinematic(c); }
+    if (u.command) this.onCommandDestroyed(u.side);
     await this.wait(u.command ? 0.9 : 0.4);
   }
 
@@ -1006,6 +1064,7 @@ export class BattleView {
 
   /** Warp-in: every unit streaks in from its own side. */
   async deploy() {
+    if (this.reduceMotion) { audio.play('warp', .65); return; }
     const list = [...this.units.values()];
     list.forEach((u) => { u.root.visible = false; u.tag.style.opacity = '0'; });
     audio.play('warp', 1.2);
@@ -1025,11 +1084,17 @@ export class BattleView {
     await Promise.all(jobs);
   }
 
+  /** A shared visual clock keeps a paused replay (including ocean, guards and
+   * hulls) still. The order queue can keep running with Reduce Motion on. */
+  private sceneTime = 0;
   update(dt: number, t: number) {
     // Hurry when blocks are piling up behind the animation; crawl for a flagship kill.
     this.timeScale = this.queue.length > 3 ? 2.2 : this.queue.length > 1 ? 1.5 : 1;
-    if (this.slowmo > 0) { this.slowmo -= dt; this.timeScale = 0.3; }
+    if (this.reduceMotion) this.slowmo = 0;
+    if (this.slowmo > 0) { if (!this.paused) this.slowmo -= dt; this.timeScale = 0.3; }
     const sdt = this.paused ? 0 : dt * this.timeScale;
+    if (!this.paused && !this.reduceMotion) this.sceneTime += sdt;
+    t = this.sceneTime;
     for (let i = this.tweens.length - 1; i >= 0; i--) {
       const tw = this.tweens[i];
       tw.t += sdt;
@@ -1038,11 +1103,18 @@ export class BattleView {
       if (k >= 1) { this.tweens.splice(i, 1); tw.resolve(); }
     }
     for (const u of this.units.values()) {
-      u.update(sdt, t);
+      u.update(sdt, t, this.reduceMotion);
       // Idle life: engine exhaust aloft, wakes on the water.
-      if (u.destroyed || !u.mesh || !u.root.visible || u.building || u.column === 'planet' || sdt === 0) continue;
+      if (u.destroyed || !u.mesh || !u.root.visible || u.building || u.hidden || this.reduceMotion || sdt === 0) continue;
+      if (u.health * 3 <= u.maxHealth && (u.leak += sdt) > .35) {
+        u.leak = 0;
+        const p = u.center();
+        p.x -= u.halfWidth * u.facing * .46; p.z += .24;
+        this.fx.smoke.spawn({ pos: p, vel: new THREE.Vector3(-u.facing * .6, .98, 0), color: 0x506078, size: .44, grow: 1.5, life: 1.28, heat: .84, cool: 3, opacity: .66 });
+      }
+      if (!u.online || u.dimmed || u.column === 'planet') continue;
       u.exhaust += sdt;
-      const rate = u.ambit === 'space' || u.ambit === 'air' ? 0.07 : u.ambit === 'water' ? 0.16 : 0;
+      const rate = u.ambit === 'space' || u.ambit === 'air' ? 0.07 : u.ambit === 'water' && this.set.hasSea ? 0.16 : 0;
       if (!rate || u.exhaust < rate) continue;
       u.exhaust = 0;
       const p = u.root.position.clone(); p.y += u.pivot.position.y;
@@ -1050,8 +1122,10 @@ export class BattleView {
         p.x += (Math.random() - 0.5) * u.halfWidth * 1.6; p.y -= u.halfHeight * 0.45; p.z += 0.6;
         this.fx.particles.spawn({ pos: p, vel: new THREE.Vector3(-u.facing * 0.6, 0.1, 0.3), color: 0xbfe0ff, size: 0.22, life: 0.9, drag: 1.5 });
       } else {
-        p.x -= u.facing * u.halfWidth * 0.95; p.y += (Math.random() - 0.5) * u.halfHeight * 0.3;
-        this.fx.particles.spawn({ pos: p, vel: new THREE.Vector3(-u.facing * (1.5 + Math.random()), (Math.random() - 0.5) * 0.2, 0), color: u.side === 'player' ? 0x5fe8d0 : 0xff8a6a, size: u.command ? 0.42 : 0.3, life: 0.35, drag: 2 });
+        p.x -= u.facing * u.halfWidth * .93; p.y -= u.facing * u.halfWidth * u.pivot.rotation.z;
+        const size = (u.command ? .55 : .36) * (u.selected ? 1.2 : 1);
+        const color = u.side === 'player' ? 0x48eaff : 0xff7a55;
+        this.fx.particles.spawn({ pos: p, vel: new THREE.Vector3(-u.facing * 3, 0, 0), color, size, aspect: 1.85, grow: -.36, life: .32, drag: 2, hot: .28 });
       }
     }
     this.refreshBadges();
@@ -1072,14 +1146,23 @@ export class BattleView {
       }
     }
     this.updateMarks(t);
+    if (this.intent && (this.intent.a.destroyed || this.intent.b.destroyed)) this.clearIntent();
     if (this.intent) {
+      // Follow a banking hull and a layout change without replacing the geometry.
+      const { a, b, line, reticle } = this.intent;
+      const from = a.muzzle(this.tmp), to = b.center(reticle.position);
+      const { position, lineDistance } = line.geometry.attributes;
+      position.setXYZ(0, from.x, from.y, from.z);
+      position.setXYZ(1, to.x, to.y, to.z);
+      lineDistance.setX(1, from.distanceTo(to));
+      position.needsUpdate = lineDistance.needsUpdate = true;
       const k = 0.5 + 0.5 * Math.sin(t * 10);
       this.intent.mat.opacity = 0.45 + k * 0.5;
       this.intent.rmat.uniforms.uTime.value = t;
       this.intent.reticle.scale.setScalar(1.05 - k * 0.08);
       this.intent.reticle.quaternion.copy(this.camera.quaternion);
     }
-    this.set.update(sdt, t);
+    this.set.update(sdt, t, this.reduceMotion);
     this.fx.update(sdt);
     this.updateOverlay(sdt);
   }

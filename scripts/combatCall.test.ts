@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { recordsOf, type RawShot } from '../src/chain/combat';
+import { callPath, explainVolley, firstImpact, pivotal, sightline } from '../src/game/combatCall';
+
+const [receipt] = recordsOf(JSON.parse(readFileSync(new URL('./fixtures/attack-tx.json', import.meta.url), 'utf8')));
+const a = receipt.attack, s = a.eventAttackShotDetail[0];
+const record = (updates: Partial<RawShot>) => ({ ...receipt, attack: { ...a,
+  eventAttackShotDetail: [{ ...s, blocked: false, blockerDestroyed: false, ...updates }] } });
+assert.equal(firstImpact(a), 'Guard');
+assert.match(explainVolley(a).words, /High Altitude Interceptor blocked the shot and fell/);
+const before = sightline(a);
+assert.equal(before.eventAttackShotDetail.length, 1);
+assert.equal(before.eventAttackShotDetail[0].blocked, false);
+assert.deepEqual(before.eventAttackShotDetail[0].eventAttackDefenderCounterDetail, []);
+assert.equal(s.blocked, true);
+assert.equal(callPath(receipt), '/combat/' + receipt.hash + '/call/0');
+assert.equal(callPath({ ...receipt, evt: 17 }), '/combat/' + receipt.hash + '/call/17');
+const hit = record({ damage: '2', targetHealthAfter: '1' }), off = record({ damage: '0', evadedByPlanetaryDefenses: true });
+assert.equal(firstImpact(hit.attack), 'Target');
+assert.equal(firstImpact(off.attack), 'Neither');
+assert.match(explainVolley(off.attack).words, /intercepted/);
+const burst = { ...a, eventAttackShotDetail: [{ ...hit.attack.eventAttackShotDetail[0], damage: '0', targetHealthAfter: '3' }, ...hit.attack.eventAttackShotDetail] };
+assert.equal(firstImpact(burst), 'Target', 'look at volley aggregate instead of projectile placeholders');
+const lost = record({ targetStructTypeId: '1', targetDestroyed: true });
+assert.equal(pivotal([off, lost, receipt]), 1);
+assert.equal(pivotal([lost, off, lost]), 2);
+assert.equal(pivotal([hit, receipt, off]), 1);
+assert.equal(firstImpact({ ...a, eventAttackShotDetail: [] }), null);
+assert.equal(firstImpact(record({ damage: undefined }).attack), null);
+console.log('Recorded turning points passed');

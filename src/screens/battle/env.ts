@@ -23,7 +23,8 @@ export const portraitField = () => window.innerWidth <= 760 && window.innerHeigh
 export const fieldHalfWidth = () => (FIELD.compact ? 16.2 : 22.5);
 
 export function slotX(side: 'player' | 'enemy', slot: number, command: boolean): number {
-  const x = FIELD.compact ? (command ? 13.25 : 2.4 + slot * 2.55) : command ? 19.4 : 4.4 + slot * 3.75;
+  // Keep room between opposing bows on phones. The fourth slot stays put.
+  const x = FIELD.compact ? (command ? 13.25 : 2.85 + slot * 2.4) : command ? 19.4 : 4.4 + slot * 3.75;
   return side === 'player' ? -x : x;
 }
 
@@ -95,12 +96,12 @@ export const SUN_DIR = new THREE.Vector3(-0.55, 0.45, -0.7).normalize();
  * faces read, the sun behind them as a hot rim, a cool fill from the right, and a dim sky. */
 export function addBattleLights(scene: THREE.Scene) {
   scene.background = new THREE.Color(0x05070b);
-  scene.add(new THREE.HemisphereLight(0x8ea4d6, 0x2b1f1c, 0.85));
-  const key = new THREE.DirectionalLight(0xffe2c4, 2.1);
+  scene.add(new THREE.HemisphereLight(0x96b9ff, 0x382133, 0.87));
+  const key = new THREE.DirectionalLight(0xffe9dd, 1.92);
   key.position.set(-14, 18, 30);
-  const sun = new THREE.DirectionalLight(0xfff0dc, 2.6);
+  const sun = new THREE.DirectionalLight(0xccecff, 3.05);
   sun.position.copy(SUN_DIR).multiplyScalar(40);
-  const fill = new THREE.DirectionalLight(0x6f8dff, 1.1);
+  const fill = new THREE.DirectionalLight(0xff9561, 1.38);
   fill.position.set(18, 3, -12);
   scene.add(key, sun, fill);
 }
@@ -199,17 +200,18 @@ export class BattleSet {
     this.scenery.paint(opts.palette, !!opts.spent);
   }
 
+  get hasSea() { return !this.look.spent; }
   /** The sea's swell at a point (for hulls riding it). */
   waveAt(x: number, z: number, t: number) { return this.scenery.waveAt(x, z, t); }
 
   pulse(a: Ambit, amount = 1) { this.pulses[a] = Math.min(1.5, this.pulses[a] + amount); }
 
-  update(dt: number, t: number) {
+  update(dt: number, t: number, still = false) {
     for (const a of AMBITS) {
       this.pulses[a] *= Math.exp(-dt * 3);
       this.scenery.pulse(a, this.pulses[a]);
     }
-    this.scenery.update(dt, t);
-    this.world.update(dt, t);
+    this.scenery.update(still ? 0 : dt, t);
+    this.world.update(still ? 0 : dt, t);
   }
 }
