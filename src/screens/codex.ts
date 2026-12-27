@@ -1,4 +1,4 @@
-/* The Codex: every struct type on chain, as an extruded pixel model on a
+/* The Codex: every struct type on chain, as a working miniature on a
  * holographic pedestal, with its full mechanics and computed matchups —
  * what it can hit, what can hit it, and what it shrugs off. */
 import '../styles/dc-lab.css';
@@ -25,6 +25,7 @@ import { bakeEpoch, createNebulaSky, createStarfield, tickSpace } from '../gfx/s
 import { encodeBattle, fits, layout, unitId } from '../sim/fleets';
 import { STRUCT_LORE } from '../data/lore';
 import { Effects } from '../gfx/fx';
+import { fitTurntable, contactPrint } from '../gfx/hull/turntable';
 
 /** The turntable's front: nose to the right, turned a little toward you (as the portraits are). */
 const FRONT = -0.35;
@@ -35,13 +36,15 @@ const frontOf = (a: number) => Math.round((a - FRONT) / TAU) * TAU + FRONT;
 export class CodexScreen implements Screen {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 2000);
-  readonly bloom = { strength: 0.8, radius: 0.55, threshold: 0.55 };
+  readonly bloom = { strength: 0.42, radius: 0.38, threshold: 1.08 };
   private sky: THREE.Object3D[];
   private pedestal = new THREE.Group();
   private holder = new THREE.Group();
   /** The turntable's plane, tipped toward you so the hull's deck shows as it turns. */
   private tip = new THREE.Group();
   private mesh: THREE.Mesh | null = null;
+  private shadow?: ReturnType<typeof contactPrint>;
+  private mechanicalTime = { value: 0 };
   /** The hull model behind `mesh` (what comes apart when the next type arrives). */
   private meshModel: HullModel | null = null;
   /** Shared by every stage shader: clock, the display's accent (ambit, or hostile coral), the
@@ -50,8 +53,6 @@ export class CodexScreen implements Screen {
     uTime: { value: 0 }, uColor: { value: new THREE.Color(0x94a4e4) }, uRim: { value: new THREE.Color(0x43cdb6) },
     uDmg: { value: 0 }, uRot: { value: 0 }, uShow: { value: 99 }, uMotion: { value: 1 },
   };
-  /** The hologram skin laid over whichever hull is on the pedestal (raster, scan sweep, interference). */
-  private holoMat: THREE.ShaderMaterial;
   private floor: Reflector;
   private rimLight: THREE.SpotLight;
   /** The pedestal's metal and the prefiltered studio it mirrors (a render target: rebaked after a lost context). */
@@ -65,9 +66,12 @@ export class CodexScreen implements Screen {
   private typeId = 1;
   private faction: Faction = 'player';
   private damaged = false;
-  private drag: { x: number; rot: number } | null = null;
-  private spin = 0;
-  private targetRot = 0;
+  private drag: { id: number; x: number; y: number; rot: number; tip: number } | null = null;
+  private inspecting = false;
+  private zoom = 1;
+  private tilt = .36;
+  private spin = FRONT;
+  private targetRot = FRONT;
   /** The turntable's heading (it turns slowly; a drag turns it any way), and the drag's clock. */
   private rest = FRONT;
   private loadToken = 0;
@@ -84,9 +88,9 @@ export class CodexScreen implements Screen {
     /* Three-point light, museum style: a warm key high left, a cool fill low right, the faction
      * rim from behind to cut the silhouette out of the dark (the emitter's up-light on the belly
      * is the hull material's bounce, set per hull). */
-    this.scene.add(new THREE.HemisphereLight(0x9fb4d8, 0x0a0c12, 0.22));
-    const key = new THREE.DirectionalLight(0xfff0e0, 2.1);
-    key.position.set(-5, 7, 8);
+    this.scene.add(new THREE.HemisphereLight(0xd4e3ff, 0x3c3045, 0.78));
+    const key = new THREE.DirectionalLight(0xffeed5, 2.32);
+    key.position.set(-4, 8, 4);
     const fill = new THREE.DirectionalLight(0x7f9cff, 0.45);
     fill.position.set(7, 1.5, 5);
     // Rims are spots held on the hull, so the polished deck never catches them.
@@ -97,7 +101,7 @@ export class CodexScreen implements Screen {
       this.scene.add(l, l.target);
       return l;
     };
-    this.rimLight = spot(0x43cdb6, 2.4, 3.5, 2.6, -9, 0.21);
+    this.rimLight = spot(0x43cdb6, 1.52, 3.5, 2.6, -9, 0.21);
     spot(0xbfd2ff, 1.6, -7.5, 1.8, -6, 0.24);
     this.scene.add(key, fill);
 
@@ -113,7 +117,7 @@ export class CodexScreen implements Screen {
     shaft.renderOrder = 1;
     this.scene.add(shaft);
     // Haze banked along the far horizon, so the deck ends in light rather than a hard edge.
-    const haze = new THREE.Mesh(new THREE.CylinderGeometry(70, 70, 40, 96, 1, true).translate(0, 17.7, 0),
+    const haze = new THREE.Mesh(new THREE.CylinderGeometry(70, 70, 56, 96, 1, true).translate(0, 9.7, 0),
       stageMaterial(this.u, HAZE_FRAG, {}, STAGE_VERT, { side: THREE.BackSide, polygonOffset: false }));
     haze.renderOrder = -5;
     this.scene.add(haze);
@@ -132,7 +136,6 @@ export class CodexScreen implements Screen {
     this.floor.renderOrder = -1;
     this.scene.add(this.floor);
 
-    this.holoMat = stageMaterial(this.u, HOLO_FRAG, { uMap: { value: null }, uH: { value: 1 } }, HOLO_VERT);
     this.scene.add(this.pedestal);
     this.tip.rotation.x = 0.36;
     this.tip.add(this.holder);
@@ -163,6 +166,14 @@ export class CodexScreen implements Screen {
     this.timers.clear();
     this.loadToken++;
     this.firing = false;
+    this.disposeShadow();
+    this.inspecting = false;
+    this.zoom = 1;
+    this.drag = null;
+    this.tilt = this.tip.rotation.x = .36;
+    this.camera.zoom = 1;
+    this.camera.position.set(0,2.2,12.4);
+    this.camera.lookAt(0,-.6,0);
     if (this.dummy) this.dummy.visible = false;
     this.root.remove();
   }
@@ -187,6 +198,7 @@ export class CodexScreen implements Screen {
     const w = window.innerWidth, hgt = window.innerHeight;
     // The deck's mirror renders at half resolution: it is blurred anyway.
     this.floor.getRenderTarget().setSize(Math.max(256, Math.round(w * PIXEL_RATIO.value * 0.5)), Math.max(256, Math.round(hgt * PIXEL_RATIO.value * 0.5)));
+    if (this.inspecting) { this.frameInspection(); return; }
     const mode = this.layoutMode();
     // The side layout's detail column and portrait strip, margins included (dc-lab.css).
     const SIDE_W = 276, STRIP_H = 148, TOP = 52;
@@ -446,8 +458,19 @@ export class CodexScreen implements Screen {
   }
 
   /* ── Showcase ─────────────────────────────────────────────────────────── */
+  private disposeShadow() {
+    this.shadow?.removeFromParent();
+    this.shadow?.material.map?.dispose();
+    this.shadow?.material.dispose();
+    this.shadow?.geometry.dispose();
+    this.shadow = undefined;
+  }
+
   private async show(typeId: number, animate: boolean) {
     this.typeId = typeId;
+    const inspectName = this.root.querySelector('.cx-ident');
+    if (inspectName) inspectName.textContent = TYPES_BY_ID[typeId].type;
+    animate = animate && !this.engine.reduceMotion && !this.inspecting;
     // Only while the codex is still where the user is going (a quick click away mid-fade must win).
     if (currentRoute().startsWith('/codex')) replaceRoute('/codex/' + typeId);
     this.root.querySelectorAll('.codex-item').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.id === String(typeId)));
@@ -462,19 +485,21 @@ export class CodexScreen implements Screen {
       (this.mesh.material as THREE.Material).dispose();
     }
     const mat = hullFxMaterial(model);
+    mat.envMap = this.env;
+    mat.envMapIntensity = .47;
+    mat.roughness = .49;
+    mat.emissiveIntensity = 1.15;
+    fitTurntable(typeId, model, mat, this.mechanicalTime);
     this.mesh = new THREE.Mesh(model.geometry, mat);
     this.meshModel = model;
+    this.disposeShadow();
+    if ([8,9,10,14,15,18,19,20,21,22].includes(typeId)) this.mesh.add(this.shadow = contactPrint(model, typeId<=10));
     // Sized by its widest turn: length, depth or height.
-    const k = 2.7 / Math.max(model.width, model.height, model.depth);
+    const k = 3.06 / Math.max(model.width, model.height, model.depth);
     this.mesh.scale.setScalar(k);
     this.mesh.position.y = 0.2;
     this.holder.add(this.mesh);
-    // The hologram skin rides the same geometry (and transform) as a child.
-    this.holoMat.uniforms.uMap.value = model.map;
-    this.holoMat.uniforms.uH.value = model.height;
-    const skin = new THREE.Mesh(model.geometry, this.holoMat);
-    skin.renderOrder = 2;
-    this.mesh.add(skin);
+    if (this.inspecting) this.frameInspection();
     const amb = ambitsOf(t.possibleAmbit)[0] || 'space';
     const color = new THREE.Color(this.faction === 'enemy' ? 0xee7d69 : AMBIT_COLOR[amb as Ambit]);
     const rim = new THREE.Color(this.faction === 'enemy' ? 0xee6c58 : 0x43cdb6);
@@ -482,16 +507,16 @@ export class CodexScreen implements Screen {
     this.u.uRim.value.copy(rim);
     this.u.uDmg.value = this.damaged ? 1 : 0;
     this.u.uMotion.value = this.engine.reduceMotion ? 0 : 1;
-    this.u.uShow.value = 0;
+    this.u.uShow.value = this.engine.reduceMotion || this.inspecting ? 2 : 0;
     this.rimLight.color.copy(rim);
     // The emitter lights the hull's belly (the hull material's bounce knob), and the hull
     // materialises out of its hologram scan.
     const pu = mat.userData.hull as { uBounce?: { value: THREE.Color }; uHolo?: { value: number }; uShade?: { value: number } } | undefined;
-    // The stage blooms from 0.55: white paint would glow.
-    if (pu?.uShade) pu.uShade.value = 0.6;
-    pu?.uBounce?.value.copy(color).multiplyScalar(0.28);
+    mat.userData.hull.uRimStrength.value = .19;
+    if (pu?.uShade) pu.uShade.value = .91;
+    pu?.uBounce?.value.copy(color).multiplyScalar(.14);
     this.holoIn = pu?.uHolo ?? null;
-    if (this.holoIn) this.holoIn.value = 1;
+    if (this.holoIn) this.holoIn.value = this.u.uShow.value ? 0 : 1;
     if (animate) {
       audio.play('warp', 0.6);
       this.fx.ring(new THREE.Vector3(0, -1.75, 0), color, 2.5, 0.7, new THREE.Vector3(0, 1, 0));
@@ -657,7 +682,7 @@ export class CodexScreen implements Screen {
       const watch = last;
       if (watch) el.append(h('button', { class: 'btn ghost mini', style: 'align-self:flex-start', title: 'Watch it fight', onclick: () => { audio.play('select'); this.navigate('/combat/' + watch); } }, h('span', { html: icon('play', 12) }), 'Watch'));
       this.fitDetail();
-    }).catch(() => el.replaceChildren(head(), h('div', { class: 't-tiny c-hint' }, 'The combat archive could not be read.')));
+    }).catch(() => el.replaceChildren(head(), h('div', { class: 't-tiny c-hint' }, 'Combat archive unavailable.')));
     return el;
   }
 
@@ -744,19 +769,115 @@ export class CodexScreen implements Screen {
   }
 
   /* ── Input: drag to turn the model ───────────────────────────────────── */
+  private frameInspection() {
+    const w = innerWidth, h = innerHeight;
+    this.camera.position.set(0,.2,12.5);
+    this.camera.lookAt(0,.2,0);
+    this.camera.clearViewOffset();
+    const m = this.meshModel;
+    // Size once for the whole orbit. Tall buildings can span much more
+    // than their nominal height after they tip toward the viewer.
+    const diameter = m ? 6.12*m.geometry.boundingSphere!.radius / Math.max(m.width,m.height,m.depth) : 3;
+    this.camera.zoom = Math.min(w*.93, Math.max(112,h-194)) / h * 7.02 / diameter * this.zoom;
+    this.camera.updateProjectionMatrix();
+  }
+
   private bindInput() {
     const c = this.engine.canvas;
-    const down = (e: PointerEvent) => { this.drag = { x: e.clientX, rot: this.targetRot }; c.style.cursor = 'grabbing'; };
+    const zoom = (k: number) => {
+      this.zoom = clamp(this.zoom*k, .65, 2.5);
+      this.frameInspection();
+    };
+    const button = (id: string, label: string, text: string, onclick: () => void) =>
+      h('button', { class: 'btn', 'data-k': 'cx:' + id, 'aria-label': label, title: label, onclick }, text);
+    const change = (step: number) => {
+      const i = STRUCT_TYPES.findIndex(t => t.id === this.typeId);
+      void this.show(STRUCT_TYPES[(i + step + STRUCT_TYPES.length) % STRUCT_TYPES.length].id, false);
+    };
+    const open = button('inspect','Inspect model','Inspect', () => {
+      this.inspecting = true;
+      this.u.uShow.value = 2;
+      this.rest = this.targetRot = frontOf(this.spin+.25)-.25;
+      this.root.classList.add('inspecting');
+      this.tilt = .52;
+      this.frameInspection();
+      close.focus({ preventScroll: true });
+    });
+    const close = button('back','Back to Codex','Back', () => {
+      this.inspecting = false;
+      this.root.classList.remove('inspecting');
+      this.tilt = .36;
+      this.zoom = this.camera.zoom = 1;
+      this.camera.position.set(0,2.2,12.4);
+      this.camera.lookAt(0,-.6,0);
+      this.resize();
+      this.root.querySelector('.cx-item.active')?.scrollIntoView({ block:'nearest', inline:'nearest' });
+      open.focus({ preventScroll:true });
+    });
+    this.root.append(open,
+      h('div', { class: 'cx-inspect-head' }, h('b', { class:'cx-ident', 'aria-live':'polite' }), close),
+      h('div', { class: 'cx-lens' },
+        button('prev','Previous unit','‹', () => change(-1)),
+        button('out','Zoom out','−', () => zoom(1/1.2)),
+        button('reset','Reset view','Reset', () => {
+          this.tilt = .52;
+          this.rest = this.targetRot = frontOf(this.spin+.25)-.25;
+          zoom(1/this.zoom);
+        }),
+        button('in','Zoom in','+', () => zoom(1.2)),
+        button('next','Next unit','›', () => change(1))));
+    const touches = new Map<number, PointerEvent>();
+    const distance = () => {
+      const [a,b] = touches.values();
+      return Math.max(10, Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY));
+    };
+    let spread = 0;
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || touches.size >= (this.inspecting ? 2 : 1)) return;
+      touches.set(e.pointerId, e);
+      c.setPointerCapture(e.pointerId);
+      if (touches.size === 2) { spread = distance(); return; }
+      this.drag = { id:e.pointerId, x:e.clientX, y:e.clientY, rot:this.targetRot, tip:this.tilt };
+      c.style.cursor = 'grabbing';
+    };
     const move = (e: PointerEvent) => {
       if (!this.drag) { c.style.cursor = 'grab'; return; }
+      if (!touches.has(e.pointerId)) return;
+      touches.set(e.pointerId, e);
+      if (touches.size === 2) {
+        const d = distance();
+        if (this.inspecting) zoom(d/spread);
+        spread = d;
+        return;
+      }
       this.targetRot = this.drag.rot + (e.clientX - this.drag.x) * 0.01;
+      if (this.inspecting) this.tilt = clamp(this.drag.tip + (e.clientY-this.drag.y) * .009, -1.52, 1.52);
     };
-    // Let go: the turntable carries on from where the drag left it.
-    const up = () => { if (this.drag) this.rest = this.targetRot; this.drag = null; c.style.cursor = 'grab'; };
+    const up = (e: PointerEvent) => {
+      if (!touches.delete(e.pointerId)) return;
+      const [other] = touches.values();
+      if (other) this.drag = {id:other.pointerId, x:other.clientX, y:other.clientY, rot:this.targetRot, tip:this.tilt};
+      else { this.rest = this.targetRot; this.drag = null; c.style.cursor = 'grab'; }
+    };
+    const wheel = (e: WheelEvent) => {
+      if (!this.inspecting || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      zoom(Math.exp(-clamp(e.deltaY, -150, 150)*.002));
+    };
     /* Arrows step through the units, but only from the stage itself or the unit list: on a button in
      * the detail panel they are the pad's to move between controls, and a window on top (Settings,
      * a confirm) keeps them. The cursor follows the unit to its tile. */
     const key = (e: KeyboardEvent) => {
+      if (this.inspecting && !e.defaultPrevented && !document.querySelector('.modal-back,.hub-menu,.more-menu') &&
+          (this.root.contains(document.activeElement) || document.activeElement === c || document.activeElement === document.body)) {
+        if (e.key === 'Escape') { e.preventDefault(); close.click(); return; }
+        if (e.key.startsWith('Arrow') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') this.targetRot = this.rest += e.key === 'ArrowLeft' ? -.3 : .3;
+          else this.tilt = clamp(this.tilt + (e.key === 'ArrowUp' ? .2 : -.2), -1.52, 1.52);
+          return;
+        }
+      }
       if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key) || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       // Matchups is up: the arrows are its own (and the units beneath stay put).
       if (this.root.querySelector('.codex-matrix')) return;
@@ -772,11 +893,15 @@ export class CodexScreen implements Screen {
       if (tile) { tile.focus({ preventScroll: true }); tile.scrollIntoView({ block: 'nearest', inline: 'center' }); }
     };
     c.addEventListener('pointerdown', down);
+    c.addEventListener('wheel', wheel, {passive:false});
+    c.addEventListener('lostpointercapture', up);
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('keydown', key);
     this.cleanup.push(() => {
       c.removeEventListener('pointerdown', down);
+      c.removeEventListener('wheel', wheel);
+      c.removeEventListener('lostpointercapture', up);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('keydown', key);
@@ -792,24 +917,31 @@ export class CodexScreen implements Screen {
       this.env?.dispose();
       this.env = this.metal.envMap = studioEnvironment(this.engine.renderer);
       this.metal.needsUpdate = true;
+      if (this.mesh) {
+        const mat = this.mesh.material as THREE.MeshStandardMaterial;
+        mat.envMap = this.env;
+        mat.needsUpdate = true;
+      }
     }
     this.u.uMotion.value = this.engine.reduceMotion ? 0 : 1;
     tickSpace(this.sky, t);
     this.u.uTime.value = t;
     this.u.uShow.value += dt;
+    if (!this.engine.reduceMotion && !this.firing) this.mechanicalTime.value += dt;
     if (this.holoIn) this.holoIn.value = 1 - THREE.MathUtils.smoothstep(this.u.uShow.value, 0.15, 1.1);
     if (!this.drag) {
       // A slow turn on the pedestal: the hulls are solid, every side is worth seeing. It holds
       // front-on, three-quarters, while it test-fires and with reduced motion.
-      const still = this.firing || this.engine.reduceMotion;
-      if (still) this.rest = damp(this.rest, frontOf(this.rest), 2.5, dt);
-      else this.rest += dt * 0.32;
+      if (this.firing && !this.inspecting) this.rest = damp(this.rest, frontOf(this.rest), 2.5, dt);
+      else if (!this.inspecting && !this.engine.reduceMotion) this.rest += dt * .24;
       this.targetRot = this.rest;
     }
-    this.spin = damp(this.spin, this.targetRot, 6, dt);
+    const speed = this.drag ? 26 : 10;
+    this.spin = this.engine.reduceMotion ? this.targetRot : damp(this.spin, this.targetRot, speed, dt);
+    this.tip.rotation.x = this.engine.reduceMotion ? this.tilt : damp(this.tip.rotation.x, this.tilt, speed, dt);
     this.u.uRot.value = this.spin;
     this.holder.rotation.y = this.spin;
-    this.holder.position.y = Math.sin(t * 1.2) * 0.08;
+    this.holder.position.y = this.engine.reduceMotion || this.inspecting || this.shadow ? 0 : Math.sin(t*1.2)*.055;
     if (this.dummy?.visible) { this.dummy.rotation.y += dt * 1.5; this.dummy.rotation.x += dt * 0.7; }
     // A damaged hull spits the odd spark from its own plating.
     const m = this.meshModel;
@@ -841,9 +973,9 @@ const STAGE_HEAD = /* glsl */ `
     float aa = px / max(r, 1e-3) / 6.2831853 * n;
     return 1.0 - smoothstep(w - aa, w + aa, abs(fract(t + 0.5) - 0.5));
   }
-  /* A damaged display stutters. */
-  // A damaged stage stutters — unless the viewer asked for reduced motion.
-  float flicker() { return 1.0 - uDmg * uMotion * 0.45 * step(0.82, hash(floor(uTime * 14.0))); }
+  /* A damaged projector dims smoothly. */
+  // A damaged projector dims smoothly.
+  float flicker() { return 1.0 - uDmg * uMotion * .17 * pow(.5+.5*sin(uTime*3.2), 4.); }
 `;
 
 const STAGE_VERT = /* glsl */ `
@@ -954,9 +1086,9 @@ const HAZE_FRAG = /* glsl */ `
   varying vec3 vW;
   void main() {
     float y = vW.y + 2.3;
-    float band = exp(-max(y, 0.0) * 0.1) * smoothstep(-1.0, 3.0, y);
+    float band = exp(-max(y, 0.0) * 0.1) * smoothstep(-13.0, 4.0, y);
     vec3 d = normalize(vW);
-    float behind = smoothstep(0.2, -0.9, d.z);
+    float behind = 1.-smoothstep(-0.9, 0.2, d.z);
     vec3 c = mix(vec3(0.05, 0.07, 0.13), vec3(0.11, 0.06, 0.15), 0.5 + 0.5 * sin(atan(d.z, d.x) * 2.0 + 1.3));
     c += uColor * 0.06 * behind;
     gl_FragColor = vec4(c * band * 0.38, 1.0);
@@ -1042,43 +1174,6 @@ const MOTE_FRAG = /* glsl */ `
     float d = length(gl_PointCoord - 0.5);
     float a = smoothstep(0.5, 0.0, d);
     gl_FragColor = vec4(mix(uColor, vec3(1.0), 0.55) * a * a * vA * 1.2 * uK, 1.0);
-  }
-`;
-
-/* The hologram skin over the hull: fine raster in world height, a calibration sweep climbing
- * it every few seconds, an arrival sweep, the faction rim on its edges, and interference. */
-const HOLO_VERT = /* glsl */ `
-  uniform float uH;
-  varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vH; varying float vY;
-  void main() {
-    vUv = uv; vH = position.y / max(uH, 1e-3) + 0.5;
-    vec4 w = modelMatrix * vec4(position, 1.0);
-    vY = w.y;
-    vN = normalize(mat3(modelMatrix) * normal);
-    vV = normalize(cameraPosition - w.xyz);
-    gl_Position = projectionMatrix * viewMatrix * w;
-  }
-`;
-const HOLO_FRAG = /* glsl */ `
-  uniform sampler2D uMap;
-  varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vH; varying float vY;
-  void main() {
-    vec4 tex = texture2D(uMap, vUv);
-    if (tex.a < 0.5) discard;
-    float lum = dot(tex.rgb, vec3(0.3, 0.59, 0.11));
-    float lines = pow(max(0.5 + 0.5 * sin(vY * 150.0 - uTime * 2.5), 0.0), 8.0);
-    float s = fract(uTime * 0.15) * 1.6 - 0.3;
-    float d = vH - s;
-    float front = exp(-d * d * 3000.0);
-    float wake = d < 0.0 ? exp(d * 9.0) : 0.0;
-    float m = clamp(uShow / 0.75, 0.0, 1.0);
-    float dm = vH - m * 1.25 + 0.1;
-    float arrive = (1.0 - m) * (exp(-dm * dm * 600.0) * 3.0 + (dm < 0.0 ? exp(dm * 5.0) * 0.8 : 0.0));
-    float fres = pow(clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0), 3.0);
-    float slot = floor(uTime * 7.0);
-    float glitch = step(0.94 - uDmg * 0.3, hash(slot)) * step(abs(vH - hash(slot + 3.1)), 0.03 + 0.06 * hash(slot + 7.7)) * uMotion;
-    vec3 c = uColor * ((0.03 + lines * 0.1 + front * 1.4 + wake * 0.08 + glitch * 0.5) * (0.3 + lum) + arrive) + uRim * fres * 0.2;
-    gl_FragColor = vec4(c * flicker(), 1.0);
   }
 `;
 

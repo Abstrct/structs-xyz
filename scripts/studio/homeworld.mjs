@@ -14,6 +14,7 @@ if (shots) mkdirSync(shots, { recursive:true });
 // The return review needs fresh evidence. Keep the node's fleet position
 // independent of the local empire, so it can move while the review is open.
 function observing() {
+  localStorage.setItem('structs.muted', '1');
   const fallback = window.fetch.bind(window);
   const home = window.homeTest = { position:'2-80', reads:[], writes:0 };
   window.fetch = async (request, init) => {
@@ -89,7 +90,7 @@ async function run(base, view) {
     const { w, overflow, tiny } = await read(`(() => {
       const boxes = [lf, world, $('.lf-wrap'), $('.lf-hud'), $('.lf-stage'), $('.lf-brief'),
         $('.confirm-back .modal')].filter(el => el?.clientWidth);
-      const controls = [...document.querySelectorAll('.lf button,.confirm-back button')].filter(el => el.getClientRects().length);
+      const controls = [...document.querySelectorAll('.lf button,.lf select,.confirm-back button')].filter(el => el.getClientRects().length);
       return { w:innerWidth, overflow:boxes.filter(el => el.scrollWidth > el.clientWidth + 1)
           .map(el => [el.className, el.scrollWidth - el.clientWidth]),
         tiny:controls.filter(el => el.offsetWidth < 40 || el.offsetHeight < 40)
@@ -238,9 +239,33 @@ async function run(base, view) {
     }
     await station('depot');
     await wait("!!get('go:/economy/depot')");
+    assert.equal(await read("get('track:depot').querySelector('small').textContent"), 'Build or trade');
+    assert.deepEqual(await read("[...document.querySelectorAll('.lf-actions button')].map(b=>b.dataset.k)"),
+      ['preview-3', 'go:/economy/depot/12-5-buy', 'go:/economy/depot/12-5-sell']);
+    await frame('shipyard');
+    if (view.mobile) {
+      for (const [width,height] of [[320,568],[640,480],[390,844]]) {
+        await rotate(width,height);
+        await frame('shipyard');
+        assert.equal(await read("get('preview-3').offsetTop"), await read("get('go:/economy/depot/12-5-sell').offsetTop"));
+      }
+    }
     await tap('preview-3');
-    await wait("!!get('hull-4') && !!get('back')");
+    await wait("!!get('hull-design') && !!get('back')");
+    await read("get('hull-design').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',cancelable:true,bubbles:true}))");
+    await wait("get('hull-design')?.value==='4' && document.activeElement===get('hull-design')");
+    assert.deepEqual(await read("[...get('hull-design').options].map(o=>Number(o.value))"), Array.from({length:12}, (_,i)=>i+2));
+    await read("(() => { const s=get('hull-design'); s.value='9'; s.dispatchEvent(new Event('change')); })()");
+    await wait("get('hull-design')?.value==='9' && $('.lf-stage h1').textContent==='Tank'");
+    await wait("home.last.pads[2].type === 9 && get('build-9-123:land:1-9')?.offsetWidth");
+    await frame('manufacture');
     await tap('back');
+    await patch("p.guildId=''");
+    await wait("!!get('preview-3') && !get('go:/economy/depot/12-5-buy') && !get('go:/economy/depot/12-5-sell')");
+    await patch("p.guildId='0-5'");
+    await patch("p.structs.get('5-10').online=false");
+    await wait("get('on-5-10')?.offsetWidth && get('preview-3') && get('go:/economy/depot/12-5-sell')");
+    await patch("p.structs.get('5-10').online=true");
     assert.equal(await read('f.orders.length'), 0, 'Leaving the yard preview enqueued a build');
     await station('raid');
     await frame('fleet');

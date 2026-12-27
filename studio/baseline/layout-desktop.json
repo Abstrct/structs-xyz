@@ -1,39 +1,11 @@
 {
  "/": {
-  "div.galaxy-left.panel#1": [
-   16,
-   60,
-   300,
-   780,
-   14
-  ],
-  "div.panel-head#1": [
-   18,
-   62,
-   296,
-   46,
-   14
-  ],
-  "div.galaxy-right.panel.shut#1": [
-   1084,
-   60,
-   340,
-   50,
-   14
-  ],
-  "button.dw-feed-head.panel-head#1": [
-   1086,
-   62,
-   336,
-   46,
-   14
-  ],
-  "div.dc-logo#1": [
-   279,
-   304,
-   881,
-   158,
-   14
+  "h1.dc-logo#1": [
+   79,
+   318,
+   576,
+   127,
+   28
   ]
  },
  "/galaxy#hud": {
@@ -41,13 +13,13 @@
    16,
    60,
    300,
-   780,
+   388,
    14
   ],
   "div.panel-head#1": [
-   18,
-   62,
-   296,
+   17,
+   61,
+   298,
    46,
    14
   ],
@@ -55,13 +27,13 @@
    1084,
    60,
    340,
-   50,
+   48,
    14
   ],
   "button.dw-feed-head.panel-head#1": [
-   1086,
-   62,
-   336,
+   1085,
+   61,
+   338,
    46,
    14
   ],
@@ -74,123 +46,88 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.active.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
  "/planet/2-1": {
-  "div.panel.planet-left.player#1": [
-   16,
-   60,
-   320,
-   684,
+  "div.enemy.panel.planet-error#1": [
+   460,
+   245,
+   520,
+   229,
    14
   ],
-  "div.dcb-head.panel-head#1": [
-   18,
-   62,
-   316,
-   42,
-   14
-  ],
-  "div.panel.planet-right#1": [
-   1140,
-   60,
-   284,
-   170,
-   14
-  ],
-  "div.dcb-head.panel-head#2": [
-   1142,
-   62,
-   280,
-   42,
-   14
-  ],
-  "div.dcb-head.panel-head#3": [
-   1142,
-   148,
-   280,
-   42,
-   14
-  ],
-  "div.action-bar.dcb-emptyworld.empty.panel#1": [
-   552,
-   826,
-   337,
-   60,
-   14
-  ],
-  "button.btn.dcb-verb.solid#1": [
-   703,
-   836,
-   174,
-   40,
+  "button.btn.solid#1": [
+   715,
+   412,
+   133,
+   39,
    12
   ],
   "div.topbar#1": [
@@ -202,82 +139,82 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.active.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
  "/command": {
-  "button.big.btn.dcb-go.solid#1": [
-   89,
-   371,
-   102,
-   48,
-   15
+  "button.btn.solid#1": [
+   964,
+   807,
+   225,
+   59,
+   17
   ],
   "div.topbar#1": [
    0,
@@ -288,72 +225,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.active.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -366,38 +303,24 @@
    14
   ],
   "div.panel-head#1": [
-   18,
-   62,
-   326,
-   46,
-   14
-  ],
-  "div.combat-detail.panel#1": [
-   1084,
-   60,
-   340,
-   324,
-   14
-  ],
-  "div.panel-head#2": [
-   1086,
-   62,
-   336,
+   17,
+   61,
+   328,
    46,
    14
   ],
   "div.combat-bar.panel#1": [
-   541,
-   826,
-   357,
-   60,
+   462,
+   824,
+   517,
+   62,
    14
   ],
-  "button.btn.solid#1": [
-   607,
-   836,
-   119,
-   40,
+  "button.btn.solid[Replay]#1": [
+   527,
+   833,
+   117,
+   44,
    13
   ],
   "div.topbar#1": [
@@ -409,72 +332,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.active.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -483,13 +406,13 @@
    16,
    60,
    310,
-   650,
+   190,
    14
   ],
   "div.panel-head#1": [
-   18,
-   62,
-   306,
+   17,
+   61,
+   308,
    46,
    14
   ],
@@ -502,72 +425,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.active.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -576,14 +499,14 @@
    16,
    60,
    316,
-   469,
+   591,
    14
   ],
   "button.big.btn.dc-start.grow.solid#1": [
-   94,
-   416,
-   224,
-   62,
+   89,
+   549,
+   228,
+   52,
    22
   ],
   "div.topbar#1": [
@@ -595,72 +518,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.active.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -673,31 +596,31 @@
    14
   ],
   "div.panel-head#1": [
-   18,
-   62,
-   286,
-   48,
+   17,
+   61,
+   288,
+   45,
    14
   ],
-  "div.codex-detail.more-below.panel.player.snapped#1": [
+  "div.codex-detail.panel.player#1": [
    1054,
    60,
    370,
-   759,
+   695,
    14
   ],
   "div.panel-head#2": [
-   1056,
-   62,
-   366,
-   48,
+   1055,
+   61,
+   368,
+   45,
    14
   ],
   "button.btn.cx-fly.mini.solid#1": [
-   1250,
-   70,
-   61,
-   30,
+   1255,
+   69,
+   59,
+   28,
    11
   ],
   "div.topbar#1": [
@@ -709,72 +632,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.active.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -814,159 +737,17 @@
    40,
    14
   ],
-  "div.topbar#1": [
-   0,
-   0,
-   1440,
-   44,
-   14
-  ],
-  "a.brand#1": [
-   12,
-   7,
-   133,
-   28,
-   14
-  ],
-  "button.hub[Base]#1": [
-   157,
-   2,
-   91,
-   38,
-   14
-  ],
-  "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
-   38,
-   14
-  ],
-  "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
-   38,
-   14
-  ],
-  "button.active.hub[Trade]#1": [
-   491,
-   2,
-   102,
-   38,
-   14
-  ],
-  "button.hub[Team]#1": [
-   599,
-   2,
-   95,
-   38,
-   14
-  ],
-  "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
-   38,
-   14
-  ],
-  "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
-   36,
-   36,
-   12
-  ],
-  "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   6,
-   87,
-   30,
-   14
-  ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
-   14
-  ]
- },
- "/guild": {
-  "div.dct-guild.ops-wrap.panel.player#1": [
-   10,
-   52,
-   1420,
-   358,
-   14
-  ],
-  "div.dct-guild-head.panel-head#1": [
-   13,
-   55,
-   1414,
-   64,
-   14
-  ],
-  "div.dct-tabs.ops-nav#1": [
-   79,
-   65,
-   1334,
-   44,
-   14
-  ],
-  "button.active.btn.dct-tab#1": [
-   79,
-   67,
-   94,
-   40,
-   14
-  ],
-  "button.btn.dct-tab#1": [
-   175,
-   67,
-   157,
-   40,
-   14
-  ],
-  "button.btn.dct-tab#2": [
-   334,
-   67,
-   72,
-   40,
-   14
-  ],
-  "button.btn.dct-tab#3": [
-   408,
-   67,
-   70,
-   40,
-   14
-  ],
-  "button.btn.dct-tab#4": [
-   480,
-   67,
-   70,
-   40,
-   14
-  ],
-  "button.btn.dct-tab#5": [
-   552,
-   67,
-   70,
-   40,
-   14
-  ],
-  "button.btn.dct-tab#6": [
-   625,
-   67,
-   70,
+  "button.dct-tab.etab#5": [
+   641,
+   125,
+   105,
    40,
    14
   ],
   "button.btn.solid#1": [
-   1289,
-   145,
-   108,
+   1245,
+   291,
+   100,
    40,
    15
   ],
@@ -979,72 +760,193 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
-  "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+  "button.active.hub[Trade]#1": [
+   479,
+   3,
+   98,
    38,
    14
   ],
-  "button.active.hub[Team]#1": [
-   599,
-   2,
-   95,
+  "button.hub[Team]#1": [
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
+   14
+  ]
+ },
+ "/guild": {
+  "div.dct-guild.ops-wrap.panel.player#1": [
+   10,
+   52,
+   1420,
+   176,
+   14
+  ],
+  "div.dct-guild-head.panel-head#1": [
+   11,
+   53,
+   1418,
+   64,
+   14
+  ],
+  "div.dct-tabs.ops-nav#1": [
+   77,
+   63,
+   1338,
+   44,
+   14
+  ],
+  "button.active.btn.dct-tab[Browse all guilds]#1": [
+   77,
+   65,
+   108,
+   40,
+   14
+  ],
+  "button.btn.dct-tab[Permissions for your commander]#1": [
+   1260,
+   65,
+   155,
+   40,
+   14
+  ],
+  "button.btn.solid#1": [
+   1293,
+   143,
+   106,
+   40,
+   15
+  ],
+  "div.topbar#1": [
+   0,
+   0,
+   1440,
+   44,
+   14
+  ],
+  "a.brand#1": [
+   12,
+   8,
+   133,
+   28,
+   14
+  ],
+  "button.hub[Base]#1": [
+   157,
+   3,
+   87,
+   38,
+   14
+  ],
+  "button.hub[Battle]#1": [
+   250,
+   3,
+   103,
+   38,
+   14
+  ],
+  "button.hub[Explore]#1": [
+   360,
+   3,
+   114,
+   38,
+   14
+  ],
+  "button.hub[Trade]#1": [
+   479,
+   3,
+   98,
+   38,
+   14
+  ],
+  "button.active.hub[Team]#1": [
+   583,
+   3,
+   91,
+   38,
+   14
+  ],
+  "button.hub[Lab]#1": [
+   680,
+   3,
+   78,
+   38,
+   14
+  ],
+  "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
+   1135,
+   4,
+   36,
+   36,
+   12
+  ],
+  "button.empty.wallet-chip[Enlist]#1": [
+   1179,
+   5,
+   85,
+   34,
+   14
+  ],
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -1057,9 +959,9 @@
    14
   ],
   "button.btn.solid#1": [
-   825,
+   827,
    479,
-   116,
+   114,
    44,
    16
   ],
@@ -1072,150 +974,157 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.active.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
  "/academy": {
   "button.ac-tile.next.on[1. Meet your units]#1": [
-   502,
-   140,
-   64,
+   501,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[2. Space, air, land and water]#1": [
    574,
-   140,
-   64,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[3. Charge: patience is power]#1": [
-   647,
-   140,
-   64,
+   646,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[4. Win a practice battle]#1": [
    719,
-   140,
-   64,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[5. Guards and blocking]#1": [
    791,
-   140,
-   64,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[6. Hide and seek]#1": [
    864,
-   140,
-   64,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[7. Take down a Command Ship]#1": [
    936,
-   140,
-   64,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[8. Watch a real battle]#1": [
    1009,
-   140,
-   64,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[9. Beat the Daily Challenge]#1": [
    1081,
-   140,
-   64,
+   139,
+   65,
    66,
    14
   ],
   "button.ac-tile[10. Run the Gauntlet]#1": [
-   1153,
-   140,
-   64,
+   1154,
+   139,
+   65,
+   66,
+   14
+  ],
+  "button.ac-tile[11. Say hi on the Concourse]#1": [
+   1226,
+   139,
+   65,
    66,
    14
   ],
   "button.btn.solid#1": [
-   562,
-   380,
-   82,
+   561,
+   379,
+   80,
    36,
    12
   ],
@@ -1228,72 +1137,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -1302,124 +1211,138 @@
    10,
    52,
    1420,
-   466,
+   459,
    14
   ],
   "div.dc-ops-head.panel-head#1": [
-   12,
-   54,
-   1416,
-   56,
+   11,
+   53,
+   1418,
+   55,
    14
   ],
   "div.dc-tabs.few.ops-nav#1": [
-   26,
-   62,
-   217,
+   25,
+   61,
+   213,
    38,
    14
   ],
   "span.ac-tile.on#1": [
-   24,
-   438,
+   23,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#1": [
-   94,
-   438,
+   93,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#2": [
-   164,
-   438,
+   163,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#3": [
-   234,
-   438,
+   233,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#4": [
-   304,
-   438,
+   303,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#5": [
-   374,
-   438,
+   373,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#6": [
    444,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#7": [
    514,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#8": [
    584,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#9": [
    654,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#10": [
    724,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#11": [
    794,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#12": [
    864,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#13": [
    934,
-   438,
+   432,
    62,
    66,
    14
   ],
   "span.ac-tile#14": [
    1004,
-   438,
+   432,
+   62,
+   66,
+   14
+  ],
+  "span.ac-tile#15": [
+   1074,
+   432,
+   62,
+   66,
+   14
+  ],
+  "span.ac-tile#16": [
+   1145,
+   432,
    62,
    66,
    14
@@ -1433,72 +1356,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.active.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -1507,20 +1430,20 @@
    10,
    52,
    1420,
-   296,
+   293,
    14
   ],
   "div.dc-ops-head.panel-head#1": [
-   12,
-   54,
-   1416,
-   56,
+   11,
+   53,
+   1418,
+   55,
    14
   ],
   "div.dc-tabs.ops-nav#1": [
-   26,
-   62,
-   478,
+   25,
+   61,
+   470,
    38,
    14
   ],
@@ -1533,87 +1456,87 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.active.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
  "/forge/MsgStructAttack": {
   "div.panel-head#1": [
-   12,
-   54,
-   286,
-   54,
+   11,
+   53,
+   288,
+   53,
    14
   ],
   "button.big.btn.solid#1": [
-   328,
-   295,
-   100,
+   327,
+   303,
+   98,
    48,
    11
   ],
@@ -1626,72 +1549,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.active.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  },
@@ -1747,72 +1670,72 @@
   ],
   "a.brand#1": [
    12,
-   7,
+   8,
    133,
    28,
    14
   ],
   "button.hub[Base]#1": [
    157,
-   2,
-   91,
+   3,
+   87,
    38,
    14
   ],
   "button.hub[Battle]#1": [
-   254,
-   2,
-   107,
+   250,
+   3,
+   103,
    38,
    14
   ],
   "button.active.hub[Explore]#1": [
-   368,
-   2,
-   118,
+   360,
+   3,
+   114,
    38,
    14
   ],
   "button.hub[Trade]#1": [
-   491,
-   2,
-   102,
+   479,
+   3,
+   98,
    38,
    14
   ],
   "button.hub[Team]#1": [
-   599,
-   2,
-   95,
+   583,
+   3,
+   91,
    38,
    14
   ],
   "button.hub[Lab]#1": [
-   700,
-   2,
-   82,
+   680,
+   3,
+   78,
    38,
    14
   ],
   "button.btn.cp-dock-btn.ghost.icon[Chat]#1": [
-   1139,
-   3,
+   1135,
+   4,
    36,
    36,
    12
   ],
   "button.empty.wallet-chip[Enlist]#1": [
-   1183,
-   4,
-   87,
+   1179,
+   5,
+   85,
    34,
    14
   ],
-  "button.vmu[VMU: An egg · win a battle to hatch it]#1": [
-   1278,
-   -2,
-   66,
-   46,
+  "button.tb-btn.tb-notices[Notifications]#1": [
+   1346,
+   2,
+   40,
+   40,
    14
   ]
  }

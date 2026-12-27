@@ -413,7 +413,7 @@
 .screen.codex .field-record { display: flex; flex-direction: column; gap: 6px; }
 .screen.codex .field-record .btn { display: inline-flex; align-items: center; gap: 6px; }
 .screen.codex .cx-btns { gap: 6px; }
-.screen.codex .cx-btns .btn { display: inline-flex; align-items: center; gap: 6px; }
+.screen.codex .cx-btns .btn { display: inline-flex; align-items: center; gap: 6px; min-height:40px; }
 .screen.codex .codex-matrix .panel-head { gap: 10px; }
 .screen.codex .codex-matrix .panel-head .btn { margin-left: auto; }
 
@@ -734,3 +734,24 @@
 .screen.forge .fg-gh-chain { overflow-wrap: anywhere; word-break: break-word; }
 .screen.forge .fg-item > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .screen.forge .fg-head .fg-head-code { font-size: 13px; align-self: center; }
+
+/* Codex turntable. The instrument bar lives outside the model's drag area. */
+.codex :is([data-k="cx:inspect"],.cx-inspect-head,.cx-lens) { position:absolute; z-index:2; }
+.codex [data-k="cx:inspect"] { bottom:22px; left:calc(50% - 40px); transform:translateX(-50%); }
+.codex [data-k="cx:inspect"], .codex :is(.cx-inspect-head,.cx-lens) .btn {
+  pointer-events:auto; min-height:44px; min-width:44px; padding:7px 12px;
+  background:#0a2139f5; border:1px solid #81c8e2a6; font-size:14px;
+}
+.codex [data-k="cx:inspect"]:is(:hover,:focus-visible), .codex :is(.cx-inspect-head,.cx-lens) .btn:is(:hover,:focus-visible) { background:#155371; color:white; }
+.codex:not(.inspecting) :is(.cx-lens,.cx-inspect-head),
+.screen.codex.inspecting :is(.codex-list,.codex-detail,[data-k="cx:inspect"]) { display:none; }
+.cx-inspect-head { display:flex; align-items:center; gap:14px; justify-content:space-between; top:60px; left:4%; right:4%; }
+.cx-ident { font:italic 900 clamp(19px,3vw,42px)/1.1 var(--font-chrome); letter-spacing:.035em; text-transform:uppercase; text-shadow:0 3px 12px #030b18; }
+.cx-lens { display:flex; align-items:center; gap:6px; bottom:18px; left:50%; transform:translateX(-50%); }
+.codex .cx-lens .btn:not([data-k="cx:reset"]) { font-size:22px; padding:4px; }
+@media(max-width:900px) {
+ .codex [data-k="cx:inspect"] { left:auto; right:10px; bottom:calc(30% + 14px); transform:none; }
+}
+@media(max-width:900px) and (max-height:560px) and (min-width:560px) {
+ .codex [data-k="cx:inspect"] { right:282px; bottom:150px; }
+}

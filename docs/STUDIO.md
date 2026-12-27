@@ -14,7 +14,7 @@ Run `npm run test:campaign` for the droid bay and guild retry, colony days and c
 
 ## Art and controls
 
-[The XYZ design notes](XYZ.md) cover the reference client, cover illustration and load budgets. The shared visual rules live in `src/styles/dc.css`, `src/ui/icons.ts` and `src/ui/vmu.ts`. Title, fleet setup and combat each have a dedicated style sheet.
+[The XYZ design notes](XYZ.md) cover the reference client, cover illustration and load budgets. The shared visual rules live in `src/styles/dc.css` and `src/ui/icons.ts`. Title, fleet setup and combat each have a dedicated style sheet.
 
 - **Clarity.** Keep actions short. Give numbers a unit or icon and make the meaning available by touch, hover and keyboard. More detail belongs in the help card or Expert mode.
 - **Colour.** Deep navy instruments use fine blue-grey edges. Mint marks friendly ships and red marks enemies. Gold crowns identify the objective. Orange draws attention to a primary action.
@@ -33,17 +33,17 @@ Run `npm run test:campaign` for the droid bay and guild retry, colony days and c
   - The d-pad aims in battle and moves focus elsewhere.
   - On a keyboard, arrows aim and Enter fires.
   - Hits and blasts rumble a pad that supports it, like the Jump Pack.
-- **The VMU.** A 48×32 one-bit screen in the top bar shows your pinned commander's mood, charge and ore at risk as pixels. With no commander pinned it keeps a pet: an egg that hatches with your first win, grows up after five wins, and shows a heart after each victory. It flashes and chirps when it hatches or grows. Tapping it names what it shows.
+- **[Notifications](NOTIFICATIONS.md)** use the top-bar bell. The badge shows a count for urgent alerts and requests for review, a dot for routine updates and no badge for public activity. Run `npm run test:notifications` to check delivery during play and `npm run test:droids` to check the [hangar](CONCOURSE.md) on desktop and phone.
 - **Waiting looks like receiving.** While the testnet answers, a screen shows its outline under a sweeping scan, a signal meter where each number will land, and a "Receiving" pill (`src/styles/dc-polish.css`, the `.dcp-*` kit). Values kept from a last visit show dimmed and say so (LAST VISIT), never as live. When the chain can't be reached, the screen says "No signal" and offers the way on.
 - **No hover, no guessing.** Where nothing can hover (touch, a pad in hand), stat icons carry their word, small, beside the number (`.dcb-cap`, `.dw-cap`). Ships the armed weapon can hit wear breathing red brackets that face the camera, and a tap reaches the nearest ship within 44 px.
 - **Touch peek.** On a touch screen, tapping anything with a hover title (an icon, a number, a stat tile) shows that title for a moment (`src/ui/peek.ts`). Put the explanation in `title` and touch players get it too.
 - **Teach by doing.** The first battle is coached: one short callout per step, pinned near the control it is about, and the clock waits for you. Results show the XP bar filling toward the next rank.
 - **The hubs are named.** Each hub in the top bar is its icon and its one-word name. When the bar runs short of room only the hub you're in keeps its name, then none do (`src/styles/dc-nav.css`, stepped by `data-fit` in `main.ts`).
-- **Phones.** Held upright, the six hubs become a bar along the bottom, under the thumb, each an icon over its name; a hub's menu rises from it as a sheet. The top bar keeps the logo, the VMU, the vault and More; the Academy and chat move into More. A fight takes the whole screen (the bar steps away while the battle HUD is up), and the battle deck packs closer (`FIELD.compact` in `src/screens/battle/env.ts`) so the ships draw about a third bigger.
+- **Phones.** On an upright phone, the six hubs move to a bar along the bottom, each with an icon above its name. Tap a hub to open a sheet. The top bar keeps the logo, vault, notification bell and More. The Academy and chat move into More. A fight takes the whole screen while the battle HUD is up. The battle deck packs closer (`FIELD.compact` in `src/screens/battle/env.ts`) so the ships draw about a third bigger.
   - Everything a phone needs lives in `src/styles/mobile.css`, loaded last. That covers the safe-area insets for notches and home indicators, the visible height (`--vh`, which is `100dvh`), taps without double-tap zoom, and touch layouts.
   - Every rule there is either zero on a desktop or scoped to touch (`pointer: coarse` / `hover: none`). Width alone isn't enough, because the 640×480 TV view is narrow too.
   - Code follows the same rule: `touchScreen()` and `touchWords()` in `src/core/touch.ts`, and `inputMode()` in battle.
-  - After a phone change, `pnpm layout` (STUDIO_VIEW=desktop and tv) proves the desktop and TV frames didn't move.
+  - After a phone change, `pnpm layout` (STUDIO_VIEW=desktop and tv) compares desktop and TV frames in a repeatable offline guest session. The notification count can change without changing the identity of the bell.
 
 ## Gates
 

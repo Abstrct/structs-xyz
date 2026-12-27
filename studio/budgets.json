@@ -1,5 +1,5 @@
 {
-  "about": "Cert budgets (scripts/studio/cert.mjs). Hardware numbers follow the Dreamcast: ~3M polygons a second is ~60k triangles a frame at 50-60 fps. Words count visible words; numbers are free. Budgets in 'enforce' fail the cert (since 2026-10-11 every screen meets them); the rest warn, and STUDIO_STRICT=1 fails on any. fps stays a warning: CI renders on a software GPU. Bundle measures gzip KiB for the shell, each cold route including the shell, and every chunk together. Cover counts actual image bytes. Baseline 4252788 measured 423 KiB entry and 841 KiB across all routes, above the October 420/760 limits. The new limits tighten the shell and bound the real play paths separately from the full catalogue. Homeworld adds a 12 KiB aggregate allowance for the 3D scene, practice flight and fleet return, keeping the entry, cold routes and image limits unchanged. Turning Point adds 28 KiB to the aggregate for the planet orders, training decisions, receipt playback and guild challenges. Its cold route has a separate 456 KiB cap. Guild Campaigns adds 32 KiB across all routes with a 424 KiB cap for the War Table. The Living War adds 24 KiB aggregate for the local operation, calls, crew debrief and Homeworld briefing. Black Sunrise has a separate cold path cap. Struct Mastery adds 52 KiB across nine drills. Its cold budget includes the largest drill. Existing routes and scene art keep their limits.",
+  "about": "Cert budgets (scripts/studio/cert.mjs). Hardware numbers follow the Dreamcast: ~3M polygons a second is ~60k triangles a frame at 50-60 fps. Words count visible words; numbers are free. Budgets in 'enforce' fail the cert (since 2026-10-11 every screen meets them); the rest warn, and STUDIO_STRICT=1 fails on any. fps stays a warning: CI renders on a software GPU. Bundle measures gzip KiB for the shell, each cold route including the shell, and every chunk together. Cover counts actual image bytes. Baseline 4252788 measured 423 KiB entry and 841 KiB across all routes, above the October 420/760 limits. The new limits tighten the shell and bound the real play paths separately from the full catalogue. Homeworld adds a 12 KiB aggregate allowance for the 3D scene, practice flight and fleet return, keeping the entry, cold routes and image limits unchanged. Turning Point adds 28 KiB to the aggregate for the planet orders, training decisions, receipt playback and guild challenges. Its cold route has a separate 456 KiB cap. Guild Campaigns adds 32 KiB across all routes with a 424 KiB cap for the War Table. The Living War adds 24 KiB aggregate for the local operation, calls, crew debrief and Homeworld briefing. Black Sunrise has a separate cold path cap. Struct Mastery adds 52 KiB across nine drills. Its cold budget includes the largest drill. The 22 new meshes, droid bay, shipyard, notification inbox and Codex inspection rig add 16 KiB across the catalogue. Turning Point and Black Sunrise share the new hull kit and gain 8 and 4 KiB respectively. The shell, triangle, draw-call, other route and image limits stay fixed.",
   "routes": [
     "/",
     "/lobby",
@@ -82,9 +82,9 @@
     "entryGzKB": 392,
     "galaxyGzKB": 470,
     "trainingGzKB": 528,
-    "totalGzKB": 1080,
+    "totalGzKB": 1096,
     "masteryGzKB": 440,
-    "sunriseGzKB": 424,
+    "sunriseGzKB": 428,
     "warGzKB": 424,
     "watchGzKB": 448,
     "watchArtKB": 164,
@@ -94,7 +94,7 @@
     "depotGzKB": 480,
     "sceneKB": 152,
     "coverKB": 144,
-    "turnGzKB": 456
+    "turnGzKB": 464
   },
   "enforce": [
     "words",

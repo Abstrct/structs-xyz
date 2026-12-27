@@ -36,7 +36,7 @@ When replying, use the optional **Credit** field to tell the author what their r
 
 ![Mira returns to a follow-up from Ana and one ore at home in a test profile](living-war-briefing.jpg)
 
-Open **Homeworld → Briefing**. The game surfaces up to three decisions from your followed campaigns and your colony. A new signal can open the briefing on arrival. Reports received while you play light the radio. Dismiss the briefing to stay on the planet, or choose a transmission.
+New signals light the radio on arrival or while you play. Open **Homeworld → Briefing** when you’re ready to review up to three decisions from your followed campaigns and your colony. Dismiss the briefing to stay on the planet, or choose a transmission.
 
 - **Review copy** checks an incoming guild snapshot. Review before merging. A retracted message or a changed session cancels acceptance from the lobby.
 - **Answer call** opens the relevant dispatch on the map.

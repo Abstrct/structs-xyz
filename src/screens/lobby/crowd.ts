@@ -141,14 +141,14 @@ export class Crowd {
     }
   }
 
-  update(dt: number, t: number, meAt: THREE.Vector3 | null, camera: THREE.Camera) {
+  update(dt: number, t: number, meAt: THREE.Vector3 | null, camera: THREE.Camera, reduced = false) {
     for (const p of this.people.values()) {
       const pos = p.actor.group.position;
       // Wander: now and then a step or two round the home spot.
       p.nextWander -= dt;
       if (p.nextWander <= 0) {
         p.nextWander = 6 + Math.random() * 9;
-        if (!p.actor.emoting && Math.random() < 0.6) {
+        if (!reduced && !p.actor.emoting && Math.random() < 0.6) {
           const a = Math.random() * Math.PI * 2, r = Math.random() * 1.8;
           p.target.set(p.home.x + Math.cos(a) * r, 0, p.home.z + Math.sin(a) * r);
           clampWalk(p.target);
@@ -181,7 +181,7 @@ export class Crowd {
       } else p.actor.look = null;
       pos.y = floorAt(pos.x, pos.z);
       p.actor.setFar(camera.position.distanceTo(pos) > 30);
-      p.actor.update(dt, t);
+      p.actor.update(dt, t, reduced);
     }
   }
 

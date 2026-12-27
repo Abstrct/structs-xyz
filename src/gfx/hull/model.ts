@@ -7,6 +7,7 @@
  * FOOTPRINT): pads, pick boxes, muzzle points and spacing all still fit. The codex takes the hull
  * upright instead, and turns it on its pedestal. */
 import * as THREE from 'three';
+import { enamel } from '../enamel';
 import { hullGeometry, FOOTPRINT } from './recipes';
 import { hullAtlas, swatchColors, swatchAt, type Faction, type Variant } from './kit';
 import { VIEW_TURN, VIEW_UP } from './portrait';
@@ -150,7 +151,6 @@ const FRAG_PARS = /* glsl */ `
   uniform float uTime, uFlash, uCloak, uHolo, uRimStrength, uShade;
   uniform vec3 uRim, uBounce;
   varying vec3 vObjPos; varying vec3 vWPos;
-  float hxHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   /* A stand-in sky for the hull to mirror: cool zenith, plum-and-amber horizon, a warm key sun up
    * front-left and a cold rim star behind. */
   vec3 hxSky(vec3 r, float rough) {
@@ -192,8 +192,9 @@ export function hullFxMaterial(m: HullModel): THREE.MeshStandardMaterial {
   };
   mat.userData.hull = u;
   mat.onBeforeRender = tick;
-  mat.customProgramCacheKey = () => 'hull-fx-v3';
-  mat.onBeforeCompile = (sh) => {
+  mat.customProgramCacheKey = () => 'hull-fx-v4';
+  mat.onBeforeCompile = (sh, renderer) => {
+    enamel(sh, renderer);
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\n' + VERT_PARS)
@@ -203,11 +204,10 @@ export function hullFxMaterial(m: HullModel): THREE.MeshStandardMaterial {
       .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= uShade;')
       .replace('#include <emissivemap_fragment>', /* glsl */ `
         #include <emissivemap_fragment>
-        // Lamps breathe, each cluster on its own clock, and now and then one blinks.
-        float hxH = hxHash(floor(vObjPos * 5.0));
-        float hxFlick = 0.82 + 0.18 * sin(uTime * (0.9 + hxH * 2.6) + hxH * 40.0);
-        hxFlick *= 1.0 - 0.7 * step(0.97, fract(hxH * 13.7 + uTime * (0.07 + hxH * 0.11)));
-        totalEmissiveRadiance *= hxFlick * (1.0 + uFlash * 2.5);
+        // One continuous pulse across each light. No hard per-cell blink
+        // when an engine or long strip spans two different hash regions.
+        float pulse = .94 + .06 * sin(uTime * 1.85 + vObjPos.y * 1.2);
+        totalEmissiveRadiance *= pulse * (1.0 + uFlash * 2.5);
       `)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         vec3 hxNW = inverseTransformDirection(normal, viewMatrix);

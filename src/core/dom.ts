@@ -1,5 +1,6 @@
 /* A tiny DOM kit: hyperscript, toasts, banners and a shared tooltip. */
 import { withBase } from './base';
+import { layerUrl, pfpAttrs, PFP_PARTS } from '../data/portrait';
 
 type Child = Node | string | number | null | undefined | false | Child[];
 type Props = Record<string, unknown> & { class?: string; style?: Partial<CSSStyleDeclaration> | string };
@@ -47,60 +48,39 @@ export const ui = () => document.getElementById('ui') as HTMLDivElement;
 
 /* ── Toasts ─────────────────────────────────────────────────────────────── */
 let toastBox: HTMLDivElement | null = null;
-/** Good news waiting for the screen to be ready for it (PRESS START shows the logo alone). Trouble
- * (an enemy or warning toast, an enemy banner: a raid) never waits: it shows, with its sound, at once. */
-let held: { run: () => void; big: boolean }[] | null = null;
-/** Hold good-news toasts and banners while `on`; letting go plays every banner (a promotion, a badge)
- * and the latest toasts, four in all at most, one by one. */
-export function holdNotices(on: boolean) {
-  if (on) { held ||= []; return; }
-  const q = held;
-  held = null;
-  if (!q) return;
-  const big = q.filter((n) => n.big), small = q.filter((n) => !n.big).slice(-Math.max(1, 4 - big.length));
-  [...big, ...small].forEach((n, i) => setTimeout(n.run, 300 + i * 450));
+// The feed already has the full history. Play at most one deferred chime,
+// preferring a milestone. Don't replay a backlog when a battle ends.
+function gate() {
+  let held = false;
+  let pending: { run: () => void; big: boolean } | undefined;
+  return {
+    hold(on: boolean) {
+      held = on;
+      if (!on && pending) {
+        const { run } = pending;
+        pending = undefined;
+        run();
+      }
+    },
+    show(run: () => void, big = false) {
+      if (!held) run();
+      else if (big || !pending?.big) pending = { run, big };
+    },
+  };
 }
-/** Run `f` (a sound and the banner it belongs to) now, or with the held notices when they play.
- * `big`: a banner's moment (a promotion, a badge); those are never trimmed away. */
-export function whenNoticesShow(f: () => void, big = false) {
-  if (!held) { f(); return; }
-  held.push({ run: f, big });
-  if (held.length > 12) { const i = held.findIndex((n) => !n.big); held.splice(i < 0 ? 0 : i, 1); }
-}
+export const { hold: holdNotices, show: whenNoticesShow } = gate();
+export const { hold: holdRewards, show: whenRewardsShow } = gate();
 
-/** Rewards (a lesson done, a mission paid, a promotion) waiting for a fight's results screen. */
-let rewardsHeld: { run: () => void; big: boolean }[] | null = null;
-/** A fight keeps its rewards for the results (they printed over the fleets at the first shot). Letting
- * go plays every banner first (a promotion, a badge: never trimmed), then the latest two toasts, each
- * given time to be read: the results show one toast at a time. */
-export function holdRewards(on: boolean) {
-  if (on) { rewardsHeld ||= []; return; }
-  const q = rewardsHeld;
-  rewardsHeld = null;
-  if (!q) return;
-  const big = q.filter((n) => n.big), small = q.filter((n) => !n.big).slice(-2);
-  // Left the results before one played (Next, Again: a new fight holds again)? It waits for that one's.
-  const play = (n: { run: () => void; big: boolean }) => () => { if (rewardsHeld) rewardsHeld.push(n); else n.run(); };
-  big.forEach((n, i) => setTimeout(play(n), 700 + i * 3000));
-  const after = 700 + big.length * 3000;
-  small.forEach((n, i) => setTimeout(play(n), after + i * 1800));
-}
-/** Show a reward (its sound and toast or banner) now, or with the fight's results. `big`: a banner. */
-export function whenRewardsShow(f: () => void, big = false) {
-  if (!rewardsHeld) { f(); return; }
-  rewardsHeld.push({ run: f, big });
-  if (rewardsHeld.length > 12) { const i = rewardsHeld.findIndex((n) => !n.big); rewardsHeld.splice(i < 0 ? 0 : i, 1); }
-}
-
+/** Immediate feedback on the current interaction. Background events use
+ * notify(). A confirmation should never hide an actionable failure. */
 export function toast(text: string, kind: '' | 'player' | 'enemy' | 'warn' = '', ms = 3200, action?: { label: string; run: () => void; signal?: AbortSignal }) {
-  if (held && kind !== 'enemy' && kind !== 'warn') { whenNoticesShow(() => toast(text, kind, ms, action)); return; }
+  if (action?.signal?.aborted) return;
+  if (!action && kind !== 'warn' && kind !== 'enemy' && toastBox?.querySelector('.warn,.enemy,.has-action')) return;
   if (!toastBox || !toastBox.isConnected) { toastBox = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.appendChild(toastBox); }
   const t = h('div', { class: 'toast ' + kind + (action ? ' has-action' : '') }, text,
     action ? h('button', { class: 'toast-act', onclick: () => { action.run(); t.remove(); } }, action.label) : null);
-  if (action?.signal?.aborted) return;
   action?.signal?.addEventListener('abort', () => t.remove(), { once: true });
-  toastBox.appendChild(t);
-  while (toastBox.children.length > 4) toastBox.firstElementChild?.remove();
+  toastBox.replaceChildren(t);
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, ms);
 }
 
@@ -125,12 +105,8 @@ export function copyText(text: string, ok: string, ms = 1600) {
 /* ── Banner ─────────────────────────────────────────────────────────────── */
 export function banner(big: string, small: string, kind: 'player' | 'enemy' | 'neutral', ms = 2200) {
   const b = h('div', { class: 'banner ' + kind, role: 'status', 'aria-live': 'assertive' }, h('div', { class: 'small' }, small), h('div', { class: 'big' }, big));
-  // Held (see holdNotices): it shows later, as a new banner; this one is never shown.
-  if (held && kind !== 'enemy') { whenNoticesShow(() => banner(big, small, kind, ms), true); return b; }
-  // Two at once (a victory and a promotion) stack rather than print over each other.
-  const live = document.querySelectorAll('.banner:not(.out)').length;
-  // (--stack too: the title places its banners in its own band, stacked by the same step.)
-  if (live) { b.style.top = `calc(38% + ${live * 124}px)`; b.style.setProperty('--stack', `${live * 96}px`); }
+  // The next combat cue supersedes the previous one.
+  document.querySelectorAll('.banner').forEach(el => el.remove());
   document.body.appendChild(b);
   if (ms > 0) setTimeout(() => { b.classList.add('out'); setTimeout(() => b.remove(), 520); }, ms);
   return b;
@@ -173,24 +149,11 @@ export function fade(on: boolean): Promise<void> {
 }
 
 /* ── Portraits ──────────────────────────────────────────────────────────── */
-const PFP_PARTS = ['background', 'body', 'arms', 'neck', 'head'] as const;
-const PFP_MAX: Record<string, number> = { background: 6, body: 57, arms: 34, neck: 10, head: 87 };
 /** Layered pixel portrait from a player's pfpClientRenderAttributes JSON. */
 export function portrait(attrs: string | Record<string, number> | null | undefined, cls = '', seed = ''): HTMLDivElement {
-  let a: Record<string, number> = {};
-  // Player-set data: anything but a plain object (null, a number, an array) counts as no portrait.
-  try { const v = typeof attrs === 'string' ? JSON.parse(attrs || '{}') : attrs; a = v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {}; } catch { a = {}; }
-  if (!Object.keys(a).length) {
-    // No portrait on chain: derive one deterministically so the face is stable.
-    let n = 2166136261;
-    for (const c of seed || 'anon') n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0;
-    for (const p of PFP_PARTS) { a[p] = 1 + (n % PFP_MAX[p]); n = Math.imul(n ^ (n >>> 13), 2654435761) >>> 0; }
-  }
+  const a = pfpAttrs(attrs, seed);
   const box = h('div', { class: 'pfp ' + cls });
-  for (const p of PFP_PARTS) {
-    const i = Math.max(1, Math.min(PFP_MAX[p], Number(a[p]) || 1));
-    box.appendChild(h('img', { src: `/img/pfp/${p}/pfp_${p}_${i}.webp`, alt: '', draggable: false }));
-  }
+  for (const p of PFP_PARTS) box.appendChild(h('img', { src: layerUrl(p, a[p]), alt: '', draggable: false }));
   return box;
 }
 

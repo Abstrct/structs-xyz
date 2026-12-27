@@ -212,6 +212,9 @@ async function play(base, view) {
     const savedCall = await saved();
     await receive(link);
     await read("void __structs.navigate('/command')");
+    await wait("$('.lf [data-k=hw-brief].unread')?.offsetWidth");
+    assert.equal(await read("!!$('.hw-transmission')"), false, 'Briefing interrupted Homeworld');
+    await tap('.lf [data-k=hw-brief]');
     const card = '.hw-story[data-kind=incoming]';
     await wait("$('" + card + "')?.offsetWidth");
     assert.match(await read("$('" + card + "').textContent"), /Tunde.*your call/i);
@@ -245,6 +248,9 @@ async function play(base, view) {
     assert.deepEqual((await share()).op, reply);
     await dismiss();
     await read("void __structs.navigate('/command')");
+    await wait("$('.lf [data-k=hw-brief].unread')?.offsetWidth");
+    assert.equal(await read("!!$('.hw-transmission')"), false, 'Briefing interrupted Homeworld');
+    await tap('.lf [data-k=hw-brief]');
     await wait("$('.hw-story[data-kind=impact]')?.offsetWidth");
     assert.match(await read("$('.hw-story[data-kind=impact]').textContent"), /Ana.*your call/i);
     await shot('impact');

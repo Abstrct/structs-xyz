@@ -3,6 +3,7 @@
  * scenery the boards can leave out, and the slugs chat reactions use still name real types. */
 import { STRUCT_TYPES, STRUCT_SLUG, typeBySlug } from '../src/data/catalogue';
 import { RECIPES, FOOTPRINT, hullGeometry } from '../src/gfx/hull/recipes';
+import { SW, swatchAt, type Bearing } from '../src/gfx/hull/kit';
 import { STRUCT_ART } from '../src/chat/format';
 import type { HullModel } from '../src/gfx/hull/model';
 import * as THREE from 'three';
@@ -21,17 +22,33 @@ for (const t of STRUCT_TYPES) {
     if (!g) { ok(false, `${t.id}: builds`); continue; }
     const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), uv = g.getAttribute('uv'), col = g.getAttribute('color');
     const tris = pos.count / 3;
+    const panel = g.getAttribute('panel');
+    ok(panel?.count === pos.count && panel.itemSize === 4 && panel.normalized, t.type + ': local panel distances');
+    const joints: Bearing[] = g.userData.joints;
+    let end = 0;
+    for (const part of joints) {
+      ok(part.from >= end && part.from < part.to && part.to <= pos.count && !(part.from%3 || part.to%3),
+        t.type + ': whole faces on distinct pivots');
+      ok([part.x, part.y, part.z].every(Number.isFinite), t.type + ': finite joint centre');
+      end = part.to;
+    }
+    const moves = scenery && [2,4,8,9,10,11,12,14,16,17,19,20,22].includes(t.id);
+    ok(joints.some(j => j.motion !== 'burn') === moves, t.type + ': moving assemblies only in the inspection rig');
+    ok(joints.some(j => j.motion === 'burn') === (scenery && [1,2,3,4,5,7].includes(t.id)), t.type + ': drive lamps');
+    let sea = 0;
     if (tris > worst) { worst = tris; worstId = t.id; }
     ok(tris > 40 && tris <= BUDGET, `${t.id} ${t.type}: ${tris} triangles (budget ${BUDGET})`);
     ok(!g.getAttribute('skinIndex'), `${t.id}: no skinning attributes (structs never bend)`);
     let bad = 0;
     for (let i = 0; i < pos.count; i++) {
+      if (swatchAt(uv.getX(i)) === SW.sea) sea++;
       const v = [pos.getX(i), pos.getY(i), pos.getZ(i), nor.getX(i), nor.getY(i), nor.getZ(i), uv.getX(i), uv.getY(i), col.getX(i), col.getY(i), col.getZ(i)];
       if (!v.every(Number.isFinite)) { bad++; continue; }
       if (Math.abs(Math.hypot(v[3], v[4], v[5]) - 1) > 1e-3) bad++;
       if (v[6] < 0 || v[6] > 1 || v[7] < 0 || v[7] > 1) bad++;
       if (v[8] < 0 || v[9] < 0 || v[10] < 0 || v[8] > 1.01 || v[9] > 1.01 || v[10] > 1.01) bad++;
     }
+    ok(!!sea === (scenery && t.possibleAmbit === 2), t.type + ': foam and water use the sea finish');
     ok(!bad, `${t.id} ${t.type}${scenery ? '' : ' (board)'}: ${bad} bad vertices`);
     const bb = g.boundingBox!;
     ok(bb.max.x - bb.min.x > 0.5 && bb.max.x - bb.min.x < 4 && bb.max.y > 0.1, `${t.id} ${t.type}: a sensible size`);

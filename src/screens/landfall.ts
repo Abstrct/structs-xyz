@@ -20,7 +20,8 @@ import { enlisting } from '../game/enlist';
 import { act, reservedSlots } from '../game/actions';
 import { buildReason, focusTrack, ordersFor, powerReason, rigRun, sites, tracks, type Run, type Track } from '../game/landfall';
 import { firstShipment, type Shipment } from '../game/depot';
-import { AMBIT_NAME, reachLabel, typeOf, weaponLabel } from '../data/catalogue';
+import { validId } from '../game/depotId';
+import { AMBITS, AMBIT_FLAG, AMBIT_NAME, STRUCT_TYPES, reachLabel, typeOf, weaponLabel } from '../data/catalogue';
 import { fmtRate } from '../ui/opsDock';
 import { openTargets } from '../ui/targets';
 import { openVault } from '../ui/vault';
@@ -45,7 +46,8 @@ const siteName = (site: string) => {
 };
 const metric = (id: string, label: string, text: string, cls = '') => h('div', { class: 'lf-stat' }, glyph(id),
   h('span', null, label), h('b', { class: cls }, text));
-const shipped = { select: 'Pick a depot', build: 'Build hull', online: 'Power hull', ship: 'Ready to ship', complete: 'Delivered' };
+const shipped = { select: 'Build or trade', build: 'Build ship', online: 'Power up', ship: 'Check bids', complete: 'Build or trade' };
+const yardIntro = 'Build a ship here or buy one ready for duty from your guild’s Fleet Depot. Sell a ship to restock the depot and earn guild tokens.';
 const pending = (p: PlayerState) => ordersFor(p, txq.jobs);
 const moving = (jobs: TxJob[]) => jobs.some(j => j.msgs.some(m => m.typeUrl.endsWith('.MsgFleetMove')));
 const deck = (p: PlayerState) => '/command/' + p.playerId;
@@ -54,7 +56,7 @@ const fleet = (p: PlayerState) => [...p.structs.values()].filter(s => !s.destroy
 const ready = (s: OwnedStruct) => s.online && s.built;
 const btn = (key: string, label: string, ico: string, run: () => void, off = false) =>
   h('button', { class: 'btn', 'data-k': key, disabled: off, onclick: () => { audio.play('select'); run(); } }, glyph(ico), label);
-const copy = (title: string, words: string, primary: HTMLElement, more?: HTMLElement | null, detail?: HTMLElement | null) => {
+const copy = (title: string, words: string, primary: HTMLElement, more?: HTMLElement | HTMLElement[] | null, detail?: HTMLElement | null) => {
   primary.classList.add('solid');
   return h('div', { class: 'lf-brief hw-brief' }, h('div', { class: 'hw-message', 'aria-live': 'polite' }, h('h1', null, title), h('p', null, words), detail),
     h('div', { class: 'lf-actions' }, primary, more));
@@ -122,8 +124,8 @@ export class Landfall {
   }
   private focus() {
     this.el.scrollTop = 0;
-    const action = this.el.querySelector<HTMLButtonElement>(this.plan ?
-      '.lf-review [aria-pressed=true],.lf-actions button:enabled' : '.lf-actions button:enabled');
+    const action = this.el.querySelector<HTMLElement>(this.plan ?
+      '.lf-review select,.lf-review [aria-pressed=true],.lf-actions button:enabled' : '.lf-actions button:enabled');
     action?.focus({ preventScroll: true });
     const panel = this.el.querySelector<HTMLElement>('.lf-stage');
     if (action && panel && (action.getBoundingClientRect().bottom > Math.min(panel.getBoundingClientRect().bottom, this.el.getBoundingClientRect().bottom)
@@ -179,6 +181,10 @@ export class Landfall {
     }
     const log = this.log.length ? h('aside', { class: 'hw-log' }, h('b', null, 'Since your last visit'),
       ...this.log.map(line => h('span', null, line)), btn('hw-dismiss', 'OK', 'check', () => { this.log = []; this.repaint(); })) : null;
+    // The same chain receipt that raised a warning can refresh this HUD.
+    // Keep the original node and its expiry instead of restarting its timer.
+    const warning = this.el.querySelector('.notice-urgent:not(:empty)');
+    if (warning) (hud.querySelector('.lf-pilot + .lf-stats') ?? document.body).append(warning);
     this.el.replaceChildren(h('div', { class: 'lf-wrap' + (!this.player && !this.practice ? ' lf-guest' : '') },
       hud, world, h('section', { class: 'lf-stage' + (this.plan ? ' plan' : '') }, log, task)));
   }
@@ -205,10 +211,10 @@ export class Landfall {
       mine: ['First landing', 'Build your base. Lead your first raid.'],
       refine: ['Light the forge', 'Six daily steps turn exposed ore into alpha, safe from raiders.'],
       raid: ['Cross the line', 'Command the fleet. Break the flagship. Take the ore. Bring your crew home.'],
-      depot: ['Open the yard', 'Kestrel needs an escort. Build a hull and find a buyer at a Fleet Depot.'],
+      depot: ['Outfit your fleet', yardIntro],
     })[t];
     this.render({ ...this.example(true), flight: 'home' }, 'Helion',
-      { mine: 'Mine', refine: 'Alpha', raid: 'Raid', depot: 'Escorts' },
+      { mine: 'Mine', refine: 'Alpha', raid: 'Raid', depot: shipped.select },
       copy(title, words, btn('hw-practice', 'Practice flight', 'play', () => this.nav('/command/practice')), this.go('Create droid', 'robot', '/lobby')),
       h('header', { class: 'lf-hud' }, h('b', { class: 'hw-tag' }, glyph('planet'), 'Homeworld'),
         h('div', { class: 'lf-tools' }, this.go('Academy', 'academy', '/academy'), btn('restore', 'Restore', 'key', () => openVault('restore')))),
@@ -243,7 +249,7 @@ export class Landfall {
         mine: 'An extractor lifts ore from your planet. Missing a daily step resets the run.',
         refine: 'Refining turns ore into alpha. Raiders can steal stored ore before you finish.',
         raid: 'When the flagship leaves, the fleet can no longer defend your home.',
-        depot: 'Build escorts for your fleet or supply another commander through a Fleet Depot.',
+        depot: yardIntro,
       })[t], focus);
     const preview = d.beat === 'launch';
     this.render({ ...this.example(false), flight: d.out ? 'away' : preview ? 'preview' : d.done ? 'returning' : 'home' }, 'Helion', labels, task,
@@ -338,6 +344,7 @@ export class Landfall {
     const review = volley && this.go('Last volley', 'replay', volley.path);
     if (review) review.title = 'Predict the last observed attack involving this commander · block ' + volley.height;
     const alerts = h('div', { class: 'hw-horizon' }, visitors ? this.go('Visitors', 'alert', '/planet/' + p.planetId) : review, toggle);
+    if (t === 'depot' && !this.plan && !landing) alerts.append(this.go('All depots', 'trade', '/economy/depot'));
     const station = t === 'mine' ? mine.rig : t === 'refine' ? refine.rig : null;
     if (!landing && !this.plan && station?.built && !station.destroyed && p.playerId === wallet.active?.playerId) {
       const path = '/mastery/' + (t === 'mine' ? 'mine-blaster' : 'machine-chemical-romance') + '/' + station.id;
@@ -407,7 +414,7 @@ export class Landfall {
   }
 
   private preview(type: number) {
-    return btn('preview-' + type, type === 14 ? 'Place extractor' : type === 15 ? 'Place refinery' : 'Build escort', 'build',
+    return btn('preview-' + type, type === 14 ? 'Place extractor' : type === 15 ? 'Place refinery' : this.track === 'depot' ? 'Build ship' : 'Build escort', 'build',
       () => { this.plan = { type }; this.repaint(); this.focus(); });
   }
 
@@ -420,8 +427,22 @@ export class Landfall {
     const swap = (type: number) => { this.plan = { type }; this.repaint(); };
     const back = btn('back', 'Cancel', 'back', () => this.select(this.track!));
     const review = h('div', { class: 'lf-review' },
-      t.category === 'fleet' ? h('div', { class: 'lf-hulls' }, ...[3, 4, 2].map(id => h('button', { class: 'btn', 'data-k': 'hull-' + id,
-        'aria-pressed': String(id === t.id), onclick: () => swap(id) }, typeOf(id).type))) : null,
+      t.category !== 'fleet' ? null : this.track === 'depot' ?
+        h('select', { class: 'input', 'aria-label': 'Fleet design', 'data-k': 'hull-design',
+          // Synthetic D-pad events don't trigger a native select's defaults.
+          onkeydown: (e: KeyboardEvent) => {
+            if (e.isTrusted || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
+            e.preventDefault();
+            const select = e.currentTarget as HTMLSelectElement;
+            const next = select.options[select.selectedIndex + (e.key === 'ArrowRight' ? 1 : -1)];
+            if (next) { select.value = next.value; select.dispatchEvent(new Event('change')); }
+          },
+          onchange: (e: Event) => { swap(Number((e.target as HTMLSelectElement).value)); this.focus(); } },
+          ...AMBITS.map(a => h('optgroup', { label: AMBIT_NAME[a] }, ...STRUCT_TYPES
+            .filter(s => s.category === 'fleet' && s.possibleAmbit === AMBIT_FLAG[a])
+            .map(s => h('option', { value: s.id, selected: s.id === t.id }, s.type))))) :
+        h('div', { class: 'lf-hulls' }, ...[3, 4, 2].map(id => h('button', { class: 'btn', 'data-k': 'hull-' + id,
+          'aria-pressed': String(id === t.id), onclick: () => swap(id) }, typeOf(id).type))),
       h('div', { class: 'lf-pick' }, picture(t.id),
         h('div', { class: 'lf-slots' }, ...Array.from(new Set(all.map(s => s.ambit)), ambit =>
           h('div', null, h('b', null, AMBIT_NAME[ambit]), ...all.filter(s => s.ambit === ambit).map(s =>
@@ -554,20 +575,32 @@ export class Landfall {
       return copy('Fitting out', 'Your hull is in the yard. Finish the construction puzzle to join the fleet.',
         waiting ? this.go('Track orders', 'queue', '/ops/queue') : this.go('Puzzles', 'hash', '/ops/proofs'),
         btn('next-raid', 'View fleet', 'ship', () => this.select('raid')));
-    const readyHull = hulls.find(h => (!s.typeId || h.typeId === s.typeId) && !powerReason(p, h));
-    if (readyHull) return copy('Sea trials', 'Wake your ' + readyHull.type!.type + ' for patrol or check depot offers.',
-      this.switchOn(p, readyHull, 'Power up'), this.go('Fleet Depot', 'trade', '/economy/depot'));
-    const hull = s.typeId && typeOf(s.typeId)?.type || 'hull';
-    const [title, words, action] = ({
-      select: ['Open the yard', 'Kestrel needs an escort. Pick a hull and build it at home. Field it yourself or sell it when a depot opens.', 'Find a depot'],
-      build: ['Lay the keel', `Depot ${s.depotId} is on your board. Build a ${hull} and finish its construction puzzle.`, 'Start fabrication'],
-      online: ['Sea trials', `Your ${hull} is assembled. Power it up and check the latest depot terms.`, 'Inspect hull'],
-      ship: ['Clear to ship', `Kestrel clears your ${hull} for patrol. Fly it on a raid or check for bids at ${s.depotId}.`, 'Check offer'],
-      complete: ['Shipment cleared', `The first transfer at ${s.depotId} landed at block ${s.height}. Your yard is open for another run.`, 'Visit depot'],
-    })[s.stage];
-    const depot = this.go(action, 'trade', '/economy/depot' + (s.depotId ? '/' + s.depotId : ''));
-    const build = this.preview(s.typeId || 3);
-    if (s.stage === 'select' || s.stage === 'build') return copy(title, words, build, depot);
-    return copy(title, words, depot, s.stage === 'ship' ? btn('patrol', 'Plan patrol', 'target', () => this.select('raid')) : build);
+    // A tracked design can come from another guild. Keep it separate from
+    // the two shortcuts to this commander's own depot.
+    const guild = validId(p.guildId, '0-') ? '/economy/depot/12-' + p.guildId.slice(2) : '';
+    const trade = guild ? [this.go('Buy ship', 'trade', guild + '-buy'), this.go('Sell to guild', 'team', guild + '-sell')] : null;
+    const plan = s.typeId && s.stage !== 'complete' ? typeOf(s.typeId) : undefined;
+    if (!plan) {
+      const idle = hulls.find(h => !powerReason(p,h) && !jobs.some(j => j.msgs.some(m => m.value.structId === h.id)));
+      if (idle) return copy(idle.type!.type + ' ready', 'Bring this ship online to join a raid or fill a guild bid.',
+        this.preview(3), trade, this.switchOn(p, idle, 'Power up'));
+      return copy('Outfit your fleet', guild ? yardIntro :
+        'Build a ship for your fleet. Browse Fleet Depots to buy a ready ship or sell one for guild tokens.', this.preview(3), trade,
+        s.stage === 'complete' ? h('b', { class: 'hw-trade' }, `First trade · Depot ${s.depotId} · Block ${s.height}`) : null);
+    }
+    const name = plan.type;
+    const build = this.preview(plan.id);
+    const listing = '/economy/depot/' + s.depotId + '-hull-' + plan.id;
+    if (s.stage === 'online') {
+      const idle = hulls.find(h => h.typeId === plan.id && !powerReason(p, h));
+      return copy('Power up your ' + name, 'Only powered ships at full health can be sold. Check the bid before you sell.',
+        idle ? this.switchOn(p, idle, 'Power up') : this.go('Inspect ship', 'ship', deck(p)), trade);
+    }
+    if (s.stage === 'ship') return copy(name + ' online',
+      `Keep it for patrol or sell it to stock Depot ${s.depotId}. Check the current bid and ship condition first.`,
+      this.go('Check bid', 'trade', '/economy/depot/' + s.depotId + '-sell-' + plan.id), build);
+    return copy('Build a ' + name,
+      `You saved this design from Depot ${s.depotId}. Build it for your fleet or sell it later if the depot is buying.`,
+      build, trade, this.go('View listing', 'trade', listing));
   }
 }

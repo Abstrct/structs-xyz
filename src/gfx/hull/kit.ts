@@ -13,6 +13,8 @@
  * Axes: nose along +x, up +y, the near side +z. */
 import * as THREE from 'three';
 import { GeoBuilder, type Paint, type V3 } from '../droid/kit';
+import { enamel } from '../enamel';
+import { shadeParts } from './occlusion';
 
 export type Faction = 'player' | 'enemy' | 'neutral';
 
@@ -33,7 +35,7 @@ export const C = {
 } as const;
 
 /** Swatches in the shared atlas (16 × 1 texels). */
-export const SW = { plain: 0, trim: 1, glow: 2, cyan: 3, amber: 4, violet: 5, magenta: 6, glass: 7, white: 8, red: 9, green: 10, orange: 11, trimDark: 12 } as const;
+export const SW = { plain: 0, trim: 1, glow: 2, cyan: 3, amber: 4, violet: 5, magenta: 6, glass: 7, white: 8, red: 9, green: 10, orange: 11, trimDark: 12, sea: 13 } as const;
 export type Swatch = keyof typeof SW;
 const ATLAS_W = 16;
 const uvOf = (i: number): [number, number] => [(i + 0.5) / ATLAS_W, 0.5];
@@ -47,8 +49,7 @@ const FACTION: Record<Faction, { trim: string; glow: string; dark: string }> = {
 /** A part's paint from a hex (with an optional edge colour). */
 export const paint = (c: string, trim?: string): Paint => ({ color: new THREE.Color(c), trim: trim ? new THREE.Color(trim) : undefined });
 /** A part that takes its colour from a swatch (white vertex colour: the texel is the colour). */
-export const ink = (s: Swatch): Paint => ({ color: new THREE.Color(1, 1, 1), trim: new THREE.Color(0.82, 0.82, 0.82), all: { kind: 'swatch', uv: uvOf(SW[s]) } });
-const swOf = (p: Paint): [number, number] | undefined => p.all?.kind === 'swatch' ? p.all.uv : undefined;
+export const ink = (s: Swatch): Paint => ({ color: new THREE.Color(1, 1, 1), trim: new THREE.Color(0.82, 0.82, 0.82), swatch: uvOf(SW[s]) });
 const trimOf = (p: Paint) => p.trim ?? p.color.clone().multiplyScalar(0.62);
 
 /** Outline points in a plane, (a, b): for a 'y' slab that's (x, z); 'z' is (x, y); 'x' is (z, y). */
@@ -91,6 +92,12 @@ const uniq = (pts: THREE.Vector3[]) => pts.filter((q, i) => pts.findIndex((r) =>
 /** The hull builder: the droid kit plus the shapes structs need. */
 export class Hull {
   readonly g = new GeoBuilder();
+  private joints: Bearing[] = [];
+  /** Mark a rigid moving assembly by its triangle range. Only the Codex
+   * drives the joints. The board and portraits keep the neutral pose. */
+  bearing(from: number, motion: Bearing['motion'], x = 0, y = 0, z = 0) {
+    if (this.scenery) this.joints.push({ from:from*3, to:this.triangles*3, motion, x,y,z });
+  }
 
   /** `scenery`: draw what a hull stands in (a ship's patch of water) for portraits and the codex;
    * the boards have their own sea. */
@@ -114,7 +121,7 @@ export class Hull {
 
   /** A convex outline raised from `h0` to `h1` along an axis, its top edge chamfered. */
   slab(outline: Outline, h0: number, h1: number, p: Paint, o: SlabOpts = {}) {
-    const sw = swOf(p);
+    const sw = p.swatch;
     const bevel = Math.min(o.bevel ?? 0, (h1 - h0) * 0.6);
     const ca = outline.reduce((s, q) => s + q[0], 0) / outline.length, cb = outline.reduce((s, q) => s + q[1], 0) / outline.length;
     const ax = o.axis ?? 'y';
@@ -162,7 +169,7 @@ export class Hull {
     const rings = sections.map(ringOf);
     const centre = (s: Section) => new THREE.Vector3(s.x, (s.y ?? 0) + (s.h - (s.hb ?? s.h)) / 2, s.z ?? 0);
     for (let k = 0; k + 1 < rings.length; k++) {
-      const pk = sections[k].p ?? p, sw = swOf(pk);
+      const pk = sections[k].p ?? p, sw = pk.swatch;
       const inside = centre(sections[k]).add(centre(sections[k + 1])).multiplyScalar(0.5);
       const A = rings[k], B = rings[k + 1];
       for (let i = 0; i < seg; i++) {
@@ -176,9 +183,9 @@ export class Hull {
       const s = sections[k];
       if (s.w < 1e-4 || s.h < 1e-4) continue;
       const lp = (k === 0 ? s.p : sections[k - 1].p) ?? p;
-      const cap = o.cap ?? { color: trimOf(lp), all: lp.all };
+      const cap = o.cap ?? { color: trimOf(lp), swatch: lp.swatch };
       const inside = centre(s).add(new THREE.Vector3(k === 0 ? 1 : -1, 0, 0));
-      this.g.poly(rings[k], cap.color, 0, inside, undefined, swOf(cap));
+      this.g.poly(rings[k], cap.color, 0, inside, undefined, cap.swatch);
     }
     return this;
   }
@@ -192,7 +199,7 @@ export class Hull {
     }));
     const band = (k: number) => bands?.[Math.max(0, Math.min(k, profile.length - 2))] ?? p;
     for (let k = 0; k + 1 < rings.length; k++) {
-      const pk = band(k), sw = swOf(pk);
+      const pk = band(k), sw = pk.swatch;
       const inside = new THREE.Vector3(cx, cy + (profile[k][1] + profile[k + 1][1]) / 2, cz);
       for (let i = 0; i < seg; i++) {
         const j = (i + 1) % seg;
@@ -202,7 +209,7 @@ export class Hull {
     }
     for (const [k, dir] of [[0, -1], [rings.length - 1, 1]] as const) if (profile[k][0] > 1e-4) {
       const pk = band(k);
-      this.g.poly(rings[k], trimOf(pk), 0, new THREE.Vector3(cx, cy + profile[k][1] - dir, cz), undefined, swOf(pk));
+      this.g.poly(rings[k], trimOf(pk), 0, new THREE.Vector3(cx, cy + profile[k][1] - dir, cz), undefined, pk.swatch);
     }
     return this;
   }
@@ -221,7 +228,7 @@ export class Hull {
   torus(at: V3, R: number, r: number, seg: number, tseg: number, p: Paint, rot?: V3) {
     // Fewer than three sides is a flat strip, whose faces would wind at random.
     tseg = Math.max(3, tseg);
-    const e = rot ? new THREE.Euler(...rot) : null, c = new THREE.Vector3(...at), sw = swOf(p);
+    const e = rot ? new THREE.Euler(...rot) : null, c = new THREE.Vector3(...at), sw = p.swatch;
     const place = (v: THREE.Vector3) => { if (e) v.applyEuler(e); return v.add(c); };
     const pt = (i: number, j: number) => {
       const a = (i / seg) * Math.PI * 2, b = (j / tseg) * Math.PI * 2, k = R + r * Math.cos(b);
@@ -254,7 +261,8 @@ export class Hull {
     this.cyl([0, h / 2, 0], r * 0.94, r, h, 6, paint(C.deep, C.black));
     this.cyl([0, h * 0.6, 0], r * 0.985, r * 0.985, 0.06, 6, ink('trim'));
     this.cyl([0, h + 0.03, 0], r * 0.84, r * 0.9, 0.06, 6, paint(C.slate, C.deep));
-    this.ring(6, (a) => this.lamp([Math.cos(a) * r * 0.9, h * 0.25, Math.sin(a) * r * 0.9], [0.07, 0.04, 0.07], 'amber'), Math.PI / 6);
+    this.ring(3, a => this.lamp([Math.cos(a)*r*.861, h*.25, Math.sin(a)*r*.861],
+      [.04,.034,.151], 'amber', [0,-a,0]));
     return h + 0.06;
   }
 
@@ -268,22 +276,26 @@ export class Hull {
   get triangles() { return this.g.triangles; }
 
   build(): THREE.BufferGeometry {
-    const geo = this.g.build();
-    // Structs never bend: drop the droid kit's skinning attributes.
-    geo.deleteAttribute('skinIndex');
-    geo.deleteAttribute('skinWeight');
+    const geo = this.g.build(true);
+    geo.userData.joints = this.joints;
+    shadeParts(geo);
     return geo;
   }
+}
+
+export interface Bearing {
+  from: number; to: number; x: number; y: number; z: number;
+  motion: 'track' | 'elevate' | 'reel' | 'spin' | 'orbit' | 'counter' | 'scan' | 'burn';
 }
 
 /* ── Materials: one per faction (and a scorched one for damage) ──────────── */
 
 export type Variant = 'base' | 'dmg';
 //                plain      trim  glow  cyan       amber      violet     magenta    glass      white      red        green      orange     trimDark
-const SWATCHES = ['#FFFFFF', '', '', '#7AF0FF', '#FFB54A', '#A65CFF', '#FF4D9A', '#1B2A40', '#FFFFFF', '#FF4D4D', '#7DFF8A', '#FF8A2A', ''];
+const SWATCHES = ['#FFFFFF', '', '', '#7AF0FF', '#FFB54A', '#A65CFF', '#FF4D9A', '#1B2A40', '#FFFFFF', '#FF4D4D', '#7DFF8A', '#FF8A2A', '', '#FFFFFF'];
 /** How much each swatch glows (0 = paint only). Glass glows faintly, as lit cockpits do; the faction
  * band glows a little too, so whose a hull is reads at a glance on a small, busy board. */
-const LIT = [0, 0.4, 1, 1, 1, 0.85, 1, 0.3, 1, 1, 1, 1, 0];
+const LIT = [0, 0.4, 1, 1, 1, 0.85, 1, 0.3, 1, 1, 1, 1, 0, 0];
 
 /** The atlas's swatch colours (sRGB hex) for a faction and variant: the CPU side of the textures. */
 export function swatchColors(f: Faction, v: Variant = 'base'): { color: string[]; glow: string[] } {
@@ -334,6 +346,7 @@ export function hullMaterial(f: Faction, v: Variant = 'base'): THREE.MeshStandar
       vertexColors: true, map: a.map, emissiveMap: a.glow, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 1.8,
       roughness: 0.45, metalness: 0.3,
     });
+    m.onBeforeCompile = enamel;
     materials.set(f + v, m);
   }
   return m;

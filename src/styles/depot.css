@@ -103,6 +103,8 @@
   .fd .fd-foot { font-size: 12px; flex-wrap: wrap; }
 }
 @media(max-width:380px) {
+  .fd .fd-tools { flex-direction:column; }
+  .fd .fd-yard { width:100%; }
   .economy .dct-frame:has(.tab-depot) .eco-tabs.dct-tabs { gap: 4px; padding-inline: 5px; }
   .economy .dct-frame:has(.tab-depot) .etab.dct-tab { min-width: 40px; padding-inline: 6px; }
 }

@@ -438,10 +438,6 @@ canvas#gl.dc { image-rendering: pixelated; }
   .dc-debrief .debrief-row { margin-top: 0 !important; }
 }
 
-/* ── The VMU ────────────────────────────────────────────────────────────── */
-.vmu { flex: none; padding: 3px; border-radius: 6px; background: #1b3045; box-shadow: inset 0 0 0 1px #748b9d88; display: flex; }
-.vmu-lcd { width: 48px; height: 32px; image-rendering: pixelated; border-radius: 3px; border: 2px solid #3A3F52; display: block; }
-@media (max-width: 900px) { .vmu { display: none; } }
 .wallet-chip, .ops-chip, .me-chip { border-radius: 6px !important; border-width: 1px !important; min-height: 34px; }
 .wallet-chip.empty { background: var(--dc-accent) !important; border-color: #ffa176 !important; color: #131925 !important; box-shadow: none !important; font-family: var(--font-chrome); font-weight: 900; }
 .wallet-chip .pfp, .me-chip .pfp { border-radius: 50%; }
@@ -532,8 +528,6 @@ kbd.mm-hint { font-size: 11px; padding: 0 6px; }
 .mm-switch { font-family: var(--font-chrome); font-weight: 900; font-size: 11px; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: var(--text-hint); }
 .mm-switch.on { background: var(--dc-y); color: #fff; }
 .wallet-chip.empty .ico { width: 16px; height: 16px; }
-/* The VMU fits beside the hubs down to a small tablet; only the narrowest phones lose it. */
-@media (max-width: 900px) and (min-width: 480px) { .vmu { display: flex; } .vmu-lcd { width: 48px; height: 32px; } }
 .dc-left { display: inline-flex; align-items: center; gap: 4px; }
 /* Small screens: the callout is one line under the HUD (the sky there is empty), clear of the
  * targets and the action bar. */
@@ -552,11 +546,6 @@ kbd.mm-hint { font-size: 11px; padding: 0 6px; }
 .db-xp-bar { flex: 1; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
 .db-xp-bar i { display: block; background: var(--dc-x); transition: width 0.8s ease; }
 .db-xp-rank { font-family: var(--font-chrome); font-weight: 900; font-size: 14px; color: #fff; white-space: nowrap; }
-button.vmu { appearance: none; border: 0; cursor: pointer; }
-button.vmu:focus-visible { outline: 3px solid var(--dc-accent); outline-offset: 2px; }
-.vmu.vmu-flash { animation: dc-vmu-flash 0.5s steps(2) 4; }
-@keyframes dc-vmu-flash { 50% { box-shadow: 0 0 0 4px var(--dc-x), inset 0 -3px 0 #C2C5D2; } }
-@media (prefers-reduced-motion: reduce) { .vmu.vmu-flash { animation: none; } }
 /* The one live control in a tooltip: the touch target card's Fire. */
 .tooltip.on .tip-fire { pointer-events: auto !important; width: 100%; margin-top: 6px; min-height: 40px; gap: 6px; }
 /* Toasts keep off the action: in a battle they sit just under the HUD (the sky), and on a

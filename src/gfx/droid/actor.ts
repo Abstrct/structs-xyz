@@ -4,9 +4,10 @@
  * nods the head and pulses the lit parts; stamps play an emote that blends in and out. On software
  * GL, far away, or past a crowd's full-detail count, the droid is its flat PFP bust on a sprite. */
 import * as THREE from 'three';
+import { enamel } from '../enamel';
 import { droidSpec, pfpAttrs, HOVERS, AURA_COLOR, type DroidSpec, type PfpAttrs } from '../../data/droidParts';
-import { buildDroidGeometry, skinnedDroid, type DroidRig, type BoneName } from './droid';
-import { loadSkin, type LoadedSkin } from './skin';
+import { BONES, buildDroidGeometry, skinnedDroid, type DroidGeometry, type DroidRig, type BoneName } from './droid';
+import { loadBust, paintSkin } from './skin';
 
 export type Emote = 'wave' | 'bow' | 'cheer' | 'shrug' | 'point' | 'sit' | 'yes' | 'no';
 export const EMOTES: Emote[] = ['wave', 'bow', 'cheer', 'shrug', 'point', 'sit', 'yes', 'no'];
@@ -15,7 +16,7 @@ const FADE_OUT = 0.35;
 
 /* ── The shared builds: one per PFP, counted, the unused ones freed oldest first ── */
 
-interface Built { geometry: THREE.BufferGeometry; skin: LoadedSkin; frame: ReturnType<typeof buildDroidGeometry>['frame']; bustTex: THREE.CanvasTexture }
+interface Built { bustTex: THREE.CanvasTexture; model?: DroidGeometry & ReturnType<typeof paintSkin> }
 interface Entry { p: Promise<Built>; refs: number }
 const cache = new Map<string, Entry>();
 const idle: string[] = [];
@@ -26,13 +27,7 @@ function acquire(spec: DroidSpec): Promise<Built> {
   const key = spec.key;
   let e = cache.get(key);
   if (!e) {
-    const entry: Entry = { refs: 0, p: loadSkin(spec).then((skin) => {
-      const dg = buildDroidGeometry(spec, skin.skin);
-      const bustTex = new THREE.CanvasTexture(skin.bust);
-      bustTex.magFilter = THREE.NearestFilter; bustTex.minFilter = THREE.NearestFilter; bustTex.generateMipmaps = false;
-      bustTex.colorSpace = THREE.SRGBColorSpace;
-      return { geometry: dg.geometry, skin, frame: dg.frame, bustTex };
-    }) };
+    const entry: Entry = { refs: 0, p: loadBust(spec).then(bustTex => ({ bustTex })) };
     // A failure isn't kept: the next droid in this PFP tries again.
     entry.p.catch(() => { if (cache.get(key) === entry) cache.delete(key); });
     cache.set(key, entry);
@@ -55,7 +50,10 @@ function release(key: string) {
     const old = cache.get(k);
     if (!old || old.refs) continue;
     cache.delete(k);
-    old.p.then((b) => { b.geometry.dispose(); b.skin.map.dispose(); b.skin.emissive.dispose(); b.bustTex.dispose(); }).catch(() => { /* never built */ });
+    old.p.then(({ model, bustTex }) => {
+      bustTex.dispose();
+      if (model) { model.geometry.dispose(); model.map.dispose(); model.emissive.dispose(); }
+    }).catch(() => { /* never built */ });
   }
 }
 
@@ -142,12 +140,19 @@ export class DroidActor {
     this.held = key;
     this.setSprite(b.bustTex);
     if (this.opts.lite) return;
+    // Don't allocate a skeleton's geometry or paint two atlases for a
+    // sprite-only crowd member or a discarded step in the parts picker.
+    if (!b.model) {
+      const paint = paintSkin(this.spec);
+      b.model = { ...paint, ...buildDroidGeometry(this.spec, paint.skin) };
+    }
     this.dropMesh();
     this.material = new THREE.MeshStandardMaterial({
-      map: b.skin.map, emissiveMap: b.skin.emissive, emissive: 0xffffff, emissiveIntensity: 1.3,
-      vertexColors: true, roughness: 0.5, metalness: 0.28, transparent: this.faded, opacity: this.faded ? 0.35 : 1,
+      map: b.model.map, emissiveMap: b.model.emissive, emissive: 0xffffff, emissiveIntensity: 1.3,
+      vertexColors: true, roughness: 0.38, metalness: 0.36, transparent: this.faded, opacity: this.faded ? 0.35 : 1,
     });
-    const { mesh, rig } = skinnedDroid({ geometry: b.geometry, frame: b.frame, triangles: 0 }, this.material, this.spec.gait);
+    this.material.onBeforeCompile = enamel;
+    const { mesh, rig } = skinnedDroid(b.model, this.material, this.spec.gait);
     this.mesh = mesh; this.rig = rig;
     mesh.frustumCulled = false;
     this.group.add(mesh);
@@ -178,56 +183,69 @@ export class DroidActor {
     if (this.sprite) this.sprite.visible = far;
   }
 
-  update(dt: number, t: number) {
+  update(dt: number, t: number, reduced = false) {
     this.talk = Math.max(0, this.talk - dt * 0.35);
     const lit = this.dim ? 0.35 : 1;
     this.ringMat.opacity = (0.45 + this.talk * 0.5) * lit;
     if (this.sprite) (this.sprite.material as THREE.SpriteMaterial).opacity = lit;
     if (this.material) {
-      this.material.emissiveIntensity = (1.1 + this.talk * 1.3 * (0.5 + 0.5 * Math.sin(t * 14))) * lit;
+      this.material.emissiveIntensity = (1.1 + this.talk * 0.65 * (reduced ? 1 : 1 + Math.sin(t * 14))) * lit;
       this.material.opacity = lit;
       // Opaque and see-through compile differently: switch only when it changes.
       if (this.faded !== lit < 1) { this.faded = lit < 1; this.material.transparent = this.faded; this.material.needsUpdate = true; }
     } else this.faded = lit < 1;
-    if (this.sprite?.visible) this.sprite.position.y = 1.15 + (this.hovers ? 0.25 + Math.sin(t * 2.2) * 0.05 : Math.abs(Math.sin(this.phase)) * 0.03);
+    const float = reduced ? 0 : Math.sin(t * 2.2 + this.seedT) * 0.045;
+    if (this.sprite?.visible) this.sprite.position.y = 1.15 + (this.hovers ? 0.25 + float : reduced ? 0 : Math.abs(Math.sin(this.phase)) * 0.03);
     const r = this.rig;
     if (!r) { this.phase += dt * this.speed * 6; return; }
     const B = r.bones;
-    for (const b of Object.keys(B) as BoneName[]) { B[b].rotation.set(0, 0, 0); B[b].position.copy(r.rest[b]); }
+    for (const b of BONES) { B[b].rotation.set(0, 0, 0); B[b].position.copy(r.rest[b]); }
 
-    const w = Math.min(1, this.speed / 1.6);
+    const w = Math.min(1, this.speed / 1.6), idle = 1 - w;
     const g = r.gait;
     const stride = g === 'heavy' ? 0.75 : g === 'long' ? 1.15 : 0.95;
     this.phase += dt * (this.speed / stride) * Math.PI;
-    const s = Math.sin(this.phase);
+    const hover = HOVERS(g), swing = hover ? 0 : Math.sin(this.phase) * w;
+    const breath = reduced ? 0 : idle * Math.sin(t * 1.85 + this.seedT);
+    const reverse = g === 'reverse', shinRest = reverse ? -0.22 : 0;
 
-    if (HOVERS(g)) {
-      B.root.position.y += 0.05 * Math.sin(t * 2.2 + this.seedT);
-      B.torso.rotation.x = 0.14 * w;
-      B.root.rotation.z = THREE.MathUtils.clamp(-this.turn * 0.18, -0.3, 0.3);
-      B.armL.rotation.x = B.armR.rotation.x = 0.25 * w;
-      B.foreL.rotation.x = B.foreR.rotation.x = -0.35;
+    // The chest lifts inside the hip shell. Keep daylight between the fists
+    // and hips, with one elbow cocked and the shoulders turned at rest.
+    B.torso.position.y += 0.006 * breath;
+    B.torso.rotation.set((hover ? 0.14 : 0.09) * w - 0.02 * breath, 0.095 * idle + 0.1 * swing, -0.026 * idle);
+    const elbow = 0.2 + 0.025 * breath;
+    B.armL.rotation.set(elbow + swing * 0.52, 0, 0.23);
+    B.armR.rotation.set(elbow - swing * 0.52, 0, -0.2);
+    B.foreL.rotation.set(-0.71 - 0.04 * breath, 0, -0.17);
+    B.foreR.rotation.set(-0.46 - 0.25 * w, 0, 0.11);
+    if (hover) {
+      B.root.position.y += float;
+      B.root.rotation.z = reduced ? 0 : THREE.MathUtils.clamp(-this.turn * 0.14, -0.25, 0.25);
     } else {
-      const amp = g === 'heavy' ? 0.42 : g === 'long' ? 0.62 : 0.52;
-      const restT = g === 'reverse' ? 0.38 : 0, restS = g === 'reverse' ? -0.7 : 0;
-      const knee = g === 'reverse' ? -1 : 1;
-      B.thighL.rotation.x = restT - s * amp * w;
-      B.thighR.rotation.x = restT + s * amp * w;
-      B.shinL.rotation.x = restS + Math.max(0, Math.sin(this.phase - 1.3)) * 0.9 * w * knee;
-      B.shinR.rotation.x = restS + Math.max(0, -Math.sin(this.phase - 1.3)) * 0.9 * w * knee;
-      B.torso.rotation.y = s * 0.08 * w;
-      B.torso.rotation.x = Math.sin(t * 1.3 + this.seedT) * 0.015 + 0.05 * w;
-      B.armL.rotation.x = s * 0.5 * w;
-      B.armR.rotation.x = -s * 0.5 * w;
-      B.foreL.rotation.x = B.foreR.rotation.x = -0.2 - 0.25 * w;
+      // The knee rolls back through the hip's splay *before* it bends.
+      // This gives the boots toe-out without rolling onto their edges.
+      const reach = swing * (g === 'heavy' ? 0.44 : g === 'long' ? 0.6 : 0.52);
+      // Release the toe just ahead of the swing. Reverse knees lead with
+      // the heel instead and need less bend to clear the floor.
+      const lift = Math.cos(this.phase + (reverse ? 0 : 0.42)) * w;
+      const strideLeg = (thigh: THREE.Bone, shin: THREE.Bone, side: number) => {
+        const flex = Math.max(0, side * lift) * (reverse ? -0.77 : 1.35);
+        const rest = reverse ? 0.27 : -0.12;
+        const splay = side * (0.1 - 0.07 * w);
+        thigh.rotation.set(rest + 0.13 * w - side * reach - flex * 0.55, side * 0.16 * idle, splay, 'YXZ');
+        shin.rotation.set(shinRest - rest + flex, 0, -splay, 'ZXY');
+      };
+      strideLeg(B.thighL, B.shinL, 1);
+      strideLeg(B.thighR, B.shinR, -1);
     }
-    B.armL.rotation.z = 0.08; B.armR.rotation.z = -0.08;
 
-    // Head: toward whoever we're facing, else a slow look around.
-    const want = this.look ?? Math.sin(t * 0.37 + this.seedT) * 0.3 * (1 - w);
-    this.headYaw += (THREE.MathUtils.clamp(want, -1, 1) - this.headYaw) * Math.min(1, dt * 5);
-    B.head.rotation.y = this.headYaw;
-    B.head.rotation.x = Math.sin(t * 11 + this.seedT) * 0.07 * this.talk;
+    // Glance, hold and return to centre. A conversation takes priority.
+    const glance = reduced ? 0 : Math.sin(t * 0.72 + this.seedT);
+    const want = this.look ?? 0.26 * glance ** 7 * idle;
+    this.headYaw = THREE.MathUtils.damp(this.headYaw, THREE.MathUtils.clamp(want, -1, 1), 7, dt);
+    B.head.rotation.y = this.headYaw - B.torso.rotation.y;
+    B.head.rotation.x = -0.06 * w + (reduced ? 0 : Math.sin(t * 11 + this.seedT) * 0.07 * this.talk);
+    B.head.rotation.z = 0.046 * idle - 0.16 * this.headYaw;
 
     // Emotes blend over the pose: in over 0.3 s, out over FADE_OUT (walking off cuts a sit short).
     const e = this.emote;
@@ -237,32 +255,37 @@ export class DroidActor {
       if (e.name === 'sit' && w > 0.3) e.t = Math.max(e.t, dur - FADE_OUT);
       if (e.t >= dur) this.emote = null;
       else {
-        const k = Math.min(1, e.t / 0.3, (dur - e.t) / FADE_OUT);
-        const wob = Math.sin(t * 10);
+        const k = THREE.MathUtils.smoothstep(Math.min(e.t / 0.3, (dur - e.t) / FADE_OUT), 0, 1);
+        const wob = Math.sin(e.t * 9);
         const set = (b: BoneName, axis: 'x' | 'y' | 'z', v: number) => { B[b].rotation[axis] = mix(B[b].rotation[axis], v, k); };
         switch (e.name) {
-          case 'wave': set('armR', 'z', -2.5); set('foreR', 'z', wob * 0.45); break;
+          case 'wave':
+            set('armR', 'z', -2.18); set('armR', 'x', 0.42);
+            set('foreR', 'z', -0.87 + wob * 0.57); set('foreR', 'x', -0.24);
+            set('head', 'z', 0.14); break;
           case 'bow': set('torso', 'x', 0.55); set('head', 'x', 0.35); break;
-          case 'cheer': set('armL', 'z', 2.6); set('armR', 'z', -2.6); B.root.position.y += Math.abs(Math.sin(t * 8)) * 0.08 * k; break;
+          case 'cheer': set('armL', 'z', 2.6); set('armR', 'z', -2.6); if (!reduced) B.root.position.y += wob * wob * 0.08 * k; break;
           case 'shrug': set('armL', 'z', 0.5); set('armR', 'z', -0.5); set('foreL', 'x', -1.2); set('foreR', 'x', -1.2); set('head', 'z', 0.25); break;
           case 'point': set('armR', 'x', -1.5); set('foreR', 'x', 0); break;
           case 'sit':
             if (HOVERS(g)) B.root.position.y -= 0.22 * k;
-            else { set('thighL', 'x', -1.4); set('thighR', 'x', -1.4); set('shinL', 'x', 1.4); set('shinR', 'x', 1.4); }
+            else { set('thighL', 'x', -1.4); set('thighR', 'x', -1.4); set('shinL', 'x', 1.4 + shinRest); set('shinR', 'x', 1.4 + shinRest); }
             break;
-          case 'yes': set('head', 'x', Math.sin(t * 9) * 0.25); break;
-          case 'no': B.head.rotation.y += Math.sin(t * 9) * 0.45 * k; break;
+          case 'yes': set('head', 'x', 0.05 + wob * 0.2); break;
+          case 'no': B.head.rotation.y += wob * 0.45 * k; break;
         }
       }
     }
 
-    // Walkers: whichever foot reaches lower stands on the floor (this is the walk's bob, the
-    // reverse knee's crouch and the sit's drop, all from the leg angles).
+    // Boots ride the shin. Their soles are centred 52 mm ahead of the ankle.
     const L = r.frame.legs;
-    if (!HOVERS(g) && L) {
-      const reach = (th: number, sh: number) => L.thigh * Math.cos(th) + L.shin * Math.cos(th + sh);
-      const low = Math.max(reach(B.thighL.rotation.x, B.shinL.rotation.x), reach(B.thighR.rotation.x, B.shinR.rotation.x));
-      B.root.position.y -= (L.thigh + L.shin) - low;
+    if (L) {
+      const reach = (thigh: THREE.Bone, shin: THREE.Bone) => {
+        const angle = thigh.rotation.x + shin.rotation.x, pitch = angle - shinRest, tilt = Math.sin(pitch);
+        return L.thigh * Math.cos(thigh.rotation.x) * Math.cos(thigh.rotation.z) + L.shin * Math.cos(angle)
+          + L.foot[1] * Math.cos(pitch) + 0.052 * tilt + L.foot[2] * 0.5 * Math.abs(tilt);
+      };
+      B.root.position.y += Math.max(reach(B.thighL, B.shinL), reach(B.thighR, B.shinR)) - r.frame.hipY;
     }
   }
 

@@ -118,7 +118,7 @@ body > .ops-dock { margin-bottom: calc(var(--sa-b) + var(--tabbar-h)); }
 /* ── A phone held upright: the hubs move to a bar along the bottom, under the thumb ──
  * Six equal tabs, each an icon over its name; the hub you're in is lit in its colour. The screens sit
  * above it (#ui's bottom inset grows by --tabbar-h), its menus rise from it as a sheet, and the top
- * bar gets its room back for the logo and the VMU. A fight takes the whole screen: the bar steps
+ * bar has room for the logo, vault and notifications. A fight takes the whole screen: the bar steps
  * away while the battle's HUD is up (the flag and the results' Leave still get you out).
  * Touch and tall only: a phone on its side keeps the hubs on top, and the TV view never sees this.
  * `html body .shell` outranks dc.css and dc-nav.css in any link order. */
@@ -136,11 +136,8 @@ body > .ops-dock { margin-bottom: calc(var(--sa-b) + var(--tabbar-h)); }
   html body .shell .topbar[data-fit] .hubs .hub:is(.active, [aria-expanded="true"]) .hub-label { color: #fff; }
   html body .shell .topbar[data-fit] .hubs .hub::after { display: none; }
   html body .shell .topbar[data-fit] .hubs .hub:focus-visible { outline-offset: -2px; }
-  /* The top bar: the logo and the VMU are back. */
   html body .shell .topbar .brand { display: flex; align-items: center; min-height: 44px; }
   html body .shell .topbar .brand-name { display: inline; font-size: 17px; }
-  html body .shell .topbar .vmu { display: flex; align-items: center; min-height: 44px; padding: 5px; }
-  html body .shell .topbar .vmu-lcd { width: 48px; height: 32px; }
   html body .shell .topbar { justify-content: space-between; }
   /* A hub's menu rises from the bar as a sheet. (hubs.ts places it under its button: not here.) */
   body > .hub-menu { top: auto; left: 8px !important; right: 8px; width: auto; margin-top: 0;
@@ -168,7 +165,6 @@ body > .toasts > .toast { max-width: 100%; }
 /* A hub's sheet fills the bottom of an upright phone: news waits in the top band meanwhile, clear of its tiles. */
 @media (max-width: 760px) and (pointer: coarse) and (min-height: 561px) {
   body:has(> .hub-menu) > .toasts { top: calc(var(--sa-t) + 54px); bottom: auto; margin-bottom: 0; }
-  body:has(> .hub-menu) > .toasts > .toast:not(:last-child) { display: none; }
 }
 
 @media (max-width: 359px) and (pointer: coarse) and (min-height: 561px) {

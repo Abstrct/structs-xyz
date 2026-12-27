@@ -17,6 +17,8 @@ import { txq } from './wallet/queue';
 import { empire } from './game/empire';
 import { pow } from './pow/pow';
 import { replicants } from './game/replicants';
+import { noticeBell } from './ui/noticeBell';
+import { notices, notify } from './core/notices';
 import { startAlerts } from './game/alerts';
 import { readInvite } from './game/warTurn';
 import { MAX_TURN_CODE } from './game/turnLinks';
@@ -44,7 +46,6 @@ import { showWelcome, markWelcomed } from './ui/welcome';
 import { toggleManual } from './ui/manual';
 import { icon, MARK } from './ui/icons';
 import { startPad } from './core/pad';
-import { mountVmu } from './ui/vmu';
 import { startPeek } from './ui/peek';
 // Last, so the hubs and the learning layer's chrome win over the older top-bar rules.
 import './styles/learn.css';
@@ -76,7 +77,7 @@ try { engineOrNull = new Engine(document.getElementById('gl') as HTMLCanvasEleme
   throw e;
 }
 const engine: Engine = engineOrNull;
-(window as unknown as { __structs: unknown }).__structs = { engine, navigate: (p: string) => navigate(p), screens: () => screens, store, live, wallet, txq, empire, pow, replicants, step: (s: number) => engine.advance(s) };
+(window as unknown as { __structs: unknown }).__structs = { engine, notify, navigate: (p: string) => navigate(p), screens: () => screens, store, live, wallet, txq, empire, pow, replicants, step: (s: number) => engine.advance(s) };
 
 type RouteName = 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch' | 'war' | 'sunrise' | 'mastery';
 const screens: Partial<Record<RouteName, Screen>> = {};
@@ -305,7 +306,6 @@ function buildTopbar() {
   commander.onChange((st) => {
     me.style.display = commander.id ? '' : 'none';
     if (!st) { me.replaceChildren(h('span', { class: 't-label c-hint' }, commander.id ? 'Reading ' + commander.id + '…' : '')); return; }
-    // Who it is; how they are doing is the VMU's job (face, battery, charge, ore at risk).
     me.title = `${st.name}: charge ${st.charge} (builds need 8) · grid ${st.online ? 'online' : 'offline: fix it in Trade › Power'}${st.storedOre ? ` · ${st.storedOre} ore at risk: refine it into alpha` : ''}`;
     me.replaceChildren(portrait(st.pfp, 'xs player', st.id), h('span', { class: 'me-name' }, st.name));
     if (!st.online) me.append(h('span', { class: 'chip enemy' }, 'Off'));
@@ -372,8 +372,8 @@ function buildTopbar() {
   // Comms: the slide-out chat with its unread badge (C toggles it).
   const commsDock = mountCommsDock(navigate);
   const cluster = h('div', { class: 'status-cluster' },
-    acad, findBtn, commsDock.button, walletChip, opsChip, me, mountVmu(),
-    h('div', { class: 'x-only x-contents' }, link, grassPill, clock), conn, helpBtn, moreBtn);
+    acad, findBtn, commsDock.button, walletChip, opsChip, me,
+    h('div', { class: 'x-only x-contents' }, link, grassPill, clock), conn, helpBtn, noticeBell(), moreBtn);
   const bar = h('div', { class: 'topbar' }, brand, hubNav.el, cluster);
   document.body.appendChild(h('div', { class: 'shell' }, bar));
   // The hubs keep their words while they fit beside whatever the right side holds (it grows with a
@@ -558,6 +558,7 @@ async function boot() {
   startMissions();
   // Forgetting the vault lets go of everything that acted for it.
   wallet.onForget(() => {
+    notices.clear();
     // The session id an older version kept for its guild relay, if any.
     try { localStorage.removeItem('structs.relay.session'); } catch { /* ignore */ }
     void cache.clear('guild-api');
@@ -577,8 +578,9 @@ async function boot() {
   await Promise.race([wallet.restore(), new Promise((r) => setTimeout(r, 5000))]).catch((e) => toast((e as Error).message, 'enemy', 9000, { label: 'Vault', run: () => openVault() }));
   wallet.onChange(resumeEnlist); resumeEnlist();
   setBoot(0.45, 'Connecting to the galaxy', 3);
-  if (wallet.state === 'locked' && txq.active.length) toast(`${txq.active.length} queued move(s) wait for your vault`, 'warn', 6000, { label: 'Unlock', run: () => openVault() });
-  void store.loadCore().catch((e) => { console.warn(e); toast('Could not reach the Structs testnet LCD', 'enemy', 6000); });
+  if (wallet.state === 'locked' && txq.active.length) notify({ source: 'Orders', level: 'attention',
+    text: 'Queued moves are waiting for your vault to unlock.', action: { label: 'Vault', run: () => openVault() } });
+  void store.loadCore().catch((e) => { console.warn(e); notify({ source: 'System', level: 'attention', text: 'Could not reach the Structs testnet.', action: { label: 'Connection', run: () => navigate('/ops/health') } }); });
   await Promise.race([fonts, fontDeadline]);
   buildTopbar();
   ui();
@@ -600,7 +602,7 @@ async function boot() {
   store.onFeed((item) => {
     if (item.kind !== 'attack' || item.replay || !item.hash || current?.name === 'combat' || Date.now() - lastOffer < 20000) return;
     lastOffer = Date.now();
-    toast(item.text, 'enemy', 7000, { label: 'Watch ▸', run: () => navigate('/combat/' + item.hash) });
+    notify({ source: 'Intel', level: 'ambient', text: item.text, action: { label: 'Watch battle', run: () => navigate('/combat/' + item.hash) } });
   });
   await route();
   setBoot(1, 'Ready');

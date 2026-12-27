@@ -26,6 +26,16 @@ Screenshots here use isolated Chrome profiles and example commanders. Depot quot
 
 Captain Kestrel has cut the convoy's running lights. Raiders have been following the ore freighters for three days. She needs an escort.
 
+At **Homeworld → Shipyard**, choose what you want to do with the ship.
+
+| Action | What happens |
+| --- | --- |
+| **Build ship** | Pick one of twelve designs and a compatible fleet slot. Review power and charge, then queue construction. The finished ship belongs to you. You can keep it even if the depot is closed. |
+| **Buy ship** | Check your guild’s Fleet Depot for stock. A successful purchase spends guild tokens and places a powered ship in an empty compatible slot. |
+| **Sell to guild** | Check your guild’s bids. Build for the guild or select a ship you already own. A successful sale retires that ship, adds one to depot stock and pays you guild tokens. The ship must be powered and undamaged. Check for a funded bid again before selling. |
+
+Building never commits a sale or reserves a price. **All depots** lets you compare other guilds. To follow Kestrel’s convoy from the start, use the depot’s full catalogue.
+
 1. Enter **Trade → Fleet Depot** at `/economy/depot`. Read **Dispatch**, choose a yard and inspect a design. Check whether the depot is powered and whether anyone is trading.
 2. **Test flight** gives you two prototypes and a Command Ship against a flagship and its picket. Your prototype has a shot at the flagship. A win under manual command with the original layout earns one of twelve local stars. Return to the shipyard or play again.
 3. Select a free slot and review the build. Finish the construction puzzle. If the hull comes online automatically, take it on patrol. Otherwise activate it when the grid can carry it. The **Sea trials** milestone recognizes an online hull of the tracked design.

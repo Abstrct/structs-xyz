@@ -48,7 +48,6 @@ import { Tags, type Tagged } from './tags';
 import { Setup, watchGalaxy } from './setup';
 import { cwWindow, closeWindows, anyWindow, stationDialog, deckWindow, ringWindow, stampWindow, emoteWindow, phraseWindow, profileCard, partRows, focusFirst } from './menus';
 import { icon } from '../../ui/icons';
-import { vmuLobby } from '../../ui/vmu';
 import '../../styles/dc-concourse.css';
 import '../../styles/hangar.css';
 
@@ -181,7 +180,8 @@ export class LobbyScreen implements Screen {
     this.world.plaza.visible = false;
     this.world.hangar.visible = true;
     this.crowd.group.visible = false;
-    this.previewSpin = this.previewHeld = this.previewPose = 0;
+    this.previewSpin = -0.28;
+    this.previewHeld = this.previewPose = 0;
     this.setup = new Setup({
       preview: (a) => {
         if (!this.preview) {
@@ -342,7 +342,6 @@ export class LobbyScreen implements Screen {
 
   private leavePlaza() {
     this.near = null;
-    vmuLobby(null);
     audio.setIntensity(0.3);
     this.talk?.dispose(); this.talk = null;
     this.tags?.clear(); this.tags = null;
@@ -414,7 +413,6 @@ export class LobbyScreen implements Screen {
     (this.hud.deck.children[0] as HTMLElement).textContent = `DECK ${d.key}`;
     (this.hud.deck.children[1] as HTMLElement).textContent = d.name;
     this.hud.count.textContent = String(this.crowd.people.size + 1);
-    vmuLobby({ deck: d.key, count: this.crowd.people.size + 1 });
   }
 
   private paintMe() {
@@ -768,7 +766,7 @@ export class LobbyScreen implements Screen {
   /* ── Frame ─────────────────────────────────────────────────────────── */
 
   update(dt: number, t: number) {
-    this.world.update(t, this.camera.position, dt, this.live);
+    this.world.update(t, this.camera.position, dt, this.live, this.engine.reduceMotion);
     if (!this.live) return;
     if (this.mode === 'hangar') return this.updateHangar(dt, t);
     if (this.noticeDirty) this.paintNotice();
@@ -824,9 +822,9 @@ export class LobbyScreen implements Screen {
       this.me.group.rotation.y = this.yaw;
       this.me.speed = speed;
       this.me.turn = wrap(this.yaw - prevYaw) / Math.max(dt, 1e-3);
-      this.me.update(dt, t);
+      this.me.update(dt, t, this.engine.reduceMotion);
     }
-    this.instructor.update(dt, t);
+    this.instructor.update(dt, t, this.engine.reduceMotion);
     const meAt = this.pos;
     // Look at me when I come by.
     const di = Math.hypot(meAt.x - INSTRUCTOR.x, meAt.z - INSTRUCTOR.z);
@@ -843,7 +841,7 @@ export class LobbyScreen implements Screen {
     if (speed > 0.5 && this.camHeld <= 0 && !this.engine.reduceMotion) this.camYaw = turnToward(this.camYaw, this.yaw + Math.PI, dt * 1.6);
     this.placeCamera(dt);
 
-    this.crowd.update(dt, t, this.pos, this.camera);
+    this.crowd.update(dt, t, this.pos, this.camera, this.engine.reduceMotion);
 
     // What I'm next to.
     let near: Station | null = null, nd = Infinity;
@@ -910,10 +908,10 @@ export class LobbyScreen implements Screen {
     const r = this.setup?.stage.getBoundingClientRect();
     if (!r?.width || !r.height || !innerHeight) return;
     this.setFov(50);
-    this.camera.zoom = 1.4 * Math.min(r.height, r.width * 0.9) / innerHeight;
+    this.camera.zoom = 1.51 * Math.min(r.height, r.width * 0.9) / innerHeight;
     this.camera.setViewOffset(innerWidth, innerHeight, (innerWidth - r.width) * 0.5 - r.left, (innerHeight - r.height) * 0.5 - r.top, innerWidth, innerHeight);
     this.camera.position.set(0, HANGAR_Y + 1.45, 4.4);
-    this.camera.lookAt(0, HANGAR_Y + 0.95, 0);
+    this.camera.lookAt(0, HANGAR_Y + 1.005, 0);
   }
 
   private updateHangar(dt: number, t: number) {
@@ -924,7 +922,8 @@ export class LobbyScreen implements Screen {
         this.previewSpin = THREE.MathUtils.damp(this.previewSpin, Math.sin(t * 0.5) * 0.36, 2, dt);
       }
       a.group.rotation.y = this.previewSpin;
-      a.update(dt, t);
+      a.look = Math.abs(this.previewSpin) < .8 ? -this.previewSpin * .65 : null;
+      a.update(dt, t, this.engine.reduceMotion);
     }
   }
 }

@@ -6,11 +6,13 @@
  *   node scripts/studio/layout.mjs                   compare; exits 1 on any moved box
  *   STUDIO_VIEW=tv|desktop|phone  STUDIO_DIST/STUDIO_URL as for the other studio tools
  *
- * Live data moves numbers and lists, so only the frame is compared, with a 2 px tolerance. Writes
+ * Use the offline guest state so the arrival of a live battle cannot add a detail panel halfway
+ * through the run. Only the frame is compared, with a 2 px tolerance. Writes
  * studio/reports/layout-<view>.json; the baseline is studio/baseline/layout-<view>.json. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openBrowser, pool, serveSite, sleep } from './cdp.mjs';
+import { offline } from './landfall.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const VIEWS = { tv: { w: 640, h: 480 }, desktop: { w: 1440, h: 900 }, phone: { w: 390, h: 844, mobile: true } };
@@ -20,7 +22,7 @@ const save = process.argv.includes('--save');
 const ROUTES = ['/', '/galaxy#hud', '/planet/2-1', '/command', '/combat', '/grid', '/sim', '/codex/5', '/economy', '/guild', '/comms', '/academy', '/ops/record', '/ops/proofs', '/forge/MsgStructAttack', '/intel/activity'];
 /** The frame: chrome that must not move when only the phone layout changes. */
 const FRAME = [
-  '.topbar', '.topbar .hub', '.topbar .brand', '.wallet-chip', '.vmu', '.cp-dock-btn',
+  '.topbar', '.topbar .hub', '.topbar .brand', '.wallet-chip', '.tb-notices', '.cp-dock-btn',
   '.screen > .panel', '.screen .panel-head', '.dc-title .dc-door', '.dc-title .dc-logo', '.setup-panel', '.battle-top', '.action-bar',
   '.cp-signin', '.ops-nav', '.ac-tile', '.codex-detail', '.dct-tab', '.btn.solid', '.modal',
 ].join(', ');
@@ -30,7 +32,7 @@ const site = await serveSite();
 const out = {};
 try {
   await pool(ROUTES, 2, async (route) => {
-    const b = await openBrowser(view, { siteBase: site.base });
+    const b = await openBrowser(view, { siteBase: site.base, init: '(' + offline + ')();' });
     try {
       const [path, hash] = route.split('#');
       await b.send('Page.navigate', { url: site.base + path });
@@ -46,7 +48,9 @@ try {
           if (!r.width || !r.height) continue;
           const cs = getComputedStyle(el);
           if (cs.visibility === 'hidden' || cs.display === 'none') continue;
-          const key = el.tagName.toLowerCase() + '.' + [...el.classList].sort().join('.') + (el.getAttribute('aria-label') ? '[' + el.getAttribute('aria-label') + ']' : '');
+          // Delivery changes the accessible name while the bell stays in place.
+          const label = el.matches('.tb-notices') ? 'Notifications' : el.getAttribute('aria-label');
+          const key = el.tagName.toLowerCase() + '.' + [...el.classList].sort().join('.') + (label ? '[' + label + ']' : '');
           const n = (seen.get(key) || 0) + 1; seen.set(key, n);
           seen.set(key + '#' + n, [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), Math.round(parseFloat(cs.fontSize))]);
         }

@@ -482,7 +482,6 @@ export class GalaxyScreen implements Screen {
       case 'raid': case 'theft':
         this.fx.ring(p, 0xee7d69, 7 * k, 1.4, new THREE.Vector3(0, 1, 0));
         this.fx.flare(p, 0xee7d69, 7 * k, 1.0);
-        audio.play('alert');
         break;
       case 'explore':
         this.fx.ring(p, 0xebaa49, 6 * k, 1.6, new THREE.Vector3(0, 1, 0));

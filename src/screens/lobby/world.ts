@@ -314,7 +314,7 @@ export interface World {
   noticeTexture: THREE.CanvasTexture;
   sky: THREE.Object3D[];
   /** `live` false (the screen has gone) keeps released things released. */
-  update(t: number, camera?: THREE.Vector3, dt?: number, live?: boolean): void;
+  update(t: number, camera?: THREE.Vector3, dt?: number, live?: boolean, reduced?: boolean): void;
   dispose(): void;
 }
 
@@ -577,9 +577,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, op
   add(hangar, new THREE.TorusGeometry(1.44, 0.019, 5, 80), hringMat, [0, 0.15, 0], [Math.PI / 2, 0, 0]);
   // Only the cone's far wall draws, so the light never washes over the droid standing in it.
   add(hangar, new THREE.CylinderGeometry(0.8, 1.44, 7, 32, 1, true), glow('#79D3F2', { map: beam, transparent: true, opacity: 0.055, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide }), [0, 3.65, 0]);
-  const hlight = new THREE.PointLight(0xbfe8ff, 4, 9, 1.5);
-  hlight.position.set(0, 4.5, 1.5);
+  const hlight = new THREE.PointLight(0xfff1e1, 9, 8, 1.5);
+  hlight.position.set(-2.2, 3.6, 2.45);
   hangar.add(hlight);
+  const edge = new THREE.PointLight(0x70d6ff, 16, 5, 1.5);
+  edge.position.set(1.6, 2.5, -1.8);
+  hangar.add(edge);
 
   let liftReady = true, released = false;
   const tmp = new THREE.Vector3();
@@ -597,7 +600,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, op
     plaza, hangar, sky, noticeCanvas, noticeTexture, setTheme,
     release() { planet.release(); released = true; },
     setLiftReady(ready) { liftReady = ready; burn(hringMat.color.set(ready ? '#79D3F2' : '#FF6A13'), HRING_LUM); },
-    update(t, camera, dt = 1 / 60, live = true) {
+    update(t, camera, dt = 1 / 60, live = true, reduced = false) {
       if (live) released = false;
       if (camera) for (const sp of signs) {
         sp.getWorldPosition(tmp);
@@ -609,7 +612,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, op
         (core.material as THREE.MeshBasicMaterial).opacity = 0.3 + Math.sin(t * 1.7) * 0.08;
         warpTex.rotation = -t * 0.6;
         if (!released) planet.update(dt, t);
-        for (const a of attendants) a.update(dt, t);
+        for (const a of attendants) a.update(dt, t, reduced);
       }
       if (!liftReady) burn(hringMat.color.setHSL(0.06, 1, 0.5, THREE.SRGBColorSpace), HRING_LUM * (1 + Math.sin(t * 4) * 0.2));
     },

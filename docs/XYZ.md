@@ -46,24 +46,28 @@ The [studio](STUDIO.md) measures independent gzip sizes of production JavaScript
 
 | Measurement | Before at `4252788` | Current | Enforced limit |
 | --- | ---: | ---: | ---: |
-| Initial shell | 423 | 368 | 392 |
-| Shell plus galaxy | — | 445 | 470 |
-| Shell plus training | — | 515 | 528 |
-| Shell plus Turning Point | — | 449 | 456 |
-| Shell plus droid bay | — | 435 | 464 |
-| Shell plus Homeworld | — | 451 | 464 |
-| Shell plus War Table | — | 416 | 424 |
-| Shell plus Guild Watch | — | 442 | 448 |
-| Shell plus Trade | — | 423 | 456 |
-| Shell plus Trade and Fleet Depot | — | 455 | 480 |
-| All chunks together | 841 | 998 | 1004 |
+| Initial shell | 423 | 369 | 392 |
+| Shell plus galaxy | — | 456 | 470 |
+| Shell plus training | — | 526 | 528 |
+| Shell plus Turning Point | — | 460 | 464 |
+| Shell plus droid bay | — | 449 | 464 |
+| Shell plus Homeworld | — | 463 | 464 |
+| Shell plus War Table | — | 422 | 424 |
+| Shell plus Guild Watch | — | 443 | 448 |
+| Shell plus Trade | — | 424 | 456 |
+| Shell plus Trade and Fleet Depot | — | 467 | 480 |
+| Shell plus Black Sunrise | — | 426 | 428 |
+| Shell plus the largest Mastery drill | — | 433 | 440 |
+| All chunks together | 841 | 1095 | 1096 |
 | Cover art and wordmark | — | 140 | 144 |
 | Homeworld artwork | — | 147 | 152 |
 | War Table artwork | — | 61 | 152 |
 | Last Light artwork | — | 101 | 152 |
 | Landfall / Sortie / Shipyard artwork | — | 126 / 98 / 147 | 152 each |
 
-The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB, Guild Watch to 932 KiB and Homeworld to 944 KiB. [Turning Point](TURNING-POINT.md) adds 28 KiB of aggregate allowance for Battle Stations, playback, challenges and sharing. [Guild Campaigns](WAR-TABLE.md) adds 32 KiB across all routes for the chart, authoring, playback and handoffs. The shell and existing route limits stay unchanged. Each illustration is measured in actual file bytes. The browser requests the art for the visible operation.
+The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB, Guild Watch to 932 KiB and Homeworld to 944 KiB. [Turning Point](TURNING-POINT.md) added 28 KiB. [Guild Campaigns](WAR-TABLE.md) added 32 KiB, The Living War 24 KiB and Struct Mastery 52 KiB.
+
+The [model and inspection work](3D.md), shipyard and [notification feed](NOTIFICATIONS.md) add 16 KiB of aggregate allowance. Turning Point and Black Sunrise share the updated hulls. Their route limits rose by 8 and 4 KiB respectively. Shell, image, triangle and draw-call limits stayed fixed.
 
 A sequential Chrome pass on this Mac measured 59–60 fps on the base, hangar, Trade, shipyard and training views at desktop, 640×480 and phone sizes. A parallel full-suite run had ten frame-rate warnings. Treat these numbers as lab measurements. The studio also measures the separate cost of the 3D scene.
 

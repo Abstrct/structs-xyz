@@ -1,8 +1,10 @@
 /* Service record: every move of yours that lands earns experience, and experience earns
  * rank. Kept per browser (it counts what this client did), across all your players. */
 import { txq, type TxJob } from '../wallet/queue';
-import { banner, whenNoticesShow, whenRewardsShow } from '../core/dom';
+import { whenNoticesShow, whenRewardsShow } from '../core/dom';
 import { audio } from '../core/audio';
+import { goTo } from '../core/nav';
+import { notices, notify } from '../core/notices';
 import { safeEach } from '../core/util';
 
 const KEY = 'structs.record.v1';
@@ -15,6 +17,20 @@ export const xpFor = (i: number) => Math.round(STEP * i * i * 0.9 + STEP * i * 0
 export interface ServiceStats { xp: number; counts: Record<string, number>; kills: number; damage: number; raids: number; ore: number; alpha: number; sailed?: boolean; missions?: string[]; credited?: string[] }
 
 type Fn = (r: ServiceStats) => void;
+
+// Keep every entry. Only the sound waits for the title or battle to clear,
+// since the reward queue intentionally trims bursts of lesser awards.
+let lastChime = 0;
+export function reportProgress(text: string, path = '/ops/record', milestone = false) {
+  notify({ source: 'Progress', level: 'update', text, action: { label: 'View', run: () => goTo(path) } });
+  if (notices.quiet) return;
+  whenRewardsShow(() => whenNoticesShow(() => {
+    if (notices.quiet || Date.now() - lastChime < 1500) return;
+    lastChime = Date.now();
+    if (milestone) audio.stinger('secure', 0.6);
+    else audio.play('confirm', 0.5);
+  }, milestone), milestone);
+}
 
 class ServiceRecord {
   r: ServiceStats = { xp: 0, counts: {}, kills: 0, damage: 0, raids: 0, ore: 0, alpha: 0 };
@@ -69,8 +85,7 @@ class ServiceRecord {
     const before = this.rank;
     this.r.xp += xp;
     this.save();
-    // The fanfare and its banner together (at PRESS START both wait for the doors).
-    if (this.rank > before) { const rank = RANKS[this.rank]; whenRewardsShow(() => whenNoticesShow(() => { audio.stinger('secure', 0.8); banner(rank.toUpperCase(), 'PROMOTED', 'player', 2800).classList.add('reward'); }, true), true); }
+    if (this.rank > before) reportProgress('Promoted to ' + RANKS[this.rank], '/ops/record', true);
     safeEach(this.listeners, (f) => f(this.r));
   }
 
@@ -82,7 +97,6 @@ class ServiceRecord {
     if (seen.includes(j.id)) return;
     seen.push(j.id);
     if (seen.length > 300) seen.splice(0, seen.length - 300);
-    const before = this.rank;
     let xp = 0;
     for (const m of j.msgs) {
       const n = m.typeUrl.split('.').pop()!.replace(/^Msg/, '');
@@ -103,11 +117,7 @@ class ServiceRecord {
       if (e.type === 'EventOreMine') this.r.ore += Number((d.eventOreMineDetail || d).amount || 0);
       if (e.type === 'EventAlphaRefine') this.r.alpha += Number((d.eventAlphaRefineDetail || d).amount || 0);
     }
-    this.r.xp += xp;
-    this.save();
-    const after = this.rank;
-    if (after > before) { const rank = RANKS[after]; whenRewardsShow(() => whenNoticesShow(() => { audio.stinger('secure', 0.8); banner(rank.toUpperCase(), 'PROMOTED', 'player', 2800).classList.add('reward'); }, true), true); }
-    safeEach(this.listeners, (f) => f(this.r));
+    this.add(xp);
   }
 }
 

@@ -7,7 +7,7 @@ import '../styles/command.css';
 import '../styles/dc-base.css';
 import * as THREE from 'three';
 import { PIXEL_RATIO, type Engine } from '../core/engine';
-import { h, toast, confirmBox, portrait, showTooltip, hideTooltip, banner } from '../core/dom';
+import { h, toast, confirmBox, portrait, showTooltip, hideTooltip } from '../core/dom';
 import { audio } from '../core/audio';
 import { HomeScene } from './homeScene';
 import { Landfall } from './landfall';
@@ -782,7 +782,7 @@ export class CommandScreen extends PanelScreen {
           const limit = t.buildLimit && owned(t) >= t.buildLimit;
           const why = limit ? `You already have the most allowed (${t.buildLimit})` : buildBlock(p, t);
           return h('button', { class: 'cd-buildopt' + (why ? ' dim' : ''), disabled: !!why, title: why || roleLine(t), onclick: () => {
-            this.guard(() => act.build(p, t, ambit, slot), () => { audio.play('confirm'); banner(t.type.toUpperCase(), 'CONSTRUCTION QUEUED', 'player', 1400); });
+            this.guard(() => act.build(p, t, ambit, slot), () => { audio.play('confirm'); toast(t.type + ' queued', 'player', 1600); });
             this.mode = { kind: 'none' }; this.paint();
           } }, h('div', { class: 'sprite' }, img), h('div', { class: 'col', style: 'gap:2px; text-align:left; min-width:0' },
             h('div', { class: 't-label-lg c-player' }, t.type), h('div', { class: 't-tiny c-hint clamp2 x-only' }, roleLine(t)),

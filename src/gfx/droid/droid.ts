@@ -1,35 +1,61 @@
 /* Assembling a droid from its spec: each PFP family has a recipe of kit parts, each part rides a
  * bone, and the whole thing is one rigidly skinned mesh. The geometry is pure (no DOM, no images):
- * colours come from a DroidSkin, which skin.ts reads from the layer pixels in the browser, and
- * defaultSkin() supplies for tests and before the images arrive. */
+ * skin.ts bakes the enamel and instrument atlas in the browser and defaultSkin() supplies
+ * the palette for untextured previews and geometry tests. */
 import * as THREE from 'three';
-import { GeoBuilder, type Paint, type V3, type Ink } from './kit';
-import { HOVERS, type DroidSpec, type Gait } from '../../data/droidParts';
+import { GeoBuilder, type V3 } from './kit';
+import { Armour, type Rect, type UV } from './armor';
+import { type DroidSpec, type Gait } from '../../data/droidParts';
 
 export const BONES = ['root', 'torso', 'head', 'armL', 'foreL', 'armR', 'foreR', 'thighL', 'shinL', 'thighR', 'shinR'] as const;
-export type BoneName = typeof BONES[number];
+export type BoneName = (typeof BONES)[number];
 const B = Object.fromEntries(BONES.map((b, i) => [b, i])) as Record<BoneName, number>;
 
-export interface Palette { main: THREE.Color; second: THREE.Color; dark: THREE.Color }
+export interface Palette {
+  main: THREE.Color;
+  second: THREE.Color;
+}
 export interface DroidSkin {
-  head: Palette; body: Palette; arms: Palette; neck: Palette;
+  head: Palette;
+  body: Palette;
+  arms: Palette;
+  neck: Palette;
   /** Atlas UVs: the white texel and the lit swatches. */
   white: [number, number];
   swatch: { aura: [number, number]; glow: [number, number]; core: [number, number]; thrust: [number, number] };
-  /** Decal rectangles (u0, v0, u1, v1) into the atlas, when the layer images were read. */
-  decal: { head?: [number, number, number, number]; body?: [number, number, number, number]; padL?: [number, number, number, number]; padR?: [number, number, number, number] };
+  /** Instruments are painted separately from the portrait sprite. */
+  decal: { head?: Rect; body?: Rect; padL?: Rect; padR?: Rect; lens?: Rect; badge?: Rect };
 }
 
 const col = (hex: string) => new THREE.Color(hex);
-const pal = (main: string, second: string, dark: string): Palette => ({ main: col(main), second: col(second), dark: col(dark) });
+// Main and secondary enamels, sampled by hand in PFP index order. The
+// secondary is a second *material*, skipping shadows of the main colour.
+const paints: Record<string, string> = {
+  S: '#d7e4f3', D: '#576d8b', B: '#2979fe', O: '#ff9020', G: '#e6c68d',
+  T: '#8fabc9', R: '#ff6316',
+};
+const pairs = {
+  head: ('SD SG SG SO BD SD SO BO OG ' +
+    'SD GD SO SD SD SD SD SD SD BO SO SG OB GS OS BO OS SO SD SG SD SD ' +
+    'BD OS BO OS OB OS BO SD SO GO BO GD SO GO SD GD GD ' +
+    'SD GD GD OD SD SD OD OD SD GD OS OS SD SO SD ' +
+    'SO SO SO SD SG SO SO SG SO OB BO BG SD SG ' +
+    'SO SG SD SG SD BO SO SO SD SD').split(' '),
+  body: ('OS SD SG SD SG OS GD SO SG SD TO SD ' +
+    'GS SD GD SO GD SD OD TD GS GD SO ST ' +
+    'OB OS SD SG OB RS TD TG SG OD SD OD SG GD SD ' +
+    'OG GO SG BO OG TG GO BO OS GS SD SD GS OS SD SO RS GD').split(' '),
+  arms: 'SD GD OS OD GD SD OS OB GS OS OB OB GS OS OB GS OS OD OB GD SD OB OS GD GD SD OD OD GD SD OD GD OD SD'.split(' '),
+  neck: 'BD SD SG GO SO DS DO DB GD DD'.split(' '),
+};
 
-/** Colours before (or without) the layer pixels: the PFP's grey, tan and orange. */
-export function defaultSkin(): DroidSkin {
+export function defaultSkin(spec?: DroidSpec): DroidSkin {
+  const pal = (part: keyof typeof pairs): Palette => {
+    const [main, second] = pairs[part][(spec?.attrs[part] ?? 1) - 1];
+    return { main: col(paints[main]), second: col(paints[second]) };
+  };
   return {
-    head: pal('#8C97A8', '#E0902E', '#2A3446'),
-    body: pal('#8C97A8', '#C9B48E', '#2A3446'),
-    arms: pal('#E0902E', '#8C97A8', '#2A3446'),
-    neck: pal('#5B6880', '#8C97A8', '#1A2335'),
+    head: pal('head'), body: pal('body'), arms: pal('arms'), neck: pal('neck'),
     white: [0.5, 0.5],
     swatch: { aura: [0.5, 0.5], glow: [0.5, 0.5], core: [0.5, 0.5], thrust: [0.5, 0.5] },
     decal: {},
@@ -38,7 +64,7 @@ export function defaultSkin(): DroidSkin {
 
 /** Rest positions of the bones (relative to their parents), per gait. */
 export interface Frame {
-  hipY: number;         // root height above the floor
+  hipY: number; // root height above the floor
   legs: { thigh: number; shin: number; foot: V3; width: number; spread: number } | null;
   bones: Record<BoneName, V3>;
   parent: Record<BoneName, BoneName | null>;
@@ -46,26 +72,47 @@ export interface Frame {
 }
 
 export function frameFor(gait: Gait): Frame {
-  const leg = gait === 'heavy' ? { thigh: 0.30, shin: 0.32, foot: [0.22, 0.09, 0.30] as V3, width: 0.19, spread: 0.13 }
-    : gait === 'long' ? { thigh: 0.38, shin: 0.40, foot: [0.15, 0.07, 0.25] as V3, width: 0.13, spread: 0.10 }
-    : gait === 'reverse' ? { thigh: 0.32, shin: 0.38, foot: [0.17, 0.07, 0.28] as V3, width: 0.14, spread: 0.11 }
-    : gait === 'legs' ? { thigh: 0.32, shin: 0.35, foot: [0.17, 0.08, 0.27] as V3, width: 0.15, spread: 0.11 }
-    : null;
-  const hipY = leg ? leg.foot[1] + leg.shin + leg.thigh : 0.72;
-  const torsoH = 0.46;
+  const leg =
+    gait === 'heavy'
+      ? { thigh: 0.24, shin: 0.29, foot: [0.28, 0.14, 0.39] as V3, width: 0.24, spread: 0.166 }
+      : gait === 'long'
+      ? { thigh: 0.305, shin: 0.36, foot: [0.21, 0.115, 0.33] as V3, width: 0.17, spread: 0.133 }
+      : gait === 'reverse'
+      ? { thigh: 0.275, shin: 0.34, foot: [0.22, 0.12, 0.32] as V3, width: 0.185, spread: 0.145 }
+      : gait === 'legs'
+      ? { thigh: 0.26, shin: 0.3, foot: [0.24, 0.125, 0.355] as V3, width: 0.2, spread: 0.145 }
+      : null;
+  const hipY = leg ? leg.foot[1] + leg.shin + leg.thigh : 0.67;
+  const torsoH = 0.48;
   return {
     hipY,
     legs: leg,
-    height: hipY + 0.06 + torsoH + 0.1 + 0.32,
-    parent: { root: null, torso: 'root', head: 'torso', armL: 'torso', foreL: 'armL', armR: 'torso', foreR: 'armR', thighL: 'root', shinL: 'thighL', thighR: 'root', shinR: 'thighR' },
+    height: hipY + 0.06 + torsoH + 0.045 + 0.394,
+    parent: {
+      root: null,
+      torso: 'root',
+      head: 'torso',
+      armL: 'torso',
+      foreL: 'armL',
+      armR: 'torso',
+      foreR: 'armR',
+      thighL: 'root',
+      shinL: 'thighL',
+      thighR: 'root',
+      shinR: 'thighR',
+    },
     bones: {
       root: [0, hipY, 0],
       torso: [0, 0.06, 0],
-      head: [0, torsoH + 0.1, 0],
-      armL: [0.31, torsoH - 0.12, 0], foreL: [0, -0.27, 0],
-      armR: [-0.31, torsoH - 0.12, 0], foreR: [0, -0.27, 0],
-      thighL: [leg?.spread ?? 0.1, -0.02, 0], shinL: [0, -(leg?.thigh ?? 0.3), 0],
-      thighR: [-(leg?.spread ?? 0.1), -0.02, 0], shinR: [0, -(leg?.thigh ?? 0.3), 0],
+      head: [0, torsoH + 0.045, 0.026],
+      armL: [0.355, torsoH - 0.145, 0],
+      foreL: [0, -0.255, 0],
+      armR: [-0.355, torsoH - 0.145, 0],
+      foreR: [0, -0.255, 0],
+      thighL: [leg?.spread ?? 0.1, 0, 0],
+      shinL: [0, -(leg?.thigh ?? 0.3), 0],
+      thighR: [-(leg?.spread ?? 0.1), 0, 0],
+      shinR: [0, -(leg?.thigh ?? 0.3), 0],
     },
   };
 }
@@ -80,168 +127,487 @@ function origins(f: Frame): Record<BoneName, THREE.Vector3> {
   return out;
 }
 
-const add = (a: THREE.Vector3, d: V3): V3 => [a.x + d[0], a.y + d[1], a.z + d[2]];
+const ink = col('#101a2d'),
+  joint = col('#243349'),
+  steel = col('#607692');
+const rim = col('#a0b7ce'),
+  gold = col('#ff971c');
+const sides = [-1, 1];
+const shade = (p: THREE.Color, k: number) => p.clone().multiplyScalar(k);
+type Part = (bone: BoneName, side?: number) => Armour;
 
-export interface DroidGeometry { geometry: THREE.BufferGeometry; frame: Frame; triangles: number }
+function helmet(part: Part, spec: DroidSpec, skin: DroidSkin) {
+  const { head: H, decal, swatch: light } = skin;
+  const id = spec.attrs.head,
+    kind = spec.head,
+    h = part('head');
+  const wrap = [17, 24, 26, 30].includes(id);
+  const goggles = kind === 'goggle' && !wrap;
+  const skull = kind === 'skull',
+    hood = kind === 'cowl',
+    slit = kind === 'slit',
+    screen = kind === 'screen';
+  const width = hood ? 0.5 : skull ? 0.415 : screen ? 0.49 : 0.46;
+  const brow = hood ? 0.34 : screen ? 0.32 : 0.296;
+  const crown = hood ? 0.424 : 0.389;
+  const jaw = kind === 'vee' || skull ? 0.215 : screen ? 0.37 : 0.3;
+  const cap = shade(H.main, 0.62);
 
-/** Every part of the droid, in model space, wound and skinned. Pure: safe in tests. */
-export function buildDroidGeometry(spec: DroidSpec, skin: DroidSkin = defaultSkin()): DroidGeometry {
-  const g = new GeoBuilder();
-  g.white = skin.white;
-  const f = frameFor(spec.gait);
-  const o = origins(f);
-  const sw = (uv: [number, number]): Ink => ({ kind: 'swatch', uv });
-  const decal = (r?: [number, number, number, number]): Ink | undefined => r ? { kind: 'decal', rect: r } : undefined;
-  const P = (p: Palette, k: keyof Palette = 'main', front?: Ink): Paint => ({ color: p[k], trim: p.dark.clone().lerp(p[k], 0.35), front });
-  const glow = (uv: [number, number]): Paint => ({ color: new THREE.Color(1, 1, 1), all: sw(uv) });
-  const H = skin.head, Bd = skin.body, A = skin.arms, N = skin.neck;
-
-  // ── Torso (on the torso bone; its origin is the waist) ──
-  const t = o.torso;
-  const tb = B.torso;
-  const front = decal(skin.decal.body);
-  switch (spec.body) {
-    case 'bulwark':
-      g.box(tb, add(t, [0, 0.24, 0]), [0.58, 0.46, 0.36], P(Bd, 'main', front), { chamfer: 0.06, taperTop: 1.06 });
-      g.box(tb, add(t, [0, 0.07, 0.17]), [0.46, 0.14, 0.06], P(Bd, 'second'), { chamfer: 0.02 });
-      g.box(tb, add(t, [0, 0.50, -0.12]), [0.44, 0.06, 0.06], P(Bd, 'dark'), { chamfer: 0.015 });
-      break;
-    case 'spire':
-      g.box(tb, add(t, [0, 0.25, 0]), [0.38, 0.52, 0.30], P(Bd, 'main', front), { chamfer: 0.04, taperBottom: 0.8 });
-      for (const s of [-1, 1]) g.box(tb, add(t, [s * 0.23, 0.26, 0]), [0.08, 0.58, 0.32], P(Bd, 'second'), { chamfer: 0.02 });
-      break;
-    case 'core':
-      g.box(tb, add(t, [0, 0.25, 0]), [0.52, 0.44, 0.36], P(Bd, 'main', front), { chamfer: 0.1, taperBottom: 0.72, taperDepth: true });
-      g.gem(tb, add(t, [0, 0.12, 0.17]), 0.055, glow(skin.swatch.glow));
-      break;
-    case 'twin':
-      for (const s of [-1, 1]) g.cyl(tb, add(t, [s * 0.13, 0.25, 0]), 0.14, 0.13, 0.44, 8, P(Bd, s > 0 ? 'main' : 'second'));
-      g.box(tb, add(t, [0, 0.25, 0.04]), [0.16, 0.36, 0.26], P(Bd, 'dark', front), { chamfer: 0.02 });
-      break;
-    case 'vee':
-      g.box(tb, add(t, [0, 0.25, 0]), [0.56, 0.44, 0.34], P(Bd, 'main', front), { chamfer: 0.05, taperBottom: 0.58 });
-      g.box(tb, add(t, [0, 0.36, 0.165]), [0.36, 0.12, 0.04], P(Bd, 'second'), { chamfer: 0.015 });
-      break;
-    case 'seam':
-      for (const s of [-1, 1]) g.box(tb, add(t, [s * 0.13, 0.25, 0]), [0.24, 0.46, 0.34], P(Bd, s > 0 ? 'main' : 'second', s > 0 ? front : undefined), { chamfer: 0.05 });
-      g.box(tb, add(t, [0, 0.25, 0.02]), [0.05, 0.44, 0.32], P(Bd, 'dark'));
-      g.box(tb, add(t, [0, 0.25, 0.188]), [0.03, 0.36, 0.012], glow(skin.swatch.glow));
-      break;
-  }
-  // The Alpha core on every back.
-  g.box(tb, add(t, [0, 0.26, -0.22]), [0.18, 0.28, 0.10], P(Bd, 'dark'), { chamfer: 0.03 });
-  g.box(tb, add(t, [0, 0.26, -0.272]), [0.07, 0.20, 0.01], glow(skin.swatch.core));
-
-  // ── Neck and head ──
-  const hb = B.head, hd = o.head;
-  switch (spec.neck) {
-    case 'collar':
-      g.cyl(tb, add(t, [0, 0.50, 0]), 0.08, 0.09, 0.12, 6, P(N, 'main'));
-      g.cyl(tb, add(t, [0, 0.47, 0]), 0.15, 0.17, 0.04, 8, P(N, 'second'));
-      break;
-    case 'gem':
-      g.cyl(tb, add(t, [0, 0.50, 0]), 0.08, 0.09, 0.12, 6, P(N, 'main'));
-      g.gem(tb, add(t, [0, 0.49, 0.09]), 0.04, glow(skin.swatch.glow));
-      break;
-    case 'piston':
-      g.cyl(tb, add(t, [0, 0.50, 0]), 0.06, 0.06, 0.13, 6, P(N, 'dark'));
-      for (const s of [-1, 1]) g.cyl(tb, add(t, [s * 0.09, 0.50, 0]), 0.025, 0.025, 0.14, 5, P(N, 'second'));
-      break;
-  }
-  const face = decal(skin.decal.head);
-  const hc = (dy: number): V3 => add(hd, [0, dy, 0]);
-  switch (spec.head) {
-    case 'helm':
-      g.box(hb, hc(0.16), [0.30, 0.32, 0.30], P(H, 'main', face), { chamfer: 0.06, taperTop: 0.86 });
-      break;
-    case 'screen':
-      g.box(hb, hc(0.15), [0.31, 0.30, 0.28], P(H, 'main', face), { chamfer: 0.025 });
-      g.cyl(hb, hc(0.34), 0.012, 0.012, 0.09, 4, P(H, 'dark'));
-      break;
-    case 'goggle':
-      g.box(hb, hc(0.16), [0.30, 0.31, 0.30], P(H, 'main', face), { chamfer: 0.08 });
-      for (const s of [-1, 1]) g.cyl(hb, hc(0.17).map((v, i) => v + (i === 0 ? s * 0.07 : i === 2 ? 0.155 : 0)) as V3, 0.05, 0.05, 0.03, 8, glow(skin.swatch.glow), [Math.PI / 2, 0, 0]);
-      break;
-    case 'cowl':
-      g.box(hb, hc(0.18), [0.30, 0.38, 0.32], P(H, 'main', face), { chamfer: 0.07, taperTop: 0.74 });
-      break;
-    case 'slit':
-      g.box(hb, hc(0.17), [0.28, 0.35, 0.30], P(H, 'main', face), { chamfer: 0.05 });
-      g.cyl(hb, add(hd, [0.15, 0.30, -0.04]), 0.012, 0.012, 0.22, 4, P(H, 'dark'));
-      break;
-    case 'band':
-      g.box(hb, hc(0.15), [0.31, 0.30, 0.30], P(H, 'main', face), { chamfer: 0.06 });
-      g.box(hb, hc(0.15), [0.33, 0.05, 0.32], glow(skin.swatch.glow), { chamfer: 0.012 });
-      break;
-    case 'vee':
-      g.box(hb, hc(0.16), [0.30, 0.31, 0.30], P(H, 'main', face), { chamfer: 0.05, taperBottom: 0.6 });
-      break;
-    case 'skull':
-      g.box(hb, hc(0.19), [0.28, 0.24, 0.28], P(H, 'main', face), { chamfer: 0.08 });
-      g.box(hb, hc(0.05), [0.20, 0.08, 0.22], P(H, 'second'), { chamfer: 0.03 });
-      break;
-  }
-
-  // ── Shoulders, arms, hands ──
-  for (const side of ['L', 'R'] as const) {
-    const s = side === 'L' ? 1 : -1;
-    const sh = o[`arm${side}`];
-    const pad = decal(side === 'L' ? skin.decal.padL : skin.decal.padR);
-    const pa = (d: V3): V3 => add(sh, [d[0] * s, d[1], d[2]]);
-    switch (spec.arms) {
-      case 'slab': g.box(tb, pa([0.03, 0.06, 0]), [0.16, 0.32, 0.26], P(A, 'main', pad), { chamfer: 0.03 }); break;
-      case 'cap':
-        g.box(tb, pa([0.03, 0.08, 0]), [0.24, 0.18, 0.27], P(A, 'main', pad), { chamfer: 0.08 });
-        g.cyl(tb, pa([0.03, -0.03, 0]), 0.09, 0.08, 0.08, 6, P(A, 'second'));
-        break;
-      case 'block': g.box(tb, pa([0.04, 0.06, 0]), [0.23, 0.21, 0.25], P(A, 'main', pad), { chamfer: 0.03 }); break;
-      case 'crown':
-        g.box(tb, pa([0.04, 0.05, 0]), [0.22, 0.24, 0.26], P(A, 'main', pad), { chamfer: 0.04 });
-        for (const z of [-0.07, 0, 0.07]) g.box(tb, pa([0.05, 0.19, z]), [0.14, 0.05, 0.035], P(A, 'second'), { chamfer: 0.01 });
-        break;
-      case 'fin': g.box(tb, pa([0.06, 0.08, 0]), [0.09, 0.32, 0.27], P(A, 'main', pad), { chamfer: 0.025, rot: [0, 0, -0.32 * s] }); break;
+  // The face sits inside two shells. The bottom one narrows into a chin,
+  // and a raised brow keeps the visor in shadow even in the bright bay.
+  h.shell(
+    [
+      [0, jaw, 0.26, joint, 0.022],
+      [0.065, width * 0.91, 0.378, H.second, 0.015],
+      [0.114, width, 0.405, ink],
+      [brow, width, 0.41, cap],
+      [crown - 0.046, width * 0.89, 0.356, H.main],
+      [crown, width * 0.62, 0.247, H.main],
+    ],
+    0.23
+  );
+  h.shell(
+    [
+      [brow - 0.043, width + 0.009, 0.423, H.main, 0.002],
+      [brow + 0.006, width + 0.018, 0.445, H.main, 0.002],
+      [crown - 0.014, width * 0.72, 0.32, H.main],
+    ],
+    0.22
+  );
+  const face = (w: number, b: number, t: number): UV[] => [
+    [-w + 0.056, b],
+    [w - 0.056, b],
+    [w, b + 0.045],
+    [w, t - 0.029],
+    [w - 0.03, t],
+    [-w + 0.03, t],
+    [-w, t - 0.029],
+    [-w, b + 0.045],
+  ];
+  if (goggles) {
+    const round = [18, 22, 23, 31].includes(id);
+    h.plate(ink, joint, 0.225, 0.084, face(0.22, 0.069, 0.276), 0.95);
+    h.plate(H.main, cap, 0.23, 0.055, [
+      [-0.094, 0.347],
+      [0.094, 0.347],
+      [0.078, 0.287],
+      [0, 0.218],
+      [-0.078, 0.287],
+    ]);
+    for (const s of sides) {
+      const x = 0.109 * s;
+      const r = round ? 0.111 : 0.095;
+      h.lens(x, 0.167, 0.253, r, 0.057, steel, ink, undefined, round ? 12 : 8);
+      h.lens(x, 0.167, 0.274, r * 0.9, 0.023, ink, light.glow, decal.lens, round ? 12 : 8);
+      if (!round) h.box(H.main, x, 0.237, 0.269, 0.188, 0.046, 0.03, s * 0.14);
     }
-    const arm = B[`arm${side}`], fore = B[`fore${side}`];
-    g.cyl(arm, add(sh, [0, -0.13, 0]), 0.055, 0.05, 0.24, 6, P(A, 'dark'));
-    const fo = o[`fore${side}`];
-    g.box(fore, add(fo, [0, -0.11, 0]), [0.14, 0.24, 0.15], P(A, 'main'), { chamfer: 0.035, taperBottom: 0.9 });
-    g.box(fore, add(fo, [0, -0.27, 0.01]), [0.11, 0.10, 0.11], P(A, 'second'), { chamfer: 0.025 });
-  }
-
-  // ── What carries it ──
-  const r = o.root;
-  if (!HOVERS(spec.gait) && f.legs) {
-    const L = f.legs;
-    g.box(B.root, add(r, [0, 0, 0]), [0.36 + (L.width - 0.15), 0.16, 0.26], P(Bd, 'dark'), { chamfer: 0.04, taperBottom: 0.8 });
-    for (const side of ['L', 'R'] as const) {
-      const th = o[`thigh${side}`], sn = o[`shin${side}`];
-      g.box(B[`thigh${side}`], add(th, [0, -L.thigh / 2, 0]), [L.width, L.thigh, L.width + 0.02], P(Bd, 'second'), { chamfer: 0.03, taperBottom: 0.85 });
-      g.box(B[`shin${side}`], add(sn, [0, -L.shin / 2, 0]), [L.width + 0.01, L.shin, L.width + 0.03], P(Bd, 'main'), { chamfer: 0.035, taperTop: 1.1 });
-      const ft = L.foot;
-      // A reverse knee's shin leans back at rest: its foot is cut level for that lean.
-      g.box(B[`shin${side}`], add(sn, [0, -L.shin - ft[1] / 2 + 0.01, 0.04]), ft, P(Bd, 'dark'), { chamfer: 0.025, rot: spec.gait === 'reverse' ? [0.32, 0, 0] : undefined });
-      if (spec.gait === 'reverse') g.box(B[`shin${side}`], add(sn, [0, -L.shin * 0.45, -0.1]), [0.06, 0.12, 0.06], P(Bd, 'second'), { chamfer: 0.015 });
-    }
-  } else if (spec.gait === 'hover') {
-    g.box(B.root, add(r, [0, 0.02, 0]), [0.34, 0.14, 0.26], P(Bd, 'dark'), { chamfer: 0.04 });
-    g.cyl(B.root, add(r, [0, -0.17, 0]), 0.15, 0.07, 0.26, 6, P(Bd, 'second'));
-    g.cyl(B.root, add(r, [0, -0.31, 0]), 0.065, 0.065, 0.02, 6, glow(skin.swatch.thrust));
+    h.plate(H.main, H.second, 0.232, 0.061, [
+      [-0.109, 0.081],
+      [0, 0.129],
+      [0.109, 0.081],
+      [0.068, 0.011],
+      [-0.068, 0.011],
+    ]);
+    h.mark(ink, 0, 0.067, 0.233, 0.071, 0.03);
+    h.mark(light.core, 0, 0.067, 0.234, 0.048, 0.011);
+    h.mark(steel, -0.033, 0.312, 0.231, 0.012, 0.06, undefined, -0.67);
+  } else if (slit) {
+    for (const s of sides)
+      part('head', s).plate(
+        H.main,
+        cap,
+        0.228,
+        0.117,
+        [
+          [0.036, 0.048],
+          [0.102, 0.014],
+          [0.213, 0.109],
+          [0.217, 0.283],
+          [0.047, 0.353],
+        ],
+        0.86
+      );
+    h.box(joint, 0, 0.174, 0.206, 0.064, 0.301, 0.037);
+    h.mark(light.glow, 0, 0.18, 0.226, 0.03, 0.091);
+    for (const y of [0.079, 0.281]) h.mark(steel, 0, y, 0.226, 0.019, 0.08);
+  } else if (hood) {
+    h.plate(
+      H.main,
+      cap,
+      0.235,
+      0.1,
+      [
+        [-0.229, 0.276],
+        [-0.133, 0.383],
+        [0.133, 0.383],
+        [0.229, 0.276],
+        [0.142, 0.049],
+        [0, 0.006],
+        [-0.142, 0.049],
+      ],
+      0.81
+    );
+    h.lens(id < 34 ? -0.078 : 0, 0.182, 0.263, id < 34 ? 0.091 : 0.062, 0.031, ink, light.glow, decal.lens, 8);
   } else {
-    g.box(B.root, add(r, [0, 0.02, 0]), [0.40, 0.14, 0.26], P(Bd, 'dark'), { chamfer: 0.04 });
-    for (const s of [-1, 1]) {
-      g.cyl(B.root, add(r, [s * 0.15, -0.12, 0]), 0.09, 0.07, 0.22, 6, P(Bd, 'second'));
-      g.cyl(B.root, add(r, [s * 0.15, -0.235, 0]), 0.055, 0.055, 0.015, 6, glow(skin.swatch.thrust));
+    const b = screen ? 0.036 : skull ? 0.091 : kind === 'band' ? 0.126 : 0.066;
+    const t = screen ? 0.299 : kind === 'band' ? 0.229 : 0.273;
+    h.plate(ink, steel, 0.239, 0.109, face(width * 0.485, b, t), 0.89, decal.head);
+    if (skull) {
+      h.plate(H.second, joint, 0.254, 0.083, [
+        [-0.132, 0.052],
+        [-0.047, 0.154],
+        [0.047, 0.154],
+        [0.132, 0.052],
+        [0.085, 0],
+        [-0.085, 0],
+      ]);
+      h.mark(ink, 0, 0.056, 0.256, 0.13, 0.061, decal.badge);
+      if ([79, 84, 86].includes(id)) h.box(joint, -0.084, 0.347, 0.153, 0.098, 0.097, 0.072);
+    } else if (kind === 'vee' || wrap) {
+      h.plate(H.main, cap, 0.255, 0.1, [
+        [-0.129, 0.328],
+        [0.129, 0.328],
+        [0, 0.174],
+      ]);
+      h.plate(H.second, steel, 0.244, 0.1, [
+        [-0.09, 0.039],
+        [0, 0.131],
+        [0.09, 0.039],
+        [0, -0.006],
+      ]);
+    } else if (kind === 'band') {
+      h.plate(H.main, cap, 0.235, 0.09, [
+        [-0.206, 0.136],
+        [0.206, 0.136],
+        [0.106, 0.012],
+        [-0.106, 0.012],
+      ]);
+      if (id < 54) h.lens(-0.111, 0.236, 0.265, 0.055, 0.055, steel, light.glow, decal.lens, 8);
     }
+    if (id === 78 || id === 5 || id === 8 || id === 9) h.box(id === 78 ? gold : H.second, -0.087, 0.343, 0.154, 0.051, 0.095, 0.082);
   }
-
-  const geometry = g.build();
-  // The real top (an antenna, a crown) is where nameplates and balloons sit.
-  f.height = Math.max(f.height, geometry.boundingBox?.max.y ?? f.height);
-  return { geometry, frame: f, triangles: g.triangles };
+  for (const s of sides) {
+    const ear = part('head', s);
+    const radio = (slit && id !== 43 && s < 0) || id === 35 || (screen && s > 0) || ([2, 62, 82].includes(id) && s > 0);
+    ear.axle(joint, width / 2, 0.176, -0.012, 0.098, 0.055, 'x', 6);
+    ear.axle(kind === 'goggle' || radio ? gold : H.second, width / 2 + 0.027, 0.176, -0.012, 0.072, 0.031, 'x', 6, 0.061);
+    if (radio) {
+      ear.box(joint, width / 2 + 0.01, 0.315, -0.04, 0.036, 0.224, 0.052);
+      ear.box(light.core, width / 2 + 0.01, 0.428, -0.04, 0.037, 0.032, 0.053);
+    }
+    if (id === 55 || id === 63) ear.box(light.glow, 0.245, 0.226, 0.001, 0.132, 0.016, 0.022, 0.58);
+  }
 }
 
-/** The rig: bones by name, posed by anim.ts. */
-export interface DroidRig { bones: Record<BoneName, THREE.Bone>; rest: Record<BoneName, THREE.Vector3>; frame: Frame; gait: Gait }
+function chassis(part: Part, s: DroidSpec, skin: DroidSkin) {
+  const { body: b, neck, swatch: led, decal } = skin,
+    id = s.attrs.body;
+  const t = part('torso'),
+    type = s.body;
+  const heavy = type === 'bulwark',
+    spire = type === 'spire',
+    twin = type === 'twin',
+    seam = type === 'seam';
+  const w = heavy ? 0.612 : spire ? 0.397 : twin ? 0.51 : 0.526;
+  const waist = heavy ? 0.402 : type === 'vee' ? 0.239 : 0.31;
+  const cut = shade(b.main, 0.58);
+  t.shell(
+    [
+      [-0.032, waist * 0.84, 0.22, joint],
+      [0.1, waist, 0.289, b.second],
+      [0.176, w * 0.87, 0.361, joint],
+      [0.371, w, 0.393, steel],
+      [0.464, w * 0.74, 0.277, ink],
+    ],
+    0.21
+  );
+  t.box(ink, 0, 0.281, -0.191, w * 0.57, 0.296, 0.137);
+  t.box(b.second, 0, 0.31, -0.25, w * 0.46, 0.152, 0.058);
+  t.box(led.core, 0, 0.292, -0.283, 0.071, 0.113, 0.015);
+  t.mark(ink, 0, 0.074, 0.146, 0.13, 0.051, decal.badge);
+
+  t.axle(neck.second, 0, 0.494, 0, 0.095, 0.142, 'y');
+  if (s.neck === 'piston') {
+    for (const sign of sides) t.axle(neck.main, sign * 0.124, 0.477, 0.093, 0.032, 0.113, 'y', 6);
+  } else {
+    const r = 0.175 + 0.008 * (s.attrs.neck % 4);
+    t.axle(neck.main, 0, 0.469, 0, r, 0.048, 'y', 8, r - 0.024);
+    if (s.neck === 'gem') t.lens(0, 0.469, 0.178, 0.037, 0.04, steel, led.glow, undefined, 6);
+  }
+  for (const side of sides) {
+    const c = part('torso', side);
+    if (spire) {
+      c.shell([
+        [0.092, 0.077, 0.22, joint, 0, 0.205],
+        [0.245, 0.117, 0.293, b.main, 0, 0.25],
+        [0.526, 0.092, 0.225, b.second, 0, 0.267],
+      ]);
+      c.box(led.aura, 0.255, 0.38, 0.14, 0.017, 0.149, 0.021);
+    } else if (twin) {
+      c.axle(b.second, 0.13, 0.27, 0.033, 0.145, 0.351, 'y', 8, 0.132);
+    }
+    // The two cuirass plates meet along the centre line. They have
+    // different cuts for the barrel, twin, slim and broad-chest frames.
+    const x = w * 0.526;
+    const low = type === 'vee' ? 0.244 : heavy ? 0.132 : 0.141;
+    const y = seam ? 0.435 : twin ? 0.381 : heavy ? 0.399 : 0.45;
+    const inner = seam ? 0.016 : twin ? 0.023 : 0.002;
+    c.plate(
+      b.main,
+      cut,
+      0.238,
+      twin ? 0.115 : 0.148,
+      [
+        [inner, heavy ? 0.39 : seam ? 0.363 : 0.306],
+        [x * 0.68, y],
+        [x, y - 0.047],
+        [x - 0.024, low + 0.058],
+        [x * 0.53, low],
+        [inner, twin ? 0.175 : low + 0.008],
+      ],
+      0.88
+    );
+    if (twin || heavy || [15, 16, 22, 23].includes(id)) {
+      c.box(b.second, x * 0.69, 0.401, 0.116, 0.047, 0.145, 0.164, -0.26);
+    }
+    if (seam && side === -1 && id <= 51) {
+      c.box(ink, 0.152, 0.297, 0.239, 0.085, 0.199, 0.043);
+      c.mark(steel, 0.152, 0.29, 0.262, 0.076, 0.123, decal.badge);
+    } else {
+      const ty = heavy ? 0.327 : twin ? 0.298 : 0.312;
+      c.mark(steel, x * 0.544, ty, 0.239, x * 0.55, 0.027, undefined, heavy ? 0 : 0.34);
+      c.mark(led.thrust, x * 0.534, ty + 0.001, 0.24, x * 0.424, 0.012, undefined, heavy ? 0 : 0.34);
+      for (let j = 0; j < 1 + (id % 3); j++)
+        c.mark(j === 0 ? gold : b.second, x * 0.72 - j * 0.021, low + 0.077, 0.239, 0.013, 0.036, undefined, -0.32);
+    }
+  }
+  if (twin || seam) {
+    t.box(ink, 0, 0.253, 0.234, 0.065, 0.239, 0.029);
+    for (const y of [0.184, 0.251, 0.318]) t.mark(twin ? led.core : led.glow, 0, y, 0.25, 0.035, 0.04);
+  } else {
+    const diamond = [13, 14, 19, 20, 21].includes(id);
+    const y = heavy ? 0.297 : type === 'vee' ? 0.233 : 0.181;
+    t.lens(0, y, 0.259, 0.092, 0.055, ink, steel, undefined, diamond ? 4 : 10);
+    t.lens(0, y, 0.274, 0.073, 0.018, rim, led.glow, decal.body, diamond ? 4 : 10);
+  }
+}
+
+function limb(part: Part, side: number, s: DroidSpec, skin: DroidSkin) {
+  const { arms: a, swatch: led, decal } = skin;
+  const arm = part(side > 0 ? 'armL' : 'armR', side),
+    fore = part(side > 0 ? 'foreL' : 'foreR', side);
+  const pad = part('torso', side),
+    id = s.attrs.arms;
+  const cap = s.arms === 'cap',
+    slab = s.arms === 'slab',
+    fin = s.arms === 'fin',
+    crown = s.arms === 'crown';
+  const x = 0.366,
+    outer = fin ? 0.527 : slab ? 0.477 : 0.518,
+    bottom = slab ? 0.167 : cap ? 0.315 : 0.253;
+  const top = fin ? 0.546 : cap ? 0.465 : crown && id >= 27 ? 0.539 : 0.49;
+  const edge = shade(a.main, 0.6);
+  // Keep the shoulder pauldrons on the collar during a wave.
+  pad.axle(joint, 0.343, 0.325, 0, 0.116, 0.234, 'x', 6);
+  pad.plate(
+    a.main,
+    edge,
+    0.153,
+    0.302,
+    [
+      [0.242, 0.368],
+      [0.287, cap ? 0.467 : 0.432],
+      [outer - 0.051, top],
+      [outer, top - 0.063],
+      [outer - 0.022, bottom + 0.019],
+      [x - 0.058, bottom],
+    ],
+    0.9,
+    side > 0 ? decal.padL : decal.padR
+  );
+  pad.box(joint, x, 0.33, -0.116, 0.233, 0.142, 0.102);
+  pad.box(led.aura, x, 0.34, -0.17, 0.114, 0.02, 0.01);
+  if (fin) pad.box(a.second, 0.474, 0.424, -0.01, 0.056, 0.352, 0.187, -0.37);
+  else if (crown) pad.box(joint, 0.402, 0.491, -0.029, 0.12, 0.035, 0.128, id < 27 ? 0 : 0.32);
+
+  arm.axle(joint, 0, -0.152, 0, 0.062, 0.196, 'y', 6);
+  arm.axle(a.second, 0, -0.134, 0, 0.086, 0.097, 'y', 6, 0.064);
+  arm.axle(steel, 0, -0.251, 0, 0.074, 0.169, 'x', 6);
+  fore.shell(
+    [
+      [-0.222, 0.135, 0.149, joint, 0, 0.012],
+      [-0.192, 0.173, 0.189, edge, 0, 0.015],
+      [-0.056, 0.209, 0.223, a.main, 0, 0.017],
+      [-0.017, 0.15, 0.159, joint],
+    ],
+    0.23
+  );
+  fore.plate(
+    a.main,
+    edge,
+    0.116,
+    0.064,
+    [
+      [-0.079, -0.043],
+      [0.049, -0.003],
+      [0.114, -0.061],
+      [0.081, -0.171],
+      [-0.041, -0.174],
+    ],
+    0.8
+  );
+  fore.mark(ink, 0.019, -0.098, 0.117, 0.09, 0.045, decal.badge);
+  fore.mark(led.aura, 0.019, -0.137, 0.117, 0.058, 0.009);
+  // Palm, knuckles, separated fingers and thumb.
+  fore.box(ink, 0, -0.267, 0.01, 0.125, 0.123, 0.139);
+  fore.box(steel, -0.06, -0.26, 0.063, 0.055, 0.068, 0.071, -0.23);
+  for (let j = 0; j < 3; j++) fore.mark(steel, -0.031 + j * 0.042, -0.283, 0.081, 0.034, 0.058);
+  fore.box(a.second, 0.065, -0.26, 0.007, 0.028, 0.084, 0.132);
+}
+
+function undercarriage(part: Part, f: Frame, s: DroidSpec, skin: DroidSkin) {
+  const { body: b, swatch: led, arms: a } = skin,
+    L = f.legs;
+  const h = part('root');
+  const span = (L?.spread ?? 0.144) * 2 + 0.146;
+  h.shell(
+    [
+      [-0.078, span * 0.81, 0.238, joint],
+      [0.033, span, 0.313, steel],
+      [0.085, span * 0.84, 0.253, ink],
+    ],
+    0.17
+  );
+  h.plate(b.second, joint, 0.185, 0.075, [
+    [-0.11, 0.054],
+    [0.11, 0.054],
+    [0.068, -0.083],
+    [-0.068, -0.083],
+  ]);
+  h.mark(led.aura, 0, 0, 0.186, 0.068, 0.013);
+  if (!L) {
+    const pods = s.gait === 'pods';
+    for (const side of pods ? sides : [1]) {
+      const x = pods ? 0.142 : 0,
+        d = pods ? 0.23 : 0.323;
+      const p = part('root', side);
+      p.shell([
+        [-0.32, d * 0.82, d * 0.82, steel, 0, x],
+        [-0.234, d * 0.68, d * 0.68, joint, 0, x],
+        [-0.119, d, d, b.main, 0, x],
+        [0.018, d * 0.88, d * 0.84, b.second, 0, x],
+      ]);
+      p.axle(led.thrust, x, -0.332, 0, d * 0.35, 0.034, 'y', 8, d * 0.375);
+      p.axle(led.aura, x, -0.369, 0, d * 0.11, 0.046, 'y', 8, d * 0.23);
+      p.box(led.thrust, x, -0.19, d * 0.43, 0.025, 0.084, 0.022);
+    }
+    return;
+  }
+  const [w, hgt, d] = L.foot,
+    knee = L.shin;
+  for (const side of sides) {
+    const th = part(side > 0 ? 'thighL' : 'thighR', side),
+      sn = part(side > 0 ? 'shinL' : 'shinR', side);
+    th.shell([
+      [-L.thigh + 0.008, L.width * 0.76, 0.148, steel],
+      [-0.093, L.width, 0.19, b.second],
+      [-0.02, L.width, 0.218, b.main],
+    ]);
+    th.plate(b.main, steel, 0.177, 0.12, [
+      [-0.072, 0.054],
+      [0.085, 0.059],
+      [0.098, -0.086],
+      [-0.042, -0.109],
+    ]);
+    sn.axle(steel, 0, 0, 0, 0.077, L.width + 0.018, 'x', 6);
+
+    sn.shell(
+      [
+        [-knee - 0.024, w * 0.61, d * 0.52, joint],
+        [-knee + 0.065, w * 0.93, d * 0.67, b.second],
+        [-0.085, w * 0.91, d * 0.66, b.main],
+        [-0.03, w * 0.69, d * 0.48, joint],
+      ],
+      0.22
+    );
+    sn.plate(b.main, shade(b.main, 0.66), d * 0.39, 0.099, [
+      [-w * 0.412, -0.083],
+      [0, 0.038],
+      [w * 0.412, -0.042],
+      [w * 0.336, -knee + 0.057],
+      [0, -knee + 0.01],
+      [-w * 0.29, -knee + 0.06],
+    ]);
+    sn.mark(joint, 0, -0.102, d * 0.39 + 0.001, w * 0.46, 0.037);
+    sn.mark(led.thrust, 0, -0.102, d * 0.39 + 0.002, w * 0.31, 0.014);
+    sn.mark(a.main, 0, -0.172, d * 0.39 + 0.001, w * 0.38, 0.034, undefined, 0.27);
+    const sole = -knee - hgt;
+    sn.shell(
+      [
+        [sole, w, d, ink, 0.052],
+        [sole + 0.039, w, d, steel, 0.052],
+        [sole + 0.052, w * 0.97, d * 0.975, a.main, 0.051],
+        [sole + 0.104, w * 0.94, d * 0.888, b.main, 0.042],
+        [-knee + 0.042, w * 0.695, d * 0.574, joint, -0.012],
+      ],
+      0.183,
+      s.gait === 'reverse' ? -knee : undefined
+    );
+  }
+}
+
+export interface DroidGeometry {
+  geometry: THREE.BufferGeometry;
+  frame: Frame;
+  triangles: number;
+}
+
+export function buildDroidGeometry(spec: DroidSpec, skin: DroidSkin = defaultSkin(spec)): DroidGeometry {
+  const g = new GeoBuilder(),
+    frame = frameFor(spec.gait),
+    o = origins(frame);
+  g.white = skin.white;
+  const part: Part = (name, side) => new Armour(g, B[name], o[name], side);
+  helmet(part, spec, skin);
+  chassis(part, spec, skin);
+  for (const side of sides) limb(part, side, spec, skin);
+  undercarriage(part, frame, spec, skin);
+  const geometry = g.build();
+  // Bake the falloff below the helmet, shoulder and hip plates once. The
+  // gradient travels with each bone and doesn't dim the emissive atlas.
+  const pos = geometry.getAttribute('position'),
+    colors = geometry.getAttribute('color');
+  const bones = geometry.getAttribute('skinIndex');
+  const ramp = THREE.MathUtils.smoothstep;
+  for (let i = 0; i < pos.count; i++) {
+    const name = BONES[bones.getX(i)],
+      y = pos.getY(i) - o[name].y;
+    const exposure =
+      name === 'head'
+        ? ramp(y, 0.04, 0.32)
+        : name === 'torso'
+        ? ramp(y, 0.07, 0.44)
+        : name.startsWith('fore')
+        ? ramp(y, -0.22, 0)
+        : name.startsWith('shin')
+        ? ramp(y, -0.34, -0.06)
+        : name.startsWith('thigh')
+        ? ramp(y, -0.12, 0.07)
+        : 0.25;
+    const k = 0.42 + 0.58 * exposure;
+    colors.setXYZ(i, colors.getX(i) * k, colors.getY(i) * k, colors.getZ(i) * (0.15 + 0.85 * k));
+  }
+  frame.height = geometry.boundingBox!.max.y;
+  return { geometry, frame, triangles: g.triangles };
+}
+
+/** The rig: bones by name, posed by the actor. */
+export interface DroidRig {
+  bones: Record<BoneName, THREE.Bone>;
+  rest: Record<BoneName, THREE.Vector3>;
+  frame: Frame;
+  gait: Gait;
+}
 
 /** A skinned droid mesh around a built geometry. */
 export function skinnedDroid(dg: DroidGeometry, material: THREE.Material, gait: Gait): { mesh: THREE.SkinnedMesh; rig: DroidRig } {
@@ -255,7 +621,10 @@ export function skinnedDroid(dg: DroidGeometry, material: THREE.Material, gait: 
     rest[b] = bone.position.clone();
     bones[b] = bone;
   }
-  for (const b of BONES) { const p = dg.frame.parent[b]; (p ? bones[p] : mesh).add(bones[b]); }
+  for (const b of BONES) {
+    const p = dg.frame.parent[b];
+    (p ? bones[p] : mesh).add(bones[b]);
+  }
   mesh.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(BONES.map((b) => bones[b])));
   return { mesh, rig: { bones, rest, frame: dg.frame, gait } };

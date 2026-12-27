@@ -1,6 +1,7 @@
 /* The ops dock: a console that slides up over any screen — the transaction queue and the
  * proof-of-work engine, live. The full-page version lives at #/ops; this is the glance. */
-import { h, copyText, toast, banner } from '../core/dom';
+import { h, copyText } from '../core/dom';
+import { notices, notify } from '../core/notices';
 import { audio } from '../core/audio';
 import { txq, type TxJob } from '../wallet/queue';
 import { pow, type PowTask } from '../pow/pow';
@@ -149,21 +150,38 @@ export function opsDock() {
   return dock;
 }
 
-/** Narrate every landed or failed job once, reading what the chain says happened: the
- * commander should feel each move hit — a kill, a struct standing, ore lifted, a raid won. */
+// History keeps only the outcome and a read-only destination. The signed
+// job, detailed error and any retry controls stay in the queue.
+const queue = { label: 'Queue', run: () => opsDock().open('queue') };
+function receipt(text: string, hash?: string, attention = false) {
+  const action = hash && /^[a-f0-9]{64}$/i.test(hash) ? { label: 'Replay', run: () => goTo('/combat/' + hash) } : queue;
+  notify({ source: 'Orders', level: attention ? 'attention' : 'update', text, action });
+}
+
+/** One receipt for each landed or failed job, even when several settle together. */
 let narrated = false;
 export function narrateJobs() {
   if (narrated) return;
   narrated = true;
+  let lastSound = 0;
+  const audible = () => {
+    if (notices.quiet || Date.now() - lastSound < 1500) return false;
+    lastSound = Date.now();
+    return true;
+  };
   txq.onSettled((j) => {
-    if (j.status === 'failed') { audio.play('deny'); toast(`${j.label}: ${j.error}`, 'enemy', 5200, { label: 'Queue', run: () => opsDock().open('queue') }); return; }
-    if (j.status !== 'success') return;
+    if (j.status !== 'failed' && j.status !== 'success') return;
+    if (j.status === 'failed') {
+      if (audible()) audio.play('deny', 0.6);
+      return receipt((j.unknown ? 'Outcome unknown · ' : 'Order failed · ') + j.label, undefined, true);
+    }
     const ev = j.events || [];
     const get = (type: string) => ev.filter((e) => e.type === type).map((e) => {
       // A typed event's attribute is its one field (…Detail); some payloads arrive still wrapped.
       const d = (e.data || {}) as Record<string, any>;
       const k = Object.keys(d);
-      return (k.length === 1 && /Detail$/.test(k[0]) && typeof d[k[0]] === 'object' ? d[k[0]] : d) as Record<string, any>;
+      const inner = d[k[0]];
+      return (k.length === 1 && /Detail$/.test(k[0]) && inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : d) as Record<string, any>;
     });
     const attacks = get('EventAttack');
     if (attacks.length) {
@@ -172,34 +190,34 @@ export function narrateJobs() {
       const dmg = shots.reduce((n: number, x: any) => n + Number(x.damage || 0), 0);
       const evaded = shots.filter((x: any) => x.evaded || x.evadedByPlanetaryDefenses).length;
       const lost = attacks.some((a) => a.recoilDamageDestroyedAttacker || a.planetaryDefenseCannonDamageDestroyedAttacker) || shots.some((x: any) => x.targetCounterDestroyedAttacker || x.postDestructionDamageDestroyedAttacker);
-      audio.play(kills ? 'explosion' : dmg ? 'impact' : 'evade');
-      if (kills) banner(kills > 1 ? `${kills} KILLS` : 'TARGET DESTROYED', j.label.toUpperCase(), 'player', 1800);
-      toast(`${kills ? `☠ ${kills} destroyed · ` : ''}${dmg} damage${evaded ? ` · ${evaded} evaded` : ''}${lost ? ' · your struct fell' : ''}`, kills ? 'player' : lost ? 'enemy' : 'warn', 6000,
-        j.hash ? { label: 'Watch ▸', run: () => { goTo('/combat/' + j.hash); } } : undefined);
-      return;
+      if (audible()) audio.play(kills ? 'explosion' : dmg ? 'impact' : 'evade', 0.45);
+      return receipt(`${kills ? `${kills} destroyed · ` : ''}${dmg} damage${evaded ? ` · ${evaded} evaded` : ''}${lost ? ' · your struct fell' : ''}`, j.hash, lost);
     }
     const raid = get('EventRaid')[0];
-    if (raid && (raid.status === 'raidSuccessful' || raid.status === 3)) {
+    if (raid && (raid.status === 'raidSuccessful' || String(raid.status) === '3')) {
       const seized = get('EventOreTheft').reduce((n, x) => n + Number(x.amount || 0), 0);
-      audio.stinger('alpha', 0.9); banner('RAID SUCCESSFUL', `${seized} ORE SEIZED`, 'player', 3200); return;
+      if (audible()) audio.stinger('alpha', 0.65);
+      return receipt(`Raid successful · ${seized} ore seized`);
     }
     const mined = get('EventOreMine')[0];
-    if (mined) { audio.play('charge'); toast(`⛏ +${mined.amount} ore mined — refine it before raiders come`, 'player', 4200); return; }
     const refined = get('EventAlphaRefine')[0];
-    if (refined) { audio.stinger('alpha', 0.5); toast(`+${refined.amount} alpha refined`, 'player', 4200); return; }
+    if (mined || refined) {
+      if (audible()) audio.play('charge', 0.5);
+      return receipt(mined ? `+${mined.amount} ore mined · Refine before raiders arrive` : `+${refined.amount} alpha refined`);
+    }
     // A daily step that paid nothing yet: say how far the run has got (the last step's ore or alpha is above).
     const step = get('EventProduction').find((x) => x.action === 'credited');
     if (step && !step.payout) {
       const v = step.production || {}, mine = Number(v.kind) === 1;
-      audio.play('charge'); toast(`${mine ? '⛏ Mining' : 'Refining'} step ${step.creditedStep}/${v.required} done. Switch it on again after midnight UTC.`, 'player', 5200); return;
+      return receipt(`${mine ? 'Mining' : 'Refining'} step ${step.creditedStep}/${v.required} done. Switch on again after midnight UTC.`);
     }
     const hash = get('EventHashSuccess')[0];
     // A finished rig comes up switched off (v0.24): its first step waits for the player.
-    if (hash && hash.category === 'build' && /Build (Ore Extractor|Ore Refinery)\b/.test(j.label)) {
-      audio.play('shield'); banner('BUILT', 'SWITCH IT ON FOR TODAY’S STEP', 'player', 2400); return;
+    if (hash?.category === 'build') {
+      if (audible()) audio.play('shield', 0.5);
+      const label = j.label.replace(/ · proof.*$/, '').replace(/\bBuild /, '');
+      return receipt(label + (/Ore (Extractor|Refinery)\b/.test(label) ? ' built · Switch on for today’s step' : ' built'));
     }
-    if (hash && hash.category === 'build') { audio.play('shield'); banner('ONLINE', `${j.label.replace(/ · proof.*$/, '').toUpperCase()}`, 'player', 1600); return; }
-    audio.play('confirm');
-    toast(j.source === 'pow' ? `Proof accepted · ${j.label}` : `✓ ${j.label}`, 'player', 2600);
+    receipt((j.source === 'pow' ? 'Proof accepted · ' : 'Confirmed · ') + j.label);
   });
 }

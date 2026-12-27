@@ -11,7 +11,7 @@ import { NAME_RULE, validCommanderName } from '../../game/commanderName';
 import { guilds, guildsNow, type GuildEntry } from '../../guild/directory';
 import { canReach, reachableNow } from '../../guild/transport';
 import { store } from '../../chain/store';
-import { AURA_COLOR, FAMILY_LABEL, droidSpec, pfpAttrs, rollAttrs, type PfpAttrs } from '../../data/droidParts';
+import { AURA_COLOR, familyLabel, droidSpec, pfpAttrs, rollAttrs, type PfpAttrs } from '../../data/droidParts';
 import { partRows } from './menus';
 
 export type SetupStep = 'droid' | 'name' | 'guild' | 'review' | 'arrival' | 'locked';
@@ -192,8 +192,8 @@ export class Setup {
     const s = droidSpec(this.draft.attrs);
     this.el.style.setProperty('--aura', AURA_COLOR[s.aura]);
     this.stage.querySelector('.su-feature')?.replaceChildren(
-      h('span', { class: 'su-design' }, FAMILY_LABEL[s.head], ' ', FAMILY_LABEL[s.body]),
-      h('span', { class: 'su-spec' }, h('i'), FAMILY_LABEL[s.aura], '  /  ', s.key));
+      h('span', { class: 'su-design' }, familyLabel(s.head), ' ', familyLabel(s.body)),
+      h('span', { class: 'su-spec' }, h('i'), familyLabel(s.aura), '  /  ', s.key));
   }
 
   private droid() {

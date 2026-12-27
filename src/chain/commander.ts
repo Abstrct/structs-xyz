@@ -5,7 +5,8 @@ import { lcd, big, num, type PlayerFull } from './lcd';
 import { safeEach } from '../core/util';
 import { live } from './live';
 import { toast } from '../core/dom';
-import { audio } from '../core/audio';
+import { notify } from '../core/notices';
+import { goTo } from '../core/nav';
 
 const KEY = 'structs.commander';
 type Fn = (s: CommanderState | null) => void;
@@ -38,12 +39,13 @@ class Commander {
 
   private alert(kind: string, title: string, body: string) {
     // Players your vault commands are covered by game/alerts.ts, with more detail.
-    if (this.owned?.(this.id || '')) return;
+    const id = this.state?.id;
+    if (!id || !/^1-\d+$/.test(id) || this.owned?.(id)) return;
+    notify({ source: 'Intel', level: 'ambient', text: title + ' · ' + body, key: 'pin:' + id + ':' + kind,
+      action: { label: 'View', run: () => goTo('/player/' + id) } });
     const now = Date.now();
     if (now - (this.lastAlert[kind] || 0) < 20000) return;
     this.lastAlert[kind] = now;
-    toast(title + ' — ' + body, 'enemy', 6000);
-    audio.stinger('vulnerable', 0.6);
     if (this.desktopAlerts && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
       try { new Notification(title, { body, tag: 'structs-' + kind }); } catch { /* ignore */ }
     }
@@ -57,7 +59,9 @@ class Commander {
         const d = e.data || {};
         if (e.type === 'EventRaid') {
           const r = d.eventRaidDetail || d;
-          if (r.planetId === st.planetId && r.status !== 'attackerDefeated' && r.status !== 'attackerRetreated') this.alert('raid', 'Raid on your world', `${st.name}: raid ${r.status} on ${r.planetId}`);
+          if (st.planetId && r.planetId === st.planetId && !['attackerDefeated', 'attackerRetreated', '1', '5'].includes(String(r.status))) {
+            this.alert('raid', 'Raid activity', `${st.name}’s planet ${r.planetId}`);
+          }
         } else if (e.type === 'EventAttack') {
           const a = d.eventAttackDetail || d;
           if ((a.eventAttackShotDetail || []).some((x: { targetPlayerId?: string }) => x.targetPlayerId === st.id)) this.alert('attack', 'Under fire', `${a.attackerStructType || 'A struct'} attacked ${st.name}’s structs`);
@@ -79,6 +83,7 @@ class Commander {
   pin(id: string | null) {
     try { if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY); } catch { /* storage unavailable */ }
     this.state = null;
+    this.lastAlert = {};
     this.emit();
     if (id) void this.read();
   }

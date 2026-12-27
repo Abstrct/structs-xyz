@@ -20,7 +20,12 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
 .lf-pilot small, .lf-stat span:not(.lf-icon) { color: var(--mist); letter-spacing: .1em; font-size: 12px; font-weight: 800; text-transform: uppercase; }
 .lf-pilot small { margin-top: 3px; color: var(--mint); }
 .lf-pilot:hover b { color: var(--mint); }
-.lf-stats { justify-content: center; gap: 0; }
+.lf-stats { position:relative; justify-content: center; gap: 0; }
+.lf-stats .notice-urgent:not(:empty) {
+  position:absolute; inset:50% 0 auto; transform:translateY(-50%); width:100%;
+  font-size:13px; line-height:16px; padding:3px 7px; text-align:center;
+}
+.lf-stats:has(.notice-urgent:not(:empty)) .lf-stat { visibility:hidden; }
 .lf-stat { display: grid; grid-template-columns: auto 1fr; column-gap: 7px; align-items: center; padding-inline: clamp(10px, 1.8vw, 34px); white-space: nowrap; border-left: 1px solid var(--edge); }
 .lf-stat:first-child { border: 0; }
 .lf-stat span:not(.lf-icon) { grid-column: 1 / -1; grid-row: 1; }
@@ -49,7 +54,7 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
 .hw-horizon, .hw-alert { position:absolute; top:6%; right:var(--side); z-index:2; }
 .hw-horizon .btn { background:#062443e3; border:1px solid #90fce6; color:var(--mint); }
 .hw-horizon .btn:hover { background:#0d3f5e; }
-.hw-horizon .btn:first-child:not([data-k=hw-preview]), .hw-horizon .btn[aria-pressed=true] { color:#ffcc9c; border-color:#ff9d70; background:#391d29e6; }
+.hw-horizon .btn:first-child:not([data-k=hw-preview],[data-k="go:/economy/depot"]), .hw-horizon .btn[aria-pressed=true] { color:#ffcc9c; border-color:#ff9d70; background:#391d29e6; }
 .hw-world:is(.preview,.away) :is(.hw-horizon,.hw-alert) { top:39%; right:auto; left:var(--side); }
 .hw-alert { background:#07192fe0; color:#ffd595; padding:8px 12px; border-left:2px solid; }
 .hw-beacon { width:8px; height:8px; border-radius:50%; background:#fff8be; position:absolute; top:49%; right:4%; box-shadow:0 0 18px 7px #ff992f99,0 0 60px 20px #ffc82d52; pointer-events:none; }
@@ -93,9 +98,14 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
 .lf-actions { justify-content:end; gap:10px; flex-wrap:wrap; max-width:47vw; }
 .lf-actions .btn { padding:12px clamp(12px,1.5vw,36px); font-size:clamp(16px,1.2vw,21px); min-height:clamp(48px,6.5vh,70px); }
 .lf-actions .solid { font-weight:900; flex-grow:1; }
+.lf-actions:has(> :nth-child(3)) { display:grid; grid-template-columns:1fr 1fr 1.2fr; }
+.lf-actions:has(> :nth-child(3)) .btn { min-width:0; padding-inline:clamp(4px,1vw,20px); white-space:normal; }
+@media(max-width:460px), (max-height:560px) {
+  .lf-actions:has(> :nth-child(3)) .lf-icon { display:none; }
+}
 .hw-links { grid-column:1 / -1; justify-content:end; gap:10px; }
 .lf .hw-links .btn { background:none; border:none; min-height:40px; padding:4px 10px; color:var(--mist); }
-.hw-work:not(:empty) { display:block; color:var(--mint); margin-top:6px; font-size:14px; }
+.hw-work:not(:empty), .hw-trade { display:block; color:var(--mint); margin-top:6px; font-size:14px; }
 .lf-reset { font-size:14px; color:var(--mist); margin-right:auto; }
 .lf-clock { font-size:16px; color:white; font-variant-numeric:tabular-nums; }
 .hw-log { color:#deeeff; font-weight:700; background:#173959; flex-wrap:wrap; padding:5px 10px; margin-bottom:12px; gap:6px 18px; }
@@ -111,6 +121,8 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
 .lf-stage.plan p { font-size: 16px; max-width: 100%; }
 .lf-review { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .lf-review strong { color: #ffddab; font-size: 15px; }
+.lf-review select.input { appearance:auto; min-height:44px; max-width:26rem; font-size:16px; cursor:pointer; }
+.hw-message > .btn { margin-top:8px; }
 .lf-review .btn { background: #071931ee; min-width: 44px; padding-inline: 12px; }
 .lf-review .btn:hover { border-color: white; }
 .lf-pick { gap: 14px; }
@@ -249,14 +261,6 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
   .lf-stat .lf-icon { display:none; }
   .hw-links { border-top:1px solid var(--edge); }
 }
-/* Keep signup and production notices off the controls. */
-body:has(.lf) > .toasts { top:calc(46% - 40px); bottom:auto; left:50%; transform:translateX(-50%); align-items:center; }
-@media (max-width:900px) {
-  body:has(.lf) > .toasts { left: 50%; right: auto; transform: translateX(-50%); align-items: center; top: 45%; }
-  body:has(.lf) > .toasts .toast { font-size: 12px; padding: 6px 12px; }
-  body:has(.lf) > .toasts .toast:not(:last-child):not(.enemy):not(.has-action) { display: none; }
-}
-
 /* A guest's first call. Keep the ship and all four sites clear. */
 .hw-sunrise {
   position:absolute; right:var(--side); top:5%; z-index:1; max-width:40%; min-height:46px;

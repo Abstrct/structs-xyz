@@ -14,11 +14,15 @@ function fixture() {
     space: ['', '', '', ''], air: ['', '', '', ''], land: ['5-9', '', '', ''], water: ['', '', '', ''] };
   const depot = i => {
     const hulls = Array.from({ length: 12 }, (_, j) => String(j + 2));
-    const shut = window.shipmentFixture.closed;
+    const shut = window.shipmentFixture.closed || (window.shipmentFixture.homeClosed && i === 5);
     return {
       depot: { id: '12-' + i, substationId: shut ? '' : '4-' + i, listings: hulls.map(typeId => ({ typeId, bid: shut ? '0' : '32000', ask: shut ? '0' : '40000', maximum: '10', stock: shut ? '0' : '2' })) },
       denom: 'uguild.0-' + i, guildId: '0-' + i, height: '5000000', supply: shut ? '0' : '34500000', draw: shut ? '0' : '19000000', vaultAddress: 'structs1depot' + i,
-      fills: shut ? [] : hulls.map(typeId => ({ typeId, bidQuantity: '4', askQuantity: '2' })),
+      // The busier rival depot opens both sides on every hull. Our guild's
+      // first stocked design and first open bid sit in different tabs.
+      fills: shut ? [] : hulls.map(typeId => ({ typeId,
+        bidQuantity: i === 6 || ['8', '9'].includes(typeId) ? '4' : '0',
+        askQuantity: i === 6 || ['5', '9'].includes(typeId) ? '2' : '0' })),
     };
   };
   window.shipmentFixture = { writes: 0, blocked: '', closed: false, online: true };
@@ -97,6 +101,7 @@ async function check(site, view) {
   const press = key => tap('[data-k="depot:' + key + '"]');
   const snap = async name => {
     if (!process.env.STUDIO_LANDFALL_SHOTS) return;
+    await until(`!$('.toasts .toast')`);
     await sleep(800);
     writeFileSync(process.env.STUDIO_LANDFALL_SHOTS + '/' + name + '-' + view.w + '.jpg', await b.shot('jpeg', 91));
   };
@@ -160,6 +165,76 @@ async function check(site, view) {
     await review('Buy', /land slot 2.*at most 40000 uguild\.0-5/i);
     await review('Import', /12-5 to 12-6.*receiving depot.*40000 uguild\.0-5/i);
     await review('Sell', /retire Tank 5-9.*at least 32000 uguild\.0-5/i);
+    // Homeworld links open the requested side, independently of the old
+    // Tank draft, the selected mode and which guild has the most offers.
+    const visit = arg => read(`window.__structs.navigate('/economy/depot/${arg}')`);
+    const selected = key => until(`$('[data-k="depot:${key}"]')?.getAttribute('aria-pressed') === 'true'`);
+    const tracked = () => read(`Object.entries(localStorage).find(([k]) => k.startsWith('structs.shipment.v1:'))?.[1]`);
+    const plan = await tracked();
+    assert.equal(JSON.parse(plan).typeId, 9);
+    // Simulate a Trade visit on another account. Homeworld's new order
+    // must follow the active pilot even when the old account still exists.
+    await read(`(() => {
+      const {wallet, screens} = window.__structs;
+      wallet.accounts.push({label:'Other',index:1,address:'structs1other',playerId:'1-2'});
+      screens().economy.actor = 'structs1other';
+    })()`);
+    await visit('12-5-buy');
+    await selected('group:air');
+    assert.equal(await read('window.__structs.screens().economy.actor'), 'structs1fixture', 'stale Trade account');
+    await read('window.__structs.wallet.accounts.pop()');
+    assert.equal(await read(`$('.fd-yard').value`), '12-5');
+    assert.match(await read(`$('.fd-head').textContent`), /your guild/);
+    assert.match(await read(`$('[data-k="depot:ship:5"]').textContent`), /2 available/);
+    assert.match(await read(`$('[data-k="depot:ship:6"]').textContent`), /None for sale/);
+    await snap('buy');
+    await press('ship:5');
+    await selected('mode:Buy');
+    await until(`$('[data-k="depot:review"]')?.textContent === 'Quote purchase'`);
+    assert.equal(await tracked(), plan, 'browsing purchases changed the build plan');
+    await press('mode:Build');
+    await selected('mode:Build');
+    await visit('12-5-buy');
+    await selected('group:air');
+    await press('ship:5');
+    await selected('mode:Buy');
+    await visit('12-5-sell');
+    await selected('group:land');
+    assert.equal(await read(`$('.fd-yard').value`), '12-5');
+    assert.match(await read(`$('[data-k="depot:ship:8"]').textContent`), /4 wanted/);
+    assert.match(await read(`$('[data-k="depot:ship:10"]').textContent`), /No open bid/);
+    await snap('supply');
+    await press('ship:8');
+    await selected('mode:Sell');
+    assert.equal(await read(`!!$('[data-k="depot:review"]')`), false, 'offered to sell an unowned ship');
+    await press('build-design');
+    await selected('mode:Build');
+    await review('Build', /build Mobile Artillery in land slot 2/i);
+    await visit('12-5-sell-8');
+    await selected('mode:Sell');
+    assert.equal(await read(`$('.fd-plan h3').textContent`), 'Mobile Artillery');
+    await press('back');
+    await selected('group:land');
+    await press('ship:9');
+    await selected('mode:Sell');
+    await until(`$('[data-k="depot:review"]')?.textContent === 'Quote sale'`);
+    assert.equal(await read(`$('.fd-actions input').value`), '', 'stale sale work');
+    await read('window.shipmentFixture.homeClosed = true');
+    await tap('.eco-head [aria-label="Refresh"]');
+    await until(`$('.fd-offer')?.textContent === 'No open bid'`);
+    await visit('12-5-sell');
+    await until(`$('.fd-head')?.textContent.includes('No open bids')`);
+    assert.equal(await read(`$('.fd-yard').value`), '12-5', 'switched to a rival while home depot offline');
+    await press('ship:3');
+    await selected('mode:Sell');
+    await press('build-design');
+    await selected('mode:Build');
+    await review('Build', /build Starfighter in space slot 1/i);
+    await visit('12-7-sell');
+    await until(`$('.dct-blank')?.textContent.includes('Depot unavailable')`);
+    assert.equal(await read(`!!$('.fd-yard')`), false, 'substituted a missing depot');
+    await visit('12-5');
+    await selected('mode:Sell');
     // Every yard can be offline on a new network. Personal construction,
     // activation and patrol must still be reachable without a purchase.
     await read('window.shipmentFixture.closed = true');
@@ -189,7 +264,7 @@ async function check(site, view) {
     assert.equal(await read("!!$('.confirm-back')"), false);
     assert.equal(await read('window.shipmentFixture.writes'), 0);
     assert.deepEqual(b.problems, []);
-    console.log('First Shipment · ' + view.w + '×' + view.h + ' · four reviews, blocked quote, closed-market build, activation, patrol, no writes');
+    console.log('First Shipment · ' + view.w + '×' + view.h + ' · guild buy and supply, four order types, closed-market build, activation, patrol, no writes');
   } finally { await b.close(); }
 }
 

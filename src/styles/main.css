@@ -184,11 +184,12 @@ input.range:focus-visible { outline: 2px solid var(--focus-ring); outline-offset
 .tooltip * { pointer-events: none !important; }
 
 /* ── Toasts and banners ─────────────────────────────────────────────────── */
-.toasts { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: var(--banner-z); pointer-events: none !important; }
-.toast.has-action { pointer-events: auto; display: flex; gap: 10px; align-items: center; }
-.toast-act { appearance: none; border: 1px solid currentColor; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; font-family: var(--font-chrome); letter-spacing: .14em; text-transform: uppercase; cursor: pointer; white-space: nowrap; transition: background-color .15s, box-shadow .15s; }
+.toasts { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: var(--banner-z); pointer-events: none !important; }
+.toast.has-action { pointer-events: none; display: flex; gap: 10px; align-items: center; }
+.toast-act { pointer-events:auto; appearance: none; border: 1px solid currentColor; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; font-family: var(--font-chrome); letter-spacing: .14em; text-transform: uppercase; cursor: pointer; white-space: nowrap; transition: background-color .15s, box-shadow .15s; }
 .toast-act:hover { background: color-mix(in srgb, currentColor 18%, transparent); box-shadow: 0 0 12px color-mix(in srgb, currentColor 30%, transparent); }
-.toast { position: relative; font-size: 13px; animation: toastIn .25s ease; max-width: 80vw; text-align: center;
+body:has(.lf) > .toasts { top:calc(var(--sa-t,0px) + 49px); bottom:auto; }
+.toast { overflow-wrap:anywhere; position: relative; font-size: 13px; animation: toastIn .25s ease; max-width: 80vw; text-align: center;
   border: 1px solid var(--hair-strong); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .toast.player { --tone: var(--accent-primary); --tone-line: rgba(134,223,198,.75); border-color: rgba(67,205,182,.6); color: var(--text-player-highlight); box-shadow: inset 2px 0 0 var(--tone), 0 0 22px rgba(67,205,182,.16), 0 12px 30px -8px rgba(0,0,0,.7); }
 .toast.enemy { --tone: var(--accent-destructive); --tone-line: rgba(244,169,144,.7); border-color: rgba(238,125,105,.6); color: var(--text-enemy-highlight); box-shadow: inset 2px 0 0 var(--tone), 0 0 22px rgba(238,125,105,.16), 0 12px 30px -8px rgba(0,0,0,.7); }
@@ -284,3 +285,20 @@ a.btn:hover { color: var(--b-hi); }
 #seo ul { padding-left: 20px; margin: 0 0 12px; }
 #seo table { border-collapse: collapse; font-size: 13px; margin: 0 0 16px; }
 #seo th, #seo td { border: 1px solid var(--border-subtle); padding: 4px 8px; text-align: left; }
+
+/* The commander's feed. Only an immediate threat gets a foreground line. */
+.topbar .tb-notices { position:relative; padding:0; width:40px; min-height:40px; flex:none; }
+.tb-notices[data-state=urgent] { color:#ff9a7d; }
+.tb-notices span { position:absolute; top:0; right:0; border-radius:9px; font:bold 12px/16px var(--font-content); }
+.tb-notices span:not(:empty) { padding:0 4px; color:#1f1311; background:#ffc074; }
+.tb-notices[data-state=urgent] span { color:#fff; background:#bd3825; }
+.tb-notices[data-state=update] span { width:9px; height:9px; background:#82f8df; }
+.notice-urgent:not(:empty) {
+  position:fixed; pointer-events:none; z-index:var(--banner-z);
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  top:calc(var(--sa-t,0px) + 50px); right:calc(10px + var(--sa-r,0px));
+  width:min(360px,calc(100vw - 20px)); color:#fff8f1; background:#411d2afa;
+  border-left:4px solid #ff754f; padding:10px 14px; border-radius:6px;
+  font:700 15px/1.3 var(--font-content); overflow-wrap:anywhere;
+}
+body:has(.modal-back,.hub-menu,.more-menu,.mastery[data-view=running],.battle-top,.guide-card,.debrief-back,.dc-title) .notice-urgent:not(:empty) { display:none; }

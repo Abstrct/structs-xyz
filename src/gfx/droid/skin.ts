@@ -1,20 +1,12 @@
-/* Reading a droid's colours out of its PFP layers (browser only). Each layer image is drawn into one
- * small atlas; its pixels give the part a palette (main, second, dark), its bounding box becomes the
- * decal on the part's front, and its few bright, saturated pixels (eyes, visors, screens) become the
- * emissive mask, so they glow. A column of swatches holds the colours procedural parts glow in. */
+/* The same five portrait layers still compose the flat bust. In 3D we use
+ * their enamel colours, and bake lenses, instruments and insignia at the
+ * scale of the model. No GPU readback or per-frame texture updates. */
 import * as THREE from 'three';
 import { asset } from '../../core/base';
-import { layerUrl, AURA_COLOR, type DroidSpec, type PfpPart } from '../../data/droidParts';
-import { defaultSkin, type DroidSkin, type Palette } from './droid';
+import { layerUrl, AURA_COLOR, type DroidSpec } from '../../data/droidParts';
+import { defaultSkin } from './droid';
 
-export const ATLAS_W = 320, ATLAS_H = 72;
-const SLOT: Record<'head' | 'body' | 'arms' | 'neck', number> = { head: 0, body: 72, arms: 144, neck: 216 };
-const SW_X = 288;
-const SWATCH_ROWS = { white: 0, aura: 8, glow: 16, core: 24, thrust: 32 } as const;
-const CORE = '#FF6A13', THRUST = '#7FE3FF';
-
-const uvAt = (x: number, y: number): [number, number] => [(x + 0.5) / ATLAS_W, 1 - (y + 0.5) / ATLAS_H];
-const swatchUV = (row: number): [number, number] => uvAt(SW_X + 16, row + 4);
+export const ATLAS_W = 256, ATLAS_H = 192;
 
 const images = new Map<string, Promise<HTMLImageElement | null>>();
 export function loadImage(url: string): Promise<HTMLImageElement | null> {
@@ -24,7 +16,6 @@ export function loadImage(url: string): Promise<HTMLImageElement | null> {
       const img = new Image();
       img.decoding = 'async';
       img.onload = () => resolve(img);
-      // A failed image isn't kept: the next droid asks again.
       img.onerror = () => { images.delete(url); resolve(null); };
       img.src = asset(url);
     });
@@ -33,148 +24,157 @@ export function loadImage(url: string): Promise<HTMLImageElement | null> {
   return p;
 }
 
-interface Px { r: number; g: number; b: number }
-const hsv = ({ r, g, b }: Px) => {
-  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-  return { s: mx ? (mx - mn) / mx : 0, v: mx / 255 };
-};
-const lin = (p: Px) => new THREE.Color().setRGB(p.r / 255, p.g / 255, p.b / 255, THREE.SRGBColorSpace);
-const dist = (a: Px, b: Px) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
-
-interface Read { palette: Palette; glow: Px | null; glowy: (p: Px) => boolean; bbox: [number, number, number, number] | null; left: [number, number, number, number] | null; right: [number, number, number, number] | null }
-
-/** One layer's pixels → palette, glow colour, and bounding boxes. */
-function readLayer(d: ImageData): Read {
-  const counts = new Map<number, { n: number; p: Px }>();
-  const box = (): [number, number, number, number] => [99, 99, -1, -1];
-  const all = box(), left = box(), right = box();
-  const grow = (b: number[], x: number, y: number) => { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); };
-  for (let y = 0; y < d.height; y++) for (let x = 0; x < d.width; x++) {
-    const i = (y * d.width + x) * 4;
-    if (d.data[i + 3] < 160) continue;
-    const p = { r: d.data[i], g: d.data[i + 1], b: d.data[i + 2] };
-    const k = ((p.r >> 3) << 10) | ((p.g >> 3) << 5) | (p.b >> 3);
-    const c = counts.get(k);
-    if (c) c.n++; else counts.set(k, { n: 1, p });
-    grow(all, x, y);
-    grow(x < d.width / 2 ? left : right, x, y);
-  }
-  const ranked = [...counts.values()].sort((a, b) => b.n - a.n);
-  const total = ranked.reduce((s, c) => s + c.n, 0) || 1;
-  const lit = ranked.filter((c) => hsv(c.p).v >= 0.2);
-  const darks = ranked.filter((c) => hsv(c.p).v < 0.2);
-  const main = lit[0]?.p ?? { r: 140, g: 151, b: 168 };
-  const second = lit.find((c) => dist(c.p, main) > 48)?.p ?? { r: main.r * 0.8, g: main.g * 0.8, b: main.b * 0.8 };
-  const dark = darks[0]?.p ?? { r: 42, g: 52, b: 70 };
-  // Armour is common; light is rare. A colour near any of the layer's main shades never glows (armour
-  // comes in several shades of one colour), and neither does a colour that covers much of it.
-  const shades = ranked.slice(0, 3).map((c) => c.p);
-  const share = (p: Px) => ranked.filter((c) => dist(c.p, p) < 36).reduce((s, c) => s + c.n, 0) / total;
-  // Decided once per colour (a layer has a few dozen), not once per pixel.
-  const known = new Map<number, boolean>();
-  const glowy = (p: Px) => {
-    const k = ((p.r >> 3) << 10) | ((p.g >> 3) << 5) | (p.b >> 3);
-    let g = known.get(k);
-    if (g === undefined) {
-      const q = hsv(p);
-      g = q.s > 0.5 && q.v > 0.68 && dist(p, main) > 70 && dist(p, second) > 70 && share(p) < 0.12 && !shades.some((c) => dist(c, p) < 60);
-      known.set(k, g);
-    }
-    return g;
-  };
-  const glowC = ranked.find((c) => glowy(c.p))?.p ?? null;
-  const ok = (b: number[]) => (b[2] >= b[0] ? b as [number, number, number, number] : null);
-  return { palette: { main: lin(main), second: lin(second), dark: lin(dark) }, glow: glowC, glowy, bbox: ok(all), left: ok(left), right: ok(right) };
-}
-
-export interface LoadedSkin {
-  skin: DroidSkin;
-  map: THREE.CanvasTexture;
-  emissive: THREE.CanvasTexture;
-  /** The droid as a flat portrait with no sky (for the far-away sprite and the builder card). */
-  bust: HTMLCanvasElement;
-}
-
-const rect = (ox: number, b: [number, number, number, number] | null): [number, number, number, number] | undefined =>
-  b ? [(ox + b[0]) / ATLAS_W, 1 - (b[3] + 1) / ATLAS_H, (ox + b[2] + 1) / ATLAS_W, 1 - b[1] / ATLAS_H] : undefined;
-
 function texture(c: HTMLCanvasElement) {
   const t = new THREE.CanvasTexture(c);
-  t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
+  t.minFilter = THREE.LinearFilter;
   t.generateMipmaps = false;
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
-/** Read the layers and paint the atlas. Missing images fall back to the default greys. */
-export async function loadSkin(spec: DroidSpec): Promise<LoadedSkin> {
-  const parts: ('head' | 'body' | 'arms' | 'neck')[] = ['head', 'body', 'arms', 'neck'];
-  const imgs = await Promise.all(parts.map((p) => loadImage(layerUrl(p as PfpPart, spec.attrs[p]))));
-  const atlas = document.createElement('canvas');
-  atlas.width = ATLAS_W; atlas.height = ATLAS_H;
-  const ctx = atlas.getContext('2d', { willReadFrequently: true })!;
-  ctx.imageSmoothingEnabled = false;
-  const glowC = document.createElement('canvas');
-  glowC.width = ATLAS_W; glowC.height = ATLAS_H;
-  const gctx = glowC.getContext('2d')!;
-  gctx.fillStyle = '#000'; gctx.fillRect(0, 0, ATLAS_W, ATLAS_H);
+function canvas(w: number, h: number) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c.getContext('2d')!;
+}
 
-  const skin = defaultSkin();
-  const reads: Partial<Record<typeof parts[number], Read>> = {};
-  parts.forEach((p, i) => {
-    const img = imgs[i];
-    if (!img) return;
-    ctx.drawImage(img, SLOT[p], 0, 72, 72);
-    const data = ctx.getImageData(SLOT[p], 0, 72, 72);
-    const r = readLayer(data);
-    reads[p] = r;
-    skin[p] = r.palette;
-    // Behind the art, the part's own colour: a decal face shows it where the layer is clear,
-    // rather than black.
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-over';
-    ctx.fillStyle = '#' + r.palette.main.getHexString(THREE.SRGBColorSpace);
-    ctx.fillRect(SLOT[p], 0, 72, 72);
-    ctx.restore();
-    // The emissive mask: only the glowing pixels of this layer.
-    const out = gctx.createImageData(72, 72);
-    for (let k = 0; k < data.data.length; k += 4) {
-      if (data.data[k + 3] < 160) continue;
-      const px = { r: data.data[k], g: data.data[k + 1], b: data.data[k + 2] };
-      if (r.glowy(px)) { out.data[k] = px.r; out.data[k + 1] = px.g; out.data[k + 2] = px.b; out.data[k + 3] = 255; }
-      else out.data[k + 3] = 255;
-    }
-    gctx.putImageData(out, SLOT[p], 0);
-  });
+// Texel centres keep adjacent panels out of the bilinear filter.
+function rect(x: number, y: number, w: number, h: number): [number, number, number, number] {
+  return [(x + .5) / ATLAS_W, 1 - (y + h - .5) / ATLAS_H, (x + w - .5) / ATLAS_W, 1 - (y + .5) / ATLAS_H];
+}
 
-  const aura = AURA_COLOR[spec.aura];
-  const glowHex = reads.head?.glow ? `rgb(${reads.head.glow.r},${reads.head.glow.g},${reads.head.glow.b})` : aura;
-  const swatch = (row: number, color: string, lit: boolean) => {
-    ctx.fillStyle = color; ctx.fillRect(SW_X, row, ATLAS_W - SW_X, 8);
-    gctx.fillStyle = lit ? color : '#000'; gctx.fillRect(SW_X, row, ATLAS_W - SW_X, 8);
+const parts = ['body', 'arms', 'neck', 'head'] as const;
+
+export async function loadBust(spec: DroidSpec) {
+  const layers = await Promise.all(parts.map(p => loadImage(layerUrl(p, spec.attrs[p]))));
+  const bust = canvas(72, 72);
+  for (const img of layers) if (img) bust.drawImage(img, 0, 0, 72, 72);
+  const tex = texture(bust.canvas);
+  tex.magFilter = tex.minFilter = THREE.NearestFilter;
+  return tex;
+}
+
+export function paintSkin(spec: DroidSpec) {
+  const { attrs, head } = spec;
+  const skin = defaultSkin(spec);
+  const c = canvas(ATLAS_W, ATLAS_H), e = canvas(ATLAS_W, ATLAS_H);
+  const h = attrs.head, ink = '#040d20', white = '#fff', cyan = '#43edff';
+  const light = head === 'slit' ? (h < 42 || h === 47 ? '#ff305e' : '#ff9958')
+    : [51,52,53,59,60,61,62,63,66,70,71,81].includes(h) ? '#ff465d'
+    : [9,32,49,54,57,58,64,72].includes(h) ? '#ffad31' : cyan;
+  const box = (color: string, x: number, y: number, w: number, height: number) => {
+    c.fillStyle = color; c.fillRect(x, y, w, height);
   };
-  swatch(SWATCH_ROWS.white, '#fff', false);
-  swatch(SWATCH_ROWS.aura, aura, true);
-  swatch(SWATCH_ROWS.glow, glowHex, true);
-  swatch(SWATCH_ROWS.core, CORE, true);
-  swatch(SWATCH_ROWS.thrust, THRUST, true);
-
-  skin.white = swatchUV(SWATCH_ROWS.white);
-  skin.swatch = { aura: swatchUV(SWATCH_ROWS.aura), glow: swatchUV(SWATCH_ROWS.glow), core: swatchUV(SWATCH_ROWS.core), thrust: swatchUV(SWATCH_ROWS.thrust) };
+  const path = (color: string, d: string) => {
+    c.fillStyle = color; c.fill(new Path2D(d));
+  };
+  const disc = (r: number, color: string | CanvasGradient, x = 0, y = 0) => {
+    c.fillStyle = color; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+  };
+  box(ink, 0, 0, ATLAS_W, ATLAS_H);
   skin.decal = {
-    head: rect(SLOT.head, reads.head?.bbox ?? null),
-    body: rect(SLOT.body, reads.body?.bbox ?? null),
-    padL: rect(SLOT.arms, reads.arms?.right ?? null),
-    padR: rect(SLOT.arms, reads.arms?.left ?? null),
+    head: rect(0, 0, 160, 64), lens: rect(176, 0, 80, 80), body: rect(176, 112, 80, 80),
+    badge: rect(0, 72, 92, 44), padL: rect(0, 124, 84, 68), padR: rect(88, 124, 84, 68),
   };
 
-  // The flat bust: body, arms, neck, head, no sky.
-  const bust = document.createElement('canvas');
-  bust.width = 72; bust.height = 72;
-  const bctx = bust.getContext('2d')!;
-  bctx.imageSmoothingEnabled = false;
-  for (const p of ['body', 'arms', 'neck', 'head'] as const) { const img = imgs[parts.indexOf(p)]; if (img) bctx.drawImage(img, 0, 0, 72, 72); }
+  // Canopy and luminous readout.
+  path('#233958', 'M0 0H160V15Q32 10 0 45Z');
+  path('#405771', 'M29 0H63L32 27L0 39Z');
+  // Etched portrait variants retain their diagonal cuts across the glass.
+  if ([10,17,26,64,65,66,67,68].includes(h)) {
+    path('#7ca6cb', 'M31 0H44L0 44V31ZM55 0H60L0 60V55Z');
+  }
+  c.save();
+  c.shadowColor = light; c.shadowBlur = 9;
+  if (head === 'screen' && h !== 14) {
+    c.font = 'bold 50px monospace'; c.textAlign = 'center'; c.fillStyle = light;
+    c.fillText(h === 11 || h === 13 ? 'O' : h === 15 ? '≡ ≡' : '01', 80, 49);
+  } else if (head === 'band' || head === 'goggle') {
+    path(light, head !== 'band' ? 'M7 14L80 28L153 14L139 41L80 53L21 41Z'
+      : h === 57 || h === 59 ? 'M8 11L80 23L152 11L141 35L80 48L19 35Z' : 'M5 25H155L144 40H16Z');
+    box(white, 52, 30, 56, 4);
+  } else if (head === 'slit') {
+    box(light, 71, 8, 18, 48); box(white, 77, 22, 6, 20);
+  } else {
+    for (const s of [-1, 1]) {
+      c.save(); c.translate(80, 32); c.scale(s, 1);
+      if (head === 'vee') path(light, 'M11 3L57 -18L53 0L12 14Z');
+      else if (head === 'skull') {
+        disc(21, '#000', 33);
+        if (h === 80 || h === 81 || h === 82 && s > 0) box(light, 22, -3, 22, 6);
+        else { disc(9, light, 33); disc(4, white, 33); }
+      } else if (h === 6 || h === 7) {
+        path(light, 'M10 0Q30 -30 51 0L48 9Q30 -8 12 9Z');
+      } else {
+        c.beginPath(); c.roundRect(21, -18, 17, h === 14 ? 23 : 36, 9); c.fillStyle = light; c.fill();
+        box(white, 26, -11, 7, 10);
+      }
+      c.restore();
+    }
+    if (h === 14) path(light, 'M61 40Q80 51 99 40Q80 64 61 40');
+  }
+  c.restore();
 
-  return { skin, map: texture(atlas), emissive: texture(glowC), bust };
+  // Recessed optical glass with a reflected horizon and two pin lights.
+  c.save(); c.translate(216, 40);
+  const lens = c.createRadialGradient(0, 6, 0, 0, 0, 36);
+  const aperture = [25,27,28,29,31].includes(h);
+  const rim = h === 32 ? light : aperture ? '#04a1ff' : '#275dff';
+  ['#0ceeff', rim, '#0921a3', '#010626', rim].forEach((color, i) => lens.addColorStop(i / 4, color));
+  disc(37, rim); disc(34, lens); disc(21, rim); disc(18, cyan);
+  disc(aperture ? 11 : 15, '#020624');
+  path('#70aeff64', 'M-32 -8Q-8 -49 27 -19Q-6 -21 -24 0Z');
+  disc(6, white, -12, -13); disc(2.5, white, 11, 10);
+  c.restore();
+
+  // Reactor housing, intake vanes and floating diamond.
+  c.save(); c.translate(216, 152);
+  disc(39, '#445874'); disc(37, ink);
+  for (let i = 0; i < 18; i++) {
+    c.rotate(Math.PI / 9); box('#657895', -3, -36, 6, 10);
+  }
+  disc(26, '#008ae3'); disc(23, cyan); disc(19, ink);
+  c.rotate(Math.PI / 4);
+  box('#ff891a', -11, -11, 22, 22); box('#fff7bc', -7, -7, 14, 14);
+  c.restore();
+
+  // Only the optics and core emit. Keep the enamel and service vents unlit.
+  e.fillStyle = '#000'; e.fillRect(0, 0, ATLAS_W, ATLAS_H);
+  e.globalAlpha = .85;
+  e.drawImage(c.canvas, 0, 0, 160, 64, 0, 0, 160, 64);
+  e.globalAlpha = .67;
+  e.drawImage(c.canvas, 176, 0, 80, ATLAS_H, 176, 0, 80, ATLAS_H);
+  e.globalAlpha = 1;
+  for (let i = 0; i < 6; i++) {
+    c.save(); c.translate(12 + i * 13, 78); c.transform(1, 0, -.22, 1, 0, 0);
+    box('#354a65', 0, 0, 8, 32); box('#91a6c1', 0, 0, 3, 32); c.restore();
+  }
+  for (const side of [0, 1]) {
+    c.save(); c.translate(88 * side, 124);
+    box('#' + skin.arms.main.getHexString(), 0, 0, 84, 68);
+    box('#ffffff65', 0, 0, 84, 4);
+    for (const x of [7, 77]) disc(2, ink, x, 8);
+    if (!side) {
+      // The heavy chest overlaps the inside edge of a slab shoulder.
+      c.translate(spec.body === 'bulwark' ? 7 : 0, 0);
+      if (spec.arms === 'slab') { c.translate(0, 11); c.scale(1, .7); }
+      box('#17283e', -7, 19, 91, 33);
+      c.textAlign = 'center'; c.font = 'italic 900 32px sans-serif'; c.fillStyle = white;
+      c.fillText(String(attrs.arms).padStart(2, '0'), 42, 47);
+    } else {
+      path('#17283e', 'M0 13L42 34L84 13V34L42 55L0 34Z');
+      path(white, 'M0 12L42 33L84 12V18L42 39L0 18Z');
+    }
+    c.restore();
+  }
+
+  function swatch(i: number, color: string): [number, number] {
+    const x = 96 + i * 16;
+    box(color, x, 88, 16, 16);
+    e.fillStyle = i ? color : '#000'; e.fillRect(x, 88, 16, 16);
+    return [(x + 8) / ATLAS_W, 1 - 96 / ATLAS_H];
+  }
+  skin.white = swatch(0, white);
+  skin.swatch = { aura: swatch(1, AURA_COLOR[spec.aura]), glow: swatch(2, light), core: swatch(3, '#ff791d'), thrust: swatch(4, cyan) };
+  return { skin, map: texture(c.canvas), emissive: texture(e.canvas) };
 }

@@ -171,7 +171,7 @@ export const typeBySlug = (slug: string) => Number(Object.keys(STRUCT_SLUG).find
 
 /** One-line role summary for the codex and tooltips. */
 export function roleOf(t: StructType): string {
-  if (t.id === COMMAND_SHIP_ID) return 'Flagship. Lose it away from home and the fleet is defeated.';
+  if (t.id === COMMAND_SHIP_ID) return 'Losing a deployed flagship defeats the fleet.';
   if (t.planetaryMining !== 'noPlanetaryMining') return 'Mines ore from the planet.';
   if (t.planetaryRefinery !== 'noPlanetaryRefinery') return 'Refines ore into Alpha Matter.';
   if (t.powerGeneration !== 'noPowerGeneration') return 'Burns Alpha Matter for power.';

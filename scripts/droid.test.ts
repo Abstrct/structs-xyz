@@ -62,23 +62,42 @@ for (const [, heads] of HEAD_FAMILIES) for (const [, bodies] of BODY_FAMILIES) f
 }
 ok(combos === 8 * 6 * 5 * 3, `built all ${combos} family combinations`);
 
-// Decals: every decal UV lands inside its rectangle (or on a plain/swatch texel), and the strips
-// that keep tapered faces straight stay inside the budget.
+// The round Goggle has more geometry than the first Goggle in the table.
+// Vary every part against a heavy combination to catch intra-family peaks.
+const heavy = { background: 3, head: 18, body: 2, arms: 19, neck: 4 };
+for (const part of PFP_PARTS) {
+  for (let i = 1; i <= PFP_MAX[part]; i++) {
+    const spec = droidSpec({ ...heavy, [part]: i });
+    const { geometry, triangles } = buildDroidGeometry(spec);
+    worst = Math.max(worst, triangles);
+    ok(triangles <= 1800, `${spec.key}: ${triangles} triangles (budget 1800)`);
+    ok(geometry.groups.length === 0, `${spec.key}: single material`);
+    const color = geometry.getAttribute('color');
+    ok(color.count === triangles * 3 && color.array.every(Number.isFinite), `${spec.key}: finite vertex colours`);
+    geometry.dispose();
+  }
+}
+
+// Every instrument UV lands inside its rectangle (or on a plain/swatch texel).
 {
   const sk = defaultSkin();
   sk.white = [0.95, 0.05];
-  sk.decal = { head: [0.0, 0.1, 0.2, 0.9], body: [0.25, 0.4, 0.45, 1.0], padL: [0.5, 0.2, 0.55, 0.8], padR: [0.6, 0.2, 0.65, 0.8] };
+  sk.decal = { head: [0.0, 0.1, 0.2, 0.9], body: [0.25, 0.4, 0.45, 1.0], padL: [0.5, 0.2, 0.55, 0.8], padR: [0.6, 0.2, 0.65, 0.8],
+    lens: [0.7, 0.1, 0.8, 0.9], badge: [0.85, 0.2, 0.9, 0.8] };
   const rects = Object.values(sk.decal) as [number, number, number, number][];
-  for (const [heads, bodies] of [[64, 44], [32, 15], [1, 1], [80, 50]]) {
-    const g = buildDroidGeometry(droidSpec({ head: heads, body: bodies, arms: 3, neck: 1, background: 2 }), sk);
+  for (const [heads, bodies] of [[64, 44], [32, 15], [1, 1], [80, 50], [18, 18]]) {
+    const g = buildDroidGeometry(droidSpec({ head: heads, body: bodies, arms: 28, neck: 3, background: 3 }), sk);
     const uv = g.geometry.getAttribute('uv').array as Float32Array;
+    const lensSides = new Set<number>();
     let bad = 0;
     for (let i = 0; i < uv.length; i += 2) {
       const u = uv[i], v = uv[i + 1];
+      if (u > 0.69 && u < 0.81) lensSides.add(Math.sign(g.geometry.getAttribute('position').getX(i / 2)));
       const plain = Math.abs(u - 0.95) < 1e-6 && Math.abs(v - 0.05) < 1e-6 || Math.abs(u - 0.5) < 1e-6 && Math.abs(v - 0.5) < 1e-6;
       if (!plain && !rects.some((r) => u >= r[0] - 1e-6 && u <= r[2] + 1e-6 && v >= r[1] - 1e-6 && v <= r[3] + 1e-6)) bad++;
     }
     ok(!bad, `head ${heads}/body ${bodies}: ${bad} UVs outside their decal`);
+    if (heads === 18) ok(lensSides.has(-1) && lensSides.has(1), 'Goggle Core has a lens on each side');
     ok(g.triangles <= 1800, `head ${heads}/body ${bodies}: ${g.triangles} triangles with decals`);
     g.geometry.dispose();
   }

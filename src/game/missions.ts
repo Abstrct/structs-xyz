@@ -3,12 +3,10 @@
  * once when it is met. */
 import { wallet } from '../wallet/wallet';
 import { empire, type PlayerState } from './empire';
-import { record } from './record';
+import { record, reportProgress } from './record';
 import { firstShipment, hasCommissioned } from './depot';
 import { replicants } from './replicants';
 import { comms } from '../chat/matrix';
-import { toast, whenRewardsShow } from '../core/dom';
-import { audio } from '../core/audio';
 import { live } from '../chain/live';
 
 export interface Mission { id: string; title: string; brief: string; xp: number; go?: string; done: (p: PlayerState | null) => boolean }
@@ -61,11 +59,10 @@ export function startMissions() {
       const id = 'mission:' + m.id;
       if (!record.r.missions?.includes(id) && m.done(p) && record.award(id, m.xp)) earned.push(m);
     }
-    if (earned.length) whenRewardsShow(() => {
+    if (earned.length) {
       const label = earned.length === 1 ? earned[0].title : earned.length + ' missions complete';
-      audio.play('confirm');
-      toast(`${label} · +${earned.reduce((sum, m) => sum + m.xp, 0)} XP`, 'player', 3200);
-    });
+      reportProgress(`${label} · +${earned.reduce((sum, m) => sum + m.xp, 0)} XP`);
+    }
   };
   wallet.onChange(check); empire.onChange(check); record.onChange(() => setTimeout(check, 0)); live.onBlock((b) => { if (b.height % 5 === 0) check(); });
 }

@@ -456,14 +456,9 @@ body:has(.screen.battle .battle-top) > .banner { background: rgba(7, 11, 44, 0.5
 /* The Move step's layer: its button glows until the move goes in. */
 .screen.battle .action-bar .drift .btn.mini.dc-go-layer { border-color: var(--dc-accent); box-shadow: 0 0 0 3px rgba(255, 106, 19, 0.45); }
 
-/* A fight's rewards play with its results (core/dom holdRewards): at the top, above the results card. */
+/* Keep feedback for actions like copying a replay clear of the results card. */
 body:has(.screen.battle):has(.debrief-back) > .toasts { top: calc(var(--sa-t, 0px) + 12px); bottom: auto; z-index: calc(var(--popup-z) + 1); }
-/* Over the results card the newest one only, and taps pass through it to the card's buttons. */
-body:has(.screen.battle):has(.debrief-back) > .toasts > .toast:not(:last-child) { display: none; }
 body:has(.screen.battle):has(.debrief-back) > .toasts > .toast .toast-act { pointer-events: none; }
-/* A promotion or badge earned in the fight plays its banner over the results, in the top band. */
-body:has(.screen.battle):has(.debrief-back) > .banner.reward { z-index: calc(var(--popup-z) + 1); top: calc(var(--sa-t, 0px) + 8px) !important; }
-body:has(.screen.battle):has(.debrief-back) > .banner.reward .big { font-size: clamp(26px, 5vw, 40px); }
 /* A guard in another layer only fires back: an orange ↻, not the red block shield. */
 .screen.battle .unit-tag .dc-guard-mark.back { background: var(--dc-accent); animation: none; box-shadow: 0 0 0 1.5px #fff; }
 /* "Reaches their flagship" is a crosshair (the crown is only ever a flagship). */
@@ -478,11 +473,6 @@ body:has(.screen.battle):has(.debrief-back) > .banner.reward .big { font-size: c
 .screen.battle .action-bar .btn.action.dc-flash { animation: dc-guard-flash 0.5s steps(2) 5; border-color: var(--accent-destructive) !important; }
 @keyframes dc-guard-flash { 50% { background: var(--accent-destructive); color: #fff; } }
 @media (prefers-reduced-motion: reduce) { .screen.battle .action-bar .btn.action.dc-flash, .screen.battle .action-bar .btn.action.stand-down.asking { animation: none; } }
-/* A reward banner during battle setup plays over the board, not the setup panel (the "9 vs 9" row). */
-body:has(.screen.battle .setup-panel):not(:has(.debrief-back)) > .banner.reward { top: 14% !important; }
-body:has(.screen.battle .setup-panel):not(:has(.debrief-back)) > .banner.reward .big { font-size: clamp(26px, 5vw, 44px); }
-@media (min-width: 761px) { body:has(.screen.battle .setup-panel):not(:has(.debrief-back)) > .banner.reward { left: 360px; } }
-@media (max-width: 760px) and (max-height: 560px), (max-height: 560px) and (pointer: coarse) { body:has(.screen.battle .setup-panel):not(:has(.debrief-back)) > .banner.reward { left: 316px; top: 18% !important; } }
 
 /* ── Round 12 ── */
 /* Hit with no guard: one press guards the flagship. */

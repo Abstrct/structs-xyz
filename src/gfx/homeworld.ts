@@ -1,9 +1,8 @@
 /** Foreground for the command screen. Ship sockets, foundations and process
  * effects use the same local coordinates as the hull recipes. */
 import * as THREE from 'three';
-import { Hull, C, paint, ink } from './hull/kit';
 import { getHullModel, hullFxMaterial, type HullUniforms } from './hull/model';
-import { hullGeometry, RECIPES } from './hull/recipes';
+import { hullGeometry } from './hull/recipes';
 
 export interface HomeModel {
   id: string;
@@ -32,76 +31,9 @@ type Subject = {
 
 // Local x and mirrored z for the engine outlets, including the length of the bell.
 const outlets = [
-  [], [-1.18, .74], [-1.45, .28], [-.64, .66], [-1.13, .15],
-  [-1.04, .07], [-.5, .1], [-.69, .42],
+  [], [-1.282, .744], [-1.47, .275], [-.69, .66], [-1.13, .15],
+  [-1.04, .122], [-.5, .24], [-.86, .46],
 ];
-
-// Homeworld sees these four hulls close up. Fit the hardware directly into
-// their normal recipes so even the lit windows share the hull's draw call.
-function fitOut(type: number) {
-  const h = new Hull(false);
-  RECIPES[type](h);
-  const dark = paint(C.deep), steel = paint(C.grey), light = paint(C.pearl);
-  const blue = ink('cyan'), gold = ink('amber');
-  if (type === 1) {
-    // Recessed command gallery, armoured prow, illuminated dorsal crest.
-    h.box([-.32,.39,0],[.38,.11,.34],dark,{chamfer:.025});
-    h.box([-.34,.46,0],[.33,.05,.32],light,{chamfer:.02});
-    h.fin([[-.71,.73],[-.55,.74],[-.54,.7],[-.7,.69]],0,.055,gold);
-    h.tube([-1.17,0,0],.175,.102,12,dark);
-    h.tube([-1.19,0,0],.181,.022,12,blue);
-    h.box([.43,.188,0],[.81,.045,.1],dark,{rot:[0,0,-.175],chamfer:.01});
-    h.box([.47,.203,0],[.57,.022,.03],gold,{rot:[0,0,-.175]});
-    h.pair(s => {
-      for (let i=0;i<4;i++) h.lamp([-.444+.08*i,.39,.172*s],[.055,.038,.012],'cyan');
-      // Hull plating follows the taper. Windows in the near-side belt are
-      // inset in a dark rail to stay readable against the bright armour.
-      h.box([.075,.035,.308*s],[.97,.09,.16],dark,{rot:[0,.215*s,0]});
-      for (let i=0;i<6;i++) h.lamp([-.31+.137*i,.038,(.473-.03*i)*s],[.064,.03,.029],i%3?'cyan':'amber');
-      h.box([-.218,.212,.258*s],[.39,.05,.12],steel,{rot:[-.33*s,.12*s,-.1],chamfer:.016});
-      for (let i=0;i<3;i++) h.box([-.332+i*.073,.242-i*.007,.26*s],[.034,.014,.073],dark,{rot:[-.33*s,0,-.1]});
-      h.box([-.92,.05,.355*s],[.26,.15,.09],steel,{chamfer:.025});
-      for (let i=0;i<3;i++) h.box([-.996+.074*i,.085,.405*s],[.036,.077,.012],dark);
-      // Reinforced drive bells with luminous collars and cooling fins.
-      const z = .74*s;
-      h.tube([-1.065,0,z],.155,.21,12,dark,.168);
-      h.tube([-1.12,0,z],.165,.036,12,blue);
-      h.tube([-.98,0,z],.177,.045,12,steel);
-      h.tube([-.816,0,z],.156,.28,10,steel);
-      for (let i=0;i<4;i++) h.tube([-.88+.05*i,0,z],.166+i*.004,.021,10,dark);
-      h.box([-.44,.136,z],[.26,.05,.1],dark);
-      h.lamp([-.44,.163,z],[.18,.014,.042],'amber');
-      h.tube([-.15,0,z],.11,.137,10,steel,.086);
-    });
-  } else if (type === 3) {
-    h.pair(s => {
-      const z = .66*s;
-      h.tube([-.5,0,z],.1,.16,8,dark);
-      h.tube([-.48,0,z],.103,.028,8,blue);
-      h.stripe(.04,-.21,.2*s,.05,.6*s,.045,'trimDark');
-      h.box([-.05,.071,z],[.35,.045,.08],steel);
-      h.lamp([.02,.097,z],[.12,.022,.042],'amber');
-    });
-  } else if (type === 14) {
-    // Breaker teeth, extraction collar and a beacon above the derrick.
-    h.cyl([0,.35,0],.22,.33,.08,10,dark);
-    h.ring(10,a => h.box([.33*Math.cos(a),.364,.33*Math.sin(a)],[.12,.1,.12],steel,{rot:[0,-a,0]}));
-    h.ring(3,a => h.box([.38*Math.cos(a),.83,.38*Math.sin(a)],[.155,.095,.13],dark,{rot:[0,-a,0]}),Math.PI/6);
-    h.cyl([0,1.16,0],.13,.1,.065,10,gold);
-    h.cyl([0,1.54,0],.055,.1,.12,8,dark);
-    h.gem([0,1.62,0],.044,gold);
-  } else {
-    // Braced stack, heat exchangers and pressure bands on the tanks.
-    for (const y of [1,1.31,1.49]) h.cyl([-.4,y,-.2],.127,.127,.053,10,steel);
-    for (let i=0;i<5;i++) h.box([-.27+.086*i,.958,.11],[.047,.08,.34],dark);
-    h.pair(s => {
-      for (const y of [.41,.713]) h.cyl([.45,y,.34*s],.235,.235,.042,10,dark);
-      h.cyl([.45,.91,.34*s],.061,.09,.067,8,steel);
-    });
-    for (const x of [-.38,-.15,.08]) h.box([x,.58,.383],[.016,.14,.011],dark);
-  }
-  return h.build();
-}
 
 // Four columns with head braces, top and bottom rails. One shared line draw.
 function scaffold() {
@@ -154,7 +86,6 @@ export class HomeModels {
   private cradle = new THREE.CylinderGeometry(.28, .43, .17, 10);
   private ring = new THREE.TorusGeometry(1, .065, 5, 28);
   private frame = scaffold();
-  private fittings = new Map<number, THREE.BufferGeometry>();
   private materials = new Map<string, THREE.Material>();
 
   constructor(scene: THREE.Scene) {
@@ -303,8 +234,7 @@ export class HomeModels {
     const resized = innerWidth !== this.width || innerHeight !== this.height;
     for (const model of models) {
       const { type, id } = model;
-      if ([1,3,14,15].includes(type) && !this.fittings.has(type)) this.fittings.set(type, fitOut(type));
-      const geometry = this.fittings.get(type) ?? hullGeometry(type, false);
+      const geometry = hullGeometry(type, false);
       if (!geometry || model.size <= 0 || !Number.isFinite(model.x + model.y + model.size) || next.has(id)) continue;
       let s = this.subjects.get(id);
       const prev = s?.data;
@@ -372,8 +302,6 @@ export class HomeModels {
     this.subjects.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
-    for (const geometry of this.fittings.values()) geometry.dispose();
-    this.fittings.clear();
     this.quad.dispose();
     this.cradle.dispose();
     this.ring.dispose();

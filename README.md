@@ -32,7 +32,7 @@ XYZ keeps the quick start, readable silhouettes and controller layout of a Dream
   - Battles get the compact HUD on a phone held sideways, and frame ships bigger when it's upright.
   - Chat has its own close button, and no phone text is smaller than 12 px.
   - Desktop and the 640×480 TV view are unchanged; `pnpm layout` checks it.
-- **The VMU**: a 48×32 screen in the top bar shows your commander's mood and charge as pixels. Without a commander it keeps a pet that hatches on your first win and grows up at five. Tap the VMU to see what it shows.
+- **[Notifications](docs/NOTIFICATIONS.md)** collect order results, defense alerts, guild mentions and milestones behind the bell. Choose **Priority** to catch up quickly or **Quiet on** to play without in-game alerts.
 - **Results**: stars, three numbers, the XP bar filling toward your next rank, and the next fight one press away. Every fight pays a little XP (more for a win and for each star), so playing again always counts.
 - **Touch battles**: tap a weapon, tap a red-ringed enemy to see the odds (a tap near a small ship counts), and press Fire on its card.
 - **One button plays**: Enter (or A) always does the next useful thing. It picks a ship, aims, fires, hands over to a ship that has something in reach, or says how to close the distance.
@@ -56,7 +56,7 @@ The client is built so a curious thirteen-year-old can find their way in and kee
     - **Be the computer** (Technology) shows a simplified copy of the robots' program and a helper's situation, and asks which line runs.
   - **Also:** the sidebar shows today's Daily Challenge and your streak, the **Commander career** tab is the live game's mission ladder, and the **Glossary** explains every game word. Progress stays in the browser and nothing needs an account.
 - **Help where you are**: press <kbd>?</kbd> (Back on a pad) on any screen for a short card: what it is, three things to try, and its lesson. Settings › Screen tips shows a card the first time you open each screen; it's off by default, so the game can speak for itself. Words with a dotted underline (charge, alpha, ore, shield, power…) explain themselves on hover or tap, and every icon's meaning is in its title.
-- **A calmer top bar**: round icons for the six hubs, then the Academy (with your progress), **Find** (the command line: names, ids, addresses, screens and verbs), chat, the vault and your moves. The **VMU** shows your pinned commander's mood, charge and ore at risk as pixels, or a pet that grows with your wins. Then one connection dot, **?** and a **More** menu (Academy, chat, help, find, manual, glossary, welcome, tips, settings, expert, sound, picture, health). **Expert mode** (More menu, Settings, or `expert` in the command line) brings back the technical layer. On a phone the bar keeps the hubs, the vault and More at full touch size.
+- **The top bar** gives you the six hubs, Academy progress, **Find**, chat, the vault, your moves and the bell. The pinned commander shows grid status and links to their profile. **More** opens help, settings and other tools. Turn on **Expert mode** in More, Settings or the command line for technical details. On upright phones, the hubs move to the bottom and the vault, bell and More stay at the top.
 - **Front door**. PRESS START opens Join, Battle, Learn and Watch. Commanders start on Homeworld by default. **Settings → Start in** also offers the Concourse or the title doors. After 30 idle seconds the cover reveals a tour of the live galaxy, unless reduced motion is on. The **Field manual** gives an overview of the controls, hubs and game vocabulary.
 - **Expert mode, off by default**: the game reads plainly until you ask for more. With it off, these step back:
   - chain links and the block height in the top bar;
@@ -134,7 +134,7 @@ This section uses each feature's full name. In the game's hubs they appear in pl
 - **Guild Hall** (`/guild`): rosters and ranks, the membership desk (requests, invites, approve, deny, kick, rank), joining another guild, and **Permissions** down to the bit (who may play, hash, transfer for you).
 - **⌘K command line**: screens, ids, names, and verbs — `build extractor`, `sail 2-7`, `home`, `explore`, `send 5 to Janet`, `replicate raider`, `rally 2-9`, `targets`, `visit janet` (or `deck janet`), `forge attack`, `academy`, `expert`, `lock`, or a game word like `charge` to see what it means.
 - **Health** (`/ops/health`): every link measured — chain socket, LCD latency, GRASS, how many guilds let this site in, comms, vault, the queue's success rate and top errors, the proof engine.
-- **Alerts** for every player you command: fire on your structs, raids, ore stolen, hostile fleets in orbit, a grid tipping offline — in-app, and as desktop notifications when the tab is hidden.
+- **Alerts** cover every player you command. Incoming fire, hostile arrivals, raids, theft and grid failures can trigger a brief warning. Configure each category and opt into desktop notifications for hidden tabs in **Settings → Alerts for your commanders**.
 
 | | |
 |---|---|
@@ -186,11 +186,11 @@ It also does five things for anyone, keys or not:
 | ![Battle Replays: real attacks as one row per fight, each shot called as a number](docs/combat.jpg) | ![The power grid: reactors as stars, substations and their players, icon tiles for the totals](docs/grid.jpg) |
 | ![A first training battle: the meters on top, face-button verbs at the bottom, the first tutorial callout](docs/battle.jpg) | ![The Unit Guide: a portrait grid, a unit on its pedestal, stats as icon chips](docs/codex.jpg) |
 
-A **Codex** covers all 22 struct types. Each one is shown as a 3D model on a holo pedestal with its full mechanics, plus computed matchups: what it can strike and what threatens it, and its **field record** from the newest 100 real attacks (attacks made, kills, shots taken, losses), with a link to watch it fight. A **matchup matrix** gives expected damage per attack for every fleet-vs-fleet pairing, after accuracy, evasion and armour.
+The **Codex** covers all 22 struct types. Choose **Inspect** to orbit a [3D model](docs/3D.md), zoom in on the moving parts and compare designs. The **field record** uses the newest 100 attacks to show attacks made, kills, shots taken and losses. Open a replay to watch a unit fight. The **matchup matrix** gives expected damage per attack for every fleet pairing after accuracy, evasion and armour.
 
 First battles get a short field-manual coach (weapons, charge, guards), and **?** explains whichever screen you're on (the full manual is in **More**).
 
-Around all of it: a generative ambient score that intensifies in battle, a settings panel (volume, music, bloom, resolution, reduce motion), raid alerts for a pinned commander, a local service record (battles, wins, kills, flagships, daily streak), phone layouts with pinch-zoom, and screens that load as separate chunks.
+The game also includes a generative ambient score that intensifies in battle, a settings panel (volume, music, bloom, resolution, reduce motion), a notification feed, a local service record (battles, wins, kills, flagships, daily streak), phone layouts with pinch-zoom, and screens that load as separate chunks.
 
 ## What's live, what's simulated
 
@@ -313,7 +313,7 @@ The testnet runs structsd v0.24.0 (`structstestnet-111`, active from block 4,796
 - **Power.** A substation passes on nine tenths of what flows in. Its owner can cap each player's share (`MsgSubstationUpdateConnectionCapacityMaximum`).
 - **Energy market.** A provider's rate buys `rateCapacity` milliwatts, in whole multiples only. A shrunk agreement refunds what is left less the cancellation penalty. A provider can be closing, with rentals still to settle.
 - **Blocks** land about every 1.6 s, so waits are worked out from the measured block time.
-- **Fleet Depots** (guild shops for ships) have messages in the Code Lab but no screen of their own: none has traded yet.
+- **Fleet Depots** carry finished ships and pay guild tokens for eligible hulls. From **Homeworld → Shipyard**, choose **Build ship** to construct your own escort, **Buy ship** to check guild stock or **Sell to guild** to check bids. Building and selling are separate orders. See [First Shipment](docs/CAMPAIGN.md#first-shipment) for the sale proof and order review.
 
 ### Structs v0.22 (vaults)
 
@@ -375,7 +375,7 @@ Not modelled, because the fight is between two fleets away from home: planetary 
 | Battle | click a hull to select it (or <kbd>Tab</kbd>), <kbd>1</kbd>/<kbd>2</kbd> to arm a weapon then click a red-ringed target (on a touch screen the first tap shows the forecast and a second tap fires), <kbd>G</kbd> to guard, <kbd>D</kbd> to drift the Command Ship, <kbd>S</kbd> for stealth, <kbd>Space</kbd> to pause, <kbd>Esc</kbd> to cancel |
 | Battle, planet & combat boards | wheel (or pinch) zooms toward the cursor, double-click or <kbd>Z</kbd> frames the whole board again |
 | Setup | click your hull or an empty frame to swap or add structs, select a hull then <kbd>G</kbd> and click an ally to assign a guard, <kbd>Enter</kbd> to engage |
-| Codex | drag to turn, arrow keys to step through types, hover or tap a Matrix cell for its breakdown |
+| Codex | Drag to turn. In **Inspect**, use two fingers or the wheel to zoom, arrows to rotate and Escape to go back. Tap a Matrix cell for its breakdown. |
 | Combat | <kbd>↑</kbd>/<kbd>↓</kbd> newer / older attack, <kbd>R</kbd> replay, <kbd>E</kbd> whole engagement, wheel to zoom, hover or tap a struct for its owner, slot and health |
 | Grid | drag to orbit, wheel to zoom, hover or tap a beam for its flow, click a substation or reactor, <kbd>Esc</kbd> to deselect |
 | Anywhere | **Find** (or <kbd>/</kbd>, <kbd>⌘K</kbd>): `1-1000`, `42`, `2-48686`, `structs1…`, a name, a screen or a verb; <kbd>?</kbd> for help on this screen; <kbd>P</kbd> to capture the 3D view as a PNG; <kbd>M</kbd> to mute |

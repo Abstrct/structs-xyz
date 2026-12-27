@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { icon } from '../ui/icons';
 import { face, head, pill, tip, vital } from '../ui/dcbase';
 import type { Engine, Screen } from '../core/engine';
-import { banner, copyText, h, hideTooltip, portrait, showTooltip, toast } from '../core/dom';
+import { copyText, h, hideTooltip, portrait, showTooltip, toast } from '../core/dom';
 import { empire, type PlayerState } from '../game/empire';
 import { act, buildable, formatDraw, reservedSlots, verbsFor } from '../game/actions';
 import { wallet } from '../wallet/wallet';
@@ -602,8 +602,8 @@ export class PlanetScreen implements Screen {
       } else if (e.type === 'EventFleet' && (x.locationId === this.planetId || x.id === d.fleet?.id)) {
         refresh = true;
       } else if (e.type === 'EventRaid' && ((x.eventRaidDetail || x).planetId === this.planetId)) {
-        const st = (x.eventRaidDetail || x).status;
-        if (st === 'raidSuccessful') { audio.stinger('vulnerable', 0.7); toast('Raid successful — ore stolen from this world', 'enemy', 5000); }
+        // The planet log already narrates the raid. The defense feed handles
+        // personal warnings, including any ore lost in the same receipt.
         refresh = true;
       } else if (e.type === 'EventGrid' || e.type === 'EventPlanetAttribute') {
         const id = String((x.gridRecord || x.planetAttributeRecord || x).attributeId || '');
@@ -1398,7 +1398,7 @@ export class PlanetScreen implements Screen {
       return h('button', { class: 'pa-opt' + (no ? ' dim' : ''), disabled: !!no, title: no ? cap(no) : roleOf(t), onclick: () => {
         this.buildAt = null;
         this.quietUntil = performance.now() + 400;
-        this.order(`Build ${t.type}`, { kind: 'build', typeId: t.id, at: x }, () => banner(t.type.toUpperCase(), 'CONSTRUCTION QUEUED', 'player', 1400));
+        this.order(`Build ${t.type}`, { kind: 'build', typeId: t.id, at: x }, () => toast(t.type + ' queued', 'player', 1600));
         this.refreshField(true);
       } }, h('div', { class: 'sprite' }, img), h('div', { class: 'col', style: 'gap:2px; min-width:0; text-align:left' },
         h('div', { class: 't-label-lg c-player pa-opt-name' }, t.type),

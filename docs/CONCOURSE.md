@@ -18,10 +18,11 @@ The lobby at `/lobby`. Your PFP is a droid you walk around a round plaza in, the
 
 | Where | What |
 |---|---|
-| `src/data/droidParts.ts` | PFP layers → part families. Spire and Twin bodies hover; the rest walk. `pfpAttrs()` reads a portrait the way `portrait()` does. |
-| `src/gfx/droid/kit.ts` | Faceted primitives in one buffer, each vertex on a bone: a whole droid is one rigidly skinned mesh and one draw call. |
-| `src/gfx/droid/droid.ts` | The part recipes per family, the bone frame per gait, and `skinnedDroid()`. |
-| `src/gfx/droid/skin.ts` | Reads the layer pixels into an atlas: a palette per part, the layer as a decal on the part's front, and an emissive mask of its bright, rare pixels (eyes, visors, screens). |
+| `src/data/portrait.ts` | The flat portrait, crowd sprite and 3D droid share five layer indices and the same fallback seed. |
+| `src/data/droidParts.ts` | The portrait selects part families and an aura. Spire and Twin bodies hover. The other four families walk. |
+| `src/gfx/droid/kit.ts` and `armor.ts` | Shaped plates, lenses and joint hardware share one rigidly skinned mesh and one draw call. |
+| `src/gfx/droid/droid.ts` | Each family has a part recipe, enamel colours and a bone layout for its gait. |
+| `src/gfx/droid/skin.ts` | Paints the lenses, instruments, shoulder markings and illuminated surfaces into 256 × 192 texture atlases. The original portrait layers still form the flat bust. |
 | `src/gfx/droid/actor.ts` | One droid in the world: shared builds per PFP, gaits, talking, eight emotes, and the flat-bust sprite for far or low-end crowds. |
 | `src/screens/lobby/layout.ts` | The plaza's plan, pure: stations, colliders, the spawn, each person's seeded home spot, and `clampWalk`. |
 | `src/screens/lobby/world.ts` | The hall: a floor painted per deck, hull walls under tall windows onto a planet, ceiling ribs carrying light, the central pillar with the chevron in its capsule, a counter per hub (attendant, monitor), the warp pad, the news screen, the Academy console, the deck lift, and the hangar below. `setTheme()` recolours it for each deck. |
@@ -34,7 +35,7 @@ The lobby at `/lobby`. Your PFP is a droid you walk around a round plaza in, the
 | `src/styles/dc-concourse.css` | The window kit, HUD and balloons. |
 | `src/styles/hangar.css` | The setup console and preview stage. The camera frames the space beside the console on desktop and above it on phones. |
 
-Tests: `scripts/droid.test.ts` covers every family combination (inside 1,800 triangles) and the family tables. `scripts/lobby.test.ts` covers room state, stamps, and the plaza plan.
+`scripts/droid.test.ts` checks every family combination against the 1,800 triangle budget. `scripts/lobby.test.ts` covers room state, stamps and the plaza plan. Run `npm run test:droids` to check framing, rotation and emotes in the desktop and phone hangar. Set `STUDIO_DROID_SHOTS` to keep the frames.
 
 Run `node scripts/studio/hangar.mjs` for the offline browser journey from a fresh profile to the campaign. Set `STUDIO_HANGAR_SHOTS` to a directory to capture each step. The test uses a simulated guild directory, a keyless account and an in-memory queue.
 

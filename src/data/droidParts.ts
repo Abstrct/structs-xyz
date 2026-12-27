@@ -1,12 +1,10 @@
 /* Droids are built from a player's PFP: the five portrait layers (background, body, arms, neck,
- * head) each pick a part family, and the family picks the 3D shape. Variants inside a family share
- * a mesh and keep their own pixels and colours. Ranges come from the layer contact sheets; a test
+ * head) each pick a part family, and the family picks the 3D shape. Variants inside a family
+ * change the cut, instruments and enamel. Ranges come from the layer contact sheets. A test
  * (scripts/droid.test.ts) checks every index lands in exactly one family. */
 
-export const PFP_PARTS = ['background', 'body', 'arms', 'neck', 'head'] as const;
-export type PfpPart = typeof PFP_PARTS[number];
-export const PFP_MAX: Record<PfpPart, number> = { background: 6, body: 57, arms: 34, neck: 10, head: 87 };
-export type PfpAttrs = Record<PfpPart, number>;
+import { PFP_PARTS, PFP_MAX, type PfpAttrs, type PfpPart } from './portrait';
+export { PFP_PARTS, PFP_MAX, pfpAttrs, layerUrl, type PfpAttrs, type PfpPart } from './portrait';
 
 export type HeadFamily = 'helm' | 'screen' | 'goggle' | 'cowl' | 'slit' | 'band' | 'vee' | 'skull';
 export type BodyFamily = 'bulwark' | 'spire' | 'core' | 'twin' | 'vee' | 'seam';
@@ -51,22 +49,6 @@ export const armsFamily = (i: number) => lookup(ARMS_FAMILIES, i);
 export const neckFamily = (i: number) => lookup(NECK_FAMILIES, i);
 export const auraOf = (i: number): Aura => AURAS[Math.max(1, Math.min(6, i)) - 1];
 
-/** A player's portrait attributes, read the way the 2D portrait reads them: player-set JSON that
- * isn't a plain object counts as none, and none is derived from the seed (the player or Matrix id)
- * so the same commander always gets the same face. Every index is clamped into its layer's range. */
-export function pfpAttrs(attrs: string | Record<string, unknown> | null | undefined, seed = ''): PfpAttrs {
-  let a: Record<string, unknown> = {};
-  try { const v = typeof attrs === 'string' ? JSON.parse(attrs || '{}') : attrs; a = v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {}; } catch { a = {}; }
-  if (!Object.keys(a).length) {
-    let n = 2166136261;
-    for (const c of seed || 'anon') n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0;
-    for (const p of PFP_PARTS) { a[p] = 1 + (n % PFP_MAX[p]); n = Math.imul(n ^ (n >>> 13), 2654435761) >>> 0; }
-  }
-  const out = {} as PfpAttrs;
-  for (const p of PFP_PARTS) out[p] = Math.max(1, Math.min(PFP_MAX[p], Math.round(Number(a[p])) || 1));
-  return out;
-}
-
 export interface DroidSpec {
   attrs: PfpAttrs;
   head: HeadFamily; body: BodyFamily; arms: ArmsFamily; neck: NeckFamily;
@@ -92,19 +74,10 @@ export function rollAttrs(rand: () => number = Math.random): PfpAttrs {
   return out;
 }
 
-/** One layer's image, as the 2D portrait loads it (root-relative; callers add the base). */
-export const layerUrl = (p: PfpPart, i: number) => `/img/pfp/${p}/pfp_${p}_${i}.webp`;
-
-export const FAMILY_LABEL: Record<string, string> = {
-  helm: 'Helm', screen: 'Screen', goggle: 'Goggle', cowl: 'Cowl', slit: 'Slit', band: 'Band', vee: 'Vee', skull: 'Skull',
-  bulwark: 'Bulwark', spire: 'Spire', core: 'Core', twin: 'Twin', seam: 'Seam',
-  slab: 'Slab', cap: 'Cap', block: 'Block', crown: 'Crown', fin: 'Fin',
-  collar: 'Collar', gem: 'Gem', piston: 'Piston',
-  star: 'Star', ember: 'Ember', dusk: 'Dusk', nebula: 'Nebula', fog: 'Fog', tide: 'Tide',
-};
+export const familyLabel = (id: string) => id[0].toUpperCase() + id.slice(1);
 
 /** The family name for one layer at one index (the builder's labels). */
 export function familyName(p: PfpPart, i: number): string {
   const f = p === 'head' ? headFamily(i) : p === 'body' ? bodyFamily(i) : p === 'arms' ? armsFamily(i) : p === 'neck' ? neckFamily(i) : auraOf(i);
-  return FAMILY_LABEL[f];
+  return familyLabel(f);
 }

@@ -3477,8 +3477,7 @@ export class BattleScreen implements Screen {
       // The ladder cleared: remembered (a crown on the setup panel from now on), and a bonus the first time.
       if (cleared) { const first = !this.ladderCleared(); try { localStorage.setItem('structs.ladder.cleared', String(this.ladderCleared() + 1)); } catch { /* this visit */ } if (first) record.gain(150); }
     }
-    // The fight's rewards play now, its own XP (and any promotion it brings) in the same queue, so
-    // banners go first and toasts after them, never over them (core/dom holdRewards).
+    // Log rewards as they arrive. Play the highest-priority chime after the result.
     // (A beat after the fight's own call has gone, so a promotion never prints over "VICTORY".)
     let lab: HTMLElement | undefined;
     this.rewardsOwed = true;

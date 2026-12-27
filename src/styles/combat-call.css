@@ -112,5 +112,4 @@
  * Keep the question and the playback controls clear. */
 @media (max-height: 560px) {
   body:has(.screen.combat.calling) > .toasts { top: calc(100px + var(--sa-t,0px)); bottom: auto; }
-  body:has(.screen.combat.calling) > .toasts > .toast:not(:last-child):not(.warn,.enemy) { display: none; }
 }

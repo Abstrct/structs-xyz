@@ -117,8 +117,6 @@ body > .more-menu kbd.mm-hint { border-radius: 8px; border: 2px solid rgba(143, 
   body:has(.screen.forge) > .toasts { top: calc(var(--sa-t, 0px) + 54px); bottom: auto; margin-bottom: 0; }
 }
 
-/* On a phone's Code Lab the top band holds one toast at a time, the newest (two reached the form's header). */
-@media (max-width: 760px) { body:has(.screen.forge) > .toasts > .toast:not(:last-child) { display: none; } }
 
 /* Settings: each label takes the room its row has (the old fixed 70 px wrapped "Start in the lobby"
  * onto three lines on the 640×480 TV); the sliders' short labels keep them lined up. */

@@ -25,7 +25,7 @@ Open **Practice flight** at `/command/practice`. Helion is a fictional colony. Y
 | --- | --- |
 | Extractor · `/command/mine` | Choose a free slot and check the charge and power draw. Queue construction, then power the rig for each eligible step. |
 | Refinery · `/command/refine` | Protect stored ore by turning it into alpha. The current step, daily deadline and puzzle status come from your commander and the existing proof engine. |
-| Shipyard · `/command/depot` | Fit an escort here, or open the [Fleet Depot](CAMPAIGN.md#first-shipment) for a particular hull and current offers. |
+| Shipyard · `/command/depot` | **Build ship** starts your own escort. **Buy ship** and **Sell to guild** show stock or bids at your guild’s [Fleet Depot](CAMPAIGN.md#first-shipment). **All depots** lets you compare other guilds. |
 | Fleet · `/command/raid` | Preview leaving home. Check the stored ore, any visitors and the number of online planetary cannons. Scout targets or recheck a [Guild Watch](GUILD-WATCH.md) pin. |
 
 **Preview flight** is reversible. A pin supplies a planet ID. The planner gets a fresh report and checks both sides again after confirmation. **Take command** opens the tactical map. While away, **Recall fleet** asks you to confirm the origin and home before leaving the queue. The return uses the existing fleet move message. Pending orders remain pending until the client has read their result. No changes to `structsd` are required.
@@ -34,7 +34,7 @@ The landing apron shows the two production rigs, a yard preview, fixed cannon an
 
 ## Returning
 
-**Briefing** opens [The Living War](LIVING-WAR.md#come-home). Pick a request, review a shared update or revisit a reply to your work. Your colony can also bring a production step or a visitor to your attention. Close the briefing to stay on the planet.
+New transmissions light **Briefing**. Open it to pick a request, review a shared update or revisit a reply to your work in [The Living War](LIVING-WAR.md#come-home). The [bell](NOTIFICATIONS.md) keeps your defense alerts, receipts and other updates available while you play.
 
 Homeworld keeps the last visible reading per network, player and planet in browser storage. It compares fleet location, visitor count, ore and alpha across observed blocks. The recap reports up to three changes. It cannot infer who moved ore or whether a raid succeeded. Use receipts to check the outcome. A blocked or cleared store leaves the game playable without that history.
 
@@ -43,7 +43,7 @@ Homeworld keeps the last visible reading per network, player and planet in brows
 - `npm run test:homeworld` runs the two practice routes, connected stations, planner, recall, stale confirmations and screen cleanup in isolated Chrome profiles. Set `STUDIO_HOME_SHOTS` to keep frames.
 - `npm run test:campaign` covers droid creation and guild signup, construction, daily work, raids and depot orders. Both browser suites use synthetic players and intercept orders in memory.
 - `npm test` includes return gates and observation storage. The studio measures both entry screens and checks the [size limits](XYZ.md#performance-and-verification).
-- A local Chrome Metal pass measured 60 fps at desktop, 640 × 480 and emulated phone sizes on the guest and practice entry scenes. The guest scene used 6,872 triangles and 42 draw calls on desktop. These are lab measurements on a Mac.
+- A local Chrome Metal pass measured 60 fps at desktop, 640 × 480 and emulated phone sizes on the guest entry scene. With the [new models](3D.md) it used 8,578 triangles and 42 draw calls on desktop. These are lab measurements on a Mac.
 
 ## Art and rendering
 

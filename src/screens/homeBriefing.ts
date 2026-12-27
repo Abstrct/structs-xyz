@@ -1,7 +1,7 @@
 import '../styles/homeBriefing.css';
 import { h, toast } from '../core/dom';
 import { audio } from '../core/audio';
-import { currentRoute, goTo } from '../core/nav';
+import { goTo } from '../core/nav';
 import { live } from '../chain/live';
 import { empire, type PlayerState } from '../game/empire';
 import { ordersFor, rigRun, type Track } from '../game/landfall';
@@ -94,11 +94,6 @@ export class HomeBriefing {
     this.close(false);
     this.scope = watchKey();
     this.refresh();
-    // A fresh briefing can welcome a returning player. Never interrupt a
-    // targeted visit, a station interaction or a review already in progress.
-    if (this.unread && currentRoute() === '/command' &&
-        !document.hidden && !this.root.contains(document.activeElement) &&
-        !document.querySelector('.modal-back,.hub-menu,.guide-card,.more-menu')) this.open();
   }
 
   private valid() {

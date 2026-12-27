@@ -96,6 +96,8 @@ export class EconomyScreen extends PanelScreen {
     // A visitor (no commander) starts in the Market, which is open to everyone; Power is one pill away.
     this.tab = TABS.find((t) => t.id === params.tab)?.id || (wallet.accounts.some((a) => a.playerId) ? 'power' : 'market');
     this.arg = params.arg;
+    // A Homeworld shortcut follows the current commander, even after trading on another account.
+    if (this.tab === 'depot' && /^12-[1-9]\d*-(?:buy|sell)(?:-|$)/.test(this.arg || '')) this.actor = wallet.active?.address || '';
     this.nav = h('nav', { class: 'eco-tabs dct-tabs', role: 'tablist' });
     this.status = h('span', { class: 't-tiny c-hint eco-status' });
     this.live = h('span');
