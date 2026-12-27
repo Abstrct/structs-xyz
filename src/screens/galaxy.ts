@@ -27,7 +27,7 @@ import { dailyBest, dailyStreak, loadRecord } from './battle/record';
 import { latestAttacks, summarize, type CombatRecord } from '../chain/combat';
 import { commander } from '../chain/commander';
 import { enlisting } from '../game/enlist';
-import { startInLobby } from '../core/settings';
+import { commanderStart } from '../core/settings';
 import { currentRoute, redirectTo } from '../core/nav';
 import { titleFrame } from '../ui/title';
 import { icon } from '../ui/icons';
@@ -255,8 +255,8 @@ export class GalaxyScreen implements Screen {
     // Leave sets the flag): you land on the doors, not on the bare map.
     let toMenu = false;
     try { toMenu = sessionStorage.getItem('structs.menu') === '1'; sessionStorage.removeItem('structs.menu'); } catch { /* storage blocked */ }
-    // A commander's menu is the Concourse lobby now (unless Settings keeps the doors).
-    if (toMenu && wallet.active?.playerId && startInLobby()) { this.titleShown = true; redirectTo('/lobby'); return; }
+    const start = toMenu && wallet.active?.playerId && commanderStart();
+    if (start) { this.titleShown = true; redirectTo(start); return; }
     // "Watch" from the Concourse: the live galaxy itself, no title in the way (once).
     let watch = false;
     try { watch = sessionStorage.getItem('structs.watch') === '1'; sessionStorage.removeItem('structs.watch'); } catch { /* storage blocked */ }
@@ -852,7 +852,7 @@ export class GalaxyScreen implements Screen {
       const mine = wallet.active?.playerId;
       first.replaceChildren(
         e && e.status === 'running' && !mine ? door('join', 'player', 'Join', `${e.guildName} is creating ${e.name}: wait in the arrival bay`, go('/lobby'))
-          : mine ? door('base', 'player', 'Base', 'Your planet, fleet and moves', go('/command'))
+          : mine ? door('base', 'player', 'Base', 'Homeworld, your planet and fleet', go('/command'))
           : st === 'locked' ? door('lock', 'player', 'Unlock', 'Unlock your vault', go(null, () => openVault()))
           // Joining is player setup first: build a droid, name it, pick a guild, then the lobby.
           : door('join', 'player', 'Join', 'Build your droid and join the Concourse: free, in seconds', go('/lobby')));
@@ -904,8 +904,8 @@ export class GalaxyScreen implements Screen {
     const firstDoor = () => (wallet.active?.playerId ? doors.querySelector('.dc-door') : doors.querySelector('.dc-door.enemy')) as HTMLElement | null;
     const open = () => {
       if (o.classList.contains('menu')) return;
-      // A commander walks straight into the Concourse; a visitor gets the doors.
-      if (wallet.active?.playerId && startInLobby()) { try { sessionStorage.setItem('structs.started', '1'); } catch { /* ignore */ } go('/lobby')(); return; }
+      const start = wallet.active?.playerId && commanderStart();
+      if (start) { try { sessionStorage.setItem('structs.started', '1'); } catch { /* ignore */ } go(start)(); return; }
       wake();
       o.classList.add('menu');
       // The bars come in with the doors (dc-nav.css): PRESS START is the logo and the galaxy alone.

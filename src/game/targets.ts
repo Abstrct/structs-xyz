@@ -239,6 +239,8 @@ export async function checkFleet(p: PlayerState) {
   if (!fleet?.commandStruct || fleet.commandStruct !== p.fleet?.commandStruct || fleet.locationId !== p.fleet.locationId || fleet.status !== p.fleet.status)
     throw new Error('Your fleet moved or its Command Ship changed. Refresh your base.');
   const [ship, home] = await Promise.all([lcd.struct(fleet.commandStruct), p.planetId ? lcd.planet(p.planetId) : null]);
+  if (p.planetId && (home?.Planet.id !== p.planetId || home.Planet.owner !== p.playerId || !['active','0'].includes(home.Planet.status)))
+    throw new Error('Your home changed. Refresh your base.');
   if ((home?.Planet.locationListStart || '') !== (p.planet?.Planet.locationListStart || ''))
     throw new Error('The visitor queue at home changed. Check your base before sailing.');
   if (ship.Struct.owner !== owner.id || ship.Struct.locationId !== fleet.id || ship.Struct.id !== fleet.commandStruct ||

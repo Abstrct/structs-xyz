@@ -36,8 +36,9 @@ export const HUBS: Hub[] = [
   {
     id: 'base', label: 'Base', tagline: 'Your planet, your robots, your next move', color: '#43CDB6',
     items: [
-      { path: '/command', label: 'My Base', desc: 'Build your colony, mine ore, refine alpha and launch a raid.', needsKeys: true },
+      { path: '/command', label: 'Homeworld', desc: 'Build your colony, mine ore, refine alpha and launch a raid.' },
       { path: '/ops/record', label: 'Rank & Missions', desc: 'Your rank, your XP and the mission ladder from first build to first raid.' },
+      { path: '/command/practice', label: 'Practice flight', desc: 'Play a simulated first raid on Helion without a wallet.' },
       { path: '/ops/queue', label: 'Moves in Progress', desc: 'Every move you have sent, and whether it landed.', needsKeys: true },
     ],
   },
@@ -216,9 +217,9 @@ export const GUIDES: Record<string, Guide> = {
     { keys: 'Click any unit in the list.', touch: 'Tap any unit along the bottom.', pad: 'D-pad through the units.' },
     { keys: 'Drag the model to turn it.', touch: 'Drag the model to turn it.', pad: 'A on Fly tries it in battle.' },
     'Matchups: who beats whom.'], 'units'),
-  command: guide('My Base', 'Your base and fleet.', [
-    'Create a droid and choose a guild.',
-    'Select an operation for your next move.',
+  command: guide('Homeworld', 'Your planet is your base.', [
+    'Select a machine to build or power it.',
+    'Select the fleet to plan a raid.',
     'Map opens the world. Deck shows every slot.']),
   economy: guide('Trade', 'Energy, fuel, the market, banks and sending alpha.', [
     'Power: is supply bigger than use?',

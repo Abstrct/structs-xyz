@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { PIXEL_RATIO, type Engine } from '../core/engine';
 import { h, toast, confirmBox, portrait, showTooltip, hideTooltip, banner } from '../core/dom';
 import { audio } from '../core/audio';
+import { HomeScene } from './homeScene';
 import { Landfall } from './landfall';
 import { tracks } from '../game/landfall';
 import { PanelScreen } from './panelScreen';
@@ -57,7 +58,9 @@ export class CommandScreen extends PanelScreen {
   /* The globe is near: the backdrop drift would swing it out of frame. */
   protected drift = 0.15;
   private campaign?: Landfall;
-  get occluded() { return !!this.campaign?.el.isConnected; }
+  private home?: HomeScene;
+  get atRest() { return this.home ? this.home.still : super.atRest; }
+  private get onWorld() { return !!this.campaign?.el.isConnected; }
   private playerId: string | null = null;
   private selected: string | null = null;
   private mode: Mode = { kind: 'none' };
@@ -175,7 +178,10 @@ export class CommandScreen extends PanelScreen {
   }
 
   protected tick(dt: number, time: number) {
-    if (this.occluded) return;
+    if (this.home && this.campaign?.view) {
+      this.home.update(this.campaign.view, this.camera, dt, time, this.engine.reduceMotion);
+      return;
+    }
     this.globeMat.uniforms.uTime.value = time;
     const still = this.engine.reduceMotion;
     if (!still) this.orbitU.uT.value += dt;
@@ -236,19 +242,34 @@ export class CommandScreen extends PanelScreen {
 
   protected mount(params: Record<string, string>) {
     const chapter = tracks.find(t => t === params.player);
-    this.playerId = chapter ? null : params.player || null;
-    this.campaign = this.playerId ? undefined : new Landfall(this.navigate, () => this.paint(), chapter);
+    const practice = params.player === 'practice';
+    this.playerId = chapter || practice ? null : params.player || null;
+    this.campaign = this.playerId ? undefined : new Landfall(this.navigate, () => this.paint(), chapter, practice);
     this.dest = null;
     this.selected = null;
     this.mode = { kind: 'none' };
     this.els = { vitals: h('div', { class: 'cd-vitals panel player' }), boards: h('div', { class: 'cd-boards' }), side: h('div', { class: 'cd-side panel' }), tabs: h('div', { class: 'cd-tabs' }), work: h('div', { class: 'cd-work panel' }) };
     this.root.append(h('div', { class: 'cd' }, this.els.tabs, h('div', { class: 'cd-grid' }, this.els.vitals, this.els.boards, h('div', { class: 'cd-right' }, this.els.side, this.els.work))));
+    if (practice) { this.paint(); return; }
     const repaint = () => this.schedulePaint();
+    if (this.campaign) {
+      const resume = () => { if (!document.hidden && this.onWorld) this.campaign?.resume(); };
+      document.addEventListener('visibilitychange', resume);
+      this.cleanup.push(() => document.removeEventListener('visibilitychange', resume));
+    }
     // The proof engine reports many times a second: only the work panel follows it, once a second.
     let workTimer = 0;
-    const work = () => { if (!workTimer) workTimer = window.setTimeout(() => { workTimer = 0; const p = this.me; if (p && this.root?.isConnected && !this.occluded) this.paintWork(p); }, 1000); };
+    const work = () => {
+      if (!workTimer) workTimer = window.setTimeout(() => {
+        workTimer = 0;
+        const p = this.me;
+        if (!p || !this.root?.isConnected) return;
+        if (this.onWorld) this.campaign?.work(p);
+        else this.paintWork(p);
+      }, 1000);
+    };
     this.cleanup.push(empire.onChange(repaint), wallet.onChange(repaint), enlisting.onChange(repaint), txq.onChange(repaint), pow.onChange(work), live.onBlock(() => {
-      if (this.occluded) { if (this.me) this.campaign?.tick(this.me); }
+      if (this.onWorld) { if (this.me) this.campaign?.tick(this.me); }
       else this.paintVitals();
     }), () => clearTimeout(workTimer));
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.mode.kind !== 'none') { this.mode = { kind: 'none' }; this.paint(); } };
@@ -269,7 +290,13 @@ export class CommandScreen extends PanelScreen {
       this.paint();
     }, 60);
   }
-  protected unmount() { clearTimeout(this.paintTimer); this.paintTimer = 0; hideTooltip(); this.planet.release(); }
+  private leaveWorld() {
+    this.home?.dispose();
+    this.home = undefined;
+    this.drift = .15;
+  }
+
+  protected unmount() { this.leaveWorld(); clearTimeout(this.paintTimer); this.paintTimer = 0; hideTooltip(); this.planet.release(); }
 
   private get me(): PlayerState | null {
     const id = this.playerId || wallet.active?.playerId;
@@ -288,11 +315,16 @@ export class CommandScreen extends PanelScreen {
     const me = this.me;
     const board = this.root.querySelector<HTMLElement>('.cd')!;
     const campaign = this.campaign;
-    if (campaign && (wallet.state === 'empty' || (me && empire.commands(me.playerId)))) {
+    if (campaign && (campaign.practice || wallet.state === 'empty' || (me && empire.commands(me.playerId)))) {
       if (!campaign.el.isConnected) { board.style.display = 'none'; this.root.append(campaign.el); }
-      if (me && empire.commands(me.playerId)) campaign.paint(me); else campaign.previewChapters();
+      this.drift = 0;
+      this.home ??= new HomeScene(this.scene);
+      if (campaign.practice) campaign.drill();
+      else if (me && empire.commands(me.playerId)) campaign.paint(me);
+      else campaign.previewChapters();
       return;
     }
+    if (this.home) this.leaveWorld();
     campaign?.el.remove();
     board.style.display = '';
     const st = wallet.state;
@@ -387,7 +419,7 @@ export class CommandScreen extends PanelScreen {
         portrait(p?.pfp || store.players.get(a.playerId!)?.pfpClientRenderAttributes, 'xs', a.address),
         h('span', { class: 'nm' }, p?.name || a.label), h('span', { class: 'chip ' + (ch >= 8 ? 'player' : 'warn') }, '⚡' + (ch > 999 ? '999+' : ch)),
         p && !p.online ? h('span', { class: 'chip enemy dcb-ico', html: icon('power', 12) }) : null);
-    }), h('div', { class: 'grow' }), ...kids(!watched && cur === wallet.active?.playerId ? pill('flag', 'Operations', 'Return to the campaign', () => this.navigate('/command'), 'btn mini') : null, wallet.state === 'locked' ? pill('lock', 'Unlock', 'Unlock your vault to act', () => openVault(), 'btn mini') : null));
+    }), h('div', { class: 'grow' }), ...kids(!watched && cur === wallet.active?.playerId ? pill('flag', 'Homeworld', 'Return to your colony', () => this.navigate('/command'), 'btn mini') : null, wallet.state === 'locked' ? pill('lock', 'Unlock', 'Unlock your vault to act', () => openVault(), 'btn mini') : null));
   }
 
   private paintVitals() {
@@ -812,4 +844,3 @@ function roleLine(t: StructType): string {
   if (t.stealthSystems) bits.push('stealth');
   return bits.join(' · ') || t.class;
 }
-

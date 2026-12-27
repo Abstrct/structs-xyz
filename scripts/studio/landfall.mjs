@@ -2,14 +2,12 @@
  * workers or real queue. Only the read models and captured outgoing messages change. */
 import { strict as assert } from 'node:assert';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { openBrowser, serveSite, sleep } from './cdp.mjs';
 
-const types = JSON.parse(readFileSync(new URL('../../src/data/structTypes.json', import.meta.url))).types;
-const site = await serveSite();
-const shots = process.env.STUDIO_LANDFALL_SHOTS;
-if (shots) mkdirSync(shots, { recursive: true });
+export const types = JSON.parse(readFileSync(new URL('../../src/data/structTypes.json', import.meta.url))).types;
 
-function offline() {
+export function offline() {
   window.WebSocket = class extends EventTarget { close() {} };
   const local = window.fetch.bind(window);
   window.fetch = async (request, init = {}) => {
@@ -21,7 +19,7 @@ function offline() {
   };
 }
 
-function setup(catalogue) {
+export function setup(catalogue) {
   const { wallet, empire, txq, screens, pow } = window.__structs;
   const pid = '1-340', acct = { playerId: pid, label: 'Nova', index: 0, address: 'fixture' };
   Object.defineProperties(wallet, {
@@ -39,11 +37,11 @@ function setup(catalogue) {
     return job;
   };
   const grid = { space: ['', '', '', ''], land: ['', '', '', ''], water: ['', '', '', ''], air: ['', '', '', ''], owner: pid };
-  const p = { playerId: pid, account: 0, name: 'Nova', guildId: '0-5', planetId: '2-80', fleetId: '9-123',
+  const p = { playerId: pid, account: 0, address: acct.address, name: 'Nova', guildId: '0-5', planetId: '2-80', fleetId: '9-123',
     ore: 0, alpha: 0n, capacity: 1000000n, connectionCapacity: 7000000n, load: 0n, structsLoad: 50000n,
     online: true, lastAction: 980, readHeight: 1000, readAt: Date.now(), steps: new Map(), structs: new Map(), builds: new Map(),
     planet: { Planet: { ...structuredClone(grid), id: '2-80', name: 'Helion', status: 'active' }, gridAttributes: { ore: '5' } },
-    fleet: { ...grid, id: '9-123', commandStruct: '5-1', status: 'onStation', locationId: '2-80' },
+    fleet: { ...grid, id: '9-123', commandStruct: '5-1', status: 'onStation', locationType: 'planet', locationId: '2-80' },
   };
   const unit = (i, opts = {}) => {
     const type = catalogue[i - 1];
@@ -64,8 +62,9 @@ function setup(catalogue) {
   window.fixture.paint();
 }
 
-async function run(w, h, mobile) {
-  const b = await openBrowser({ w, h, mobile, dpr: 1 }, { siteBase: site.base, init: '(' + offline + ')();' });
+async function run(site, shots, w, h, mobile) {
+  const b = await openBrowser({ w, h, mobile, dpr: 1 }, { siteBase: site.base, init: '(' + offline + ')();',
+    flags: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });
   const read = s => b.evaluate(`(() => { const $ = sel => document.querySelector(sel); return (${s}) })()`);
   const wait = async s => {
     for (let i = 0; i < 100; i++) {
@@ -94,7 +93,7 @@ async function run(w, h, mobile) {
     await sleep(200);
     const data = await read(`(() => {const el = $('.lf'); return {
       title: $('.lf h1')?.textContent, overflow: el.scrollWidth - el.clientWidth,
-      small: [...el.querySelectorAll('button')].filter(b => b.offsetWidth < 40 || b.offsetHeight < 40).map(b => b.innerText),
+      small: [...el.querySelectorAll('button')].filter(b => b.getClientRects().length && (b.offsetWidth < 40 || b.offsetHeight < 40)).map(b => b.innerText),
       scroll: el.scrollHeight - el.clientHeight
     }})()`);
     console.log(w, id, data);
@@ -108,7 +107,7 @@ async function run(w, h, mobile) {
     await wait(`!$('#boot') && $('.lf-guest')`);
     await check('guest');
     await b.evaluate(`(${setup})(${JSON.stringify(types)})`);
-    await wait(`$('.lf-art')?.naturalWidth > 0`);
+    await wait(`!$('.lf-guest') && $('.hw-world')?.offsetWidth > 0`);
     await check('landing');
     await tap('preview-14');
     await tap('slot-2-80:water:1');
@@ -150,7 +149,13 @@ async function run(w, h, mobile) {
     assert.equal(await read('fixture.orders.length'), 6);
   } finally { await b.close(); }
 }
-try {
-  for (const [w,h,mobile] of [[1440,900,false],[390,844,true],[640,480,false],[844,390,true],[320,568,true]]) await run(w,h,mobile);
-  console.log('Landfall passed.');
-} finally { await site.close(); }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const shots = process.env.STUDIO_LANDFALL_SHOTS;
+  if (shots) mkdirSync(shots, { recursive: true });
+  const site = await serveSite();
+  try {
+    assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(site.base).hostname), 'Local preview only');
+    for (const [w,h,mobile] of [[1440,900,false],[390,844,true],[640,480,false],[844,390,true],[320,568,true]]) await run(site, shots, w, h, mobile);
+    console.log('Landfall passed.');
+  } finally { await site.close(); }
+}

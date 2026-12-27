@@ -2,7 +2,9 @@
 
 Your first strategic decision is how long to leave ore at home. Refining takes time. Sailing removes fleet cover. A new escort can join a raid, stay at home or go to a buyer. The four operations run in parallel so a player can learn to fly a prototype while a rig is working.
 
-![Base overview for visitors](landfall.jpg)
+[Homeworld](HOMEWORLD.md) puts these decisions on the planet. Choose **Practice flight** to learn on Helion or **Create droid** to join a guild.
+
+![Homeworld flight deck and the four stations](homeworld.jpg)
 
 Screenshots here use isolated Chrome profiles and example commanders. Depot quotes and raid prizes in these illustrations are fixtures.
 
@@ -13,7 +15,7 @@ Screenshots here use isolated Chrome profiles and example commanders. Depot quot
 | [Hangar](hangar-phone.jpg) at `/lobby` | Rotate the droid, change parts, try a roll or undo it. Choose a callsign and a reachable guild. Review the public details before Join & launch. | The guild submits the signup. XYZ resolves the address to a player and checks for an existing planet before requesting one. |
 | `/command` | Choose a job or resume the one in front of you. Map shows the world. Deck opens the full boards. Back up the vault before changing devices. | The active account, planet, fleet, pending orders, production window and slot contents determine which actions are offered. |
 | `/command/mine` | Pick a land or water slot, review build draw and charge, queue construction and start each eligible mining step. | The production view supplies the required count and deadline. The regular three-step run yields one ore. |
-| [Refinery](forge-phone.jpg) at `/command/refine` | Build early or wait for ore. Power the rig each eligible day. | Six daily steps normally convert one stored ore into one Alpha. A missed day resets the run. A visitor can prevent submission even when activation is legal. |
+| Refinery at `/command/refine` | Build early or wait for ore. Power the rig each eligible day. | Six daily steps normally convert one stored ore into one Alpha. A missed day resets the run. A visitor can prevent submission even when activation is legal. |
 | `/command/raid` | Check escort coverage, sort by openings, ore or shield, or enter a planet ID. Inspect the opposing flagship, visitors and ore at risk back home. | Sending a fleet requires confirmation and another read of both sides. A full queue stops a launch. Changed stakes require a new review. Arrival opens the way to command on the planet. Victory is separate. |
 
 **Waiting has a cost.** Live construction, production and raids still use the normal puzzle engine and queue. Keep the game open, check power and check auto-submit. A signed order can fail. The Queue shows why. Prototype battles run locally and cannot advance a daily step.
@@ -36,6 +38,7 @@ Kestrel's messages and convoy are fiction. The game creates no extra convoy enti
 
 ## Verify the paths
 
+- `npm run test:homeworld` checks practice, departure, a Guild Watch pin, raid review and recall with an isolated commander.
 - `npm run test:campaign` exercises the browser journeys with fixtures, including refusal, retry, account changes, daily transitions, stale targets, closed markets, test flights, blocked quotes and cancellation. It needs no player keys.
 - `npm run test:devnet:campaign` is an opt-in write test for a [disposable loopback devnet](../scripts/devnet/README.md). Use short production days for the full run. It creates fresh local identities and checks actual inventory and fleet state. It never sends a public order.
 - `npm run test:wire` compares the serialized messages with the reference codecs. The [studio](STUDIO.md) measures UI, rendering and bundles separately.

@@ -1,5 +1,5 @@
 {
-  "about": "Cert budgets (scripts/studio/cert.mjs). Hardware numbers follow the Dreamcast: ~3M polygons a second is ~60k triangles a frame at 50-60 fps. Words count visible words; numbers are free. Budgets in 'enforce' fail the cert (since 2026-10-11 every screen meets them); the rest warn, and STUDIO_STRICT=1 fails on any. fps stays a warning: CI renders on a software GPU. Bundle measures gzip KiB for the shell, each cold route including the shell, and every chunk together. Cover counts actual image bytes. Baseline 4252788 measured 423 KiB entry and 841 KiB across all routes, above the October 420/760 limits. The new limits tighten the shell and bound the real play paths separately from the full catalogue.",
+  "about": "Cert budgets (scripts/studio/cert.mjs). Hardware numbers follow the Dreamcast: ~3M polygons a second is ~60k triangles a frame at 50-60 fps. Words count visible words; numbers are free. Budgets in 'enforce' fail the cert (since 2026-10-11 every screen meets them); the rest warn, and STUDIO_STRICT=1 fails on any. fps stays a warning: CI renders on a software GPU. Bundle measures gzip KiB for the shell, each cold route including the shell, and every chunk together. Cover counts actual image bytes. Baseline 4252788 measured 423 KiB entry and 841 KiB across all routes, above the October 420/760 limits. The new limits tighten the shell and bound the real play paths separately from the full catalogue. Homeworld adds a 12 KiB aggregate allowance for the 3D scene, practice flight and fleet return, keeping the entry, cold routes and image limits unchanged.",
   "routes": [
     "/",
     "/lobby",
@@ -12,6 +12,7 @@
     "/sim/daily",
     "/codex/5",
     "/command",
+    "/command/practice",
     "/ops/proofs",
     "/ops/orders",
     "/forge/MsgStructAttack",
@@ -65,7 +66,7 @@
     "entryGzKB": 392,
     "galaxyGzKB": 470,
     "trainingGzKB": 528,
-    "totalGzKB": 932,
+    "totalGzKB": 944,
     "watchGzKB": 448,
     "watchArtKB": 164,
     "commandGzKB": 464,

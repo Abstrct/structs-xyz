@@ -78,9 +78,9 @@ async function bundle() {
     ['lobby', routeBytes('lobby/lobby'), b.lobbyGzKB], ['command', routeBytes('command'), b.commandGzKB],
     ['trade', routeBytes('economy'), b.tradeGzKB], ['watch route', routeBytes('watch'), b.watchGzKB],
     ['depot', routeBytes('economy', 'src/ui/economy/depot.ts'), b.depotGzKB], ['cover', art, b.coverKB], ['watch art', watchArt, b.watchArtKB],
-    ...['landfall', 'sortie', 'shipyard', 'watch'].map(id => [id, statSync(join(dist, 'img', id + '.webp')).size, b.sceneKB]),
+    ...['homeworld', 'landfall', 'sortie', 'shipyard', 'watch'].map(id => [id, statSync(join(dist, 'img', id + '.webp')).size, b.sceneKB]),
   ];
-  const results = measures.map(([id, bytes]) => id + ' ' + kb(bytes) + (['cover', 'watch art', 'landfall', 'sortie', 'shipyard', 'watch'].includes(id) ? ' KB' : ' KB gz'));
+  const results = measures.map(([id, bytes]) => id + ' ' + kb(bytes) + (['cover', 'watch art', 'homeworld', 'landfall', 'sortie', 'shipyard', 'watch'].includes(id) ? ' KB' : ' KB gz'));
   const over = measures.flatMap(([, bytes, limit], i) => bytes > limit * 1024 ? [results[i] + ' > ' + limit] : []);
   const biggest = files.sort((a, z) => z.gz - a.gz).slice(0, 5).map((x) => x.f + ' ' + kb(x.gz) + ' KB').join(', ');
   return { code: over.length ? 1 : 0, tail: results.join(' · ') + ' · biggest: ' + biggest + (over.length ? '\nover budget: ' + over.join('; ') : '') };

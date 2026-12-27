@@ -78,10 +78,10 @@ export const ROUTES: RouteDoc[] = [
     ],
   },
   {
-    path: '/command', image: 'deck', title: 'Command Deck', commander: true,
-    description: 'Your commander’s vitals, planet and fleet slot boards with every struct, and what each can do right now. Build, mine, refine, move and attack from one screen.',
+    path: '/command', image: 'deck', title: 'Homeworld', commander: true,
+    description: 'Build your base, mine ore, refine alpha and lead your fleet from your home planet. Practice a raid on Helion or join a guild with your own droid.',
     body: [
-      'The Command Deck is your commander’s seat: charge, alpha, ore at risk, power, shield and rank, the planet and fleet boards with every struct, and the actions each one can take this block. Click a struct to build, activate, move, mine, refine, defend or attack; proofs of work are ground on your GPU and queued as transactions signed in the browser.',
+      'Select the extractor, refinery, shipyard or fleet on your planet. Preview a departure, scout a target and review the order before sailing. The Command Deck shows every slot and order.',
     ],
   },
   {
@@ -140,6 +140,8 @@ export const ROUTE_BY_PATH: Record<string, RouteDoc> = Object.fromEntries(ROUTES
 /** Title and description for a route name and its parameters (the router's default; screens refine). */
 export function describeRoute(name: string, params: Record<string, string>): { title: string; description: string } {
   const base = ROUTE_BY_PATH['/' + (name === 'planet' ? 'galaxy' : name)];
+  if (name === 'command' && params.player === 'practice') return { title: 'Homeworld · Practice flight', description: 'Build your first colony and fly a simulated raid on Helion. No wallet needed.' };
+  if (name === 'command' && params.player?.startsWith('1-')) return { title: 'Command Deck', description: base.description };
   if (name === 'planet') {
     const id = params.id || params.player;
     return { title: id ? `${params.player ? 'Commander' : 'Planet'} ${id}` : 'Planet', description: id ? `${params.player ? 'Commander' : 'Planet'} ${id} on the Structs testnet: the planet map in 3D, its owner’s dossier, structs, guards, raiders, ore and shield.` : base.description };

@@ -30,6 +30,8 @@ The scene uses discovery order for position. No game action depends on distance 
 
 ## Live operations
 
+[Homeworld](HOMEWORLD.md) keeps the planet on screen while you switch between production, the yard and the fleet. You can preview departing, revisit a Guild Watch pin, direct a raid on the tactical map or recall the fleet. The practice flight is local and independent of your commander.
+
 [Landfall and First Shipment](CAMPAIGN.md) take the commander from the droid bay to production, raid planning and the trade floor. Training is also a place to try the exact hull a player is considering. Kestrel’s flight stars, local service record and campaign briefings are browser features. Guild signup, inventory and fleet orders remain shared with other Structs clients.
 
 ## Performance and verification
@@ -40,18 +42,20 @@ The [studio](STUDIO.md) measures independent gzip sizes of production JavaScript
 
 | Measurement | Before at `4252788` | Current | Enforced limit |
 | --- | ---: | ---: | ---: |
-| Initial shell | 423 | 386 | 392 |
-| Shell plus galaxy | — | 463 | 470 |
-| Shell plus training | — | 523 | 528 |
-| Shell plus droid bay | — | 453 | 464 |
-| Shell plus operations | — | 455 | 464 |
-| Shell plus Trade | — | 445 | 456 |
-| Shell plus Trade and Fleet Depot | — | 473 | 480 |
-| All chunks together | 841 | 891 | 900 |
+| Initial shell | 423 | 366 | 392 |
+| Shell plus galaxy | — | 442 | 470 |
+| Shell plus training | — | 510 | 528 |
+| Shell plus droid bay | — | 432 | 464 |
+| Shell plus Homeworld | — | 449 | 464 |
+| Shell plus Guild Watch | — | 439 | 448 |
+| Shell plus Trade | — | 421 | 456 |
+| Shell plus Trade and Fleet Depot | — | 453 | 480 |
+| All chunks together | 841 | 942 | 944 |
 | Cover art and wordmark | — | 140 | 144 |
+| Homeworld artwork | — | 147 | 152 |
 | Landfall / Sortie / Shipyard artwork | — | 126 / 98 / 147 | 152 each |
 
-The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. The campaign keeps the shell cap and increases the aggregate limit to 900 KiB. The independent play paths have their own limits, including the optional depot module. Each illustration is measured in actual file bytes. The browser requests the art for the visible operation.
+The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB and Guild Watch to 932 KiB. Homeworld adds 12 KiB of aggregate allowance for the scene, practice and return controls. The shell and individual route limits stay unchanged. The independent play paths have their own limits, including the optional depot module. Each illustration is measured in actual file bytes. The browser requests the art for the visible operation.
 
 A sequential Chrome pass on this Mac measured 59–60 fps on the base, hangar, Trade, shipyard and training views at desktop, 640×480 and phone sizes. A parallel full-suite run had ten frame-rate warnings. Treat these numbers as lab measurements. The studio also measures the separate cost of the 3D scene.
 

@@ -11,11 +11,11 @@ import { academy } from '../game/academy';
 
 /** `expert`: show the technical layer (chain links, block heights, raw event names, data sources);
  * off by default so the game reads plainly. Everything stays reachable either way. */
-/** `startIn`: where PRESS START takes a commander: the Concourse lobby, or the title's doors. */
-export interface Settings { volume: number; music: number; bloom: boolean; quality: Quality; look: Look; reduceMotion: boolean; expert: boolean; bigText: boolean; startIn: 'lobby' | 'galaxy' }
+/** `startIn`: where PRESS START takes a commander: Homeworld, the Concourse or the title doors. */
+export interface Settings { volume: number; music: number; bloom: boolean; quality: Quality; look: Look; reduceMotion: boolean; expert: boolean; bigText: boolean; startIn: 'command' | 'lobby' | 'galaxy' }
 const KEY = 'structs.settings';
 const DEFAULTS: Settings = {
-  volume: 0.8, music: 0.55, bloom: true, quality: 'auto', look: 'modern', expert: false, bigText: false, startIn: 'lobby',
+  volume: 0.8, music: 0.55, bloom: true, quality: 'auto', look: 'modern', expert: false, bigText: false, startIn: 'command',
   reduceMotion: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
 };
 
@@ -33,15 +33,17 @@ export function loadSettings(): Settings {
       bloom: flag('bloom'), reduceMotion: flag('reduceMotion'), bigText: flag('bigText'),
       quality: one(v.quality, ['auto', 'high', 'low'], DEFAULTS.quality),
       look: one(v.look, ['dc', 'modern'], DEFAULTS.look),
-      startIn: one(v.startIn, ['lobby', 'galaxy'], DEFAULTS.startIn),
+      startIn: one(v.startIn, ['command', 'lobby', 'galaxy'], DEFAULTS.startIn),
       // The old "pro status bar" switch became expert mode.
       expert: typeof v.expert === 'boolean' ? v.expert : !!v.proHud,
     };
   } catch { return { ...DEFAULTS }; }
 }
 
-/** PRESS START takes a commander to the Concourse (unless Settings says the title's doors). */
-export const startInLobby = () => loadSettings().startIn !== 'galaxy';
+export const commanderStart = () => {
+  const route = loadSettings().startIn;
+  return route === 'galaxy' ? '' : '/' + route;
+};
 
 /** Flip expert mode from anywhere (the More menu, the command line). */
 export function setExpert(engine: Engine, on: boolean) {
@@ -104,6 +106,14 @@ export function openSettings(engine: Engine) {
     showQuality();
     commit();
   });
+  const start = h('button', { class: 'btn ghost mini' });
+  const showStart = () => { start.textContent = { command: 'Homeworld', lobby: 'Concourse', galaxy: 'Title doors' }[s.startIn]; };
+  showStart();
+  start.addEventListener('click', () => {
+    s.startIn = s.startIn === 'command' ? 'lobby' : s.startIn === 'lobby' ? 'galaxy' : 'command';
+    showStart();
+    commit();
+  });
   // Where the cursor was: closing hands it back there.
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   const close = () => {
@@ -124,7 +134,8 @@ export function openSettings(engine: Engine) {
           h('span', { class: 't-label c-hint' }, 'Picture quality'), h('div', { class: 'grow' }), quality),
         toggle('Reduce motion', () => s.reduceMotion, () => { s.reduceMotion = !s.reduceMotion; }, 'No camera shake, flashes or slow motion'),
         toggle('Larger text', () => s.bigText, () => { s.bigText = !s.bigText; }, 'Bigger labels and small print, easier to read'),
-        toggle('Start in the lobby', () => s.startIn !== 'galaxy', () => { s.startIn = s.startIn === 'galaxy' ? 'lobby' : 'galaxy'; }, 'PRESS START takes your commander straight to the Concourse; off shows the title doors'),
+        h('div', { class: 'set-row', title: 'Where Press Start takes a commander' },
+          h('span', { class: 't-label c-hint' }, 'Start in'), h('div', { class: 'grow' }), start),
         head('Help & learning'),
         tipsRow,
         toggle('Expert mode', () => s.expert, () => { s.expert = !s.expert; }, 'Show the technical details: chain links and block height in the top bar, raw event names, data sources'),

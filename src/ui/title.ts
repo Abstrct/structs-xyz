@@ -60,6 +60,7 @@ export function titleFrame(opts: {
     h('div', { class: 'title-foot' },
       h('div', { class: 'title-events' }, daily, replay),
       h('div', { class: 'title-links' },
+        h('button', { onclick: () => opts.visit('/command') }, largeIcon('planet'), 'Homeworld'),
         h('button', { onclick: () => toggleManual(opts.navigate) }, largeIcon('book'), 'Field manual'),
         h('button', { onclick: () => opts.visit(null) }, largeIcon('explore'), 'Galaxy map'))));
   let lastState = '', day = '';

@@ -4,7 +4,7 @@ The lobby at `/lobby`. Your PFP is a droid you walk around a round plaza in, the
 
 ## Getting in
 
-- **A commander with a player:** PRESS START goes straight to the lobby. Settings › Start in the lobby switches it off, so the title's doors show instead (`startIn` in `src/core/settings.ts`).
+- **Commanders** start on [Homeworld](HOMEWORLD.md) by default. Choose **Settings → Start in → Concourse** to go straight to the lobby. Existing lobby and title preferences still apply.
 - **A visitor** starts with Battle focused. **Join** opens the hangar under the plaza. Choose **Restore** if you already have a recovery phrase.
   1. Build a droid. Step through each portrait layer, roll a new combination or undo the last change. Drag the model to turn it around and tap it for an emote.
   2. Pick a public game name using 3–20 letters (A–Z), numbers, hyphens or underscores.

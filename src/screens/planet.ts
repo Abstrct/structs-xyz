@@ -723,7 +723,9 @@ export class PlanetScreen implements Screen {
     for (const item of store.feed.filter((i) => i.planetId === this.planetId || (owner && i.playerId === owner.id)).slice(-30)) this.addLog(item.text, item.tone, item.height, item.kind === 'attack' ? item.hash : undefined);
 
     const crumbs = h('div', { class: 'planet-crumbs' },
-      pill('back', 'Galaxy', 'Back to the galaxy', () => this.navigate('/galaxy/' + this.planetId)),
+      empire.commander?.fleet?.locationId === p.id
+        ? pill('back', 'Homeworld', 'Return to your base controls', () => this.navigate('/command'))
+        : pill('back', 'Galaxy', 'Back to the galaxy', () => this.navigate('/galaxy/' + this.planetId)),
       h('span', { class: 't-label c-hint dcb-crumb', title: `Map of ${p.id}` }, h('span', { class: 'dcb-ico', html: icon('planet', 16) }), p.id),
       pill('refresh', '', 'Refresh: read it again from the chain', () => { audio.play('select'); void this.load(this.loadToken).then(() => toast('Re-read from the chain', 'player', 1200)); }));
     this.root.appendChild(crumbs);
@@ -854,7 +856,7 @@ export class PlanetScreen implements Screen {
         pin,
         pill('chat', 'Chat', 'This planet’s chat room', () => { audio.play('select'); void openChannel(this.data!.planet.id); }),
         pill('replay', 'Battles', 'Their battles: every attack this commander has made, replayed in Battle Replays', () => { audio.play('select'); this.navigate('/combat/by/' + owner.id); }),
-        pill('base', 'Base', mine ? 'My Base: command this player' : 'Their base: see this commander’s base (look, don’t touch)', () => { audio.play('select'); this.navigate('/command/' + owner.id); }, mine ? 'btn solid' : 'btn ghost')),
+        pill('base', 'Base', mine ? 'My Base: command this player' : 'Their base: see this commander’s base (look, don’t touch)', () => { audio.play('select'); this.navigate(wallet.active?.playerId === owner.id ? '/command' : '/command/' + owner.id); }, mine ? 'btn solid' : 'btn ghost')),
     );
     setTimeout(() => this.paintCommander(), 0);
     return block;
