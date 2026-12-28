@@ -114,9 +114,14 @@ const build=(structTypeId:number,operatingAmbit:Ambit,slot:number)=>job('StructB
   const bunker=add(p,18,'land');
   bunker.slot=1;
   assert.ok(pads().every(x=>x.blocked),'an inconsistent location cannot create a vacancy');
-  bunker.slot=0;
   bunker.destroyed=true;
-  assert.ok(pads()[0].blocked,'the wreck has not yet been removed');
+  assert.equal(pads()[0].loss,undefined,'do not place a wreck at an inconsistent location');
+  bunker.slot=0;
+  const wreck=pads()[0];
+  assert.ok(wreck.blocked && !wreck.unit && !wreck.types.length,'the wreck has not yet been removed');
+  assert.equal(wreck.loss,bunker.type!.defaultCosmeticName);
+  b.land[0]='';
+  assert.ok(pads()[0].types.length && !pads()[0].loss,'the cleared position is buildable again');
   b.owner='1-2';
   assert.ok(pads().every(x=>x.blocked));
   assert.deepEqual(layerPads({...p,planet:null},'planet','land',[]),[]);

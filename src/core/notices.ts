@@ -5,6 +5,8 @@ export interface Notice {
   level: 'urgent' | 'attention' | 'update' | 'ambient';
   text: string;
   key?: string;
+  /** A standalone incoming volley, scoped to its commander and transaction. */
+  attack?: string;
   /** Only a durable, non-committing destination. No retries or signed actions. */
   action?: { label: string; run: () => void };
 }

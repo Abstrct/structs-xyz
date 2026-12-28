@@ -417,10 +417,8 @@ export class HelionBay {
     sea.rotation.x=-Math.PI/2;
     sea.position.set(0,-.93,-6);
     this.root.add(quay,sea,halos);
-    if (reflections) void import('./helionAir').then(({harborMist})=>{
+    if (reflections) void import('./helionWatch').then(({HelionMirror,reflectedWave,harborMist})=>{
       this.root.add(harborMist(this.uniforms.clock,this.uniforms.warning));
-    }).catch(()=>{/* An offline client can still play with the base sky. */});
-    if (reflections) void import('./helionMirror').then(({HelionMirror,reflectedWave})=>{
       sea.material.fragmentShader=waterFragment(reflectedWave);
       sea.material.needsUpdate=true;
       const mirror=this.mirror=new HelionMirror(sea);

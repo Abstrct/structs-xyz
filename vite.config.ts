@@ -20,27 +20,78 @@ function siteEnvPlugin(): Plugin {
   };
 }
 
+/** JS minifiers leave comments and indentation inside our shader strings.
+ * Keep directives on their own lines and skip complex JS interpolations. */
+function gameShaders(): Plugin {
+  const shader = /((?:\/\* glsl \*\/|(?:vertex|fragment)Shader\s*:)\s*`)((?:[^`\\]|\\.)+)`/g;
+  return {
+    name: 'structs-game-shaders',
+    apply: 'build',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/\/src\/(core|screens|gfx)\/.+\.ts$/.test(id) || id.includes('/node_modules/')) return;
+      return code.replace(shader, (source, prefix: string, body: string) => {
+        // Allow simple, single-line expressions such as ${radius.toFixed(1)}.
+        // Leave their entire lines as authored, including the expressions.
+        if (/\\[^`]|\/\*/.test(body) || body.replace(/\$\{[\w.()[\] +*\-]+\}/g, '').includes('${')) return source;
+        const lines = body.split('\n').map(line => {
+          if (line.includes('${') || line.trimStart().startsWith('#')) return line;
+          // Never join two operators. In particular, preserve x - -y.
+          return line.replace(/\/\/.*/, '').trim().replace(/[ \t]+/g, ' ')
+            .replace(/ ?([,;(){}?:]) ?/g, '$1')
+            .replace(/(?<=[\w.]) (?=[+*/=<>-])|(?<=[+*/=<>-]) (?=[\w.])/g, '');
+        });
+        return prefix + lines.join('\n') + '`';
+      });
+    },
+  };
+}
+
+// The entry and its static imports are already loaded when a screen
+// requests an optional feature. Avoid repeating those URLs on every
+// route. Leave Vite's initial preload tags and all CSS in place.
+const initial = new Set<string>();
+
 export default defineConfig({
   // Absolute: screens live at real paths (/codex/5), so asset URLs must not be relative to them.
   // Under a base path the app adds it itself (src/core/base.ts).
   base: BASE,
-  plugins: [siteEnvPlugin()],
+  plugins: [siteEnvPlugin(), gameShaders()],
   define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
   build: {
+    modulePreload: {
+      resolveDependencies(file, deps, { hostType }) {
+        if (hostType === 'html') {
+          initial.clear();
+          initial.add(file);
+          deps.forEach(dep => initial.add(dep));
+          return deps;
+        }
+        return deps.filter(dep => !initial.has(dep));
+      },
+    },
     target: 'es2022',
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       optimization: { inlineConst: true },
       output: {
-        // Keep screen names in traces. A shared chunk is referenced by many
-        // screens, so use just its content hash for those repeated imports.
-        chunkFileNames: chunk => chunk.isDynamicEntry ? 'assets/[name]-[hash].js' : 'assets/[hash].js',
-        // These modules and their dependencies are already loaded by main.ts.
-        // Group the client together so session and transaction code don't
-        // preload each other. Three stays separate and screens load on demand.
+        // Keep screen names in traces. Use just the content hash for
+        // shared chunks, optional helpers and their style imports.
+        chunkFileNames: chunk => chunk.isDynamicEntry && chunk.facadeModuleId?.includes('/src/screens/')
+          ? 'assets/[name]-[hash].js' : 'assets/[hash].js',
+        assetFileNames: 'assets/[hash][extname]',
+        // Group session and transaction code with the tiny ID and keyboard
+        // helpers shared by the bridge and more than ten other chunks.
+        // Three stays separate and screens load on demand.
         codeSplitting: { groups: [
           { name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/, priority: 2 },
-          { name: 'client', test: /\/src\/(game\/(empire|economy|record|actions)|chain\/(commander|vault)|chat\/matrix|guild\/session|ui\/(icons|vault)|core\/(nav|touch)|pow\/pow)\.ts$/, priority: 1 },
+          // Keep the homeworld checks with the shared colony and slot data.
+          { name: 'colony', test: /\/src\/game\/(homeworld|landfall)\.ts$/, includeDependenciesRecursively: false },
+          // Field controls share the bridge's slot rules. The pilot log
+          // also reads the same reports used by Guild Watch.
+          { name: 'bridge', test: /\/src\/game\/(bridge|bridgeYard|voyage|fieldSlots)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'reports', test: /\/src\/game\/watch\/(scout|brief|store)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'client', test: /\/src\/(game\/(empire|economy|record|actions|depotId)|chain\/(commander|vault)|chat\/matrix|guild\/session|ui\/(icons|vault|keepFocus)|core\/(nav|touch)|pow\/pow)\.ts$/, priority: 1 },
         ] },
       },
     },

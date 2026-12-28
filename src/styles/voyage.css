@@ -2,6 +2,15 @@
    the screen open for picking and orbiting the actual force. */
 body.voyage-mode .shell { display:none !important }
 body.voyage-mode #ui { inset:0 !important }
+/* The live camera has its own accessible report during a home exchange. */
+body.voyage-mode .notice-urgent { top:calc(var(--bridge-top,50px) + 4px) }
+body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { display:none }
+.voyage .hl-dock:has([data-k=skip-harbor]) { grid-template-columns:1fr auto; gap:12px }
+.voyage [data-k=skip-harbor] { justify-self:end }
+@media(max-width:560px) {
+  .voyage .hl-dock:has([data-k=skip-harbor]) { grid-template-columns:1fr; gap:6px }
+  .voyage [data-k=skip-harbor] { justify-self:stretch; justify-content:center }
+}
 .voyage .hl-display,.voyage .vy-pins { pointer-events:none }
 .voyage .hl-display button,.voyage .hl-dock,.voyage .hl-curtain { pointer-events:auto }
 .voyage .vy-head { position:absolute; inset:0 0 auto; padding:var(--head) var(--gutter) 0;
@@ -24,6 +33,7 @@ body.voyage-mode #ui { inset:0 !important }
 .voyage .hl-drawer .input { width:100%; margin:0 0 15px }
 .voyage .hl-drawer .hl-row { text-align:left }
 .voyage .hl-drawer .hl-row span:not(.hl-glyph) { flex:1; min-width:0 }
+.voyage .hl-drawer .vy-loss { --ice:var(--fire); color:var(--fire) }
 .voyage .vy-head nav { margin:14px auto 0; border-bottom:1px solid #94c6f43d; display:flex; width:max-content; max-width:100%;
   background:linear-gradient(90deg,transparent,#041431ac 15% 85%,transparent); pointer-events:auto }
 .voyage .vy-head nav button { gap:9px; min-height:44px; justify-content:center; padding:4px clamp(12px,2vw,40px); position:relative;
@@ -39,9 +49,10 @@ body.voyage-mode #ui { inset:0 !important }
 .voyage .vy-location .hl-tool { min-height:33px; min-width:0; background:#0d294497; border-color:#a0ddff42; font-size:13px; gap:6px; padding:0 10px }
 .voyage .vy-location .hl-tool svg { width:15px }
 .voyage .vy-location .vy-height { color:#a1bfd8; font-weight:600 }
-.voyage .hl-pin { max-width:144px; gap:6px; padding:0 9px }
+.voyage .hl-pin { max-width:144px; gap:5px; padding:0 7px }
 .voyage .hl-pin i { flex-shrink:0 }
 .voyage .hl-pin b { font-size:12px }
+.voyage .hl-pin[data-state=critical] { --signal:#ff987b; border-color:var(--signal); background:#371925ed }
 .helion.voyage .hl-dock :is(.hl-story,.hl-choices) { animation:none }
 @media(hover:hover) {
   .voyage .vy-head nav button:hover,.voyage .vy-name:hover strong,.voyage .hl-event:hover { color:var(--ice); background-color:#09527e80 }

@@ -1,6 +1,10 @@
 import * as THREE from 'three';
+// One lazy download for the live waterfront. The camera still creates
+// the depth pass only on high quality, and the campaign uses neither.
+export {HelionFocus} from './helionFocus';
+export {HelionMirror,reflectedWave,harborMist} from './helionMirror';
 export {HelionPatrol} from './helionPatrol';
-export {HelionIndustry,bearings} from './helionIndustry';
+export {HelionIndustry,bearings,damageTrail} from './helionIndustry';
 
 // The port goes to night watch. Grade only the distant artwork. Nearby
 // machines, the visitor and even the sea retain their own lighting.

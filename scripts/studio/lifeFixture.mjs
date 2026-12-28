@@ -29,5 +29,5 @@ export function installLife() {
     },
   };
   visit(false);
-  window.__structs.navigate('/live');
+  window.__structs.navigate(p.account<0?'/live/'+p.playerId:'/live');
 }

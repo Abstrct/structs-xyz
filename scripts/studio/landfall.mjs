@@ -19,10 +19,10 @@ export function offline() {
   };
 }
 
-export function setup(catalogue) {
+export function setup(catalogue, spectator=false) {
   const { wallet, empire, txq, screens, pow } = window.__structs;
   const pid = '1-340', acct = { playerId: pid, label: 'Nova', index: 0, address: 'fixture' };
-  Object.defineProperties(wallet, {
+  if (!spectator) Object.defineProperties(wallet, {
     state: { value: 'unlocked', configurable: true }, unlocked: { value: true }, accounts: { value: [acct] },
     backedUp: { value: false }, active: { value: acct },
   });
@@ -31,6 +31,7 @@ export function setup(catalogue) {
   empire.refresh = async () => {};
   const orders = [];
   txq.enqueue = (m, opts) => {
+    if (spectator) throw Error('Read-only preview');
     const job = { ...opts, id: String(orders.length), status: 'waiting', updatedAt: Date.now(), msgs: [m] };
     orders.push(job);
     txq.jobs.push(job);
@@ -58,6 +59,7 @@ export function setup(catalogue) {
   unit(1, { online: true });
   empire.players.set(pid, p);
   window.fixture = { p, day, unit, orders, paint: () => screens().command.paint(), clear: () => { txq.jobs = []; } };
+  if (spectator) { p.account=-1; return; }
   wallet.emit();
   window.fixture.paint();
 }

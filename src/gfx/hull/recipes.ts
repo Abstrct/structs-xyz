@@ -1010,7 +1010,7 @@ const pdc: Recipe = (h) => {
     h.box(radial(a, 0.589, 0.372), [0.151, 0.224, 0.125], P.grey, { rot: [0, -a, 0.51] });
     h.lamp(radial(a, 0.655, 0.409), [0.032, 0.051, 0.086], 'amber', [0, -a, 0.51]);
   });
-  const bearing = h.triangles;
+  let bearing = h.triangles;
   h.box([-0.101, 0.835, 0], [0.71, 0.355, 0.743], P.deep, { chamfer: 0.053 });
   h.box([-0.182, 0.982, 0], [0.548, 0.242, 0.774], P.white, { taperTop: 0.614, chamfer: 0.047 });
   h.box([0.156, 0.943, 0], [0.311, 0.213, 0.213], P.white, { chamfer: 0.033 });
@@ -1023,6 +1023,8 @@ const pdc: Recipe = (h) => {
     h.wheel([-0.026, 0.881, s * 0.459], 0.078, 0.036, 8, P.deep);
     h.wheel([-0.026, 0.881, s * 0.479], 0.049, 0.018, 6, P.grey);
     for (const x of [-0.294, -0.225, -0.156]) h.box([x, 1.104, s * 0.188], [0.036, 0.021, 0.243], P.slate);
+    h.bearing(bearing, 'track');
+    const barrel = h.triangles;
     const p = (r: number): V3 => [Math.cos(tilt) * r, 0.894 + Math.sin(tilt) * r, s * 0.239];
     h.cyl(p(0.287), 0.115, 0.145, 0.354, 8, P.pearl, rot);
     h.cyl(p(0.445), 0.123, 0.123, 0.084, 8, T, rot);
@@ -1031,6 +1033,9 @@ const pdc: Recipe = (h) => {
     h.cyl(p(1.057), 0.112, 0.079, 0.122, 8, P.black, rot);
     h.cyl(p(1.185), 0.084, 0.111, 0.154, 8, P.orange, rot);
     h.cyl(p(1.264), 0.059, 0.059, 0.024, 8, P.black, rot);
+    // The barrels turn with the turret and can also rise about this axle.
+    h.bearing(barrel, 'track', 0, 0.894);
+    bearing = h.triangles;
   });
   h.cyl([-0.27, 1.239, 0], 0.014, 0.022, 0.35, 6, P.slate);
   h.lamp([-0.27, 1.42, 0], [0.052, 0.048, 0.052], 'red');

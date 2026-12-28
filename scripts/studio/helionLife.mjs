@@ -66,13 +66,21 @@ async function run(site,w,h,mobile) {
       ship:world.pool.get('5-1').root.position.toArray(),
       rigs:['5-14','5-15'].map(id=>{
         const {parts,vapor}=world.pool.get(id).industry;
-        const stripes=Array.from({length:parts.count},(_,i)=>parts.instanceMatrix.getX(i))
-          .filter(x=>Math.abs(x-.06*Math.cos(Math.PI/6)*Math.cos(.45))<.0001).length;
+        // Tumbling ore can briefly have the same projected width. Check
+        // the stripe's roll and its mounting height on the gate as well.
+        const matrix=parts.instanceMatrix;
+        let stripes=0;
+        for (let i=0;i<parts.count;i++) {
+          if (Math.abs(matrix.getX(i)-.06*Math.cos(Math.PI/6)*Math.cos(.45))<.0001 &&
+              Math.abs(matrix.getY(i)+.06*Math.sin(.45))<.0001 &&
+              Math.abs(matrix.array[16*i+13]-.209)<.0001) stripes++;
+        }
         return {parts:parts.count,vapor:vapor.count,stripes,pose:Array.from(parts.instanceMatrix.array.slice(0,parts.count*16))};
       }),
       sun:world.sun.color.getHex(),
     })`);
     const before=await pose();
+    assert.ok(before.rigs.every(r=>!r.stripes),'Open gates do not carry hazard stripes');
     if (!mobile) {
       const at=await read('world.t');
       await wait('world.t>'+String(at+.72));
@@ -103,7 +111,9 @@ async function run(site,w,h,mobile) {
     await read('window.sceneLife.clear()');
     await wait("!world.alert && world.alarm===0 && rigs('running') && !world.pool.has('9-506')");
     await frame('clear');
-    assert.equal((await pose()).sun,before.sun,'The harbor returns to daylight');
+    const clear=await pose();
+    assert.equal(clear.sun,before.sun,'The harbor returns to daylight');
+    assert.ok(clear.rigs.every(r=>!r.stripes),'Both gates reopen after the blockade');
     assert.deepEqual(await read("[p.ore,String(p.alpha),...Array.from(p.steps.values(),s=>s.progress)]"),
       [2,'3000000',2,3],'Cycles and a passing fleet do not grant production credit');
     await read('window.sceneLife.power(false)');

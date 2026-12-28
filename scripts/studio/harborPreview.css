@@ -1,0 +1,35 @@
+/* Isolate the spectator surface from the rest of the application. */
+body>:not(#gl,#watch) { display:none!important }
+#watch { position:fixed; inset:0; z-index:10001; user-select:none; color:#f7fcff;
+  font:500 clamp(14px,1.25vw,18px)/1.45 'DC Text',system-ui,sans-serif; --pad:clamp(18px,4vw,80px) }
+#watch .hl-world { position:absolute; inset:0; touch-action:none; cursor:grab }
+#watch .hl-world:active { cursor:grabbing }
+#watch :is(header,footer) { position:absolute; left:0; right:0; display:flex; align-items:center;
+  gap:12px; padding:24px var(--pad); pointer-events:none; text-shadow:0 2px 6px #02122e }
+#watch header { top:0; padding-top:max(20px,env(safe-area-inset-top)); background:linear-gradient(#020c25ed,transparent) }
+#watch footer { bottom:0; padding-top:52px; padding-bottom:max(28px,env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,#020e26ed 38%,#020d24); align-items:end }
+#watch.quiet :is(header,footer) { display:none }
+#watch :is(section,header>div) { flex:1 }
+#watch :is(strong,h1) { font:900 clamp(30px,3.2vw,56px)/1 'DC Display',sans-serif; text-transform:uppercase; margin:3px 0 7px }
+#watch strong { font-size:clamp(21px,2.2vw,35px); letter-spacing:.015em }
+#watch small { display:block; color:#91fff4; font-weight:800; font-size:clamp(10px,1vw,14px); letter-spacing:.135em; text-transform:uppercase }
+#watch p { margin:0; color:#e5f3ff }
+#watch button { pointer-events:auto; cursor:pointer; touch-action:manipulation; color:inherit; background:#02122bd6; border:1px solid #96d7ff59;
+  padding:0 15px; border-radius:9px; font:800 .9em 'DC Text',sans-serif; min-height:43px; text-align:center }
+#watch button:is(:hover,:focus-visible) { border-color:#a2fbff; box-shadow:0 0 0 2px #69eff455 }
+#watch #play { min-width:180px; min-height:53px; font-size:1em; color:#211807; background:linear-gradient(#ffdc8b,#ffb65a); border-color:#ffeab8 }
+@media(max-width:650px) {
+  #watch header { gap:6px }
+  #watch header button { padding:0 9px; font-size:12px }
+  #watch small { letter-spacing:.07em }
+  #watch footer { flex-direction:column; align-items:stretch; padding-top:64px }
+  #watch #play { min-height:45px }
+}
+@media(max-height:480px) {
+  #watch :is(header,footer) { flex-direction:row; padding-block:10px; gap:8px }
+  #watch footer { padding-top:33px; align-items:end }
+  #watch h1 { font-size:22px; margin:2px 0 }
+  #watch p { font-size:12px }
+  #watch #play { min-width:127px; min-height:42px; font-size:13px }
+}

@@ -22,6 +22,7 @@ export interface VoyageSignal {
   source: string;
   /** Milliseconds, or 0 for unclocked roster positions and backfilled news. */
   at: number;
+  height?: number;
   path: string;
   label: string;
   planetId?: string;
@@ -122,7 +123,8 @@ function dispatch(s: Signal): VoyageSignal {
 function encounters(p: PlayerState, tx: LiveTx) {
   const rows: VoyageSignal[] = [];
   if (!Number.isSafeInteger(tx.height) || tx.height <= 0 || !/^[\da-f]{64}$/i.test(tx.hash)) return rows;
-  const source = 'Receipt · Block '+tx.height, at = tx.time;
+  const hash=tx.hash.toUpperCase(),height=tx.height;
+  const source = 'Receipt · Block '+height, at = tx.time;
   let index = 0;
   for (const {type,data} of tx.events) {
     if (type === 'EventAttack') {
@@ -131,25 +133,29 @@ function encounters(p: PlayerState, tx: LiveTx) {
       const attacker = actor(a?.attackerPlayerId);
       if (!attacker || !Array.isArray(a.eventAttackShotDetail)) continue;
       const incoming = attacker !== p.playerId;
-      const shot = a.eventAttackShotDetail.find((s: RawShot) => actor(s?.targetPlayerId) &&
-        s.targetPlayerId !== attacker && (!incoming || s.targetPlayerId === p.playerId)) as RawShot | undefined;
+      // Only the final projectile has the result of an Attack Run.
+      const shot = (a.eventAttackShotDetail as RawShot[]).find((s,i,shots) => actor(s?.targetPlayerId) &&
+        s.targetPlayerId !== attacker && (!incoming || s.targetPlayerId === p.playerId) &&
+        !(s.targetStructId && shots[i+1]?.targetStructId===s.targetStructId && shots[i+1]?.targetPlayerId===s.targetPlayerId));
       if (!shot) continue;
       const target = validId(shot.targetStructId,'5-') ? shot.targetStructId : 'the target';
       const outcome = shot.targetDestroyed === true ? ' destroyed '+target :
+        shot.blocked===true && shot.blockerDestroyed===true && validId(shot.blockedByStructId,'5-') ?
+          ' destroyed '+shot.blockedByStructId+' guarding '+target :
         shot.blocked === true ? ' fired on '+target+'. A guard blocked the shot' :
         shot.evaded === true || shot.evadedByPlanetaryDefenses === true ? ' fired on '+target+'. The shot missed' :
         ' fired on '+target;
-      rows.push({...person(incoming ? attacker : shot.targetPlayerId), id:'shot:'+tx.hash+':'+event, at, source,
+      rows.push({...person(incoming ? attacker : shot.targetPlayerId), id:'shot:'+hash+':'+event, height,at,source,
         title:incoming ? 'Incoming fire' : 'Strike recorded', urgent:incoming,
-        line:person(attacker).name+outcome+'. Review the exchange before the next move.',
-        path:'/combat/'+tx.hash+'/event/'+event, label:'Replay exchange'});
+        line:person(attacker).name+outcome+'.',
+        path:'/combat/'+hash+'/event/'+event, label:'Replay exchange'});
     } else if (type === 'EventOreTheft') {
       const t = data?.eventOreTheftDetail ?? data;
       const thief = actor(t?.thiefPlayerId), victim = actor(t?.victimPlayerId);
       if (!thief || !victim || thief === victim || (thief !== p.playerId && victim !== p.playerId)) continue;
       const loss = victim === p.playerId;
       const amount = /^[1-9]\d{0,19}$/.test(t.amount) ? t.amount+' ore' : 'ore';
-      rows.push({...person(loss ? thief : victim), id:'theft:'+tx.hash+':'+rows.length, at, source,
+      rows.push({...person(loss ? thief : victim), id:'theft:'+hash+':'+rows.length, height,at,source,
         title:loss ? 'Ore stolen' : 'Ore seized', urgent:loss,
         line:person(thief).name+' took '+amount+' from '+person(victim).name+'. Check the remaining stores.',
         path:'/command/'+p.playerId, label:'Review stores'});
@@ -216,7 +222,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
         row.kind === 'raid' ? 'Raid activity at '+planetId+'. Check the shield and the remaining fleets.' :
         'A fleet arrived at '+planetId+'. Check whether it is still there.',
       source:(row.replay?'History':'Feed')+' · Block '+row.height,
-      path:replay?'/combat/'+row.hash+'/by/'+id:route(planetId!),label:replay?'Watch attack':'View planet'});
+      path:replay?'/combat/'+row.hash!.toUpperCase()+'/by/'+id:route(planetId!),label:replay?'Watch attack':'View planet'});
   }
 
   if (own) crew.push(...calls.filter(c=>c.at > 0 && c.at <= now).slice(0,2).map(dispatch));
@@ -266,7 +272,8 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
 
 /** Bind once per voyage. Advancing the empire snapshot does not restart
  * the existing watch or repeat its roster/history reads on every block. */
-export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNetwork) => void) {
+export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNetwork) => void,
+                                    onAttack?:(p:PlayerState,tx:LiveTx)=>void) {
   let p = initial, closed = false, scope = '', previous = '', generation = 0;
   let pulse: PulseEvent[] = [], calls: Signal[] = [];
   let receipts: VoyageSignal[] = [];
@@ -279,7 +286,7 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
     if (receipts.length) {
       receipts = receipts.filter(r=>sourceWindow(r.at,now) === 'chart');
       const timely = myWatch(p) && live.state === 'live' && now >= live.lastBlockAt && now-live.lastBlockAt < 30_000;
-      const direct = receipts.map(r=>({...r,urgent:r.urgent && timely && now-r.at < 60_000}));
+      const direct = receipts.slice(0,3).map(r=>({...r,urgent:r.urgent && timely && now-r.at < 60_000}));
       // The same transaction can reach us through the public wire.
       const others = next.nearby.filter(r=>!r.path.startsWith('/combat/') ||
         !direct.some(d=>d.playerId === r.playerId && d.path.startsWith(r.path.split('/by/')[0]+'/')));
@@ -328,9 +335,9 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
     store.onCore(schedule), store.onFeed(schedule), store.onChange(schedule),
     live.onTx(tx=>{
       const fresh = encounters(p,tx);
-      if (!fresh.length) return;
-      receipts = [...fresh, ...receipts.filter(r=>!fresh.some(f=>f.id === r.id))]
-        .sort((a,b)=>b.at-a.at).slice(0,3);
+      if (!fresh.length || receipts.some(r=>r.id===fresh[0].id)) return;
+      if (fresh.some(r=>r.id.startsWith('shot:'))) onAttack?.(p,tx);
+      receipts = [...fresh,...receipts].sort((a,b)=>b.height!-a.height! || b.at-a.at).slice(0,12);
       schedule();
     }),
     live.onState(schedule), wallet.onChange(bind),
@@ -338,6 +345,7 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
   const age = setInterval(schedule, 15_000);
   bind();
   return {
+    get receipts() { return receipts; },
     update(next: PlayerState) { p = next; bind(); },
     close() {
       closed = true;

@@ -22,10 +22,10 @@ export function setMuted(kind: string, muted: boolean) {
 
 // The feed groups repeat reports. Ring only once per group, including
 // desktop notifications while the tab is hidden. Losses have receipt keys.
-function fire(key: string, title: string, body: string, path: string, urgent = true) {
+function fire(key: string, title: string, body: string, path: string, urgent = true, attack?: string) {
   const label = path.startsWith('/combat/') ? 'Replay' : path.startsWith('/planet/') ? 'View planet' :
     path.startsWith('/economy/') ? 'View grid' : 'Command';
-  const entry = notify({ source: 'Defense', level: urgent ? 'urgent' : 'update', text: title + ' · ' + body, key,
+  const entry = notify({ source: 'Defense', level: urgent ? 'urgent' : 'update', text: title + ' · ' + body, key, attack,
     action: { label, run: () => goTo(path) } });
   if (!urgent || entry.count > 1) return;
   if (!notices.quiet) audio.play('alert');
@@ -102,7 +102,7 @@ function defense(tx: LiveTx) {
       ? '/combat/' + tx.hash + (x.replay ? '/event/' + x.replay : '')
       : planet && /^2-[1-9]\d*$/.test(p.planetId) ? '/planet/' + p.planetId : '/command/' + p.playerId;
     const id = loss ? tx.hash || tx.height + '-' + tx.time : x.raid?.[0] ?? (x.shots ? 'fire' : x.fleet);
-    fire(p.playerId + ':' + id, title, body, path, urgent);
+    fire(p.playerId + ':' + id, title, body, path, urgent, !planet && x.shots ? p.playerId + ':' + tx.hash : undefined);
   }
 }
 

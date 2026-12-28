@@ -4,7 +4,7 @@
 
 ![Spearpoint banks over the mineral port in Helion, The Last Hour](docs/helion-title.jpg)
 
-**[Live bridge](docs/LIVE-BRIDGE.md)** at `/live` puts the commander’s actual machines at the center of play. [Pick a pad to build or a ship to give orders](docs/HELION-FIELD.md). Scout a raid, fight in orbit, track proofs and follow your guild without leaving the bridge. Open **Bridge menu → [Watch harbor](docs/HELION-FIELD.md#watch-the-harbor)** to see production, patrols and incoming fleets with the controls hidden. **Play live** on the title screen opens the bridge. Guests can follow public commanders.
+**[Live bridge](docs/LIVE-BRIDGE.md)** at `/live` puts the commander’s actual machines at the center of play. [Pick a pad to build or a ship to give orders](docs/HELION-FIELD.md). Scout a raid, fight in orbit, track proofs and follow your guild without leaving the bridge. Open **Bridge menu → [Watch harbor](docs/HELION-FIELD.md#watch-the-harbor)** to see production, patrols and incoming fleets with the controls hidden. [Watch a guard take a hit](docs/HELION-FIELD.md#a-battle-over-home) or replay the last exchange from **Log**. **Play live** on the title screen opens the bridge. Guests can follow public commanders.
 
 **[Helion · The Last Hour](docs/HELION.md)** opens for new guests. Play as Mira, a machine commander with six ore in the hold and two hull lights left. Inspect the port, call your crew and try to break the blockade before five days of refinery work slip away. Your decisions save in this browser. No account required.
 

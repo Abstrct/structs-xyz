@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { softwareGL } from '../core/engine';
+export { harborMist } from './helionAir';
 
 // The shared campaign sea never needs the mirror sampler.
 export const reflectedWave = /* glsl */ `

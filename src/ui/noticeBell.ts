@@ -1,6 +1,13 @@
 import { h, toast } from '../core/dom';
 import { notices, priority, type Entry } from '../core/notices';
 
+// When the harbor tells this exact story, retire only its transient
+// banner. The notice and unread badge remain, as do unrelated alerts.
+let showing: { attack?: string; alert: HTMLElement } | undefined;
+export function dismissAttackBanner(attack: string) {
+  if (showing?.attack === attack) showing.alert.textContent = '';
+}
+
 export function noticeBell() {
   let opening = false;
   const count = h('span', { 'aria-hidden': 'true' });
@@ -31,8 +38,10 @@ export function noticeBell() {
     // Borrow the non-interactive readout. Its position follows the HUD
     // through phone rotation, safe areas and the narrow landscape layout.
     (document.querySelector('.lf-pilot + .lf-stats') ?? document.body).append(alert);
+    showing = { attack: entry.attack, alert };
+    alert.dataset.source = entry.source;
     alert.textContent = entry.text;
-    timer = window.setTimeout(() => { alert.textContent = ''; document.body.append(alert); }, 5400);
+    timer = window.setTimeout(() => { showing = undefined; alert.textContent = ''; document.body.append(alert); }, 5400);
   }
   notices.subscribe(paint);
   paint();

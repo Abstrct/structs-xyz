@@ -41,8 +41,8 @@ const unit=(s:OwnedStruct,side:FieldPiece['side']='own',state?:FieldPiece['state
   side,state,id:s.id,label:nameOf(s),typeId:s.typeId,health:s.health,built:s.built,online:s.online,hidden:s.hidden,
   value:!s.built?'Building':!s.online?'Off':s.hidden?'Hidden':s.health+'/'+s.type!.maxHealth,
 });
-export const blank=(pad:Pad):FieldPiece=>({id:pad.id,label:pad.command?'Flagship':'Slot '+(pad.slot+1),
-  value:pad.blocked?(pad.blocked.includes('pending')?'Pending':'—'):'Build',state:pad.blocked?'blocked':'open'});
+export const blank=(pad:Pad):FieldPiece=>({id:pad.id,label:pad.loss || (pad.command?'Flagship':'Slot '+(pad.slot+1)),
+  value:pad.loss?'Lost':pad.blocked?(pad.blocked.includes('pending')?'Pending':'—'):'Build',state:pad.blocked?'blocked':'open'});
 const place=(pad:Pad)=>pad.unit?unit(pad.unit):blank(pad);
 const weapons=(s:OwnedStruct)=>WEAPON_SYSTEMS.filter(w=>hasWeapon(s.type!,w));
 const planetOf=(p:PlayerState)=>p.fleet?.locationId || p.planetId;
@@ -90,6 +90,7 @@ export class HelionField {
   get phase() {return this.mode;}
   get serial() {return this.epoch;}
   get selected() {return this.source || this.site;}
+  finishExchange() {this.reader.finishExchange();}
   close() {this.epoch++; this.reader.close(); this.entries.clear();}
   tick() {
     if (this.mode==='attack') this.reader.tick();
@@ -157,7 +158,7 @@ export class HelionField {
     const {order,label}=review;
     if (p.account<0) return key('field-vault','Choose commander','key',this.host.vault,'prime','Preview only');
     if (!wallet.unlocked) return key('field-vault','Unlock','key',this.host.vault,'prime');
-    const why=operationBlock(p,order,review.arena);
+    const why=operationBlock(this.host.reading(),order,review.arena);
     const c=cost(p,order);
     return key('commit-'+order.kind,label+(c?' · ⚡ '+c:''),order.kind==='fire'?'target':order.kind==='defend'?'shield':'check',
       ()=>this.host.send(review),'prime',why,why);
@@ -221,7 +222,8 @@ export class HelionField {
     if (actor && this.mode==='unit') return {view,hud:this.command(p,actor)};
     const fleet=this.yard==='fleet', free=pads.filter(s=>s.types.length).length;
     const sub=(fleet?'Fleet '+p.fleetId:'Planet '+p.planetId)+'  /  '+AMBIT_NAME[this.layer];
-    const title=command?.types.length?'Build your flagship':free?fleet && pads.some(s=>s.unit)?'Select a ship or pad':'Choose a pad':pads.some(s=>s.unit)?fleet?'Select a ship':'Select a machine':'Change layer';
+    const staffed=command?.unit || pads.some(s=>s.unit);
+    const title=command?.types.length?'Build your flagship':free?fleet && staffed?'Select a ship or pad':'Choose a pad':staffed?fleet?'Select a ship':'Select a machine':'Change layer';
     const hint=command?.types.length?'Select the command position to begin.':free?
       (free===1?'One open position':free+' open positions')+' · Select a + to build.':
       pads.some(s=>s.unit)?fleet?'Select a ship for orders or try another layer.':'Select a machine or try another layer.':'No open pads in this layer.';
@@ -242,7 +244,7 @@ export class HelionField {
         label:'Build '+t.defaultCosmeticName,detail:'Build '+t.type+' at '+p.planetId+' in '+pad.yard+' position '+where(pad)+'. '+detail+'. Keep the game open for the build proof.'}));
   }
   private command(p:PlayerState,s:OwnedStruct) {
-    const t=s.type!,rig=rigKind(t),run=rig && readyStep(p,rig,s.id);
+    const t=s.type!,rig=rigKind(t),run=rig && readyStep(this.host.reading(),rig,s.id);
     const ready=s.built && s.online;
     const cover=[...p.structs.values()].find(other=>other.defenders.includes(s.id));
     const line=(!s.built?'Under construction':!s.online?'Offline':s.hidden?'Hidden':s.health+'/'+t.maxHealth+' HP')+
@@ -303,7 +305,7 @@ export class HelionField {
     const view:FieldView={kind:'attack',planet,lead:unit(s,'own','selected'),pieces:[]};
     this.entries.set(s.id,this.back);
     const retry=key('field-rescan','Scan','refresh',()=>this.recheck());
-    if (!f || failure || f.issue || !f.structs.has(s.id)) return {view,
+    if (!f || failure || f.issue || !f.structs.has(s.id) || this.host.lost(s.id)) return {view,
       hud:this.actions(info(loading?'Scanning orbit':'No firing solution',
         failure || f?.issue || (loading?'Locating fleets and guards…':'Check your fleet position.'),nameOf(s)+' / '+planet),!loading && retry)};
     if (shot) {
@@ -313,7 +315,7 @@ export class HelionField {
       return {view,shot:seen?{kind:'battle',planet,shot,units:units.map(x=>unit(asOwned(x!),x!.Struct.owner===p.playerId?'own':'target'))}:undefined,
         hud:this.actions(info('Exchange',shot.line,planet))};
     }
-    const rivals=[...f.structs.values()].filter(x=>x.Struct.owner!==p.playerId && !x.structAttributes?.isDestroyed && !!typeOf(x.Struct.type));
+    const rivals=[...f.structs.values()].filter(x=>x.Struct.owner!==p.playerId && !this.host.lost(x.Struct.id) && !x.structAttributes?.isDestroyed && !!typeOf(x.Struct.type));
     const block=(id:string,w:WeaponSystem)=>friendly(p,f,f.structs.get(id)!.Struct.owner)?'Friendly pilot':attackBlock(f,s.id,id,w);
     const arms=weapons(s);
     if (!arms.length) return {view,hud:this.actions(info('No weapons','Choose another ship.',nameOf(s)))};

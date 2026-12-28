@@ -307,7 +307,7 @@ export class Engine {
     const optics = !this.compact && this.quality === 'high' && !!this.screen && 'focalDepth' in this.screen;
     if (optics && !this.requestedFocus) {
       this.requestedFocus = true;
-      void import('../gfx/helionFocus').then(({ HelionFocus }) => {
+      void import('../gfx/helionWatch').then(({ HelionFocus }) => {
         this.focusPass = new HelionFocus();
         if (!this.lost && this.screen && 'focalDepth' in this.screen) this.resize();
       }).catch(error => console.warn('Depth of field unavailable', error));

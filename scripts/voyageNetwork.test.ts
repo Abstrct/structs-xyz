@@ -143,18 +143,21 @@ const onTx = live.onTx.bind(live);
 let wire: ((tx:LiveTx)=>void) | undefined;
 live.onTx = f=>{wire = f; return ()=>{wire = undefined; return true;};};
 const independent = {...me,guildId:''};
-const exchange = watchVoyageNetwork(independent,v=>logs.push(v));
+let attacks=0;
+const exchange = watchVoyageNetwork(independent,v=>logs.push(v),()=>attacks++);
 try {
   const attack = {type:'EventAttack',data:{attackerPlayerId:'1-2',eventAttackShotDetail:[
     {targetPlayerId:'1-5'},{targetPlayerId:'1-1',targetStructId:'5-88',targetDestroyed:true},
   ]}};
   const volley = {hash,height:101,time:now,events:[{type:'EventAttack',data:null},attack]};
   store.feed.push(shot);
-  wire?.(volley);
+  wire?.({...volley,hash:hash.toLowerCase(),time:now-1800});
   wire?.(volley);
   exchange.update(independent);
   const shots = logs.at(-1)!.nearby.filter(s=>s.path.startsWith('/combat/'));
   assert.equal(shots.length,1,'one exchange despite public feed, live receipt and reconnect');
+  assert.equal(shots[0].at,now-1800,'A repeated hash cannot renew the warning');
+  assert.equal(attacks,1);
   assert.equal(shots[0].path,'/combat/'+hash+'/event/1');
   assert.match(shots[0].line,/destroyed 5-88/);
   assert.equal(shots[0].urgent,true);
@@ -166,7 +169,21 @@ try {
   assert.equal(theft.playerId,'1-3');
   assert.match(theft.line,/19 ore/);
   assert.equal(theft.planetId,undefined,'a theft receipt identifies pilots but cannot place a planet');
+  const target={targetPlayerId:'1-1',targetStructId:'5-88'};
+  const burst={type:'EventAttack',data:{attackerPlayerId:'1-2',eventAttackShotDetail:[
+    target,target,{...target,blocked:true,blockedByStructId:'5-44',blockerDestroyed:true},
+  ]}};
+  wire?.({hash:'FF'.repeat(32),height:103,time:now,events:[burst]});
+  wire?.({hash:'FA'.repeat(32),height:102,time:now,events:[attack]});
+  exchange.update(independent);
+  assert.match(exchange.receipts[0].line,/destroyed 5-44 guarding 5-88/);
+  assert.deepEqual(exchange.receipts.map(r=>r.height),[103,102,101,86]);
+  assert.equal(logs.at(-1)!.nearby.filter(s=>s.id.startsWith('shot:')).length,3);
+  for (let i=0;i<20;i++) wire?.({hash:String(i).padStart(64,'0'),height:104+i,time:now,events:[attack]});
+  assert.equal(exchange.receipts.length,12);
+  assert.equal(exchange.receipts[0].height,123);
   exchange.update({...independent,account:-1});
+  assert.equal(exchange.receipts.length,0);
   assert.ok(logs.at(-1)!.nearby.every(r=>!r.id.startsWith('theft:') && !r.id.startsWith('shot:')));
 } finally {
   exchange.close();

@@ -17,6 +17,7 @@ export interface Pad {
   unit?:OwnedStruct;
   types:number[];
   blocked?:string;
+  loss?:string;
 }
 
 const refresh='Position unconfirmed. Refresh the planet and fleet.';
@@ -26,11 +27,13 @@ const occupied='Waiting for the machine at this position.';
 function occupant(p:PlayerState,pad:Pad,id:string):Pad {
   const s=validId(id,'5-') && p.structs.get(id);
   const location=pad.yard==='fleet'?p.fleetId:p.planetId;
-  if (!s || s.id!==id || s.typeId!==s.type?.id || s.destroyed || (s.status & (32|256)) ||
+  if (!s || s.id!==id || s.typeId!==s.type?.id || (s.status & 256) ||
       s.type.category!==pad.yard || s.locationType!==pad.yard || s.locationId!==location ||
       (s.typeId===COMMAND_SHIP_ID)!==pad.command || !AMBITS.includes(s.ambit as Ambit) ||
       !(s.type.possibleAmbit & AMBIT_FLAG[s.ambit as Ambit]) ||
       (!pad.command && (s.ambit!==pad.ambit || s.slot!==pad.slot))) return {...pad,blocked:occupied};
+  if (s.destroyed || (s.status & 32))
+    return {...pad,loss:s.type.defaultCosmeticName,blocked:'Waiting for the wreck to clear.'};
   return {...pad,id,unit:s,ambit:s.ambit as Ambit};
 }
 

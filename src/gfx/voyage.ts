@@ -12,6 +12,7 @@ import { validId } from '../game/depotId';
 import type { OwnedStruct, PlayerState } from '../game/empire';
 import { harborAlert, onPatrol, rigMode, rigReading, type RigMode } from '../game/helionLife';
 import type { HelionWatch, HelionIndustry, HelionPatrol } from './helionWatch';
+import type { HarborBattle } from './harborBattle';
 import { firstVisitor } from '../game/voyageNetwork';
 import { WORLD_PALETTES } from '../screens/battle/env';
 import { HelionBay } from './helionBay';
@@ -26,16 +27,17 @@ export type VoyageLens = 'home' | 'fleet' | 'guild' | 'sector';
 export interface VoyagePin {
   id: string;
   kind: 'struct' | 'fleet' | 'visitor' | 'planet' | 'slot' | 'blocked';
-  state?:FieldPiece['state'];
+  state?:FieldPiece['state']|'critical';
   label: string;
   value: string;
 }
 type Point = { x:number; y:number; visible:boolean };
 type Mark = { pin: VoyagePin; root: THREE.Object3D; offset:number; point:Point };
 type HullStatus = Pick<OwnedStruct,'health'|'online'|'built'|'hidden'>;
-type Craft = Hull & {
+export type Craft = Hull & {
   paint:boolean|'neutral';
   typeId:number; jets:THREE.Object3D[]; mode:RigMode; industry?:HelionIndustry;
+  flag?:string;
   active:boolean; joints?:ReturnType<typeof import('./helionIndustry').bearings>;
   meter?:(n:number)=>void; progress?:number; credited?:boolean;
   position:THREE.Vector3; air:boolean; phase:number; health?:number;
@@ -53,10 +55,14 @@ function short(text:string) {
   const words = Array.from(text.replace(/[<>\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu,' ').replace(/\s+/g,' ').trim());
   return words.length > 12 ? words.slice(0,11).join('')+'…' : words.join('');
 }
-function hullStatus(s:OwnedStruct) {
+function hullStatus(s:OwnedStruct,step?:ProductionView) {
   const max = typeOf(s.typeId).maxHealth;
-  return !s.built ? 'Building' : !s.online ? 'Off' :
-    s.health>0 && s.health<=max ? s.health+'/'+max : 'Unknown';
+  // A working rig normally shows production credit. When the hull is
+  // burning, name the HP explicitly so it can't be confused with steps.
+  if (s.built && s.online && s.health>0 && s.health*2<=max)
+    return {value:s.health+' HP',state:'critical' as const};
+  return {value:step ? step.progress+'/'+step.required : !s.built ? 'Building' : !s.online ? 'Off' :
+    s.health>0 && s.health<=max ? s.health+'/'+max : 'Unknown'};
 }
 const readStep=(p:PlayerState,s:OwnedStruct)=>rigReading(p,s,live.now());
 function spent(p:PlayerState|null, id:string) {
@@ -79,7 +85,7 @@ function arrange(list:OwnedStruct[], focus:string) {
   for (const s of sorted) machines.add(s);
   const front = [...machines].slice(0,3);
   const selected = sorted.find(s=>s.id===focus);
-  if (selected && !front.includes(selected)) front[2] = selected;
+  if (selected && !front.includes(selected)) front[front[2].typeId===19?0:2] = selected;
   return front;
 }
 
@@ -121,6 +127,7 @@ export class VoyageWorld {
   private yaw = 0;
   private tilt = 0;
   private zoom = 1;
+  private priorView?:{set:string;yaw:number;tilt:number;zoom:number};
   private snap = true;
   private selected = '';
   private powered = true;
@@ -132,8 +139,14 @@ export class VoyageWorld {
   private stale = false;
   private weather?:HelionWatch;
   private patrol?:HelionPatrol;
+  private damage?:ReturnType<typeof import('./helionWatch').damageTrail>;
+  battle?:HarborBattle;
+  stage(Battle:typeof HarborBattle) {
+    return this.battle??=new Battle(this.scene,this.fit.bind(this),this.discard.bind(this));
+  }
   private harbor=group();
   private wing:Craft[]=[];
+  private hulls:Craft[]=[];
   private fittings?:typeof import('./helionWatch');
   private loading=false;
   private readonly sun=new THREE.DirectionalLight(0xffc486,3.5);
@@ -184,7 +197,11 @@ export class VoyageWorld {
   }
 
   private mark(pin:VoyagePin, root:THREE.Object3D, offset:number) {
-    this.marks.set(pin.id,{pin,root,offset,point:{...absent}});
+    const mark={pin,root,offset,point:{...absent}};
+    // Reserve room for wounded hulls before laying out routine labels.
+    // This changes neither the picking order nor keyboard navigation.
+    if (pin.state==='critical') this.marks=new Map([[pin.id,mark],...this.marks]);
+    else this.marks.set(pin.id,mark);
     this.picks.set(root,pin.id);
     this.pins.push(pin);
   }
@@ -264,11 +281,11 @@ export class VoyageWorld {
     if (fresh) {
       m.arrive = m.flash = 0;
     } else if (!old) {
-      m.arrive = 1;
+      m.arrive = Number(!this.battle?.active);
     } else if (unit) {
       const credit = step && old.progress!==undefined &&
         (step.progress>old.progress || !old.credited && step.solvedToday);
-      if (old.health!==undefined && unit.health>0 && unit.health<old.health) m.flash=1;
+      if (old.health!==undefined && unit.health>0 && unit.health<old.health && !this.priorView) m.flash=1;
       else if (old.building && unit.built || credit) m.flash=.48;
     }
     m.building = !!unit && !unit.built;
@@ -283,26 +300,25 @@ export class VoyageWorld {
   private owned(p:PlayerState, s:OwnedStruct, x:number, y:number, z:number, width:number, flying:boolean, fresh:boolean) {
     const machine = typeOf(s.typeId);
     const known = readStep(p,s);
-    const value = known ? known.progress+'/'+known.required : hullStatus(s);
     const yaw = s.typeId===14 ? .4 : s.typeId===19 ? -2.65 : -.48;
     const m = this.put(s.id,s.typeId,width,x,y,z,yaw,flying,fresh,s,known);
-    this.mark({id:s.id,kind:'struct',label:short(machine.defaultCosmeticName),value},m.root,
+    this.mark({id:s.id,kind:'struct',label:short(machine.defaultCosmeticName),...hullStatus(s,known)},m.root,
       flying ? -(m.height*.48+.075)*width : -.12);
   }
 
   private surface(p:PlayerState, units:OwnedStruct[], ships:OwnedStruct[], fresh:boolean, f?:RawFleet, open:FieldPiece[] = []) {
     const planet = p.planet!.Planet;
-    const pads = arrange(units,this.selected);
+    const pads = arrange(units,this.selected || this.battle?.installation || '');
     const count = Number(planet.locationListCount);
     const blocked = Math.max(Number.isSafeInteger(count) ? count : 0,planet.locationListStart ? 1 : 0);
     this.bay.root.visible = true;
-    // A single machine gets the centre. For two, keep the centre for
-    // Greybox or the larger generator, with space for a third platform.
-    for (let i=0;i<pads.length;i++) {
-      const x = pads.length===1 ? 0 : (i-1)*4;
-      this.owned(p,pads[i],x,.01,x ? .3 : 1.1,2.79,false,fresh);
+    // Keep the refinery and battery on their stands after a neighbor falls.
+    const empty=pads.length ? [-4,0,4] : [0,-4,4];
+    for (const s of pads) {
+      const preferred=pads.length===1 || s.typeId===15 ? 0 : s.typeId===19 ? 4 : -4;
+      const [x]=empty.splice(Math.max(0,empty.indexOf(preferred)),1);
+      this.owned(p,s,x,.01,x ? .3 : 1.1,2.79,false,fresh);
     }
-    const empty=[[0,-4,4],[-4,4],[4],[]][pads.length];
     for (let i=0;i<Math.min(open.length,empty.length);i++) {
       const x=empty[i];
       const station=this.board.overview(open[i],x,x ? .3 : 1.1);
@@ -315,12 +331,12 @@ export class VoyageWorld {
     if (home && lead) {
       const m = this.put(lead.id,lead.typeId,2.5,-3.2,4.15,-3.2,-.38,true,fresh,lead);
       this.mark({id:lead.id,kind:'struct',label:short(typeOf(lead.typeId).defaultCosmeticName),
-        value:hullStatus(lead)},m.root,-.78);
+        ...hullStatus(lead)},m.root,-.78);
       const escort = flyers[1];
       if (escort) {
         const wing = this.put(escort.id,escort.typeId,1.43,-5.62,3.52,-4.3,-.48,true,fresh,escort);
         this.mark({id:escort.id,kind:'struct',label:short(typeOf(escort.typeId).defaultCosmeticName),
-          value:hullStatus(escort)},wing.root,-.42);
+          ...hullStatus(escort)},wing.root,-.42);
       }
     }
 
@@ -338,6 +354,7 @@ export class VoyageWorld {
     // The queue alone says nothing about a ship's model, HP or intentions.
     if (f && validId(f.commandStruct,'5-')) {
       const m = this.put(f.id,1,2.51,3.1,4.02,-2.65,Math.PI+.48,true,fresh || (!arrival && !this.standby.has(f.id)));
+      m.flag=f.commandStruct;
       this.mark(pin,m.root,-.78);
     } else {
       if (fresh || arrival) this.incoming = arrival ? 1 : 0;
@@ -446,6 +463,7 @@ export class VoyageWorld {
   }
 
   private clear() {
+    this.battle?.resetPose();
     this.revision++;
     if (this.board.view?.kind==='planet') this.bay.arrange();
     this.board.clear();
@@ -469,6 +487,7 @@ export class VoyageWorld {
     this.globeRig.clear();
     this.bay.root.visible = this.reticle.visible = false;
     this.wing.length=0;
+    this.hulls.length=0;
   }
 
   private discard(unused:Map<string,Craft>) {
@@ -508,7 +527,10 @@ export class VoyageWorld {
     const picture = JSON.stringify([view,destination && spent(null,destination)]);
     if (identity===this.set && picture===this.picture) return;
     if (identity!==this.set) {
-      this.center();
+      // A tactical volley can paint a frame before the harbor renderer
+      // loads. Preserve the field bearing through both presentations.
+      if (view.shot && this.board.view?.kind==='attack') this.rememberView();
+      this.center(false);
       this.snap = true;
     }
     this.clear();
@@ -606,7 +628,7 @@ export class VoyageWorld {
     const picture=JSON.stringify(view);
     if (identity===this.set && picture===this.picture) return;
     const fresh=this.set!==identity;
-    if (fresh) { this.center(); this.snap=true; }
+    if (fresh) { this.center(false); this.snap=true; }
     const hover=this.board.hover;
     this.clear();
     this.set=identity;
@@ -654,18 +676,35 @@ export class VoyageWorld {
   show(p:PlayerState|null, lens:VoyageLens, focus='', worlds:readonly string[]=[], pads:FieldPiece[] = []) {
     const identity = [p?.playerId,p?.planetId,lens].join('/');
     const fresh = identity!==this.set || this.selected!==focus;
+    // Take a single bearing for the whole exchange. At a steep angle the
+    // flagship and guard overlap and a close zoom puts the shooter offscreen.
+    // Ease toward a clear firing lane without fighting a drag in progress.
+    if (this.battle?.active && !this.priorView) {
+      const {yaw,tilt,zoom}=this;
+      this.rememberView();
+      if (!this.holding) {
+        this.yaw=clamp(yaw,-.21,.21);
+        this.tilt=clamp(tilt,-.08,.07);
+        this.zoom=clamp(zoom,.98,1.06);
+      }
+    }
+    // Keep the actors in place through impact, even when the LCD removes
+    // the victim first. Reconcile between exchanges and on skip.
+    if (!fresh && this.battle?.engaged) return;
     const planet = p?.planet?.Planet;
     const fleet = p?.fleet && p.fleet.id===p.fleetId && p.fleet.owner===p.playerId &&
       (!p.fleet.locationType || p.fleet.locationType==='planet') ? p.fleet : null;
-    const f = p && lens==='home' ? firstVisitor(p) : undefined;
+    let f = p && lens==='home' ? firstVisitor(p) : undefined;
+    const fallen=this.battle?.fallen;
+    if (f && fallen?.has(f.commandStruct)) f={...f,commandStruct:''};
     const chart = lens==='guild' || lens==='sector';
-    const all = p && !chart ? [...p.structs.values()].filter(s=>!s.destroyed && validId(s.id,'5-') && !!typeOf(s.typeId)) : [];
+    const all = p && !chart ? [...p.structs.values()].filter(s=>!s.destroyed && !fallen?.has(s.id) && validId(s.id,'5-') && !!typeOf(s.typeId)) : [];
 
     // A clock tick or another commander's block should leave the entire
     // formation, including its materials, labels and motion, untouched.
     const locations = [p?.planetId,fleet?.locationId,...(chart ? worlds : [])];
     const picture = JSON.stringify([
-      pads,
+      pads,this.battle?.installation,
       p?.online,planet?.id,planet?.owner,planet?.status,planet?.name,planet?.locationListStart,planet?.locationListCount,
       fleet?.id,fleet?.status,fleet?.commandStruct,f && [f.id,f.owner,store.playerName(f.owner),f.commandStruct],
       all.map(s=>{
@@ -681,7 +720,7 @@ export class VoyageWorld {
     ]);
     if (!fresh && this.picture===picture) return;
     this.picture = picture;
-    if (fresh) this.center();
+    if (fresh) this.center(false);
     if (identity!==this.set) this.snap = true;
     this.set = identity;
     this.selected = focus;
@@ -726,11 +765,20 @@ export class VoyageWorld {
       (this.board.view?.kind==='fleet' || this.set===scope+'/fleet');
     if (same && current) this.alert=harborAlert(p,now);
     else if (scope!==this.home) this.alert=false;
+    if (this.battle && !this.alert) this.battle.loss='';
     if (scope!==this.home) {
+      this.battle?.dispose(); this.battle=undefined;
       this.home=scope;
       this.alarm=this.watchTime=Number(this.alert);
     }
+    if (!this.battle?.active && this.priorView &&
+        !(this.tactic==='battle' && this.priorView.set.startsWith('field/attack/'))) {
+      if (this.priorView.set===this.set) Object.assign(this,this.priorView);
+      this.priorView=undefined;
+    }
+    if (this.battle?.engaged) return;
     this.wing.length=0;
+    this.hulls.length=0;
     const ground=this.bay.root.visible && !this.tactic;
     this.powered=!ground || !same || p.online;
     if (!same || !ground && !this.inOrbit) return;
@@ -739,10 +787,13 @@ export class VoyageWorld {
       void import('./helionWatch').then(mod=>{this.fittings=mod;})
         .catch(err=>console.warn('Harbor animation unavailable',err)).finally(()=>{this.loading=false;});
     }
-    if (!ground) return;
     for (const [id,m] of this.pool) {
       const s=p.structs.get(id);
       if (!s || s.typeId!==m.typeId) continue;
+      // Follow a surviving hull into its own fleet or site inspection.
+      // Targeting boards and speculative blueprints have no live exhaust.
+      if (current && s.built && !s.destroyed && !this.battle?.fallen.has(id)) this.hulls.push(m);
+      if (!ground) continue;
       m.active=current && this.powered && s.built && s.online && !s.destroyed;
       m.fx.uShade.value=!this.powered ? .32 : s.online ? .96 : .53;
       m.body.material.emissiveIntensity=!this.powered ? .04 : s.online ? 1.55 : .38;
@@ -757,10 +808,13 @@ export class VoyageWorld {
   }
 
   release() {
+    this.priorView=undefined;
+    this.battle?.dispose(); this.battle=undefined;
     this.clear();
     this.board.dispose();
     this.bay.releaseMirror();
     this.patrol?.dispose(); this.patrol=undefined;
+    this.damage?.dispose(); this.damage=undefined;
     this.weather?.dispose(); this.weather=undefined;
     this.home='';
     this.holding=this.inOrbit=this.alert=false;
@@ -785,12 +839,25 @@ export class VoyageWorld {
     this.lift = (bottom-top)/2;
     this.open = Math.max(.16,1-(top+bottom)/this.height);
   }
-  center() { this.yaw = this.tilt = 0; this.zoom=1; }
+  private rememberView() {
+    const {set,yaw,tilt,zoom}=this;
+    this.priorView??={set,yaw,tilt,zoom};
+  }
+  private steer() {
+    // A new manual view wins in the harbor. A separate targeting board
+    // retains its own bearing when we return to it.
+    if (this.priorView?.set===this.set) this.priorView.set='';
+  }
+  center(manual=true) {
+    if (manual) this.steer();
+    this.yaw=this.tilt=0; this.zoom=1;
+  }
   drag(x:number,y:number) {
+    this.steer();
     this.yaw = clamp(this.yaw-x/this.width*2.4,-1.2,1.2);
     this.tilt = clamp(this.tilt+y/this.height*1.45,-.31,.68);
   }
-  dolly(d:number) { this.zoom=clamp(this.zoom*Math.exp(.001*d),.63,1.38); }
+  dolly(d:number) { this.steer(); this.zoom=clamp(this.zoom*Math.exp(.001*d),.63,1.38); }
 
   private compose(dt:number, still:boolean) {
     const w = this.width, h = this.height, aspect=w/h, surface=this.bay.root.visible;
@@ -833,6 +900,27 @@ export class VoyageWorld {
       width=7.4;
       height=5.7;
     }
+    const action=this.battle?.zoom || 0;
+    if (action) {
+      const {center,lane,pan}=this.battle!;
+      if (lane!=='sky') {
+        // Look along the road or channel, over the quay for crossfire.
+        const shore=lane==='shore',cross=lane==='mixed',pier=lane==='pier';
+        target.lerp(center,action);
+        target.x=0;
+        pitch+=(shore ? .46 : cross ? .83 : lane==='channel' ? .4 : pier ? .12 : .26)*action;
+        const spanning=cross || lane==='road' && center.z<4;
+        height+=(shore ? 2.47 : spanning ? 1.54 : pier ? .61 : -.6)*action;
+        if (shore) width+=1.32*action;
+      } else {
+        target.y+=.91*action;
+        target.z-=action;
+        height-=.91*action;
+        pitch-=.065*action;
+      }
+      target.x+=pan;
+      width-=1.34*action;
+    }
     yaw += this.yaw+.018*Math.sin(this.t*.45);
     pitch = clamp(this.tilt+pitch, surface ? .05 : -.58,1.16);
     const r = Math.max(width/aspect,height/this.open)*this.zoom/.728;
@@ -861,6 +949,12 @@ export class VoyageWorld {
       point.x = (p.x+1)*.5*this.width;
       point.y = (1-p.y)*.5*this.height;
       const py = point.y;
+      if (mark.pin.state==='critical' && this.pool.get(mark.pin.id)?.air) {
+        // Clear the flight deck. In a shallow window use the free space
+        // beside the formation instead of covering the wounded escort.
+        if (py>top+80) point.y-=76;
+        else if (bottom-top<140) point.x+=Math.sign(p.x)*(half+18);
+      }
       // Cull against the actual, clamped HUD positions. This matters when
       // two labels approach the same screen edge while orbiting on a phone.
       point.x = clamp(point.x,half,this.width-half);
@@ -894,9 +988,11 @@ export class VoyageWorld {
   }
 
   update(dt:number,still:boolean) {
+    this.battle?.resetPose();
     const ground=this.bay.root.visible && !this.tactic;
     if (this.fittings && (ground || this.inOrbit)) {
       this.patrol??=new this.fittings.HelionPatrol(this.harbor);
+      this.damage??=this.fittings.damageTrail(this.harbor);
       this.weather??=new this.fittings.HelionWatch(this.harbor);
     }
     const freeze=still || this.stale;
@@ -928,7 +1024,7 @@ export class VoyageWorld {
       }
     }
     this.board.arrange(this.width,this.height,this.open,this.bay);
-    for (const m of this.pool.values()) {
+    for (const [id,m] of this.pool) {
       const time = t+m.phase;
       m.arrive = still ? 0 : Math.max(0,m.arrive-dt*.94);
       m.flash = still ? 0 : Math.max(0,m.flash-dt*1.8);
@@ -945,13 +1041,23 @@ export class VoyageWorld {
       }
       if (ground && !m.building && this.fittings && (m.typeId===14 || m.typeId===15))
         m.industry??=new this.fittings.HelionIndustry(m.body,m.typeId);
-      m.industry?.update(ground ? m.mode : 'off',time,freeze);
+      m.industry?.update(ground ? m.mode : 'off',time,freeze,warning);
       if (ground && m.active && this.fittings && [16,17,19,20,22].includes(m.typeId))
         m.joints??=this.fittings.bearings(m.body,m.typeId);
-      m.joints?.pose(ground && m.active && !freeze?time:0,ground && m.active?warning:0);
+      m.joints?.pose(ground && m.active && !freeze?time:0,ground && m.active?warning:0,
+        m.active ? this.battle?.sight(id,freeze) : undefined);
     }
-    this.patrol?.update(this.wing,dt,freeze,this.holding || !!this.board.hover || !!this.selected,warning);
-    this.board.root.visible=!!this.board.view || this.open<1;
+    const action=!!this.battle?.active;
+    this.patrol?.update(this.wing,dt,freeze || action,this.holding || !!this.board.hover || !!this.selected,warning);
+    this.board.root.visible=!action && (!!this.board.view || this.open<1);
+    if (action) this.battle!.draw(this.pool,dt,still);
+    this.radar.visible=!this.battle?.active;
+    // Reserve the first smoke emitters for the participants, including
+    // temporary hulls. Replays must not borrow today's damage.
+    const actors=this.battle?.active && this.battle.actors;
+    if (actors && !this.battle!.replaying)
+      for (const m of this.hulls) if (!actors.includes(m)) actors.push(m);
+    this.damage?.update(actors || this.hulls,freeze?0:t);
     this.compose(dt,still);
     this.weather?.update(this.scene.background as THREE.Texture,t,warning,ground);
     this.board.update(this.camera,t,dt,still);

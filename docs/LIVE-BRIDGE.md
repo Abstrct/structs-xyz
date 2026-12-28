@@ -12,7 +12,7 @@ Choose **Play live** on Helion, open **Base → Live bridge**, or visit `/live`.
 
 1. An extractor needs its third daily credit. Select it on the pier to see the work remaining and the reset time.
 2. A fleet reaches the front of the home queue. **Now** identifies the pilot when the owner and position agree. The flagship can still guard the ore while the visitor blocks submission.
-3. Inspect the visitor. Follow their home world, check the ships in orbit, or open the relevant guild channel. A visiting ship’s intent is unknown. If a shot lands, the combat receipt identifies the attacker and links to the exchange.
+3. Inspect the visitor. Follow their home world, check the ships in orbit, or open the relevant guild channel. A visiting ship’s intent is unknown. If a battle starts, [watch the exchange over the harbor](HELION-FIELD.md#a-battle-over-home). A guard may take the hit. Use **Log → Replay over harbor** if you missed it.
 4. The visitor leaves. When the queue and production readings agree, **Orbit clear** leads back to the machine or the running proof. The open window and current step determine which move is possible.
 5. **Log** keeps observations separate from network events and orders. If the hold grows, the refinery becomes a consideration. A balance change alone cannot identify a miner, thief or sender.
 
@@ -61,7 +61,7 @@ Guild membership and a fleet’s location do not establish intent, distress or o
 - [Bridge orders](../src/game/bridgeOrders.ts) use the existing game actions and transaction queue. The build, defense, raid, exploration and combat controls check the commander and fresh readings at confirmation and again before broadcast. The queue checks the exact message and the selected targets. A changed target, slot or destination requires a new review. An order can still fail on the network.
 - [The yard](../src/game/bridgeYard.ts) excludes occupied and reserved slots. [The battlefield](../src/game/bridgeFight.ts) reads the home fleet and visitor queue directly. Incomplete readings block fire. The 3D field pages through groups of up to four targets. List controls also let you select targets outside the camera. A receipt can describe a unit that has already left the scene.
 - The bridge handles the core colony and fleet loop, including departure from a depleted world. The galaxy, guild tools, chat and full account management remain available separately. The previous command deck still works for direct links.
-- The bridge saves a previous reading, a priority and up to 32 observations per network and pilot in this browser. If storage is unavailable, history is limited to memory. Public activity depends on available feeds. Direct combat and theft reports are kept during the visit. A gap between two readings can hide intermediate events. A stale or disconnected view shows the last reading and offers refresh.
+- The bridge saves a previous reading, a priority and up to 32 observations per network and pilot in this browser. If storage is unavailable, history is limited to memory. Public activity depends on available feeds. **Log** keeps up to 12 recent combat and theft reports during a visit. Tap a home battle marked **Replay** to see that attack on the waterfront. A gap between two readings can hide intermediate events. A stale or disconnected view shows the last reading and offers refresh.
 - [The Last Hour](HELION.md) remains a separate local campaign. Its clock, characters, outcomes and inventory never enter the real network.
 
 ## Verification

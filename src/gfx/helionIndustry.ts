@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { typeOf } from '../data/catalogue';
 import type { RigMode } from '../game/helionLife';
 import type { Bearing } from './hull/kit';
 import { hullGeometry } from './hull/recipes';
@@ -14,41 +15,50 @@ export function bearings(body:THREE.Mesh,id:number) {
   const rest=body.geometry, moving=rest.clone();
   const pos=moving.getAttribute('position'), norm=moving.getAttribute('normal');
   const p=rest.getAttribute('position'), n=rest.getAttribute('normal');
-  let last=0, prev=0;
-  function pose(time:number,warn=0) {
-    if (last===time && prev===warn) return;
-    last=time; prev=warn;
+  const muzzle=id===19 ? new THREE.Vector3() : undefined;
+  let last=0, prev=0, pitch=0, yaw=0;
+  function pose(time:number,warn=0,sight?:{point:THREE.Vector3;weight:number}) {
+    let turn=THREE.MathUtils.lerp(.24*sin(time*.55),-1.67,warn),lift=0;
+    if (sight) {
+      const {x,y,z}=body.worldToLocal(sight.point);
+      const range=Math.hypot(x,z);
+      // Aim down the right barrel, offset from the turret's centre.
+      turn=THREE.MathUtils.lerp(turn,Math.atan2(-z,x)+Math.asin(.239/range),sight.weight);
+      lift=(Math.atan2(y-.894,range)-.487)*sight.weight;
+    }
+    if (last===time && prev===warn && pitch===lift && yaw===turn) return;
+    last=time; prev=warn; pitch=lift; yaw=turn;
     body.geometry=moving;
+    if (muzzle) {
+      // Elevate both barrels about the trunnions, then traverse the
+      // entire turret. The muzzle follows exactly the same two hinges.
+      muzzle.set(1.264*cos(.487+lift),.894+1.264*sin(.487+lift),.239).applyAxisAngle(body.up,turn);
+    }
     for (const joint of joints) {
       const {motion,x,y,z,from,to}=joint;
       // Sweep the horizon, then turn out over the approach lane. The
       // warning never fires a weapon or modifies a defense assignment.
-      const angle=motion==='reel' ? time/.179 :
-        motion==='track' ? THREE.MathUtils.lerp(.24*sin(time*.55),-1.67,warn) :
+      const angle=motion==='reel' ? 0 : motion==='track' ? turn :
         motion==='scan' ? .79*sin(time*.87) :
         time*(motion==='spin' ? .76 : motion==='counter' ? -.47 : .38);
-      const c=cos(angle),s=sin(angle);
+      const hinge=motion==='reel' ? time/.179 : muzzle && y ? lift : 0;
+      const c=cos(angle),s=sin(angle),a=cos(hinge),b=sin(hinge);
       for (let i=from;i<to;i++) {
-        const dx=p.getX(i)-x;
-        if (motion==='reel') {
-          const dy=p.getY(i)-y;
-          pos.setXY(i,x+c*dx-s*dy,y+s*dx+c*dy);
-          norm.setXY(i,c*n.getX(i)-s*n.getY(i),s*n.getX(i)+c*n.getY(i));
-        } else {
-          const dz=p.getZ(i)-z;
-          pos.setXYZ(i,x+c*dx+s*dz,p.getY(i),z-s*dx+c*dz);
-          norm.setXYZ(i,c*n.getX(i)+s*n.getZ(i),n.getY(i),-s*n.getX(i)+c*n.getZ(i));
-        }
+        const dx=p.getX(i)-x, dy=p.getY(i)-y, dz=p.getZ(i)-z;
+        const nx=n.getX(i),ny=n.getY(i),nz=n.getZ(i);
+        const u=a*dx-b*dy, v=a*nx-b*ny;
+        pos.setXYZ(i,x+c*u+s*dz,y+b*dx+a*dy,z-s*u+c*dz);
+        norm.setXYZ(i,c*v+s*nz,b*nx+a*ny,-s*v+c*nz);
       }
     }
     pos.needsUpdate=norm.needsUpdate=true;
   }
-  return {pose,dispose(){body.geometry=rest;moving.dispose();}};
+  return {pose,muzzle,dispose(){body.geometry=rest;moving.dispose();}};
 }
 
 // One batch for both additive light spills and translucent exhaust. Create
 // quads in view space to keep their shape even in the mirrored harbor.
-function atmosphere() {
+function atmosphere(capacity=24) {
   return new THREE.InstancedMesh(new THREE.PlaneGeometry(),new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,premultipliedAlpha:true,
     vertexShader:`
@@ -77,7 +87,39 @@ function atmosphere() {
           gl_FragColor=vec4(tint*(.66+r)*a,a);
         }
       }`,
-  }),24);
+  }),capacity);
+}
+
+/** One exhaust batch for both patrol berths and all three installations.
+ * A fire marks confirmed critical HP, never a forecast from an order. */
+export function damageTrail(parent:THREE.Group) {
+  const smoke=atmosphere(60), at=new THREE.Vector3(), mat=new THREE.Matrix4(), tint=new THREE.Color();
+  smoke.visible=smoke.frustumCulled=false;
+  smoke.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  parent.add(smoke);
+  function update(hulls:{root:THREE.Group;health?:number;typeId:number;height:number}[],t:number) {
+    smoke.count=0;
+    for (const {root,health,typeId,height} of hulls) {
+      if (!health || health*2>typeOf(typeId).maxHealth || !root.visible || smoke.count>=60) continue;
+      const size=typeId>=14 ? 1.72 : 1;
+      if (typeId>=14) at.set(.09,height*.81,.18);
+      else at.set(-.26,.07,.11);
+      at.multiplyScalar(root.scale.x).applyQuaternion(root.quaternion).add(root.position);
+      for (let i=0;i<12;i++) {
+        const u=cycle(t*.88+i/10), fire=i>=10;
+        const age=fire ? -1 : u*u, r=size*(fire ? .5+.084*sin(t*16+i) : .28+.66*u);
+        const n=smoke.count++;
+        smoke.setMatrixAt(n,mat.makeScale(r,r,2+age).setPosition(
+          at.x-(fire ? 0 : u*(.52+.11*cos(t*4+i))),at.y+size*(fire ? .09*u : u),at.z));
+        smoke.setColorAt(n,tint.setHex(fire?0xff5510:0x251d29).multiplyScalar(fire?3.7:1));
+      }
+    }
+    smoke.visible=!!smoke.count;
+    if (smoke.count) smoke.instanceMatrix.needsUpdate=smoke.instanceColor!.needsUpdate=true;
+  }
+  return {smoke,update,dispose(){
+    smoke.removeFromParent(); smoke.dispose(); smoke.geometry.dispose(); smoke.material.dispose();
+  }};
 }
 
 /** Two draws per working rig. Everything is in local recipe coordinates,
@@ -173,7 +215,7 @@ export class HelionIndustry {
     }
   }
 
-  private refine(t:number) {
+  private refine(t:number,warning:number) {
     // Ignite the three furnace doors in sequence, then run the condensate
     // collars up both pressure vessels and into their common return pipe.
     for (let i=0;i<3;i++) {
@@ -193,15 +235,16 @@ export class HelionIndustry {
     }
     const pulse=.5+.5*sin(3.27*t);
     this.haze(-.4,1.56,-.2,1.2,plasma,.84+.5*pulse);
+    // Low, windblown steam keeps the firing lane legible under red alert.
     for (let i=0;i<14;i++) {
       const u=cycle(.54*t+i/14);
-      const drift=.64*u*u+.081*u*sin(t*2-8*u);
-      this.haze(-.4+drift+.055*sin(13*u+i),1.55+u*(1.46-.26*u),-.2+.09*cos(i*5+u*6),
-        .26+(.62+.13*sin(i*4))*u,0xb4ecff,1.38+.35*pulse,u);
+      const drift=(.64+.57*warning)*u*u+.081*u*sin(t*2-8*u);
+      this.haze(-.4+drift+.055*sin(13*u+i),1.55+u*(1.46-.26*u-.57*warning),-.2+.09*cos(i*5+u*6),
+        .26+(.62+.13*sin(i*4)-.22*warning)*u,0xb4ecff,1.38+.35*pulse,u);
     }
   }
 
-  update(mode:RigMode,time:number,still:boolean) {
+  update(mode:RigMode,time:number,still:boolean,warning=0) {
     const working=mode==='running'||mode==='held';
     if (mode===this.last && (!working || still)) return;
     this.last=working&&!still?'':mode;
@@ -210,7 +253,7 @@ export class HelionIndustry {
     if (working) {
       const t=still?1.03:time;
       if (this.reel) this.extract(t);
-      else this.refine(t);
+      else this.refine(t,warning);
     } else this.reel?.pose(0);
 
     // A single steady pilot light sits above each ready machine.

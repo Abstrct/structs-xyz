@@ -27,6 +27,10 @@ import '../styles/helionOrders.css';
 export type Station='build'|'defend'|'raid'|'battle';
 export interface Selection { unit?:string; type?:number; planet?:string; replay?:string; manage?:boolean }
 export interface OrderHost {
+  /** The actual commander reading, before hiding confirmed casualties. */
+  reading:()=>PlayerState;
+  volley:()=>void;
+  lost:(id:string)=>boolean;
   update:()=>void;
   orders:()=>void;
   chart:()=>void;
@@ -102,6 +106,7 @@ export class HelionOrders {
   private report='';
   private replaying=false;
   private witnessed=new Set<string>();
+  private lastFire=0;
   private unsubscribe?:()=>void;
   private session=0;
   constructor(private host:OrderHost) {}
@@ -148,7 +153,7 @@ export class HelionOrders {
   private change(mode:Station,p:PlayerState,o?:Selection) { this.open(p,mode,o); this.host.update(); }
   private current(p:PlayerState,o:Selection={}) { this.change('battle',p,{planet:flight(p)||p.planetId,...o}); }
   private review(p:PlayerState,data:Review) {
-    const why=operationBlock(p,data.order,data.arena);
+    const why=operationBlock(this.host.reading(),data.order,data.arena);
     if (p.account<0) return group(hint('Watching · Preview only'), tap('signin','Choose commander',this.host.vault,'key','primary'));
     if (!wallet.unlocked) return tap('unlock','Unlock to command',this.host.vault,'key','primary');
     const charge=cost(p,data.order);
@@ -196,7 +201,8 @@ export class HelionOrders {
   private defend(p:PlayerState):Frame {
     const roster=units(p);
     const unit=roster.find(s=>s.id===this.unit) ||
-      roster.find(s=>s.built && s.online && s.type?.canDefend && s.typeId!==1) || liveShip(p) || roster[0];
+      roster.find(s=>s.built && s.online && s.type?.canDefend && s.typeId!==1) ||
+      roster.find(s=>s.id===p.fleet?.commandStruct) || roster[0];
     if (!unit?.type) return {title:'Home defense',scene:{kind:'defend',units:[],planet:p.planetId},
       left:summary('Defenses','Empty station','Build a Command Ship to protect your home and begin construction.',[]),
       right:pane(tap('build-first','Open shipyard',()=>this.change('build',p,{type:1}),'build','primary'))};
@@ -236,7 +242,7 @@ export class HelionOrders {
         const on=unit.online?action('off','Switch off',rig?'Abandon the active production attempt.':
           'Stop operation and release '+formatDraw(t.passiveDraw)+' of power.'+(unit.typeId===1?' The hold will lose fleet cover.':'')):
           !rig?action('on','Switch on','Use '+formatDraw(t.passiveDraw)+' of grid power.'):
-          readyStep(p,rig,unit.id)?tap('start-step','Start step',()=>this.host.step(rig,unit.id),'power','primary'):
+          readyStep(this.host.reading(),rig,unit.id)?tap('start-step','Start step',()=>this.host.step(rig,unit.id),'power','primary'):
           hint(step?.activationBlocker?.replaceAll('_',' ') || 'Check today’s production report.');
         choices=group(on,t.stealthSystems && p.account>=0 && wallet.unlocked && (unit.hidden?action('unstealth','Reveal','Leave stealth.'):action('stealth','Hide','Conceal this unit from weapons in other layers.')),
           canFire(unit)?tap('weapon','Battle',()=>this.current(p,{unit:unit.id,planet:fleetUnit(unit)?flight(p)||p.planetId:p.planetId}),'battle'):this.queue());
@@ -297,10 +303,20 @@ export class HelionOrders {
     this.picks=[];
     if (this.planet) void this.scan();
   }
+  // A skipped harbor scene should go straight back to targeting, even
+  // when the list view still has a few frames of the same volley left.
+  finishExchange() {
+    if (!this.shots.length) return;
+    this.shots=[];
+    this.report='';
+    this.scanAt=0;
+    void empire.refresh(this.actor);
+  }
   private presentShot() {
     const hit=this.shots[0];
     this.report=(this.replaying?'Replay · ':'')+hit.line;
-    if (!this.replaying && !hit.miss && !document.hidden) audio.play(hit.blocked?'shield':'impact',.5);
+    if (!this.replaying && !hit.miss && !document.hidden && this.planet!==empire.players.get(this.actor)?.planetId)
+      audio.play(hit.blocked?'shield':'impact',.5);
   }
   /** Age and delivery are separate. After an exchange keep the participants
    * on screen long enough to show the witnessed shots before reading new HP. */
@@ -320,9 +336,12 @@ export class HelionOrders {
     const hits=volleys(tx,this.actor);
     if (!hits.length) return;
     if (!replay) {
-      if (this.witnessed.has(tx.hash)) return;
+      const hash=tx.hash.toUpperCase();
+      if (this.witnessed.has(hash) || tx.height<this.lastFire) return;
+      this.lastFire=tx.height;
       if (this.witnessed.size>=64) this.witnessed.delete(this.witnessed.values().next().value!);
-      this.witnessed.add(tx.hash);
+      this.witnessed.add(hash);
+      this.host.volley();
     }
     this.replaying=replay;
     this.shotAt=Date.now();
@@ -458,8 +477,8 @@ export class HelionOrders {
     const scene:TacticalView={kind:'battle',planet:this.planet,units:[]};
     const controls=group(tap('guard','Defend',()=>this.change('defend',p),'shield'),
       tap('sortie',flight(p)?'Raid status':'Raid',()=>this.change('raid',p),'ship'),this.retry());
-    const list=units(p).filter(s=>fleetUnit(s) && canFire(s) && (!f || f.structs.has(s.id)));
-    const enemies=f?[...f.structs.values()].filter(s=>s.Struct.owner!==p.playerId && !s.structAttributes?.isDestroyed && !!typeOf(s.Struct.type)):[];
+    const list=units(p).filter(s=>fleetUnit(s) && canFire(s) && !this.host.lost(s.id) && (!f || f.structs.has(s.id)));
+    const enemies=f?[...f.structs.values()].filter(s=>s.Struct.owner!==p.playerId && !this.host.lost(s.Struct.id) && !s.structAttributes?.isDestroyed && !!typeOf(s.Struct.type)):[];
     const reach=(id:string,w:WeaponSystem)=>enemies.filter(s=>!friendly(p,f!,s.Struct.owner) && !attackBlock(f!,id,s.Struct.id,w));
     const shooter=list.find(s=>s.id===this.unit) || list.find(s=>s.online && WEAPON_SYSTEMS.some(w=>hasWeapon(s.type!,w) && reach(s.id,w).length)) ||
       list.find(s=>s.online) || list[0];
