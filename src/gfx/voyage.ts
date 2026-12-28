@@ -10,7 +10,8 @@ import { hash32, rngFor } from '../core/util';
 import { typeOf } from '../data/catalogue';
 import { validId } from '../game/depotId';
 import type { OwnedStruct, PlayerState } from '../game/empire';
-import { stepMatches } from '../game/voyage';
+import { harborAlert, onPatrol, rigMode, rigReading, type RigMode } from '../game/helionLife';
+import type { HelionWatch, HelionIndustry, HelionPatrol } from './helionWatch';
 import { firstVisitor } from '../game/voyageNetwork';
 import { WORLD_PALETTES } from '../screens/battle/env';
 import { HelionBay } from './helionBay';
@@ -31,12 +32,12 @@ export interface VoyagePin {
 }
 type Point = { x:number; y:number; visible:boolean };
 type Mark = { pin: VoyagePin; root: THREE.Object3D; offset:number; point:Point };
-type Glow = ReturnType<ReturnType<typeof lights>>;
 type HullStatus = Pick<OwnedStruct,'health'|'online'|'built'|'hidden'>;
 type Craft = Hull & {
   paint:boolean|'neutral';
-  typeId:number; jets:THREE.Object3D[]; reactor?:Glow; steam:Glow[];
-  meter?:(n:number)=>void; progress?:number; credited?:boolean; working:boolean;
+  typeId:number; jets:THREE.Object3D[]; mode:RigMode; industry?:HelionIndustry;
+  active:boolean; joints?:ReturnType<typeof import('./helionIndustry').bearings>;
+  meter?:(n:number)=>void; progress?:number; credited?:boolean;
   position:THREE.Vector3; air:boolean; phase:number; health?:number;
   arrive:number; flash:number; building:boolean;
 };
@@ -44,6 +45,7 @@ type Craft = Hull & {
 const V = THREE.Vector3;
 const { clamp } = THREE.MathUtils;
 const gold = 0xffad51;
+const redSun=new THREE.Color(0xff4722), watchFill=new THREE.Color(0x979fff);
 // Local sockets from the hull recipes. Only spacecraft and aircraft have plumes.
 const engines = [[], [-1.282,.744], [-1.47,.275], [-.69,.66], [-1.13,.15], [-1.04,.122], [-.5,.24], [-.86,.46]];
 const isPlanet = (id:string) => validId(id,'2-');
@@ -56,11 +58,7 @@ function hullStatus(s:OwnedStruct) {
   return !s.built ? 'Building' : !s.online ? 'Off' :
     s.health>0 && s.health<=max ? s.health+'/'+max : 'Unknown';
 }
-function readStep(p:PlayerState, s:OwnedStruct) {
-  const step = p.steps.get(s.id);
-  return s.built && stepMatches(p,s.id,s.typeId,step) && Number(p.day?.deadline)*1000>live.now()
-    ? step : undefined;
-}
+const readStep=(p:PlayerState,s:OwnedStruct)=>rigReading(p,s,live.now());
 function spent(p:PlayerState|null, id:string) {
   const home = p?.planet?.Planet, destination = p?.target?.Planet;
   const world = home?.id===id ? home : destination?.id===id ? destination : undefined;
@@ -127,6 +125,20 @@ export class VoyageWorld {
   private selected = '';
   private powered = true;
   private alert = false;
+  private home = '';
+  private alarm = 0;
+  private watchTime = 0;
+  private inOrbit = false;
+  private stale = false;
+  private weather?:HelionWatch;
+  private patrol?:HelionPatrol;
+  private harbor=group();
+  private wing:Craft[]=[];
+  private fittings?:typeof import('./helionWatch');
+  private loading=false;
+  private readonly sun=new THREE.DirectionalLight(0xffc486,3.5);
+  private readonly fill=new THREE.DirectionalLight(0xc8e5ff,2.3);
+  holding=false;
   private aim = new V();
   private eye = new V();
   private towards = new V();
@@ -140,9 +152,8 @@ export class VoyageWorld {
   private staging:{point:THREE.Vector3; x:number; y:number; row:number}[] = [];
 
   constructor() {
-    const sun = new THREE.DirectionalLight(0xffc486,3.5);
+    const {sun,fill}=this;
     sun.position.set(5,2,-4);
-    const fill = new THREE.DirectionalLight(0xc8e5ff,2.3);
     fill.position.set(-3,6,4);
     const dust = new THREE.BufferGeometry(), points:number[] = [], random = rngFor('voyage');
     for (let i=0; i<245; i++) points.push(24*random()-12,12*random()-4,random()*16-11);
@@ -151,7 +162,7 @@ export class VoyageWorld {
       color:0xc4fbff,size:.023,transparent:true,opacity:.65,depthWrite:false,
     }));
     this.scene.add(sun,fill,new THREE.HemisphereLight(0xd3eaff,0x453354,1.12),
-      this.motes,this.bay.root,this.reticle,this.globeRig,this.lanes,this.models,this.signals);
+      this.motes,this.bay.root,this.reticle,this.globeRig,this.lanes,this.models,this.signals,this.harbor);
     this.bay.root.visible = this.reticle.visible = false;
     // A radar return when the queue is known and the hull is not.
     const beacon = materialize(new THREE.OctahedronGeometry(.21),gold);
@@ -184,7 +195,7 @@ export class VoyageWorld {
     // own clock so a reduced-motion view can also freeze holograms.
     model.fx.uTime = {value:0};
     model.body.material.onBeforeRender = ()=>{};
-    const craft:Craft = { ...model, paint, typeId, jets:[], steam:[], working:false, air:false, phase:0, position:new V(),
+    const craft:Craft = { ...model, paint, typeId, jets:[], mode:'off', active:false, air:false, phase:0, position:new V(),
       arrive:0, flash:0, building:false };
     const {body,root} = craft;
     const bounds = body.geometry.boundingBox!;
@@ -207,16 +218,6 @@ export class VoyageWorld {
     if (typeId===1 && !paint) craft.meter = lamps(craft,ice,1);
     if (typeId===14 || typeId===15) {
       const mine = typeId===14;
-      craft.reactor = this.makeGlow(mine ? 0xff5931 : 0xffab3c,1.35);
-      craft.reactor.position.set(mine ? 0 : -.4,mine ? .66 : 1.57,mine ? 0 : -.2);
-      body.add(craft.reactor);
-      if (!mine) {
-        for (let n=0;n<6;n++) {
-          const cloud = this.makeGlow(0xd2eaff,.55);
-          craft.steam.push(cloud);
-          body.add(cloud);
-        }
-      }
       const indicators = group();
       root.add(indicators);
       indicators.rotation.y = mine ? -.4 : .48;
@@ -254,8 +255,8 @@ export class VoyageWorld {
     m.root.rotation.set(0,heading,0,'YXZ');
     m.root.scale.setScalar(width);
     m.air = air;
-    m.working = !!step?.online && !!unit?.online && this.powered && !step.solvedToday && !step.underRaid &&
-      (!step.submissionBlocker || step.submissionBlocker==='activation_block');
+    m.mode='off';
+    m.active=false;
     m.phase = hash32(id)%77;
     m.fx.uShade.value = unit && !unit.online && unit.built ? .53 : .96;
     m.body.material.emissiveIntensity = unit && !unit.online ? .38 : 1.55;
@@ -294,8 +295,6 @@ export class VoyageWorld {
     const pads = arrange(units,this.selected);
     const count = Number(planet.locationListCount);
     const blocked = Math.max(Number.isSafeInteger(count) ? count : 0,planet.locationListStart ? 1 : 0);
-    this.alert = blocked>0;
-    this.powered = p.online;
     this.bay.root.visible = true;
     // A single machine gets the centre. For two, keep the centre for
     // Greybox or the larger generator, with space for a third platform.
@@ -311,12 +310,13 @@ export class VoyageWorld {
     }
 
     const home = p.fleet?.locationId===p.planetId && p.fleet.status==='onStation';
-    const lead = ships.find(s=>s.typeId<8);
+    const flyers=ships.filter(s=>onPatrol(p,s));
+    const lead = flyers[0] || ships.find(s=>s.typeId<8 && !s.hidden);
     if (home && lead) {
       const m = this.put(lead.id,lead.typeId,2.5,-3.2,4.15,-3.2,-.38,true,fresh,lead);
       this.mark({id:lead.id,kind:'struct',label:short(typeOf(lead.typeId).defaultCosmeticName),
         value:hullStatus(lead)},m.root,-.78);
-      const escort = ships.find(s=>s!==lead && s.built && s.typeId<8 && !s.hidden);
+      const escort = flyers[1];
       if (escort) {
         const wing = this.put(escort.id,escort.typeId,1.43,-5.62,3.52,-4.3,-.48,true,fresh,escort);
         this.mark({id:escort.id,kind:'struct',label:short(typeOf(escort.typeId).defaultCosmeticName),
@@ -468,17 +468,21 @@ export class VoyageWorld {
     }
     this.globeRig.clear();
     this.bay.root.visible = this.reticle.visible = false;
-    this.alert = false;
+    this.wing.length=0;
   }
 
   private discard(unused:Map<string,Craft>) {
-    for (const m of unused.values()) m.root.traverse(node=>{
-      if (node instanceof THREE.Mesh || node instanceof THREE.Sprite) {
-        // The hull recipe and sprite geometry are shared with other scenes.
-        if (node instanceof THREE.Mesh && node!==m.body) node.geometry.dispose();
-        node.material.dispose();
-      }
-    });
+    for (const m of unused.values()) {
+      m.industry?.dispose();
+      m.joints?.dispose();
+      m.root.traverse(node=>{
+        if (node instanceof THREE.Mesh || node instanceof THREE.Sprite) {
+          // The hull recipe and sprite geometry are shared with other scenes.
+          if (node instanceof THREE.Mesh && node!==m.body) node.geometry.dispose();
+          node.material.dispose();
+        }
+      });
+    }
     unused.clear();
   }
 
@@ -623,7 +627,9 @@ export class VoyageWorld {
       const enemy=side==='target';
       const state={health:piece.health??0,built:piece.built!==false && piece.state!=='preview',
         hidden:!!piece.hidden,online:piece.online!==false};
-      const hull=typeId && typeOf(typeId) ? this.put(id,typeId,1,0,0,0,enemy?Math.PI+.46:typeId>=14 ? .42 : -.46,
+      const yaw=enemy ? Math.PI+.46 : typeId===19 ? -2.65 : typeId===15 ? -.48 :
+        typeId && typeId>=14 ? .42 : -.46;
+      const hull=typeId && typeOf(typeId) ? this.put(id,typeId,1,0,0,0,yaw,
         typeId<8,!this.standby.has(id) || fresh,state,undefined,enemy) : undefined;
       this.place(piece,this.board.add(piece,hull));
     }
@@ -709,10 +715,56 @@ export class VoyageWorld {
     }
   }
 
+  /** Reconcile after the view has picked its models, including when the
+   * slot layout did not change. A projection of a build never runs a rig. */
+  observe(p:PlayerState|undefined,current:boolean) {
+    const now=live.now(), home=p?.planet?.Planet;
+    const same=!!p && !!home && home.owner===p.playerId && home.id===p.planetId;
+    const scope=same?p.playerId+'/'+p.planetId:'';
+    this.stale=!current;
+    this.inOrbit=!!same && p.fleet?.locationId===p.planetId &&
+      (this.board.view?.kind==='fleet' || this.set===scope+'/fleet');
+    if (same && current) this.alert=harborAlert(p,now);
+    else if (scope!==this.home) this.alert=false;
+    if (scope!==this.home) {
+      this.home=scope;
+      this.alarm=this.watchTime=Number(this.alert);
+    }
+    this.wing.length=0;
+    const ground=this.bay.root.visible && !this.tactic;
+    this.powered=!ground || !same || p.online;
+    if (!same || !ground && !this.inOrbit) return;
+    if (!this.loading && !this.fittings) {
+      this.loading=true;
+      void import('./helionWatch').then(mod=>{this.fittings=mod;})
+        .catch(err=>console.warn('Harbor animation unavailable',err)).finally(()=>{this.loading=false;});
+    }
+    if (!ground) return;
+    for (const [id,m] of this.pool) {
+      const s=p.structs.get(id);
+      if (!s || s.typeId!==m.typeId) continue;
+      m.active=current && this.powered && s.built && s.online && !s.destroyed;
+      m.fx.uShade.value=!this.powered ? .32 : s.online ? .96 : .53;
+      m.body.material.emissiveIntensity=!this.powered ? .04 : s.online ? 1.55 : .38;
+      for (const jet of m.jets) jet.visible=m.air && m.active;
+      if (!this.board.view && current && onPatrol(p,s)) this.wing.push(m);
+      if (m.typeId===14 || m.typeId===15) {
+        const step=current?rigReading(p,s,now):undefined;
+        m.mode=rigMode(s,step,this.powered,this.alert);
+        m.meter?.(step?.progress ?? 0);
+      }
+    }
+  }
+
   release() {
     this.clear();
     this.board.dispose();
     this.bay.releaseMirror();
+    this.patrol?.dispose(); this.patrol=undefined;
+    this.weather?.dispose(); this.weather=undefined;
+    this.home='';
+    this.holding=this.inOrbit=this.alert=false;
+    this.watchTime=this.alarm=0;
     this.discard(this.pool);
     this.overlay?.dispose();
     this.overlay = undefined;
@@ -842,9 +894,22 @@ export class VoyageWorld {
   }
 
   update(dt:number,still:boolean) {
+    const ground=this.bay.root.visible && !this.tactic;
+    if (this.fittings && (ground || this.inOrbit)) {
+      this.patrol??=new this.fittings.HelionPatrol(this.harbor);
+      this.weather??=new this.fittings.HelionWatch(this.harbor);
+    }
+    const freeze=still || this.stale;
+    this.watchTime=freeze?Number(this.alert):clamp(this.watchTime+dt*(this.alert?1/1.45:-1/2.6),0,1);
+    this.alarm=THREE.MathUtils.smoothstep(this.watchTime,0,1);
+    const warning=ground || this.inOrbit ? this.alarm : 0;
+    this.sun.color.setHex(0xffc486).lerp(redSun,warning);
+    this.fill.color.setHex(0xc8e5ff).lerp(watchFill,warning);
+    this.sun.intensity=3.5+1.55*warning;
+    this.fill.intensity=2.3-.82*warning;
     this.t = still ? 0 : this.t+dt;
     const t = this.t;
-    if (this.bay.root.visible) this.bay.update(t,this.powered ? 1 : .03,this.alert,still);
+    if (this.bay.root.visible) this.bay.update(t,this.powered ? 1 : .03,warning,freeze);
     this.reticle.material.opacity = .58+.24*Math.cos(t*4);
     this.motes.position.set(Math.sin(t*.62),Math.cos(t*.46),Math.sin(t*.52));
     this.radar.rotation.set(.12*Math.sin(t*1.3),t*.46,.17);
@@ -878,20 +943,17 @@ export class VoyageWorld {
         m.root.rotation.z = m.typeId<8 ? .046+.036*Math.sin(time*.78) : 0;
         for (const jet of m.jets) if (jet instanceof THREE.Mesh) jet.scale.y=.59+.12*Math.sin(time*22);
       }
-      if (m.reactor) {
-        m.reactor.visible = m.working;
-        m.reactor.material.opacity = .66+.23*Math.sin(time*7);
-        for (let i=0;i<m.steam.length;i++) {
-          const cloud = m.steam[i];
-          cloud.visible = m.working;
-          const u = (t*.47+i/m.steam.length)%1;
-          cloud.position.set(-.43-u*u*.45,1.57+u*1.4,-.2+.045*Math.cos(4*time+i));
-          cloud.material.opacity = .27*(1-u);
-          cloud.scale.setScalar(.48+u);
-        }
-      }
+      if (ground && !m.building && this.fittings && (m.typeId===14 || m.typeId===15))
+        m.industry??=new this.fittings.HelionIndustry(m.body,m.typeId);
+      m.industry?.update(ground ? m.mode : 'off',time,freeze);
+      if (ground && m.active && this.fittings && [16,17,19,20,22].includes(m.typeId))
+        m.joints??=this.fittings.bearings(m.body,m.typeId);
+      m.joints?.pose(ground && m.active && !freeze?time:0,ground && m.active?warning:0);
     }
+    this.patrol?.update(this.wing,dt,freeze,this.holding || !!this.board.hover || !!this.selected,warning);
+    this.board.root.visible=!!this.board.view || this.open<1;
     this.compose(dt,still);
+    this.weather?.update(this.scene.background as THREE.Texture,t,warning,ground);
     this.board.update(this.camera,t,dt,still);
     if (this.overlay?.root.parent) this.overlay.update(this.camera,t,dt,still);
     this.projectPins();

@@ -358,8 +358,8 @@ export class VoyageScreen implements Screen {
     }
     this.navigate(path);
   };
-  private choose(tab:Tab, selected='', focus='') {
-    if ((tab==='home' || tab==='fleet') && !selected && !focus && this.p?.planet && this.p.fleet) {
+  private choose(tab:Tab, selected='', focus='', overview=false) {
+    if (!overview && (tab==='home' || tab==='fleet') && !selected && !focus && this.p?.planet && this.p.fleet) {
       void this.enterField(tab==='home'?'planet':'fleet'); return;
     }
     this.close();
@@ -434,6 +434,7 @@ export class VoyageScreen implements Screen {
     const layer=h('div',{class:'hl-world',
       onpointerdown:(e:PointerEvent)=>{
         if (e.button!==0 || !e.isPrimary) return;
+        this.world.holding=true;
         this.highlight('');
         pointer={x:e.clientX,y:e.clientY,id:e.pointerId,distance:0};
         layer.setPointerCapture(e.pointerId);
@@ -450,6 +451,7 @@ export class VoyageScreen implements Screen {
       },
       onpointerup:(e:PointerEvent)=>{
         if (pointer?.id!==e.pointerId) return;
+        this.world.holding=false;
         const tap=pointer.distance<6; pointer=undefined;
         if (!tap) return;
         if (this.hud.hidden) { this.hide(); return; }
@@ -459,7 +461,7 @@ export class VoyageScreen implements Screen {
         else if (this.focus && !this.station) this.choose(this.tab);
       },
       onpointerleave:()=>this.highlight(''),
-      onpointercancel:()=>{pointer=undefined;this.highlight('');},
+      onpointercancel:()=>{pointer=undefined;this.world.holding=false;this.highlight('');},
       ondblclick:()=>this.world.center(),
       onwheel:(e:WheelEvent)=>{if(!e.ctrlKey) this.world.dolly(e.deltaY);},
     });
@@ -509,10 +511,11 @@ export class VoyageScreen implements Screen {
         layerPads(p,'planet',defaultLayer(p,'planet',txq.jobs),txq.jobs).filter(x=>x.types.length).slice(0,3):[];
       this.world.show(p || null,lens,this.focus,worlds,open.map(pad=>({id:pad.id,label:'Slot '+(pad.slot+1),value:'Build',state:'open'})));
     }
+    const connected=p && currentReading(p);
+    this.world.observe(p,!!connected);
     this.paintBelt(p);
     this.placePins();
     const urgent=!!lead && ('urgent' in lead?lead.urgent:lead.priority>=90);
-    const connected=p && currentReading(p);
     const status=!p?'Linking':p.account<0?'Watching':wallet.unlocked?'Command':'Locked';
     const meters=p?[String(p.ore),formatDecimal(p.alpha,6)+' g',empire.charge(p).toLocaleString('en-US')]:[];
     const heading=JSON.stringify([!!field,operation?.title,status,connected,lens,p?.fleet?.locationId,p?.name,p?.planetId,p?.account,p?.readHeight,this.tab,meters,urgent,
@@ -699,6 +702,11 @@ export class VoyageScreen implements Screen {
       }).catch(()=>{if (aside.isConnected) aside.append(h('p',null,'Unable to read orders. Reopen to retry.'));});
     } else if (panel==='menu') {
       aside.append(tag(p && p.account>=0?'In command · '+this.id:'Watching · '+(this.id || 'Public network')));
+      if (p?.planet && ['active','0'].includes(p.planet.Planet.status))
+        aside.append(row('planet','Watch harbor','Hide controls · Tap to return',()=>{
+          this.choose('home','','',true);
+          this.hide();
+        },'watch-harbor'));
       if (p && p.account>=0) aside.append(route('base','Unit systems','Power, guards and positioning','/command/'+this.id));
       else if (wallet.active?.playerId) aside.append(route('base','Return to my bridge',wallet.active.playerId,'/live'));
       aside.append(row('key',wallet.state==='empty'?'Sign in or enlist':'Accounts','Choose the active commander',()=>this.vault()),
@@ -785,7 +793,7 @@ export class VoyageScreen implements Screen {
     this.root.querySelector('.hl-curtain')?.remove();
     this.hud.querySelector<HTMLButtonElement>('[data-k="'+CSS.escape(this.restore)+'"]')?.focus({preventScroll:true});
   };
-  private hide() { this.close(); this.hud.hidden=!this.hud.hidden; this.frame(); }
+  private hide() { this.close(); this.highlight(''); this.hud.hidden=!this.hud.hidden; this.frame(); }
   private keys=(e:KeyboardEvent)=>{
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.defaultPrevented || this.pending ||
         document.querySelector('.modal-back,.palette,.pal-back,.vault-back,.guide-back')) return;

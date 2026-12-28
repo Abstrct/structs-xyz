@@ -6,6 +6,24 @@ This example uses an isolated test commander. In play, the fleet, ore, visitors,
 
 ![The exact pad holds the chosen extractor. The other three sites remain open.](helion-field-build.jpg)
 
+## Watch the harbor
+
+On an active planet, open **Bridge menu → Watch harbor**. Drag to orbit, scroll to zoom and press **R** to recenter. Tap once, press **H** or press **Esc** to bring back the controls. You can then select a passing ship or a machine. Hovering over a hull slows the patrol for picking.
+
+![The extractor feeds its skip, the refinery vents and two home ships cross the channel](helion-patrol.jpg)
+
+**During a shift**, look for a cyan pilot light on a ready rig. Once a step starts, the extractor reels turn and the cutter throws ore into the skip. The refinery lights its furnaces in sequence, cycles coolant through the tanks and vents steam. The lamps on each pad show reported progress. A mint strip marks today's credit. A stroke of the cutter earns nothing on its own.
+
+**Look up** to see up to two visible, operational ships from your home fleet on patrol. They leave when the fleet sails. The flight path illustrates presence. Check **Fleet** to see actual defense assignments.
+
+![A visitor approaches from the right. The patrol turns, searchlights sweep the water and striped gates cover both rig outlets.](helion-watch.jpg)
+
+**When a visitor arrives**, the lights turn red, the tram stops, searchlights sweep the channel and the patrol turns to face the approach. A radar contact stands in for an unidentified hull. Stripes across a working rig mean submission is blocked. Watch for the gates to clear as the patrol resumes. An arrival alone tells you nothing about the visitor's intent. Select the contact to investigate.
+
+**When the grid fails**, the cutters, exhaust and patrol stop. Old rig reports cannot start a new animation. **Reduce motion** holds the scene still while preserving the warning colors, gate markings and formation.
+
+These images use a local test commander. [Live readings](../src/game/helionLife.ts) drive the same scene in play. Run `npm run build` and `STUDIO_DIST=dist npm run test:helion-life` for the [isolated browser playthrough](../scripts/studio/helionLife.mjs). With Chrome and FFmpeg installed, `STUDIO_DIST=dist npm run reel:helion-life` records a silent preview in `studio/reports/helion-life.mp4`.
+
 ## Reading the scene
 
 | What you select | What changes | What to check before committing | Reviewed message |

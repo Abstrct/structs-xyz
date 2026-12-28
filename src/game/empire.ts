@@ -51,6 +51,8 @@ export interface PlayerState {
   raid: WorkView | null;
   /** Each built extractor's and refinery's daily step, by struct id, and the day they are in. */
   steps: Map<string, ProductionView>;
+  /** A prior report was retained for inspection after a failed rig read. */
+  retainedSteps?: Set<string>;
   day: ProductionWindow | null;
   readAt: number;
   readHeight: number;
@@ -200,8 +202,15 @@ class Empire {
         target && P.fleetId ? lcd.raidWork(P.fleetId).catch(() => (prev?.raid?.planetId === target.Planet.id ? prev.raid : null)) : Promise.resolve(null),
       ]);
       const stepOf = new Map([...steps].map(([id, x]) => [id, x.production]));
+      const retainedSteps = new Set<string>();
       // A step that couldn't be read keeps its last answer, while its day lasts.
-      for (const s of mineNow) if (rigKind(s.type) && !stepOf.has(s.id)) { const old = prev?.steps.get(s.id); if (old && prev?.day && live.now() / 1000 < Number(prev.day.deadline)) stepOf.set(s.id, old); }
+      for (const s of mineNow) if (rigKind(s.type) && !stepOf.has(s.id)) {
+        const old = prev?.steps.get(s.id);
+        if (old && prev?.day && live.now() / 1000 < Number(prev.day.deadline)) {
+          stepOf.set(s.id, old);
+          retainedSteps.add(s.id);
+        }
+      }
       const day = [...steps.values()].map((x) => x.window).sort((a, b) => Number(b.height) - Number(a.height))[0]
         // No rig, no day to wait for the end of.
         ?? (mineNow.some((s) => s.built && rigKind(s.type)) ? prev?.day : null) ?? null;
@@ -214,7 +223,7 @@ class Empire {
         load: big(g.load), structsLoad: big(g.structsLoad), capacity: big(g.capacity), connectionCapacity: share,
         lastAction: num(g.lastAction),
         online: big(g.load) + big(g.structsLoad) <= big(g.capacity) + share,
-        planet, fleet, target, structs, builds, raid, steps: stepOf, day, readAt: Date.now(), readHeight: height,
+        planet, fleet, target, structs, builds, raid, steps: stepOf, retainedSteps, day, readAt: Date.now(), readHeight: height,
       };
       this.players.set(playerId, st);
       for (const [k, v] of this.owner) if (v === playerId) this.owner.delete(k);

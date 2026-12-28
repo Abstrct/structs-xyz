@@ -1,6 +1,22 @@
 import * as THREE from 'three';
 import { softwareGL } from '../core/engine';
 
+// The shared campaign sea never needs the mirror sampler.
+export const reflectedWave = /* glsl */ `
+      if (reflectionGain > 0. && reflectionPoint.w > .001) {
+        vec2 uv = .5 + .5*reflectionPoint.xy/reflectionPoint.w;
+        // The same swells break up the specular light and reflected geometry.
+        // Damp only the small ripples where a pixel spans multiple crests.
+        float ripple = wave / (1. + 9.*fwidth(q.y));
+        uv += vec2(.0014*swell + .001*ripple, .0027*swell + .006*ripple);
+        vec2 edge = min(uv, 1.-uv);
+        float grazing = pow(1. - clamp(angle,0.,1.), 3.);
+        float gain = reflectionGain * smoothstep(0.,.028,min(edge.x,edge.y));
+        vec3 light = texture2D(reflected,clamp(uv,0.,1.)).rgb;
+        c = mix(c,light*vec3(.81,.92,.97),gain*(.29+.57*grazing));
+      }
+`;
+
 /** One bounded reflection pass for the live port. Keep its projection with
  * the texture between captures so a moving camera doesn't slide the image. */
 export class HelionMirror {

@@ -72,18 +72,25 @@ const pierFragment = /* glsl */ `
       col *= .65 + .35*smoothstep(.29,.33,abs(p.z-3.6));
     }
     col += vec3(.0,.07,.09) * power * exp(-abs(p.y+.178)*32.) * (1.-smoothstep(1.79,1.9,r));
+    float sweep=.5+.5*cos(clock*3.1+abs(p.x)*1.5);
+    if (warning>0.) {
+      // Strip lights chase inward. Cast their glow across the loading dock.
+      float glow=exp(-abs(r-1.81)*2.7)+.7*exp(-abs(p.z-3.6)*2.5);
+      col=col*mix(vec3(1.),vec3(.98,.57,.79),warning)
+        +vec3(.58,.047,.009)*glow*(.26+.74*sweep)*warning;
+    }
     if (lamp > .5) {
       float pulse = pow(.5+.5*cos(clock*3.-p.z*5.+abs(p.x)*3.),6.);
       float brightness = lamp < 1.5 ? 1. :
         lamp < 2.5 ? .18 + pulse : .32 + .68*pow(.5+.5*sin(clock*3.+p.x),3.);
-      vec3 color = lamp > 2.5 ? mix(base,vec3(1.,.058,.008),warning) : base;
+      vec3 color = mix(base,vec3(1.,.037+.108*sweep,.009),warning);
       float supply = lamp > 2.5 ? max(power,warning) : power;
-      col = color * (.012 + supply*brightness*2.15);
+      col = color * (.012 + supply*mix(brightness*2.15,1.15+2.55*sweep*sweep,warning));
     }
     // Cool haze separates the shipping channel from the machinery.
     float farBank = smoothstep(3.,17.,-p.z);
     vec3 distant = mix(col,vec3(dot(col,vec3(.2126,.7152,.0722))),farBank*.58);
-    col = mix(distant,vec3(.071,.15,.307),.74*farBank);
+    col = mix(distant,mix(vec3(.071,.15,.307),vec3(.195,.041,.098),warning),.74*farBank);
     gl_FragColor = vec4(col,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -92,8 +99,8 @@ const pierFragment = /* glsl */ `
 
 // The sea surrounds the dock when orbiting the camera. Fade the distant
 // edge into the painted shore at low angles and skip the fade overhead.
-const waterFragment = /* glsl */ `
-  uniform float clock;
+const waterFragment = (mirror='') => /* glsl */ `
+  uniform float clock,warning;
   varying vec3 p;
   #ifdef HARBOR_MIRROR
     uniform sampler2D reflected;
@@ -118,21 +125,12 @@ const waterFragment = /* glsl */ `
     float glint = exp(-.09*pow(abs(q.x+q.y*.5-6.+.8*swell),2.));
     vec3 c = mix(vec3(.008,.086,.153), vec3(.016,.166,.33), smoothstep(4.,13.,radius));
     c += vec3(.048,.14,.18)*pow(.5+.5*wave,3.)*(1.-smoothstep(11.,27.,radius));
-    #ifdef HARBOR_MIRROR
-      if (reflectionGain > 0. && reflectionPoint.w > .001) {
-        vec2 uv = .5 + .5*reflectionPoint.xy/reflectionPoint.w;
-        // The same swells break up the specular light and reflected geometry.
-        // Damp only the small ripples where a pixel spans multiple crests.
-        float ripple = wave / (1. + 9.*fwidth(q.y));
-        uv += vec2(.0014*swell + .001*ripple, .0027*swell + .006*ripple);
-        vec2 edge = min(uv, 1.-uv);
-        float grazing = pow(1. - clamp(angle,0.,1.), 3.);
-        float gain = reflectionGain * smoothstep(0.,.028,min(edge.x,edge.y));
-        vec3 light = texture2D(reflected,clamp(uv,0.,1.)).rgb;
-        c = mix(c,light*vec3(.81,.92,.97),gain*(.29+.57*grazing));
-      }
-    #endif
+    ${mirror}
     c += vec3(1.45,.67,.18)*glint*(.15+pow(.5+.5*wave,5.));
+    if (warning>0.) {
+      float runway=exp(-abs(abs(q.x+wave*.27)-6.4)*1.32);
+      c=mix(c,c*vec3(1.03,.47,.69)+vec3(.73,.045,.003)*(.054+runway*(.38+.32*wave)),warning);
+    }
     gl_FragColor = vec4(c, 1.-fade);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -398,7 +396,7 @@ export class HelionBay {
     }));
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(360,360),new THREE.ShaderMaterial({
       defines:reflections?{HARBOR_MIRROR:1}:{},
-      uniforms:{clock:this.uniforms.clock,reflected:{value:null},reflectionGain:{value:0},
+      uniforms:{clock:this.uniforms.clock,warning:this.uniforms.warning,reflected:{value:null},reflectionGain:{value:0},
         reflectionMatrix:{value:new THREE.Matrix4()}}, transparent:true, depthWrite:false,
       vertexShader:`
         varying vec3 p;
@@ -414,27 +412,30 @@ export class HelionBay {
           gl_Position = projectionMatrix * viewMatrix * vec4(p,1.);
         }
       `,
-      fragmentShader:waterFragment,
+      fragmentShader:waterFragment(),
     }));
     sea.rotation.x=-Math.PI/2;
     sea.position.set(0,-.93,-6);
     this.root.add(quay,sea,halos);
     if (reflections) void import('./helionAir').then(({harborMist})=>{
-      this.root.add(harborMist(this.uniforms.clock));
+      this.root.add(harborMist(this.uniforms.clock,this.uniforms.warning));
     }).catch(()=>{/* An offline client can still play with the base sky. */});
-    if (reflections) void import('./helionMirror').then(({HelionMirror})=>{
+    if (reflections) void import('./helionMirror').then(({HelionMirror,reflectedWave})=>{
+      sea.material.fragmentShader=waterFragment(reflectedWave);
+      sea.material.needsUpdate=true;
       const mirror=this.mirror=new HelionMirror(sea);
       sea.onBeforeRender=(renderer,scene,camera)=>mirror.capture(renderer,scene,camera,this.uniforms.clock.value===0);
       sea.userData.releaseContext=()=>mirror.release();
     }).catch(()=>{/* The procedural sea remains available when offline. */});
   }
 
-  update(time:number,energy:number,alert:boolean,still:boolean) {
+  update(time:number,energy:number,alert:boolean|number,still:boolean) {
     const dt = THREE.MathUtils.clamp(time-this.last,0,.2);
     this.last = time;
-    if (!still) this.uniforms.rail.value += dt*.88*energy;
+    const warning=Number(alert);
+    if (!still) this.uniforms.rail.value += dt*.88*energy*(1-warning);
     this.uniforms.clock.value = still ? 0 : time;
     this.uniforms.power.value = energy;
-    this.uniforms.warning.value = alert ? 1 : 0;
+    this.uniforms.warning.value = warning;
   }
 }

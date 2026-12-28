@@ -82,7 +82,7 @@ async function bundle() {
     ['helion route', routeBytes('helion'), b.helionGzKB], ['live bridge', routeBytes('voyage'), b.liveGzKB],
     ['live operations', routeBytes('voyage','src/screens/helionOrders.ts'), b.operationsGzKB],
     ['interactive field', routeBytes('voyage','src/screens/helionField.ts','src/gfx/helionAir.ts','src/gfx/helionMirror.ts',
-      'src/gfx/helionFocus.ts','src/gfx/voyageTactics.ts'), b.fieldGzKB],
+      'src/gfx/helionFocus.ts','src/gfx/voyageTactics.ts','src/gfx/helionWatch.ts'), b.fieldGzKB],
     ['training', routeBytes('battle/battle'), b.trainingGzKB], ['turn', routeBytes('battle/turn'), b.turnGzKB],
     ['sunrise route', routeBytes('sunrise'), b.sunriseGzKB], ['all', totalGz, b.totalGzKB],
     ['lobby', routeBytes('lobby/lobby'), b.lobbyGzKB], ['command', routeBytes('command'), b.commandGzKB],

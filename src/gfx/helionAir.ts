@@ -3,10 +3,10 @@ import * as THREE from 'three';
 /** A shallow volume over the shipping channel. The front faces of the box
  * bound raster work and let opaque ships occlude the mist. Integrate along
  * the actual view ray so the shafts stay in the harbor during camera drags. */
-export function harborMist(clock:THREE.IUniform<number>) {
+export function harborMist(clock:THREE.IUniform<number>,warning:THREE.IUniform<number>) {
   const mist=new THREE.Mesh(new THREE.BoxGeometry(36,6,10),new THREE.ShaderMaterial({
     transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
-    uniforms:{clock}, vertexShader:`
+    uniforms:{clock,warning}, vertexShader:`
       varying vec3 edge;
       void main() {
         edge=(modelMatrix*vec4(position,1.)).xyz;
@@ -14,7 +14,7 @@ export function harborMist(clock:THREE.IUniform<number>) {
       }`,
     fragmentShader:`
       varying vec3 edge;
-      uniform float clock;
+      uniform float clock,warning;
       // The three gaps under the upper rail of the solar collector.
       float band(float y,float low,float high,float penumbra) {
         return smoothstep(low-penumbra,low+penumbra,y)*(1.-smoothstep(high-penumbra,high+penumbra,y));
@@ -37,7 +37,8 @@ export function harborMist(clock:THREE.IUniform<number>) {
           light+=density*band(p.z,-10.1,-6.2,1.1)*window*smoothstep(-.4,1.6,drop)*(1.-smoothstep(4.,14.,drop));
           haze+=density*exp(-max(p.y,0.)*.92);
         }
-        vec3 scatter=vec3(.006,.021,.036)*haze+vec3(.15,.076,.027)*light;
+        vec3 scatter=mix(vec3(.006,.021,.036),vec3(.042,.007,.012),warning)*haze
+          +mix(vec3(.15,.076,.027),vec3(.16,.022,.005),warning)*light;
         gl_FragColor=vec4(scatter*(len/12.),1.);
       }`,
   }));
