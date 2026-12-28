@@ -51,16 +51,17 @@ The [studio](STUDIO.md) measures independent gzip sizes of production JavaScript
 | Shell plus training | — | 526 | 528 |
 | Shell plus Turning Point | — | 460 | 464 |
 | Shell plus droid bay | — | 449 | 464 |
-| Shell plus Homeworld | — | 463 | 464 |
-| Shell plus War Table | — | 422 | 424 |
+| Shell plus Homeworld | — | 464 | 464 |
+| Shell plus War Table | — | 423 | 424 |
 | Shell plus Guild Watch | — | 443 | 448 |
 | Shell plus Trade | — | 424 | 456 |
 | Shell plus Trade and Fleet Depot | — | 467 | 480 |
 | Shell plus Black Sunrise | — | 426 | 428 |
 | Shell plus the largest Mastery drill | — | 433 | 440 |
-| All chunks together | 841 | 1095 | 1096 |
+| All chunks together | 841 | 1100 | 1102 |
 | Cover art and wordmark | — | 140 | 144 |
 | Homeworld artwork | — | 147 | 152 |
+| Your Shift artwork | — | 137 | 152 |
 | War Table artwork | — | 61 | 152 |
 | Last Light artwork | — | 101 | 152 |
 | Landfall / Sortie / Shipyard artwork | — | 126 / 98 / 147 | 152 each |
@@ -68,6 +69,8 @@ The [studio](STUDIO.md) measures independent gzip sizes of production JavaScript
 The starting commit exceeded the older 420 KiB shell and 760 KiB aggregate caps. The initial redesign brought the shell limit to 392 KiB and the aggregate to 864. Landfall raised the aggregate limit to 900 KiB, Guild Watch to 932 KiB and Homeworld to 944 KiB. [Turning Point](TURNING-POINT.md) added 28 KiB. [Guild Campaigns](WAR-TABLE.md) added 32 KiB, The Living War 24 KiB and Struct Mastery 52 KiB.
 
 The [model and inspection work](3D.md), shipyard and [notification feed](NOTIFICATIONS.md) add 16 KiB of aggregate allowance. Turning Point and Black Sunrise share the updated hulls. Their route limits rose by 8 and 4 KiB respectively. Shell, image, triangle and draw-call limits stayed fixed.
+
+[Your Shift](LIVING-GALAXY.md) adds 6 KiB to the combined allowance. The existing shell, cold route and scene limits still apply. The radio loads the report module separately. The new hangar painting loads when you open the report.
 
 A sequential Chrome pass on this Mac measured 59–60 fps on the base, hangar, Trade, shipyard and training views at desktop, 640×480 and phone sizes. A parallel full-suite run had ten frame-rate warnings. Treat these numbers as lab measurements. The studio also measures the separate cost of the 3D scene.
 

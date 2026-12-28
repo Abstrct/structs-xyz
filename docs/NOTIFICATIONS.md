@@ -13,7 +13,7 @@ The review found 213 direct calls to `toast()` across 47 source files and 22 cal
 | Direct message or mention outside the room you’re viewing | Attention | A **Review** entry names the sender and opens Comms. Ordinary conversation stays in chat. |
 | Successful orders, proof receipts, production steps, promotions, lessons, missions, restored power or shields, enemy withdrawal | Update | A mint dot signals unread results. The Queue and service record retain the details. |
 | Sampled public battles or activity around a pinned commander outside your control | Ambient | A feed entry with no badge or warning. Open a replay or profile at your convenience. |
-| Campaign replies, colony decisions and guild handoffs | Station badge | New transmissions light **Homeworld → Briefing**. Guild Watch keeps its station inbox. Open either when ready to make a decision. |
+| Campaign replies, colony decisions and guild handoffs | Station badge | New transmissions light **Homeworld → [Your Shift](LIVING-GALAXY.md)**. Guild Watch keeps its station inbox. Open either when ready to make a decision. |
 | Copy, validation, an immediate blocked action or a local confirmation | Current interaction | One short message near the edge. An ordinary success leaves an actionable warning in place. |
 | Countdown, overtime, knockout and battle result | Combat cue | The active battle can take centre stage. The next cue replaces the previous one. |
 | Signing, spending, accepting a shared campaign or taking another consequential action | Explicit decision | The relevant review screen owns consent. Feed buttons only open destinations. They never sign, retry or accept an order. |

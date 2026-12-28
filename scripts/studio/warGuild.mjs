@@ -1,5 +1,7 @@
 /** Offline Guild Campaigns round trip. Test-only joined Matrix room, no
- * account keys. Install the hook only in a temporary production build. */
+ * account keys. Install the hook only in a temporary production build.
+ * STUDIO_SHIFT_ONLY=1 runs the returning pilot fixture on its own.
+ * STUDIO_WAR_ONLY=390 restricts the run to the touch profile. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -48,10 +50,172 @@ function installLobby(comms, newRoom) {
   });
 }
 
-async function play(base, view) {
+// A returning commander. Use catalogue-backed units, actual slot data and
+// the game's own observation writer, so the UI has to derive the changes.
+function returnToHelion(typeOf, saveHome) {
+  const p = window.lobby.pilot, w = p.planet.Planet, fleet = p.fleet;
+  const slots = () => ({ space:['',''], air:['',''], land:['',''], water:['',''] });
+  Object.assign(w, slots());
+  Object.assign(fleet, slots(), { commandStruct:'5-1', locationType:'planet', status:'away', locationId:'2-44' });
+  const unit = (typeId, ambit, slot, online) => {
+    const type = typeOf(typeId), board = type.category === 'planet' ? w : fleet;
+    const id = '5-' + typeId;
+    p.structs.set(id, { id, type, typeId, locationType:type.category, locationId:board.id, ambit,
+      slot, health:type.maxHealth, built:true, online, defenders:[] });
+    if (type.slotBound) board[ambit][slot] = id;
+    if (online) p.structsLoad += BigInt(type.passiveDraw);
+  };
+  unit(1, 'space', 0, true);
+  unit(3, 'space', 1, true);
+  unit(14, 'water', 0, false);
+  unit(15, 'land', 0, false);
+  unit(19, 'land', 1, true);
+  p.connectionCapacity = 3000000n;
+  p.day = { deadline:String((Math.floor(Date.now()/86400000)+1)*86400), rules:{ mineSteps:3, refineSteps:6 } };
+  for (const [structId, kind, progress, required] of [['5-14',1,2,3],['5-15',2,5,6]]) {
+    p.steps.set(structId, { structId, playerId:p.playerId, planetId:p.planetId, kind, progress,
+      nextStep:progress + 1, required, solvedToday:kind === 1 });
+  }
+  Object.assign(p, { ore:7, readAt:Date.now()-7*3600000, readHeight:820 });
+  saveHome(p);
+  Object.assign(p, { ore:6, alpha:1000000n, readAt:Date.now(), readHeight:5000 });
+  Object.assign(fleet, { status:'onStation', locationId:w.id });
+  Object.assign(w, { locationListStart:'9-51', locationListCount:'1' });
+}
+
+// A separate, empty browser profile. The scout posted while Mira was away.
+// No post, room join or live order should be necessary to find the request,
+// follow it, or review the next shift's answer after a busy night in Chat.
+async function checkShift(base, { read, tap, key, wait, receive, saved, shot }) {
+  const world = '2-42', at = Date.now() - 6 * 3600000;
+  const call = { id:'request', at, world, role:'scout', author:'Astrid',
+    request:'maker', note:'Which escort can cover the sky?' };
+  const op = { id:'northstar', title:'North Star', goal:'Check the escort before launch',
+    emblem:7, world, at, entries:[call] };
+  const message = campaign => 'Guild Watch · War Table · ' + campaign.title + '\n' + base + '/war' + encodeOp(campaign);
+  const busyNight = after => read(`(() => {
+    for (let i=1; i<=110; i++) lobby.receive('Chatter '+i, {ts:${after}+i*30000});
+  })()`);
+  const crew = '.lf .hw-shift-crew', card = '.hw-story[data-kind=incoming]';
+  const home = async () => {
+    await read("void __structs.navigate('/command')");
+    await wait("$('.lf [data-k=hw-brief]')?.offsetWidth && !$('.lf [data-k=hw-brief]').disabled");
+    assert.equal(await read("!!$('.hw-transmission')"), false, 'Homeworld was interrupted');
+  };
+  const open = async (label, entry) => {
+    await wait("$('.lf .hw-shift-crew')?.offsetWidth");
+    const summary = await read("$('.lf .hw-shift-crew').textContent");
+    assert.ok(summary.includes(entry.author) && summary.includes(op.title), summary);
+    await shot(label + '-planet');
+    await tap(crew);
+    await wait("$('.hw-story[data-kind=incoming]')?.offsetWidth");
+    const text = await read("$('" + card + "').textContent");
+    assert.match(text, /North Star/i);
+    assert.ok(text.includes(entry.note), text);
+    assert.equal(await read("$('.hw-sheet').scrollWidth > $('.hw-sheet').clientWidth + 1"), false, 'Shift overflow');
+    assert.equal(await read("!!$('.hw-sheet [data-k=hw-earlier]')?.offsetWidth"), false, 'Offered history without a room cursor');
+    await shot(label);
+    if (entry === call) {
+      const history = await read("$('.hw-history')?.textContent");
+      for (const change of ['Fleet back home', 'Visiting fleets · 0 → 1', 'Ore held · 7 → 6', 'Alpha +1'])
+        assert.ok(history?.includes(change), 'Missing ' + change + ' in ' + history);
+      assert.deepEqual(await read("[...document.querySelectorAll('.hw-story')].map(e => e.dataset.k || e.dataset.kind)"),
+        ['hw-lead-orbit','incoming','hw-lead-refine'], 'Urgent orbit, crew request and final step must all be reachable');
+      assert.match(await read("$('.hw-story[data-k=hw-lead-orbit]').textContent"), /6 ore exposed/i);
+      assert.match(await read("$('.hw-story[data-k=hw-lead-refine]').textContent"), /6 of 6/i);
+    }
+    // A hidden history button must not trap keyboard users on the final card.
+    const focus = "[...document.querySelectorAll('.hw-sheet button:enabled')].filter(e=>e.offsetWidth)";
+    const count = await read(focus + '.length');
+    const start = await read(focus + ".indexOf($('" + card + "'))");
+    assert.ok(count >= 2 && start >= 0 && await read("document.activeElement === $('" + card + "')"));
+    for (let i=1; i<=count; i++) {
+      await key('Tab');
+      assert.equal(await read(focus + '.indexOf(document.activeElement)'), (start+i)%count, 'Shift keyboard loop');
+    }
+  };
+  const preview = async (campaign, prior) => {
+    await tap(card);
+    await wait("location.pathname.endsWith('/war/inbox') && $('.wt-dialog .wt-follow')?.offsetWidth");
+    assert.equal(await read('location.hash'), encodeOp(campaign));
+    assert.deepEqual(await saved(), prior, 'Preview saved an unconfirmed copy');
+  };
+  const reject = async prior => {
+    await tap('.wt-follow');
+    await wait("$('.wt-dialog[data-library]') && !$('.wt-follow')");
+    assert.match(await read("$('.wt-dialog [role=alert]').textContent"), /changed/);
+    assert.deepEqual(await saved(), prior, 'Stale preview updated the campaign');
+  };
+  const empty = await saved();
+  assert.deepEqual(empty, []);
+  await read("window.returnToHelion()");
+  await receive(message(op), { ts:at });
+  await busyNight(at);
+  await home();
+  await open('first-shift', call);
+  await preview(op, empty);
+  await read('void (lobby.comms.session = { ...lobby.comms.session })');
+  await reject(empty);
+  await wait("$('.wt-incoming')?.offsetWidth");
+  await tap('.wt-incoming');
+  await tap('.wt-follow');
+  await wait("!$('.wt-dialog') && location.pathname.endsWith('/war/northstar/request')");
+  const followed = await saved();
+  assert.notDeepEqual(followed, empty);
+
+  const design = { id:'design', at:at + 3600000, world, role:'maker', author:'Tunde', parent:call.id,
+    hull:3, layer:'space', request:'pilot', note:'Can a fighter cover us? Test the approach.' };
+  const reply = { ...op, entries:[call, design] };
+  await receive(message(reply), { sender:'@tunde:chat.invalid', id:'$design', ts:design.at });
+  await busyNight(design.at);
+  await home();
+  await open('next-shift', design);
+  await preview(reply, followed);
+  // The room can change between deciding to review and accepting.
+  await read("void Object.assign(lobby.room.timeline.find(m=>m.id==='$design'), {kind:'redacted', body:''})");
+  await reject(followed);
+
+  // A new sync may have loaded just the last 40 messages. Reaching back
+  // should require an explicit tap and stop when the call is recovered.
+  const earlier = { ...op, id:'morning', title:'Morning patrol',
+    entries:[{ ...call, request:'captain', note:'Can we leave orbit?' }] };
+  await read(`(() => {
+    const {room, comms} = lobby;
+    room.timeline = room.timeline.slice(-40);
+    room.prevBatch = 'older';
+    room.reachedStart = false;
+    room.rev++;
+    comms.chat.rooms.set(room.id, room);
+    lobby.pages = [];
+    comms.api = async (method, path, {query}) => {
+      lobby.pages.push({method,path,query});
+      return { end:'earlier', chunk:[{ type:'m.room.message', sender:'@astrid:chat.invalid',
+        event_id:'$morning', origin_server_ts:${at},
+        content:{ msgtype:'m.text', body:${JSON.stringify(message(earlier))} } }] };
+    };
+  })()`);
+  await home();
+  await tap('.lf [data-k=hw-brief]');
+  await wait("$('.hw-sheet [data-k=hw-earlier]')?.offsetWidth");
+  assert.deepEqual(await read('lobby.pages'), [], 'Read older messages before the player asked');
+  await tap('.hw-sheet [data-k=hw-earlier]');
+  await wait("$('.hw-story[data-kind=incoming]')?.textContent.includes('Morning patrol')");
+  const pages = await read('lobby.pages');
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].method, 'GET');
+  assert.equal(pages[0].path, '/v3/rooms/!guild%3Achat.invalid/messages');
+  assert.equal(pages[0].query.from, 'older');
+  assert.equal(pages[0].query.dir, 'b');
+  assert.ok(pages[0].query.limit > 0 && pages[0].query.limit <= 50);
+  await shot('catch-up');
+  await preview(earlier, followed);
+  assert.deepEqual(await read('[lobby.sent.length,scoutWorld.writes,__structs.txq.jobs.length]'), [0,0,0]);
+}
+
+async function play(base, view, shift = false) {
   const b = await openBrowser(view, { siteBase: base,
-    init: '(' + offline + ')();(' + scoutFixture + ')();',
-    flags: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });
+    init: "localStorage.setItem('structs.muted','1');(" + offline + ')();(' + scoutFixture + ')();',
+    flags: ['--mute-audio', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });
   const read = expr => b.evaluate('(() => {const $=q=>document.querySelector(q), incoming=[...document.querySelectorAll(".wt-incoming")];return (' + expr + ');})()');
   const wait = async expr => {
     for (const end = Date.now() + 24000; Date.now() < end; await sleep(60)) {
@@ -71,9 +235,12 @@ async function play(base, view) {
     } else for (const type of ['mousePressed','mouseReleased'])
       await b.send('Input.dispatchMouseEvent', { type, ...pt, button:'left', clickCount:1 });
   };
+  async function key(code) {
+    for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent', { type, key:code, code });
+  }
   async function dismiss() {
     if (!await read("!!$('.wt-dialog')")) return;
-    for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape' });
+    await key('Escape');
     await wait("!$('.wt-dialog')");
   }
   const saved = () => read('Object.keys(localStorage).filter(k=>k.startsWith(' + JSON.stringify(libraryKey('')) + ')).map(k=>localStorage.getItem(k))');
@@ -99,6 +266,13 @@ async function play(base, view) {
     await b.send('Network.setBlockedURLs', { urls: ['https://*', 'ws://*', 'wss://*'] });
     await b.send('Page.navigate', { url: base + '/galaxy' });
     await wait("!$('#boot') && !!window.__structs?.screens().galaxy");
+    if (shift) {
+      await read('window.installLobby()');
+      await checkShift(base, { read, tap, key, wait, receive, saved, shot });
+      assert.deepEqual(b.problems, []);
+      console.log(view.w, '· Your Shift discovered an unfollowed call and a later reply after 110 messages each. Earlier history on demand. Stale reviews blocked. No posts or orders.');
+      return;
+    }
     await read("window.installLobby(), void __structs.navigate('/war')");
     await wait("$('.war')?.offsetWidth");
     const { op, url } = await share();
@@ -269,6 +443,9 @@ async function play(base, view) {
     assert.equal(await read('scoutWorld.writes + __structs.txq.jobs.length'), 0);
     assert.deepEqual(b.problems, []);
     console.log(view.w, '· One post, stale reviews blocked, Homeworld handoff and personal campaign debrief passed offline.');
+  } catch (error) {
+    await shot(shift ? 'shift-failed' : 'failed').catch(() => {});
+    throw error;
   } finally { await b.close(); }
 }
 
@@ -279,12 +456,20 @@ try {
   await build({ logLevel: 'warn', build: { outDir, emptyOutDir: true },
     plugins: [{ name: 'war-guild-fixture', transform(code, id) {
       if (!id.endsWith('/src/main.ts')) return;
-      return code + '\nimport { newRoom } from "./chat/model";\nwindow.installLobby = () => (' + installLobby + ')(comms, newRoom);';
+      return code + '\nimport { newRoom } from "./chat/model";\nwindow.installLobby = () => (' + installLobby + ')(comms, newRoom);' +
+        '\nimport { typeOf } from "./data/catalogue"; import { saveHome } from "./game/homeworld";' +
+        '\nwindow.returnToHelion = () => (' + returnToHelion + ')(typeOf, saveHome);';
     } }] });
   const site = await serveSite();
   try {
     assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(new URL(site.base).hostname));
-    await play(site.base, { w:1440, h:900 });
-    await play(site.base, { w:390, h:844, mobile:true });
+    const widths = (process.env.STUDIO_WAR_ONLY || '1440,390').split(',').map(Number);
+    const views = [{ w:1440, h:900 }, { w:390, h:844, mobile:true }, { w:320, h:568, mobile:true },
+      { w:844, h:390, mobile:true }, { w:640, h:480 }];
+    assert.ok(widths.every(w => views.some(v => v.w === w)), 'Unknown STUDIO_WAR_ONLY viewport');
+    for (const view of views.filter(v => widths.includes(v.w))) {
+      await play(site.base, view, true);
+      if (process.env.STUDIO_SHIFT_ONLY !== '1') await play(site.base, view);
+    }
   } finally { await site.close(); }
 } finally { rmSync(outDir, { recursive:true, force:true }); }

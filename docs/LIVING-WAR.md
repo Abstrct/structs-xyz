@@ -36,8 +36,9 @@ When replying, use the optional **Credit** field to tell the author what their r
 
 ![Mira returns to a follow-up from Ana and one ore at home in a test profile](living-war-briefing.jpg)
 
-New signals light the radio on arrival or while you play. Open **Homeworld → Briefing** when you’re ready to review up to three decisions from your followed campaigns and your colony. Dismiss the briefing to stay on the planet, or choose a transmission.
+New signals light the radio on arrival or while you play. Open [**Your Shift**](LIVING-GALAXY.md) on Homeworld to see what changed at home and who needs help. Alongside your followed campaigns you can see one open call from a guild campaign you haven’t joined yet.
 
+- **Preview call** shows the guild post, the callsign asking for help and the station they need. **Follow campaign** saves a local copy and takes you to the request on the map. Answer at that station, then choose **Share** when you want the crew to see your work.
 - **Review copy** checks an incoming guild snapshot. Review before merging. A retracted message or a changed session cancels acceptance from the lobby.
 - **Answer call** opens the relevant dispatch on the map.
 - **See impact** follows the replies to the work you logged on this device. You can return to older exchanges through **War Table → Calls → Your impact**, including replies in archived campaigns.
@@ -48,7 +49,9 @@ The **Operation debrief** follows one thread. Branch buttons open alternate repl
 
 ### What the game knows
 
-The client reads local history and up to ten distinct campaign snapshots in the last 100 loaded messages of the joined guild lobby. Other players have to share their copies. An incomplete history can miss work. Callsigns, timestamps, credit and old observations are player reports. No replies are inferred from nearby network events. A direct reply can quote the author’s effect on a plan. Later replies are follow-ups.
+Your Shift reads local history and up to 24 distinct campaign snapshots among the latest 500 loaded messages of your joined guild lobby. **Check earlier calls** can load older messages on demand [within those limits](WAR-TABLE.md#hand-over-the-watch). The crew has to share their copies. An incomplete history can miss work.
+
+Callsigns, timestamps, credit and old observations are player reports. No replies are inferred from nearby network events. A direct reply can quote the author’s effect on a plan. Later replies are follow-ups.
 
 The browser separates guests, commanders and endpoints. Clearing local storage can erase progress and attribution. Shared copies never carry your local authorship marks. No assignment reserves a slot, tracks someone’s presence, builds a ship, moves a fleet or signs a transaction. Use fresh reads and the existing order review for live action. No changes to `structsd` are needed.
 

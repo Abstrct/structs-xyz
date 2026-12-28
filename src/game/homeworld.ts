@@ -2,6 +2,7 @@ import { LCD_URL } from '../chain/lcd';
 import { confirmBox, toast } from '../core/dom';
 import { txq, type TxJob } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
+import { typeOf } from '../data/catalogue';
 import { act } from './actions';
 import { formatDecimal } from './economy';
 import { empire, type PlayerState } from './empire';
@@ -9,7 +10,7 @@ import { ordersFor } from './landfall';
 import { checkFleet } from './targets';
 
 const planet = /^2-[1-9]\d*$/;
-function position(p: PlayerState) {
+export function homePosition(p: PlayerState) {
   const w = p.planet?.Planet, f = p.fleet;
   return p.account >= 0 && /^1-[1-9]\d*$/.test(p.playerId) &&
     w?.id === p.planetId && planet.test(p.planetId) && w.owner === p.playerId &&
@@ -17,10 +18,15 @@ function position(p: PlayerState) {
     planet.test(f.locationId) && (f.locationId === w.id ? f.status === 'onStation' : f.status === 'away');
 }
 
+export function visitorCount(p: PlayerState) {
+  const w = p.planet?.Planet;
+  return Math.max(w?.locationListStart ? 1 : 0, Number(w?.locationListCount || 0));
+}
+
 /** A return is an ordinary uncharged fleet move. The home planet's visitor
  * limit applies to other fleets, never its own. */
 export function recallReason(p: PlayerState, jobs: TxJob[]): string {
-  if (!position(p) || !['active', '0'].includes(p.planet!.Planet.status)) return 'Check your home and fleet.';
+  if (!homePosition(p) || !['active', '0'].includes(p.planet!.Planet.status)) return 'Check your home and fleet.';
   const f = p.fleet!;
   if (f.status !== 'away') return 'Fleet already home.';
   if (ordersFor(p, jobs).some(j => j.msgs.some(m => /\.(MsgFleetMove|MsgPlanetExplore)$/.test(m.typeUrl))))
@@ -82,6 +88,15 @@ interface Reading {
   visitors: number;
   ore: number;
   alpha: string;
+  powered?: boolean;
+  building?: string[];
+  progress?: Record<string, number>;
+}
+
+/** An arrival is a comparison of two observations, never a transaction receipt. */
+export interface Arrival {
+  from: number; fromHeight: number; at: number; height: number;
+  lines: string[]; commissioned: string[]; returned: boolean;
 }
 
 function valid(r: Reading) {
@@ -93,37 +108,58 @@ function valid(r: Reading) {
 
 // Two local readings establish a difference. Only a receipt could explain
 // what caused it, including who took ore or whether an away fleet won.
-function record(p: PlayerState, compare: boolean): string[] {
+function record(p: PlayerState, compare: boolean): Arrival | undefined {
   // A live refresh in a background tab was never seen by its commander.
-  if (globalThis.document?.hidden || !position(p)) return [];
+  if (globalThis.document?.hidden || !homePosition(p)) return;
   const w = p.planet!.Planet;
+  const units = [...p.structs.values()].filter(s => !s.destroyed &&
+    (s.locationId === p.planetId || s.locationId === p.fleetId));
+  const steps = [...p.steps.values()].filter(s => s.playerId === p.playerId &&
+    s.planetId === p.planetId && (s.kind === 1 || s.kind === 2) &&
+    Number.isSafeInteger(s.progress) && s.progress >= 0 && s.progress <= s.required &&
+    units.some(r => r.id === s.structId && r.typeId === s.kind + 13 && r.built));
   const next: Reading = {
     height: p.readHeight, at: p.readAt, fleet: p.fleetId, location: p.fleet!.locationId,
-    visitors: Math.max(w.locationListStart ? 1 : 0, Number(w.locationListCount || 0)),
+    visitors: visitorCount(p),
     ore: p.ore, alpha: String(p.alpha),
+    powered: p.online, building: units.filter(s => s.materialized && !s.built).map(s => s.id).sort(),
+    progress: Object.fromEntries(steps.map(s => [s.structId, s.progress])),
   };
-  if (!valid(next)) return [];
+  if (!valid(next)) return;
   const key = 'xyz.home.v1:' + LCD_URL + ':' + p.playerId + ':' + p.planetId;
   const encoded = JSON.stringify(next);
   let old: Reading | undefined;
   try {
     const raw = localStorage.getItem(key);
-    if (raw === encoded) return [];
+    if (raw === encoded) return;
     if (raw) old = JSON.parse(raw);
   } catch { /* missing or unreadable baseline */ }
   if (old && !valid(old)) old = undefined;
-  if (old && (old.at > next.at || old.height > next.height)) return [];
+  if (old && (old.at > next.at || old.height > next.height)) return;
   try { localStorage.setItem(key, encoded); } catch { /* private or full storage */ }
-  if (!compare || !old || old.height === next.height) return [];
+  if (!compare || !old || old.height === next.height) return;
   const lines: string[] = [];
+  const returned = old.fleet === next.fleet && old.location !== w.id && next.location === w.id;
   if (old.fleet === next.fleet && old.location !== next.location)
     lines.push(next.location === w.id ? 'Fleet back home' : 'Fleet now at ' + next.location);
   if (old.visitors !== next.visitors) lines.push('Visiting fleets · ' + old.visitors + ' → ' + next.visitors);
+  if (typeof old.powered === 'boolean' && next.powered !== old.powered)
+    lines.push(next.powered ? 'Power restored' : 'Grid offline');
+  const building = new Set(Array.isArray(old.building) ? old.building.slice(0,64) : []);
+  const completed = units.filter(s => s.built && building.has(s.id));
+  if (completed.length) lines.push(completed.length === 1 ?
+    (typeOf(completed[0].typeId)?.type || 'Struct') + ' built' : completed.length + ' builds complete');
   if (old.ore !== next.ore) lines.push('Ore held · ' + old.ore + ' → ' + next.ore);
   const delta = BigInt(next.alpha) - BigInt(old.alpha);
   if (delta) lines.push('Alpha ' + (delta > 0n ? '+' : '') + formatDecimal(delta, 6));
-  return lines.slice(0, 3);
+  for (const s of steps) {
+    const last = old.progress?.[s.structId];
+    if (typeof last === 'number' && Number.isSafeInteger(last) && last >= 0 && last !== s.progress)
+      lines.push((s.kind === 1 ? 'Extractor' : 'Refinery') + ' · ' + last + ' → ' + s.progress + ' steps');
+  }
+  if (lines.length) return { from:old.at, fromHeight:old.height, at:next.at, height:next.height,
+    lines, commissioned:completed.map(s => s.id), returned };
 }
 
-export const observeHome = (p: PlayerState) => record(p, true);
+export function observeHome(p: PlayerState) { return record(p, true); }
 export function saveHome(p: PlayerState) { record(p, false); }

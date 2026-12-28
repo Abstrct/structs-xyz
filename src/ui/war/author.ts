@@ -286,7 +286,7 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
     planet.oninput = () => change(role);
     change(initial, report);
   }
-  const save = btn('save', request ? 'Log call' : 'Log dispatch', 'check', async () => {
+  const save = btn('save', request ? 'Log call' : answering ? 'Save reply locally' : 'Log dispatch', 'check', async () => {
     try {
       if (!fake && !validId(world(), '2-')) throw Error('Enter a planet ID such as 2-42.');
       const e: Entry = { id: uid(), at: Math.max(Date.now(), (op.entries.at(-1)?.at || 0) + 1),
@@ -341,6 +341,7 @@ export function compose(table: Table, parent?: Entry, initial: Station = 'scout'
   detail.push(flight);
   if (parent && !request) detail.push(field('Credit ' + parent.author, credit));
   const dialog = table.modal(title, header, field('Callsign', author),
-    ...answering ? [] : [where], ...detail, field(request ? 'What do you need?' : 'Dispatch', note), save);
+    ...answering ? [] : [where], ...detail, field(request ? 'What do you need?' : 'Dispatch', note),
+    text('Only your copy changes. Choose Share to send it to the crew.'), save);
   dialog.addEventListener('wt-close', () => pending?.abort(), { once: true });
 }

@@ -44,7 +44,9 @@ Select **Crew** or the title to see whose work prompted a response. Open a calls
 
 If you already have a joined guild lobby in Chat, **Review guild post** shows the player, guild and room before sending. The lobby can be public. Changing the session, commander or room during review cancels the send. The War Table uses existing Matrix messages and public game reads. It never signs a transaction, issues a fleet order, joins a room or changes structsd.
 
-**Campaigns** shows up to ten distinct snapshots from the last 100 loaded lobby messages. You can also paste a link. Review the new dispatches and choose **Follow campaign** or **Merge**. The merge keeps independent replies and refuses rewritten entries or a changed objective. A reply to a dispatch you logged on this device takes you straight to that exchange. Share the merged copy to bring the next shift up to date.
+**Campaigns** and [Your Shift](LIVING-WAR.md#come-home) look for up to 24 distinct campaign snapshots among the latest 500 loaded guild lobby messages. When the lobby has more history and there’s room in that window, **Check earlier calls** requests up to four pages of 50 events each. It stops at the first page with another snapshot. You can also paste a campaign link directly into **Campaigns**.
+
+Review the new dispatches and choose **Follow campaign** or **Merge**. The merge keeps independent replies and refuses rewritten entries or a changed objective. A reply to a dispatch you logged on this device takes you straight to that exchange. If the crew needs your station, choose **Answer** or **Fly the order**. Save the reply locally and use **Share** to bring the next shift up to date. The **Posted** label appears after a successful lobby post.
 
 ### What persists
 

@@ -139,6 +139,7 @@
 .wt-dialog :is(.wt-start,.wt-save) { width:100%; }
 .wt-dialog :is(.wt-btn,.wt-kicker) { white-space:normal; overflow-wrap:anywhere; }
 .wt-dialog .wt-btn { min-height:44px; }
+.wt-dialog :is(.wt-preview,.wt-follow) { flex:auto; gap:6px; padding-inline:10px; }
 .wt-dialog .wt-btn span { white-space:normal; padding-block:4px; }
 .wt-dialog .wt-kicker { color:var(--ice); }
 .wt-dialog .wt-line { min-width:0; flex:1; display:block; }
@@ -162,6 +163,10 @@
 .wt-list,.wt-roll { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
 .wt-record .wt-crest { width:36px; }
 .wt-dialog .wt-record p { font-size:14px; }
+.wt-dialog .wt-caution { margin-top:6px; font-size:13px; color:var(--mist); }
+.wt-dialog .wt-invite { border-color:#ffd27ca3; background:linear-gradient(115deg,#443746,#132846); }
+.wt-invite :is(i,.wt-kicker) { color:var(--gold); }
+.wt-invite b { display:block; margin:6px 0; }
 .wt-list:has(+ .wt-row .wt-follow) { max-height:37vh; overflow:auto; }
 .wt-roll summary { padding:4px 0; overflow-wrap:anywhere; }
 .wt-roll .wt-btn { width:100%; margin-top:8px; }
@@ -216,7 +221,7 @@
   .wt-head .wt-row { position:absolute; right:0; top:0; }
   .wt-banner .wt-crest { display:none; }
   .wt-banner :is(h1,.wt-kicker) { width:calc(100% - 190px); }
-  .wt-banner h1 { font-size:clamp(22px,6.5vw,38px); line-height:1.35; }
+  .wt-banner h1 { font-size:clamp(20px,5.5vw,38px); line-height:1.35; }
   .wt-banner .wt-kicker { font-size:11px; letter-spacing:.02em; }
   .wt-banner p { font-size:14px; margin-top:5px; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .wt-field { margin-inline:-6px; }

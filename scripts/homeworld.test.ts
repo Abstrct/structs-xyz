@@ -1,16 +1,20 @@
 /* Only synthetic commanders. Neither an LCD nor a wallet is needed. */
 import assert from 'node:assert/strict';
-import { lcd, LCD_URL, type RawPlayer, type StructFull } from '../src/chain/lcd';
-import type { PlayerState } from '../src/game/empire';
-import { observeHome, recallReason, saveHome } from '../src/game/homeworld';
+import { lcd, LCD_URL, type RawPlayer, type StructFull, type ProductionView, type ProductionWindow } from '../src/chain/lcd';
+import type { PlayerState, OwnedStruct } from '../src/game/empire';
+import { typeOf } from '../src/data/catalogue';
+import { observeHome as arrival, recallReason, saveHome } from '../src/game/homeworld';
+import { colonyLeads, shiftOrder } from '../src/game/shift';
 import { HomeDrill } from '../src/game/homeDrill';
 import { checkFleet } from '../src/game/targets';
 import type { TxJob } from '../src/wallet/queue';
 
+const observeHome = (p: PlayerState) => arrival(p)?.lines ?? [];
+
 function state(n: number, playerId = '1-6', planetId = '2-80') {
   return {
     playerId, planetId, fleetId: '9-6', account: 0, online: true, ore: 7, alpha: 12345678901234567890123456n,
-    readAt: 1000 + n, readHeight: 100 + n, lastAction: 100 + n,
+    readAt: 1000 + n, readHeight: 100 + n, lastAction: 100 + n, steps: new Map(),
     planet: { Planet: { id: planetId, owner: playerId, status: 'active', locationListStart: '', locationListCount: '0' } },
     fleet: { id: '9-6', owner: playerId, commandStruct: '5-11', locationId: '2-41', status: 'away' },
     structs: new Map([['5-11', { id: '5-11', typeId: 1, built: true, online: true, locationId: '9-6' }]]),
@@ -91,7 +95,10 @@ Object.assign(back.fleet!, { status: 'onStation', locationId: back.planetId });
 back.ore = 4;
 back.planet!.Planet.locationListStart = '9-7';
 back.alpha++;
-assert.deepEqual(observeHome(back), ['Fleet back home', 'Visiting fleets · 0 → 1', 'Ore held · 7 → 4']);
+const event = arrival(back)!;
+assert.equal(event.returned, true);
+assert.equal(event.fromHeight, 101);
+assert.deepEqual(event.lines, ['Fleet back home', 'Visiting fleets · 0 → 1', 'Ore held · 7 → 4', 'Alpha +0.000001']);
 assert.deepEqual(observeHome(back), []);
 assert.match(recallReason(back, []), /already home/);
 assert.deepEqual(observeHome(state(3, '1-7')), []);
@@ -111,6 +118,60 @@ Reflect.deleteProperty(globalThis, 'document');
 const gain = state(5);
 gain.alpha += 1230000n;
 assert.deepEqual(observeHome(gain), ['Alpha +1.23']);
+
+// Two complete reads of the same rigs. Only a known construction can be
+// called a finished build. A newly seen ship might have been purchased.
+const colony = state(6);
+Object.assign(colony.fleet!, { locationId: colony.planetId, status: 'onStation' });
+Object.assign(colony, { capacity: 100000000n, connectionCapacity:0n, load:0n, structsLoad:0n });
+const rig = (id:string, typeId:number, built:boolean) => ({
+  id, typeId, type:typeOf(typeId), locationId:colony.planetId, materialized:true, built, online:false,
+} as OwnedStruct);
+colony.structs.set('5-21', rig('5-21', 14, false));
+colony.structs.set('5-22', rig('5-22', 15, true));
+const step = { playerId:colony.playerId, planetId:colony.planetId, structId:'5-22', kind:2, required:6, progress:4 } as ProductionView;
+colony.steps.set(step.structId,step);
+colony.day = { deadline:'10' } as ProductionWindow;
+saveHome(colony);
+colony.structs.get('5-21')!.built = true;
+colony.structs.set('5-23', rig('5-23', 19, true));
+colony.online = false;
+colony.readAt++;
+colony.readHeight++;
+step.progress++;
+const arrived = arrival(colony)!;
+assert.deepEqual(arrived.commissioned, ['5-21']);
+assert.deepEqual(arrived.lines, ['Grid offline', typeOf(14)!.type + ' built', 'Refinery · 4 → 5 steps']);
+const leads = (now = 5000, queue:TxJob[] = []) => colonyLeads(colony, arrived, queue, now);
+assert.equal(leads()[0].focus, 'power');
+colony.online = true;
+colony.readAt++;
+colony.readHeight++;
+assert.deepEqual(observeHome(colony), ['Power restored']);
+assert.equal(leads()[0].title, 'One step from alpha');
+assert.deepEqual(shiftOrder(leads(),3), { homeFirst:true, crew:2 });
+const ready = (rows:ReturnType<typeof leads>) => rows.some(l => l.title === 'One step from alpha');
+assert.ok(!ready(leads(10000)), 'expired production cannot suggest a final step');
+const pending = order('queued', 'MsgStructActivate');
+pending.msgs[0].value.structId = step.structId;
+assert.ok(!ready(leads(5000,[pending])), 'pending activation already covers this machine');
+colony.planet!.Planet.locationListStart = '9-10';
+assert.equal(leads()[0].title, 'Visitor in orbit');
+assert.deepEqual(shiftOrder(leads(),3), { homeFirst:true, crew:1 });
+step.underRaid = step.online = true;
+assert.equal(leads()[0].title, 'Production under raid');
+assert.deepEqual(observeHome(colony), [], 'same block does not establish a change');
+colony.fleet!.owner = '1-123';
+assert.deepEqual(leads(), [], 'mixed profiles cannot suggest an action');
+colony.fleet!.owner = colony.playerId;
+colony.planet!.Planet.locationListStart = '';
+step.underRaid = false;
+assert.equal(leads()[0].title, 'Refinery running');
+step.solvedToday = true;
+colony.ore = 0;
+const quiet = (now:number) => colonyLeads(colony,undefined,[],now);
+assert.equal(quiet(5000)[0].drill, '/mastery/machine-chemical-romance/5-22');
+assert.equal(quiet(10000).length, 0);
 for (const invalid of ['not JSON', '[]', 'null', '{"height":4}', JSON.stringify({ ...JSON.parse(previous), alpha: 'broken' })]) {
   storage.set(key, invalid);
   assert.deepEqual(observeHome(back), []);

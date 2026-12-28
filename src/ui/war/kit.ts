@@ -11,6 +11,10 @@ export const stations = {
 };
 export const roles = Object.keys(stations) as Station[];
 export const shortRole: Record<Station, string> = { scout: 'Scout', maker: 'Maker', captain: 'Command', pilot: 'Pilot' };
+export const assignment = (role: Station, e: Entry) => ({
+  scout: 'Report a threat or opening', maker: 'Choose an escort and layer',
+  captain: 'Recommend a hold or raid review', pilot: e.turn ? 'Fly the order in the simulator' : 'Attach a flight challenge',
+})[role];
 export const effects = { changed: 'Changed my plan', confirmed: 'Confirmed my plan', tested: 'I tested it' };
 export const sim = (world: string) => world.startsWith('sim-');
 export const exercise = ['Vesper', 'Lyra', 'Cinder', 'Saffron', 'Eden'];
@@ -67,7 +71,7 @@ export function fail(e: unknown) { toast(e instanceof Error ? e.message : 'Could
 export type Table = {
   op: Operation; scope: string; world: string; preview: boolean;
   modal(title: string, ...body: HTMLElement[]): HTMLElement;
-  celebrate(): void;
+  celebrate(posted?: boolean): void;
   jump(entry: string): void;
   replay(path: Entry[]): void;
   select(op: Operation, entry?: string): void;

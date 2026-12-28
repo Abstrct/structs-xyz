@@ -16,7 +16,7 @@ import { readInvite } from '../game/warTurn';
 import { answers, openCalls } from '../game/calls';
 import { answer, compose, create, handoff, homeSector } from '../ui/war/author';
 import { library, mine, review, reviewIncoming, roster, share, updatesFor } from '../ui/war/library';
-import { action, btn, crest, date, exercise, fail, glyph, label, name, nightfall, row, shortRole, sim, stations, text, time, type Table } from '../ui/war/kit';
+import { action, assignment, btn, crest, date, exercise, fail, glyph, label, name, nightfall, row, shortRole, sim, stations, text, time, type Table } from '../ui/war/kit';
 import { answerButton, calls, debrief, fly } from '../ui/war/calls';
 import { markSeen } from '../ui/war/signals';
 import { WarChart } from './warChart';
@@ -154,7 +154,7 @@ export class WarScreen implements Screen, Table {
       const count = updatesFor(this.op);
       const library = this.head.querySelector<HTMLButtonElement>('.wt-library');
       if (!library) return;
-      const title = count ? count + ' new dispatches' : 'Campaigns';
+      const title = count ? count + (count === 1 ? ' new dispatch' : ' new dispatches') : 'Campaigns';
       library.title = title;
       library.setAttribute('aria-label', title);
       library.querySelector('span')!.textContent = count ? 'Campaigns +' + count : title;
@@ -205,13 +205,14 @@ export class WarScreen implements Screen, Table {
     } catch (e) { fail(e); }
   }
 
-  celebrate() {
+  celebrate(posted = false) {
     const badge = this.head.querySelector('.wt-banner .wt-kicker')!;
-    badge.textContent = 'Local copy · ' + (sim(this.world) ? 'Exercise' : 'Network');
+    badge.textContent = (posted ? 'Posted' : 'Local copy') + ' · ' + (sim(this.world) ? 'Exercise' : 'Network');
     const pass = this.head.querySelector('.wt-share')!;
-    pass.classList.add('wt-ready');
-    pass.setAttribute('aria-label', 'Saved locally · Share with your crew');
-    pass.setAttribute('title', 'Saved locally · Share with your crew');
+    const title = posted ? 'Posted to lobby · Share again' : 'Saved locally · Share with your crew';
+    pass.classList.toggle('wt-ready', !posted);
+    pass.setAttribute('aria-label', title);
+    pass.setAttribute('title', title);
   }
 
   private draw(entry?: string) {
@@ -345,7 +346,8 @@ export class WarScreen implements Screen, Table {
     const tools = row();
     const job = e && stations[e.request || e.role];
     const request = e?.request;
-    const status = request ? shortRole[request] + (answers(op, e).length ? ' · Answered' : ' requested') : '';
+    const reply = request && answers(op, e)[0];
+    const status = request ? shortRole[request] + (reply ? ' · Answered' : ' requested') : '';
     const brief = e?.brief ? unpack(e.brief) : null;
     const meta = name(world) + (e ? '  /  ' + time(e.at) + ' UTC' : '');
     const head = h('div', { class: 'wt-by' }, glyph(job?.glyph || 'flag', 30),
@@ -361,7 +363,8 @@ export class WarScreen implements Screen, Table {
     }
     const info = h('div', { class: 'wt-story' },
       h('div', { class: 'wt-signal-line' }, label(meta), h('i', { class: 'wt-frequency', 'aria-hidden': 'true' })),
-      head, h('h2', null, e ? e.call || e.hull ? stations[e.role].name : action(e) : op.entries.length ? 'New frontier' : 'Take first watch'),
+      head, h('h2', null, reply ? 'Answered by ' + reply.author : request ? assignment(request, e) :
+        e ? e.call || e.hull ? stations[e.role].name : action(e) : op.entries.length ? 'New frontier' : 'Take first watch'),
       text(summary));
     if (request && canAdd) tools.append(answerButton(this, e));
     if (e?.turn && !(request === 'pilot' && canAdd)) tools.append(btn('play', 'Fly the order', 'play', () => fly(this, e), !request));

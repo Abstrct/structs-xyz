@@ -23,7 +23,7 @@ const { encodeOp, readLibrary, saveOp } = await import('../src/game/campaign');
 const tab = Object.assign(new EventTarget(), { hidden: false });
 const site = 'https://xyz.invalid';
 Object.assign(globalThis, { window: Object.assign(new EventTarget(), { setTimeout }), document: tab, location: { origin: site } });
-const { signals, incoming, watchKey, rememberAuthor, authored, seen, markSeen, watchSignals, forgetMarks } =
+const { signals, incoming, watchKey, rememberAuthor, authored, seen, markSeen, watchSignals, forgetMarks, canCatchUp, catchUp } =
   await import('../src/ui/war/signals');
 
 const at = Date.now() - 5000, world = 'sim-1';
@@ -96,6 +96,34 @@ const post = (op: Operation, extra: Partial<Msg> = {}) => {
   room.timeline.push({ id: '$' + room.timeline.length, sender: '@mika:local', kind: 'text', rev: 0, ts: at,
     pills: [], msgtype: 'm.text', body: site + '/war' + encodeOp(op), ...extra });
 };
+// A pilot who hasn't followed anything can preview one open invitation.
+post(first);
+const discovery = signals()[0];
+assert.equal(discovery.discovery, true);
+assert.equal(discovery.kind, 'incoming');
+assert.equal(discovery.request, 'maker');
+assert.equal(discovery.role, 'scout');
+assert.equal(discovery.world, world);
+assert.equal(discovery.sender, '@mika:local');
+assert.equal(discovery.author, 'Mika');
+assert.equal(discovery.path, '/war/inbox' + encodeOp(first));
+assert.deepEqual(readLibrary(scope), [], 'Preview never follows a campaign');
+post(two);
+assert.deepEqual(signals(), [], 'A later answer suppresses the older invitation');
+post(first, { sender: '@astrid:local' });
+assert.deepEqual(signals(), [], 'Forwarding an old request must not revive a settled call');
+post({ ...first, id: 'mine' }, { sender: me });
+post({ ...first, id: 'closed', closed: true });
+post({ ...first, id: 'reply' }, { thread: 'not-a-lobby-post' });
+assert.deepEqual(signals(), []);
+post({ ...first, id: 'alpha' });
+post({ ...first, id: 'beta' });
+assert.equal(signals().length, 1);
+assert.equal(signals()[0].path, '/war/inbox' + encodeOp({ ...first, id: 'beta' }));
+room.timeline.length = 0;
+save({ ...first, closed: true });
+post(first);
+assert.deepEqual(signals(), [], 'Do not rediscover archived campaigns');
 save(first);
 post(two);
 assert.equal(signals()[0].kind, 'incoming', 'A proposed answer should surface before a duplicate assignment');
@@ -127,7 +155,9 @@ room.timeline.at(-1)!.kind = 'redacted';
 assert.deepEqual(signals(), []);
 post(full);
 for (let i = 0; i < 100; i++) post(first, { body: 'ordinary message' });
-assert.deepEqual(signals(), [], 'Ignore messages outside the current lobby window');
+assert.equal(signals()[0].id, signal.id, 'A busy lobby does not bury a pending answer');
+for (let i = 100; i < 500; i++) post(first, { body: 'ordinary message' });
+assert.deepEqual(signals(), [], 'Do not trust messages beyond the bounded timeline');
 post(full);
 pilot.address = 'other';
 assert.deepEqual(signals(), []);
@@ -162,5 +192,46 @@ stop();
 window.dispatchEvent(new Event('storage'));
 tab.dispatchEvent(new Event('visibilitychange'));
 assert.equal(refreshed, 3);
+session.expires_at = Date.now() + 75;
+const stopQuiet = watchSignals(() => refreshed++);
+await sleep(120);
+assert.equal(refreshed, 4, 'A quiet room must expire without another lobby update');
+stopQuiet();
+// Explicit older-history checks stop at a match, fetch at most four pages
+// and revalidate the current pilot after each awaited read.
+session.expires_at = null;
+room.timeline.length = 0;
+let pages = 0;
+comms.paginate = async (id, limit) => {
+  assert.equal(id, room.id);
+  assert.equal(limit, 50);
+  room.prevBatch = 'older-' + ++pages;
+  if (pages === 3) post(full);
+  return 1;
+};
+assert.equal(canCatchUp(), false);
+assert.equal(await catchUp(), 0);
+assert.equal(pages, 0);
+room.prevBatch = 'start';
+assert.ok(canCatchUp());
+assert.equal(await catchUp(), 1);
+assert.equal(pages, 3);
+assert.equal(signals()[0].id, signal.id);
+assert.equal(readLibrary(scope)[0].entries.length, 1, 'Finding history cannot commit a merge');
+assert.equal(await catchUp(), 0);
+assert.equal(pages, 7);
+await assert.rejects(catchUp(() => false));
+assert.equal(pages, 7);
+comms.paginate = async () => {
+  pages++;
+  Object.assign(comms, { session: { ...session } });
+  return 0;
+};
+await assert.rejects(catchUp(), /changed/);
+assert.equal(pages, 8);
+room.membership = 'invite';
+assert.equal(canCatchUp(), false);
+await assert.rejects(catchUp());
+assert.equal(pages, 8);
 assert.equal(network, 0);
 console.log('Campaign return signals, reply ancestry, lobby changes, profile and storage boundaries passed.');

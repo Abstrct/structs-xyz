@@ -40,7 +40,7 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
 
 .lf .lf-pilot { min-width:44px; }
 .lf button:focus-visible { outline:3px solid white; outline-offset:2px; }
-.hw-tag, .lf-reset, .hw-location small, .hw-links, .hw-log, .hw-horizon, .hw-alert { display:flex; align-items:center; gap:8px; }
+.hw-tag, .lf-reset, .hw-location small, .hw-links, .hw-horizon, .hw-alert { display:flex; align-items:center; gap:8px; }
 .hw-tag { font:900 clamp(16px,1.5vw,25px)/1.1 var(--font-chrome); color:var(--mint); letter-spacing:.09em; }
 .hw-world {
   position:relative; min-height:325px; overflow:hidden; isolation:isolate; container-type:size;
@@ -108,9 +108,6 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
 .hw-work:not(:empty), .hw-trade { display:block; color:var(--mint); margin-top:6px; font-size:14px; }
 .lf-reset { font-size:14px; color:var(--mist); margin-right:auto; }
 .lf-clock { font-size:16px; color:white; font-variant-numeric:tabular-nums; }
-.hw-log { color:#deeeff; font-weight:700; background:#173959; flex-wrap:wrap; padding:5px 10px; margin-bottom:12px; gap:6px 18px; }
-.hw-log b { color:var(--mint); }
-.hw-log .btn { margin-left:auto; }
 .lf-review .btn[aria-pressed=true] { color:var(--ink); background:var(--mint); border-color:var(--mint); }
 .lf-days { margin-top: 10px; gap: 8px; color: var(--mint); }
 .lf-days > span:not(.lf-icon) { display: grid; place-items: center; width: 42px; height: 38px; background-color: #041426c9; border: 1px solid var(--edge); border-radius: 6px; color: white; font: 900 17px var(--font-chrome); }
@@ -200,7 +197,6 @@ body:has(.hw-world) .confirm-back button { min-height:44px; }
   .hw-station.hw-raid { width:42%; }
   .hw-tag .lf-icon { display:none; }
   .hw-alert { font-size:11px; }
-  .hw-log { font-size:12px; }
 }
 @media(max-width:370px), (max-height:560px) {
   .lf-tools .btn, .hw-horizon .btn { padding-inline:6px; font-size:12px; }

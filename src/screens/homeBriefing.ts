@@ -4,11 +4,15 @@ import { audio } from '../core/audio';
 import { goTo } from '../core/nav';
 import { live } from '../chain/live';
 import { empire, type PlayerState } from '../game/empire';
-import { ordersFor, rigRun, type Track } from '../game/landfall';
+import type { Track } from '../game/landfall';
+import type { Arrival } from '../game/homeworld';
+import { colonyLeads, shiftOrder, type Lead } from '../game/shift';
+import { keepFocus } from '../ui/keepFocus';
 import { txq } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
 import { icon } from '../ui/icons';
-import { signals, watchKey, watchSignals, type Signal } from '../ui/war/signals';
+import { shortRole } from '../ui/war/kit';
+import { catchUp, canCatchUp, signals, watchKey, watchSignals, type Signal } from '../ui/war/signals';
 
 const glyph = (key: string, size = 20) => h('i', { html: icon(key, size), 'aria-hidden': 'true' });
 const stamp = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -33,35 +37,7 @@ function remember(scope: string, shown: Signal[]) {
   catch { memory.set(scope, ids); }
 }
 
-type Highlight = { kind: string; glyph: string; source: string; title: string; detail: string; action: string; run: () => void };
-
-// Read the same eligibility as the station. A decision here only changes
-// the selected station. Power, proof and launch controls remain inside it.
-function colony(p: PlayerState, changes: string[], select: (t: Track) => void): Highlight | undefined {
-  if (!p.fleet || p.fleet.owner !== p.playerId || p.planet?.Planet.owner !== p.playerId ||
-      p.planet.Planet.id !== p.planetId || !p.readHeight) return;
-  const source = 'Home · #' + p.readHeight + ' · ' + stamp(p.readAt);
-  const pick = (t: Track, title: string, detail: string): Highlight => ({
-    kind: 'home', source, title, detail, glyph: t === 'raid' ? 'ship' : t === 'mine' ? 'mine' : 'alpha',
-    action: t === 'raid' ? 'View fleet' : t === 'mine' ? 'Extractor' : 'Refinery', run: () => select(t),
-  });
-  const world = p.planet.Planet;
-  if (world.locationListStart || Number(world.locationListCount) > 0) return {
-    kind: 'home', source, glyph: 'eye', title: 'Visitors in orbit',
-    detail: 'Check the visiting fleets before leaving home.', action: 'Inspect orbit', run: () => goTo('/planet/' + p.planetId),
-  };
-  if (p.fleet.status === 'away') return pick('raid', 'Fleet away', 'Review your position at ' + p.fleet.locationId + ' or bring the fleet home.');
-  const jobs = ordersFor(p, txq.jobs);
-  for (const t of ['refine', 'mine'] as const) {
-    const v = rigRun(p, t, jobs, live.now());
-    if (v.phase !== 'ready') continue;
-    const last = v.progress + 1 === v.required;
-    const title = last ? 'One step from ' + (t === 'mine' ? 'ore' : 'alpha') : (t === 'mine' ? 'Extractor' : 'Refinery') + ' ready';
-    return pick(t, title, 'Step ' + (v.progress + 1) + ' of ' + v.required + ' · Reset ' + stamp(Number(p.day!.deadline) * 1000));
-  }
-  if (changes.length) return { ...pick(p.ore ? 'refine' : 'raid', 'Since your last visit', changes.join('  /  ')), source: 'Home · Arrival report' };
-  if (p.ore) return pick('refine', p.ore + ' ore held', 'Check your refinery. Raiders can take stored ore.');
-}
+type Highlight = { kind: string; glyph: string; source: string; title: string; detail: string; action: string; run: () => void; urgent?: boolean; focus?: Lead['focus'] };
 
 const training: Highlight = {
   kind: 'training', source: 'Local exercise', title: 'Black Sunrise', glyph: 'space',
@@ -72,26 +48,42 @@ const campaign: Highlight = {
   detail: 'Ask the next shift for help or answer a call.', action: 'War Table', run: () => goTo('/war#calls'),
 };
 
+const symbols = { orbit:'eye', mine:'mine', refine:'alpha', raid:'ship', power:'power', depot:'trade' };
+const time = (at:number) => new Date(at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+
+function crewStory(s: Signal): Highlight {
+  return {
+    kind:s.kind, glyph:s.glyph, title:s.title, detail:s.detail,
+    source:(s.discovery ? 'Guild · ' : '') + s.campaign + ' · ' + stamp(s.at),
+    action:s.kind === 'impact' ? 'See impact' : s.kind === 'incoming' ? (s.discovery ? 'Preview call' : 'Review copy') : 'Answer call',
+    run:() => goTo(s.path + (s.kind === 'impact' ? '#impact' : '')),
+  };
+}
+
+/** No automatic modal, order, follow, acknowledgement or post on arrival.
+ * The strip is a short version of the same ranked stories on the shift sheet. */
 export class HomeBriefing {
   private scope = '';
   private player?: PlayerState;
-  private changes: string[] = [];
+  private arrival?: Arrival;
   private list: Signal[] = [];
   private page?: HTMLElement;
   private shown: Signal[] = [];
-  private unread = false;
+  private hidden = '';
   private stop: () => void;
 
   constructor(private root: HTMLElement, private select: (t: Track) => void) {
     this.stop = watchSignals(this.refresh);
   }
 
-  bind(p: PlayerState | undefined, changes: string[]) {
-    if (this.player?.planetId !== p?.planetId) this.close(false);
+  bind(p: PlayerState | undefined, arrival?: Arrival) {
+    if (this.player?.planetId !== p?.planetId || this.scope !== watchKey()) {
+      this.close(false);
+      this.hidden = '';
+    }
     this.player = p;
-    this.changes = changes;
+    this.arrival = arrival;
     if (this.scope === watchKey()) return this.badge();
-    this.close(false);
     this.scope = watchKey();
     this.refresh();
   }
@@ -104,65 +96,142 @@ export class HomeBriefing {
   private refresh = () => {
     if (!this.valid()) return this.close(false);
     this.list = signals();
-    if (this.page && this.shown.some(s => !this.list.some(v => v.id === s.id && v.path === s.path))) this.close(false);
-    const read = seen(this.scope);
-    this.unread = this.list.some(s => !read.has(s.id));
+    if (this.page && this.shown.some(s => !this.list.some(v => v.id === s.id && v.path === s.path && v.sender === s.sender))) this.close(false);
     this.badge();
   };
 
-  private badge() {
-    const b = this.root.querySelector<HTMLButtonElement>('[data-k=hw-brief]');
-    if (!b) return;
-    b.disabled = false;
-    b.classList.toggle('unread', this.unread);
-    b.setAttribute('aria-label', this.unread ? 'Shift briefing · new transmissions' : 'Shift briefing');
+  private ordered() {
+    const read = seen(this.scope);
+    return [...this.list].sort((a,b) => Number(read.has(a.id))-Number(read.has(b.id)));
   }
 
-  open() {
+  private badge() {
+    const b = this.root.querySelector<HTMLButtonElement>('[data-k=hw-brief]');
+    if (!b || !this.valid()) return;
+    const read = seen(this.scope);
+    const next = this.list.find(s => !read.has(s.id));
+    const current = next || this.list[0];
+    const unread = !!next;
+    b.disabled = false;
+    b.classList.toggle('unread', unread);
+    b.setAttribute('aria-label', unread ? 'Your shift · new transmissions' : 'Your shift');
+    const host = this.root.querySelector<HTMLElement>('.hw-shift');
+    if (!host || !this.player) return;
+    const arrival = this.arrival;
+    const id = [this.scope,arrival?.height,current?.id].join('/');
+    if ((!current && !arrival) || this.hidden === id) { host.replaceChildren(); return; }
+    const lines = arrival?.lines ?? [];
+    const changes = lines.length + (lines.length===1 ? ' change' : ' changes');
+    const home = h('button',{class:'hw-shift-home','data-k':'hw-shift-home','aria-haspopup':'dialog',
+      onclick:() => this.open() },
+      glyph('news'), h('span',null, h('b',null,'Your shift'),
+        h('small',null,arrival ? (current ? changes + ' ›' : 'Since ' + time(arrival.from)) : 'Open briefing')),
+      lines.length ? h('span',{class:'hw-deltas'}, lines.slice(0,4).map(line => h('span',null,line))) : null,
+      lines.length ? h('span',{class:'hw-delta-count'}, changes, h('i',{'aria-hidden':'true'},'›')) :
+        current ? h('span',{class:'hw-deltas'},h('span',null,current.title)) : null);
+    const crew = current && h('button',{class:'hw-shift-crew','data-k':'hw-shift-crew','aria-haspopup':'dialog',
+      onclick:() => this.open(true) }, glyph(current.glyph),
+      h('span',null, h('b',null,current.request ? shortRole[current.request] + ' needed' :
+        current.kind === 'impact' ? 'Your impact' : 'Crew update'),
+        h('small',null,current.request ? current.author + ' · ' + current.campaign : current.title)),
+      h('i', { 'aria-hidden':'true' }, '›'));
+    const dismiss = h('button',{'data-k':'hw-dismiss', title:'Hide shift summary', 'aria-label':'Hide shift summary',
+      onclick:() => { this.hidden=id; host.replaceChildren(); b.focus({preventScroll:true}); }}, '×');
+    keepFocus(host, () => host.replaceChildren(home,...(crew?[crew]:[]),dismiss), () => b);
+  }
+
+  private home(p: PlayerState, lead: Lead): Highlight {
+    const {focus} = lead;
+    return { ...lead, glyph:symbols[focus], kind:'home', source:'Home · #' + p.readHeight + ' · ' + time(p.readAt),
+      run:() => {
+        if (lead.drill) goTo(lead.drill);
+        else if (focus === 'orbit') goTo('/planet/' + p.planetId);
+        else if (focus === 'power') goTo('/economy/power');
+        else this.select(focus);
+      } };
+  }
+
+  open(crewFirst = false) {
     if (!this.valid() || this.page) return;
     this.refresh();
-    const read = seen(this.scope);
-    const home = this.player && colony(this.player, this.changes, this.select);
-    const ordered = [...this.list].sort((a, b) => Number(read.has(a.id)) - Number(read.has(b.id)));
-    this.shown = ordered.slice(0, home ? 2 : 3);
-    const stories: Highlight[] = this.shown.map(s => ({
-      kind: s.kind, glyph: s.glyph, title: s.title, detail: s.detail, source: s.campaign + ' · ' + stamp(s.at),
-      action: s.kind === 'impact' ? 'See impact' : s.kind === 'incoming' ? 'Review copy' : 'Answer call',
-      run: () => goTo(s.path + (s.kind === 'impact' ? '#impact' : '')),
-    }));
-    if (home) stories.splice(Math.min(1, stories.length), 0, home);
-    if (!this.shown.length) stories.push(training, campaign);
-    const greeting = this.player?.name ? 'Welcome back, ' + this.player.name : 'Answer the call';
-    const planet = this.player?.planetId;
-    const back = h('div', { class: 'hw-transmission modal-back', 'data-pad-scroll': '',
-      onkeydown: (e: KeyboardEvent) => {
+    const p = this.player, planet = p?.planetId;
+    const active = () => this.page === back && this.valid() && planet === empire.commander?.planetId;
+    const back: HTMLElement = h('div',{ class:'hw-transmission modal-back', 'data-pad-scroll':'',
+      onkeydown:(e: KeyboardEvent) => {
+        if (e.defaultPrevented || [...document.querySelectorAll('.modal-back')].at(-1) !== back) return;
         if (e.key === 'Escape') { e.preventDefault(); this.close(); }
         if (e.key !== 'Tab') return;
-        const all = [...back.querySelectorAll('button')];
+        const all = [...back.querySelectorAll<HTMLButtonElement>('button:enabled:not([hidden])')];
         e.preventDefault();
         all[(all.indexOf(document.activeElement as HTMLButtonElement) + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus();
-      }, onclick: (e: MouseEvent) => { if (e.target === back) this.close(); } });
-    const entries = stories.map(item => h('button', { class: 'hw-story', 'data-kind': item.kind,
-      onclick: () => {
-        if (back !== this.page) return;
-        if (!this.valid() || planet !== empire.commander?.planetId) return this.close(false);
+      }, onclick:(e: MouseEvent) => { if (e.target === back) this.close(); } });
+    const greeting = p?.name ? 'Welcome back, ' + p.name : 'Answer the call';
+    const arrival = this.arrival;
+    const history = arrival && h('section',{class:'hw-history','aria-label':'Since your last visit'},
+      h('small',null,'Since ' + stamp(arrival.from) + ' · #' + arrival.fromHeight + ' → #' + arrival.height),
+      h('div',null,arrival.lines.map(line => h('span',null,line))));
+    const stories = h('div',{class:'hw-stories'});
+    const status = h('span',{role:'status'});
+    const more = h('button',{class:'btn', 'data-k':'hw-earlier', onclick:async () => {
+      if (!active()) return;
+      more.disabled = true;
+      status.textContent = 'Checking earlier guild messages…';
+      try {
+        const found = await catchUp(active);
+        if (!active()) return;
         this.refresh();
-        if (!this.page) return toast('Transmission changed. Reopen the briefing.', 'warn');
-        this.close();
-        item.run();
-      } }, glyph(item.glyph, 24),
-      h('span', null, h('small', null, item.source), h('strong', null, item.title), h('span', null, item.detail)),
-      h('b', null, item.action, glyph('ship', 14))));
-    const sheet = h('section', { class: 'hw-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Shift briefing' },
-      h('header', null, h('small', null, glyph('news'), 'Shift briefing'), h('h2', { title: greeting }, greeting)),
-      h('div', { class: 'hw-stories' }, ...entries),
-      h('footer', null, h('span', null, this.shown.length ? 'Crew reports are unverified. Check conditions before acting.' : 'Training and planning issue no orders.'),
-        h('button', { class: 'btn', 'data-k': 'hw-close', onclick: () => this.close() }, glyph('back'), 'Homeworld')));
+        if (!active()) return;
+        populate();
+        status.textContent = found ? 'Earlier reports loaded. Check conditions before acting.' : 'No new calls found in the messages checked.';
+        stories.querySelector('button')?.focus({preventScroll:true});
+      } catch {
+        if (active()) status.textContent = 'Could not check earlier messages. Reopen to retry.';
+      } finally { more.disabled = false; }
+    }}, 'Check earlier calls');
+    const exit = h('button',{class:'btn', 'data-k':'hw-close',onclick:() => this.close()},glyph('back'),'Homeworld');
+    const sheet = h('section',{class:'hw-sheet',role:'dialog','aria-modal':'true','aria-label':'Your shift'},
+      h('header',null,h('small',null,glyph('news'),'Your shift'),h('h2',{title:greeting},greeting)),
+      stories,h('footer',null,status,more,exit));
+    const populate = () => {
+      const p = this.player;
+      const local = p ? colonyLeads(p,arrival,txq.jobs,live.now()) : [];
+      const { crew, homeFirst } = shiftOrder(local,this.list.length);
+      this.shown = this.ordered().slice(0,crew);
+      const tips = this.shown.map(crewStory);
+      if (p && local.length) {
+        tips.splice(homeFirst ? 0 : 1,0,this.home(p,local[0]));
+        if (local[1] && tips.length < 3) tips.push(this.home(p,local[1]));
+      }
+      if (!this.shown.length) tips.push(...(p ? [campaign,training] : [training,campaign]));
+      more.hidden = !canCatchUp();
+      status.textContent = this.shown.length ? 'Crew reports are unverified. Check conditions before acting.' :
+        local.length ? 'Choose a station to review your next move.' : 'Training and planning issue no orders.';
+      const cards = tips.slice(0,3).map(item => h('button',{class:'hw-story', 'data-kind':item.kind,
+        'data-k': item.focus && 'hw-lead-' + item.focus,
+        'data-alert':item.urgent, onclick:() => {
+          if (!active()) return this.close(false);
+          this.refresh();
+          if (!this.page) return toast('Transmission changed. Reopen your shift.', 'warn');
+          if (item.kind==='home' && p && this.player && !colonyLeads(this.player,arrival,txq.jobs,live.now())
+              .some(v => v.focus === item.focus && v.title === item.title && v.detail === item.detail)) {
+            populate(); status.textContent = 'The colony changed. Review the latest reading.';
+            stories.querySelector('button')?.focus();
+            return;
+          }
+          this.close();
+          item.run();
+        } }, glyph(item.glyph,24),
+        h('span',null,h('small',null,item.source),h('strong',null,item.title),h('span',null,item.detail)),
+        h('b',null,item.action,h('i',{'aria-hidden':'true'},'›'))));
+      stories.replaceChildren(...(history?[history]:[]),...cards);
+    };
+    populate();
     back.append(sheet);
     this.page = back;
     this.root.inert = true;
     document.body.append(back);
-    entries[0].focus({ preventScroll: true });
+    (crewFirst ? stories.querySelector<HTMLButtonElement>('button:not([data-kind=home])') : null)?.focus({ preventScroll:true });
+    if (!back.contains(document.activeElement)) stories.querySelector('button')?.focus({ preventScroll:true });
     audio.play('ping');
   }
 
@@ -171,13 +240,11 @@ export class HomeBriefing {
     this.page.remove();
     this.page = undefined;
     this.root.inert = false;
-    if (acknowledge && this.valid()) {
-      remember(this.scope, this.shown);
-      const read = seen(this.scope);
-      this.unread = this.list.some(s => !read.has(s.id));
+    if (this.valid()) {
+      if (acknowledge) remember(this.scope,this.shown);
       this.badge();
-      this.root.querySelector<HTMLButtonElement>('[data-k=hw-brief]')?.focus({ preventScroll: true });
-      audio.play('select');
+      this.root.querySelector<HTMLButtonElement>('[data-k=hw-brief]')?.focus({ preventScroll:true });
+      if (acknowledge) audio.play('select');
     }
     this.shown = [];
   }

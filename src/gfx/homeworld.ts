@@ -15,15 +15,24 @@ export interface HomeModel {
   size: number;
   site?: boolean;
   onPad?: boolean;
+  /** Generic fleet marker. Its paint conveys the observed state, not allegiance. */
+  contact?: 'neutral' | 'enemy';
+  /** Fraction of today's confirmed steps. Omit when the day is unknown. */
+  progress?: number;
+  working?: boolean;
+  commissioned?: boolean;
 }
 type Flight = 'home' | 'preview' | 'away' | 'returning';
 type Subject = {
   data: HomeModel;
   root: THREE.Group;
+  hull: THREE.Mesh;
+  heading: number;
   span: number;
   jets: THREE.Mesh[];
   moving?: THREE.Mesh;
   impact?: THREE.Mesh;
+  pad?: THREE.ShaderMaterial;
   from: THREE.Vector3;
   now: THREE.Vector3;
   progress: number;
@@ -58,7 +67,23 @@ const deck = `
   float glow = exp(-12.*abs(r-.79));
   float light = band * (.18+tick) + stripe*.29;
   vec3 steel = vec3(.008,.016,.035) * (1.+2.*smoothstep(.52,.75,r));
-  gl_FragColor = vec4(steel + tint * (light+.11*glow), max(edge, .7*stripe+.25*glow));
+  // A bank of lights on the near lip. Only confirmed steps fill it.
+  float arc = (a+2.42)*.4;
+  float gauge = step(0.,fill)*step(0.,arc)*step(arc,1.)*(1.-smoothstep(.02,.05+w,abs(r-.88)));
+  float lit = gauge * (1.-smoothstep(fill-.009,fill+.009,arc));
+  vec3 col = steel + tint * (light+.11*glow);
+  col += vec3(.03,.66,.86)*lit + vec3(.24,.95,.78)*flare*glow;
+  gl_FragColor = vec4(col, max(edge, max(gauge,.7*stripe+.25*glow)));
+`;
+// A contact is a fleet symbol in a plot ring, not a scan of the visitor's loadout.
+const contact = `
+  float r=length(p);
+  float arc=atan(p.y,p.x+.00001);
+  float w=max(.015,fwidth(r));
+  float line=1.-smoothstep(.012,.024+w,abs(r-.86));
+  float tick=smoothstep(.6,.9,cos(4.*arc));
+  float scan=pow(.5+.5*cos(arc+clock*1.6),10.);
+  gl_FragColor=vec4(tint*((.16+tick+scan)*line+.23*scan*(1.-smoothstep(.42,.89,r))),1.);
 `;
 // Anchored at the mouth of a nozzle or stack. Two filaments in a softer
 // envelope; the stacks widen in the updraft, exhaust narrows downstream.
@@ -107,9 +132,11 @@ export class HomeModels {
 
   private effect(code: string, color: number, plume = false) {
     const pad = code === deck;
-    const mat = this.material((pad ? 'pad' : plume ? 'vapor' : 'jet') + color, () => new THREE.ShaderMaterial({
-      uniforms: { tint: { value: new THREE.Color(color) }, clock: this.clock, plume: { value: +plume } },
+    const make = () => new THREE.ShaderMaterial({
+      uniforms: { tint: { value: new THREE.Color(color) }, clock: this.clock, plume: { value: +plume },
+        fill: { value: -1 }, flare: { value: 0 } },
       transparent: true, depthWrite: false,
+      side: code === gas && !plume ? THREE.DoubleSide : THREE.FrontSide, forceSinglePass: true,
       blending: pad ? THREE.NormalBlending : THREE.AdditiveBlending,
       vertexShader: `
         varying vec2 uv0;
@@ -120,25 +147,27 @@ export class HomeModels {
       fragmentShader: `
         varying vec2 uv0;
         uniform vec3 tint;
-        uniform float clock, plume;
+        uniform float clock, plume, fill, flare;
         void main(){
           vec2 p=uv0*2.-1.;
           ${code}
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
-    }));
-    return new THREE.Mesh(this.quad, mat);
+    });
+    // Deck readouts are per hull, including where adjacent guns have identical paint.
+    const mat = pad ? make() : this.material((code === contact ? 'ring' : plume ? 'vapor' : 'jet') + color, make);
+    return new THREE.Mesh(this.quad, mat as THREE.ShaderMaterial);
   }
 
   private create(data: HomeModel, geometry: THREE.BufferGeometry): Subject {
     const { x, y, size, type, built, online, site } = data;
     const fleet = type <= 13, active = built && online && !site;
-    const state = site ? 'site' : !built ? 'building' : active ? 'active' : 'idle';
+    const state = data.contact || (site ? 'site' : !built ? 'building' : active ? 'active' : 'idle');
     const mat = this.material(state, () => {
       // All player hulls share an atlas. Use the raw recipe geometry below
       // to keep fittings aligned and skip per-type portrait rasterisation.
-      const m = hullFxMaterial(getHullModel(1, 'player'));
+      const m = hullFxMaterial(getHullModel(1, data.contact || 'player'));
       const u = m.userData.hull as HullUniforms;
       u.uTime = this.clock;
       m.onBeforeRender = () => {};
@@ -153,21 +182,28 @@ export class HomeModels {
     });
     const root = new THREE.Group();
     const hull = new THREE.Mesh(geometry, mat);
-    hull.rotation.set(fleet && !data.onPad ? .58 : .4, fleet ? .24 : -.4, 0);
+    hull.rotation.set(fleet && !data.onPad ? .58 : .4, data.contact ? Math.PI-.24 : fleet ? .24 : -.4, 0);
     const box = new THREE.Box3().setFromObject(hull, true);
     const ext = box.getSize(new THREE.Vector3());
     hull.position.copy(box.getCenter(new THREE.Vector3())).negate();
     root.add(hull);
     root.matrixAutoUpdate = false;
     const now = new THREE.Vector3(x, y, size);
-    const s: Subject = { data, root, span: Math.max(ext.x, ext.y), now, from: now.clone(), progress: 1, jets: [] };
+    const s: Subject = { data, root, hull, heading: hull.rotation.y, span: Math.max(ext.x, ext.y),
+      now, from: now.clone(), progress: 1, jets: [] };
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     const bounds = geometry.boundingBox!;
     const dims = bounds.getSize(new THREE.Vector3());
     const amber = 0xff9d35, aqua = 0x43ffdb, violet = 0xbc7cff;
     const color = site ? aqua : !built ? amber : !active ? 0x607385 : type >= 20 ? violet : aqua;
-    if (!fleet || data.onPad || site || !built) {
+    if (data.contact) {
+      const plot = this.effect(contact, data.contact === 'enemy' ? 0xff453d : amber);
+      plot.scale.set(1.46*s.span,1.05*s.span,1);
+      plot.position.z = -s.span*.6;
+      root.add(plot);
+    } else if (!fleet || data.onPad || site || !built) {
       const pad = this.effect(deck, color);
+      s.pad = pad.material;
       const d = Math.max(dims.x, dims.z) * 1.47;
       pad.scale.set(d, d, 1);
       pad.rotation.x = -Math.PI / 2;
@@ -189,7 +225,7 @@ export class HomeModels {
       bounds.getCenter(lines.position);
       lines.renderOrder = 1;
       hull.add(lines);
-    } else if (active && !data.onPad && outlets[type]) {
+    } else if (active && !data.onPad && !data.contact && outlets[type]) {
       const [end, z] = outlets[type];
       for (const side of [-1, 1]) {
         const jet = this.effect(gas, 0x42d9ff);
@@ -238,16 +274,31 @@ export class HomeModels {
       if (!geometry || model.size <= 0 || !Number.isFinite(model.x + model.y + model.size) || next.has(id)) continue;
       let s = this.subjects.get(id);
       const prev = s?.data;
-      if (!s || !prev || prev.type !== type || prev.online !== model.online || prev.built !== model.built || prev.site !== model.site || prev.onPad !== model.onPad) {
+      if (!s || !prev || prev.type !== type || prev.online !== model.online || prev.built !== model.built || prev.site !== model.site || prev.onPad !== model.onPad || prev.contact !== model.contact) {
         s = this.create(model, geometry);
-      } else if (!resized && !model.onPad && type <= 13 && flight !== this.flight && (prev.x !== model.x || prev.y !== model.y)) {
+        if (!prev && !model.contact && type <= 7 && !model.onPad && flight === 'returning') {
+          s.from.set(model.x-model.size*.27,model.y,model.size*.46);
+          s.heading = -1.3;
+          s.progress = 0;
+        }
+      } else if (!resized && !model.onPad && type <= 7 && flight !== this.flight && (prev.x !== model.x || prev.y !== model.y || flight === 'away')) {
         s.from.copy(s.now);
+        s.heading = s.hull.rotation.y;
+        // Inbound ships turn toward the camera, bringing the bow into view.
+        if (this.flight === 'away' && s.heading > 2) s.heading -= 2*Math.PI;
         s.progress = 0;
       }
+      if (model.built && !model.site && (model.commissioned && !prev?.commissioned || prev && !prev.built)) {
+        s.progress = 0;
+      }
+      if (s.pad) s.pad.uniforms.fill.value = model.progress ?? -1;
       s.data = { ...model };
       next.set(id, s);
     }
-    for (const [id, s] of this.subjects) if (next.get(id) !== s) s.root.removeFromParent();
+    for (const [id, s] of this.subjects) if (next.get(id) !== s) {
+      s.root.removeFromParent();
+      s.pad?.dispose();
+    }
     this.subjects = next;
     this.layer.visible = !!next.size;
     this.flight = flight;
@@ -256,7 +307,7 @@ export class HomeModels {
   update(camera: THREE.PerspectiveCamera, dt: number, time: number, reduced: boolean) {
     if (!this.subjects.size) return;
     const w = innerWidth, h = innerHeight;
-    const snap = reduced || this.width !== w || this.height !== h;
+    const snap = reduced || !!this.width && (this.width !== w || this.height !== h);
     this.width = w;
     this.height = h;
     const t = this.clock.value = reduced ? 0 : time;
@@ -264,11 +315,18 @@ export class HomeModels {
     for (const s of this.subjects.values()) {
       const { data, root, from, now, moving, impact } = s;
       const p = s.progress = snap ? 1 : Math.min(1, s.progress + dt / 1.25);
-      const ease = p * p * (3 - 2 * p), boost = 4 * p * (1 - p);
+      const ease = p * p * (3 - 2 * p), boost = 4 * ease * (1 - ease);
       now.set(data.x, data.y, data.size);
       if (p < 1) now.lerp(from, 1 - ease);
-      const arc = Math.min(now.y * .22, Math.abs(data.x - from.x) * .12) * boost;
+      // The distant lane dips below the outbound formation during a preview.
+      const arc = Math.min(now.y * .22, Math.abs(data.x - from.x) * .16) * boost * (data.contact ? -1.25 : 1);
       const hover = data.type <= 7 && data.built && data.online && !data.site && !data.onPad && !reduced;
+      if (s.pad) s.pad.uniforms.flare.value = 1.3*boost + (data.working ? .42+.35*Math.sin(t*3) : 0);
+      if (data.type <= 7 && !data.contact && !data.onPad && !data.site) {
+        const heading = this.flight === 'away' ? Math.PI-.24 : .24;
+        s.hull.rotation.y = s.heading + (heading-s.heading)*ease;
+        s.hull.rotation.z = .19*boost*(1-2*ease);
+      }
       const bob = hover ? Math.sin(t * 1.36 + data.type) * .012 : 0;
       const x = (now.x - w * .5) * pixel, y = (h * .5 - now.y + arc + bob * now.z) * pixel;
       const k = now.z * pixel / s.span;
@@ -299,6 +357,7 @@ export class HomeModels {
   dispose() {
     this.layer.removeFromParent();
     this.layer.clear();
+    for (const s of this.subjects.values()) s.pad?.dispose();
     this.subjects.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();

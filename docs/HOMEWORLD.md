@@ -34,9 +34,9 @@ The landing apron shows the two production rigs, a yard preview, fixed cannon an
 
 ## Returning
 
-New transmissions light **Briefing**. Open it to pick a request, review a shared update or revisit a reply to your work in [The Living War](LIVING-WAR.md#come-home). The [bell](NOTIFICATIONS.md) keeps your defense alerts, receipts and other updates available while you play.
+Open [**Your Shift**](LIVING-GALAXY.md) on the radio or tap the strip under the planet. Up to three decisions bring together local conditions, guild requests and replies to your work in [The Living War](LIVING-WAR.md#come-home). The [bell](NOTIFICATIONS.md) keeps defense alerts, receipts and other updates available while you play.
 
-Homeworld keeps the last visible reading per network, player and planet in browser storage. It compares fleet location, visitor count, ore and alpha across observed blocks. The recap reports up to three changes. It cannot infer who moved ore or whether a raid succeeded. Use receipts to check the outcome. A blocked or cleared store leaves the game playable without that history.
+Homeworld keeps the last visible reading per network, player and planet in browser storage. It compares fleet location, visitor count, grid status, completed builds, daily steps, ore and alpha across observed blocks. The report cannot infer who moved ore or whether a raid succeeded. Use receipts to check the outcome. A blocked or cleared store leaves the game playable without that history.
 
 ## Verification
 

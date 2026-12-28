@@ -237,6 +237,20 @@ async function run(base, view) {
       assert.equal(await read('JSON.stringify([...f.p.steps])'), production);
       assert.equal(await read('f.orders.length'), 0);
     }
+    // A quiet day offers a drill on this exact rig. A step that changes
+    // while the sheet is open must be reconsidered before following it.
+    await tap('hw-brief');
+    await wait("get('hw-lead-refine')?.textContent.includes('One step from alpha')");
+    await patch("p.ore = 0; day(15,5,{activationBlocker:'no_ore'})");
+    await tap('hw-lead-refine');
+    await wait("get('hw-lead-mine')?.textContent.includes('Mine Blaster')");
+    assert.match(await read("$('.hw-sheet [role=status]').textContent"), /colony changed/);
+    await tap('hw-lead-mine');
+    await wait("location.pathname.endsWith('/mastery/mine-blaster/5-14') && $('.mastery [data-m=home]')?.offsetWidth");
+    await tap('.mastery [data-m=home]');
+    await wait("get('track:mine')?.offsetWidth");
+    assert.equal(await read('f.orders.length'), 0);
+    await patch("p.ore = 7; day(15,5)");
     await station('depot');
     await wait("!!get('go:/economy/depot')");
     assert.equal(await read("get('track:depot').querySelector('small').textContent"), 'Build or trade');
@@ -321,6 +335,33 @@ async function run(base, view) {
     for (const change of ['Visiting fleets · 0 → 1','Ore held · 7 → 6','Alpha +1'])
       assert.ok(changes.includes(change), 'Missing change ' + change + ': ' + changes);
     await frame('recap');
+    await wait("home.models.subjects.get('contact0')?.data.contact === 'neutral'");
+    assert.equal(await read('home.last.pads[1].progress'), 5/6);
+    assert.equal(await read("$('.lf h1').textContent"), 'Visitors in orbit');
+    await tap('hw-shift-home');
+    await wait("!!get('hw-lead-orbit') && !!get('hw-lead-refine')");
+    assert.equal(await read("$('.hw-story').dataset.k"), 'hw-lead-orbit');
+    assert.match(await read("get('hw-lead-refine').textContent"), /One step from alpha/);
+    for (const change of ['Visiting fleets · 0 → 1','Ore held · 7 → 6','Alpha +1'])
+      assert.ok(await read("$('.hw-history').textContent.includes('" + change + "')"));
+    const sheet = async () => {
+      await sleep(500);
+      const width = await read('innerWidth');
+      if (shots) writeFileSync(shots + '/home-shift-' + width + '.jpg', await b.shot('jpeg',94));
+      assert.ok(await read(`['.hw-sheet','.hw-stories'].every(x => $(x).scrollWidth <= $(x).clientWidth + 1) &&
+        [...document.querySelectorAll('.hw-sheet button:not([hidden])')].every(x => x.offsetHeight >= 44)`));
+    };
+    await sheet();
+    if (view.mobile) {
+      for (const [width,height] of [[320,568],[844,390],[390,844]]) {
+        await rotate(width,height);
+        await sheet();
+      }
+    }
+    await tap('hw-lead-refine');
+    await wait("!$('.hw-sheet') && get('track:refine')?.getAttribute('aria-pressed') === 'true'");
+    assert.equal(await read('f.orders.length'), 0, 'Choosing a station issued an order');
+    await tap('track:raid');
     if (view.mobile) {
       await rotate(320,568);
       await frame('recap');

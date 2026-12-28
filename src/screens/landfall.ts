@@ -15,7 +15,7 @@ import type { View } from './homeScene';
 import type { HomeBriefing } from './homeBriefing';
 import { HomeDrill } from '../game/homeDrill';
 import { lastVolley } from '../game/lastVolley';
-import { observeHome, saveHome, recallFleet, recallReason } from '../game/homeworld';
+import { observeHome, saveHome, recallFleet, recallReason, visitorCount, type Arrival } from '../game/homeworld';
 import { enlisting } from '../game/enlist';
 import { act, reservedSlots } from '../game/actions';
 import { buildReason, focusTrack, ordersFor, powerReason, rigRun, sites, tracks, type Run, type Track } from '../game/landfall';
@@ -71,7 +71,7 @@ export class Landfall {
   private claiming = false;
 
   private session = '';
-  private log: string[] = [];
+  private arrival?: Arrival;
   private briefing?: HomeBriefing;
   private opening = false;
   private noBriefing = false;
@@ -97,14 +97,14 @@ export class Landfall {
   /** Keep campaign reads and the transmission artwork off the practice flight. */
   private transmissions(p?: PlayerState) {
     if (this.briefing) {
-      this.briefing.bind(p, this.log);
+      this.briefing.bind(p, this.arrival);
     } else if (!this.opening && !this.noBriefing) {
       this.opening = true;
       void import('./homeBriefing').then(({ HomeBriefing }) => {
         this.opening = false;
         if (!this.el.isConnected) return;
         this.briefing = new HomeBriefing(this.el, (t) => this.select(t));
-        this.briefing.bind(this.player ? empire.commander ?? undefined : undefined, this.log);
+        this.briefing.bind(this.player ? empire.commander ?? undefined : undefined, this.arrival);
       }, () => {
         // Keep the colony usable when the optional briefing cannot load.
         this.noBriefing = true;
@@ -173,20 +173,19 @@ export class Landfall {
     this.el.dataset.track = t;
     if (!this.practice && !this.noBriefing) {
       const radio = btn('hw-brief', '', 'news', () => this.briefing?.open(), !this.briefing);
-      radio.append(h('span', { class: 'hw-radio-name' }, 'Briefing'));
-      radio.title = 'Shift briefing';
-      radio.setAttribute('aria-label', 'Shift briefing');
+      radio.append(h('span', { class: 'hw-radio-name' }, 'Your shift'));
+      radio.title = 'Your shift';
+      radio.setAttribute('aria-label', 'Your shift');
       radio.setAttribute('aria-haspopup', 'dialog');
       hud.querySelector('.lf-tools')!.prepend(radio);
     }
-    const log = this.log.length ? h('aside', { class: 'hw-log' }, h('b', null, 'Since your last visit'),
-      ...this.log.map(line => h('span', null, line)), btn('hw-dismiss', 'OK', 'check', () => { this.log = []; this.repaint(); })) : null;
+    const shift = this.player && !this.plan && !this.outbound ? h('aside', { class:'hw-shift', 'aria-label':'Your shift' }) : null;
     // The same chain receipt that raised a warning can refresh this HUD.
     // Keep the original node and its expiry instead of restarting its timer.
     const warning = this.el.querySelector('.notice-urgent:not(:empty)');
     if (warning) (hud.querySelector('.lf-pilot + .lf-stats') ?? document.body).append(warning);
     this.el.replaceChildren(h('div', { class: 'lf-wrap' + (!this.player && !this.practice ? ' lf-guest' : '') },
-      hud, world, h('section', { class: 'lf-stage' + (this.plan ? ' plan' : '') }, log, task)));
+      hud, world, h('section', { class: 'lf-stage' + (this.plan ? ' plan' : '') }, shift, task)));
   }
 
   private example(guest: boolean) {
@@ -205,7 +204,7 @@ export class Landfall {
     this.plan = undefined;
     this.session = this.player = '';
     this.outbound = this.returned = this.wasAway = false;
-    this.log = [];
+    this.arrival = undefined;
     const t = this.track || 'mine';
     const [title, words] = ({
       mine: ['First landing', 'Build your base. Lead your first raid.'],
@@ -273,15 +272,18 @@ export class Landfall {
       this.pin = '';
       this.wasAway = away(p);
       this.returned = this.outbound = false;
-      this.log = [];
+      this.arrival = undefined;
       this.waitingForRead = true;
     }
     // Compare a cached arrival, then the first complete refresh. Orders
     // observed while playing belong to this visit, not the next recap.
     if (this.waitingForRead) {
-      const changes = observeHome(p);
-      if (changes.length) this.log = changes;
-      if (changes.length || (p.readAt >= this.entered && p.planet && p.fleet && !document.hidden)) this.waitingForRead = false;
+      const arrival = observeHome(p);
+      if (arrival) {
+        this.arrival = arrival;
+        if (arrival.returned) this.returned = true;
+      }
+      if (arrival || (p.readAt >= this.entered && p.planet && p.fleet && !document.hidden)) this.waitingForRead = false;
     } else saveHome(p);
     this.player = p.playerId;
     if (p.fleet) {
@@ -306,7 +308,7 @@ export class Landfall {
     const f = fleet(p), escorts = f.filter(ready).length;
     const guard = [...p.structs.values()].filter(s => !s.destroyed && s.locationId === p.planetId && s.typeId === 19);
     const guns = guard.filter(ready).length;
-    const visitors = !!planet?.locationListStart || Number(planet?.locationListCount) > 0;
+    const visitors = visitorCount(p);
     const canPreview = !landing && t === 'raid' && !this.plan && !moving(jobs) && !away(p) && cmd && !cmd.destroyed && ready(cmd) && p.online;
     if (!canPreview) this.outbound = false;
     const unfinished = f.find(s => !s.built);
@@ -317,6 +319,7 @@ export class Landfall {
     if (this.workId) task.querySelector('.hw-message')!.append(h('b', { class: 'hw-work', 'aria-live': 'off' }));
     const free = p.capacity + p.connectionCapacity - p.load - p.structsLoad;
     const rig = (v: Run) => this.plan?.type === v.typeId && this.plan.site ? siteName(this.plan.site) :
+      v.phase === 'ready' && v.required === v.progress + 1 ? 'Final step · ' + v.progress + '/' + v.required :
       v.phase === 'missing' ? 'Build site' : v.status + (v.step && (v.progress || v.phase !== 'done') ? ` · ${v.progress}/${v.required}` : '');
     const hud = h('header', { class: 'lf-hud' },
       h('button', { class: 'lf-pilot', title: 'Commander and vault', 'data-k': 'pilot', onclick: () => openVault() },
@@ -325,8 +328,11 @@ export class Landfall {
         metric('ore', 'Ore held', String(p.ore)), metric('alpha', 'Alpha', formatAlpha(String(p.alpha)))),
       h('div', { class: 'lf-tools' }, wallet.state !== 'unlocked' ? btn('unlock', 'Unlock', 'lock', () => openVault()) : null,
         !wallet.backedUp && wallet.state === 'unlocked' ? btn('save', 'Back up', 'key', () => openVault()) : null,
-        planet ? this.go('Map', 'planet', '/planet/' + planet.id) : null, this.go('Deck', 'base', deck(p))));
-    const unit = (s: OwnedStruct) => ({ id: s.id, type: s.typeId, built: s.built, online: s.online, offshore: s.ambit === 'water' });
+        planet ? btn('hw-map', 'Map', 'planet', () => this.nav('/planet/' + planet.id)) : null, this.go('Deck', 'base', deck(p))));
+    const unit = (s: OwnedStruct) => ({ id: s.id, type: s.typeId, built: s.built, online: s.online, offshore: s.ambit === 'water',
+      commissioned: this.arrival?.commissioned.includes(s.id) });
+    const rigPad = (v: Run) => ({ ...pad(v.typeId, v.rig), working: v.phase === 'running',
+      progress: v.step && v.phase !== 'sync' ? Math.max(0, Math.min(1, v.progress / v.required)) : undefined });
     const pad = (type: number, s?: OwnedStruct) => s ? unit(s) :
       { id: 'site' + type, type, built: false, online: false, site: true,
         offshore: this.plan?.type === type && this.plan.site?.split(':')[1] === 'water' };
@@ -343,7 +349,7 @@ export class Landfall {
     const volley = !visitors && !away(p) && !toggle && !this.plan ? lastVolley(p.playerId) : undefined;
     const review = volley && this.go('Last volley', 'replay', volley.path);
     if (review) review.title = 'Predict the last observed attack involving this commander · block ' + volley.height;
-    const alerts = h('div', { class: 'hw-horizon' }, visitors ? this.go('Visitors', 'alert', '/planet/' + p.planetId) : review, toggle);
+    const alerts = h('div', { class: 'hw-horizon' }, visitors ? this.go(visitors + (visitors === 1 ? ' visitor' : ' visitors'), 'eye', '/planet/' + p.planetId) : review, toggle);
     if (t === 'depot' && !this.plan && !landing) alerts.append(this.go('All depots', 'trade', '/economy/depot'));
     const station = t === 'mine' ? mine.rig : t === 'refine' ? refine.rig : null;
     if (!landing && !this.plan && station?.built && !station.destroyed && p.playerId === wallet.active?.playerId) {
@@ -356,7 +362,8 @@ export class Landfall {
       this.go('Guild Watch', 'team', '/watch'), this.go('Missions', 'flag', '/ops/record'));
     task.append(footer);
     this.render({
-      flight, guards: guard.map(unit), pads: [pad(14,mine.rig),pad(15,refine.rig),pad(yard, plannedHull ? undefined : unfinished)],
+      flight, visitors, raided: mine.phase === 'held' || refine.phase === 'held',
+      guards: guard.map(unit), pads: [rigPad(mine),rigPad(refine),pad(yard, plannedHull ? undefined : unfinished)],
       fleet: cmd && !cmd.destroyed ? [unit(cmd), ...f.filter(s => s.built && s.typeId <= 7).sort((a,b) => +b.online - +a.online).map(unit)] : [],
     }, planet?.name || p.planetId || 'Approach',
     { mine: rig(mine), refine: rig(refine), raid: label, depot: this.plan?.type === yard && this.plan?.site ? siteName(this.plan.site) : unfinished ? 'Building' : shipped[shipment.stage] },
@@ -556,6 +563,9 @@ export class Landfall {
     if (this.outbound) return copy('Flight preview', 'No orders sent. Your fleet would leave ' + p.ore +
       ' stored ore behind. Check the target’s defences and the visitor queue before you sail.', scout,
       this.pin ? btn('hw-pin', 'Recheck ' + this.pin, 'team', () => plan(this.pin)) : btn('protect', 'Refinery', 'alpha', () => this.select('refine')));
+    if (visitorCount(p)) return copy(this.returned ? 'Welcome home' : 'Visitors in orbit',
+      (this.returned ? 'Your fleet is back. ' : '') + (p.ore ? p.ore + ' ore held. ' : '') + 'Identify the visitors before you leave.',
+      btn('hw-orbit', 'Inspect orbit', 'eye', () => this.nav('/planet/' + p.planetId)), scout);
     if (this.returned) return copy('Welcome home', 'Fleet back on station. ' + p.ore + ' ore held. Check the refinery or plan another sortie.',
       btn('secure', 'Refinery', 'alpha', () => this.select('refine')), scout);
     if (idle) return copy('Wake your escort', 'Power the ' + idle.type!.type + ' to bring another weapon into the fight.', this.switchOn(p, idle, 'Power up'), scout);

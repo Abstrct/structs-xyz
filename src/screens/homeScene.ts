@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { withBase } from '../core/base';
 import { HomeModels, type HomeModel } from '../gfx/homeworld';
 
-type Subject = Pick<HomeModel, 'id' | 'type' | 'online' | 'built' | 'site'> & { offshore?: boolean };
+type Subject = Omit<HomeModel, 'x' | 'y' | 'size' | 'onPad'> & { offshore?: boolean };
 export interface View {
   world: HTMLElement;
   flight: Parameters<HomeModels['set']>[1];
   fleet: Subject[];
   pads: Subject[];
   guards: Subject[];
+  visitors?: number;
+  raided?: boolean;
 }
 
 /** The scene uses the engine's normal viewport. Align the deck to the actual
@@ -102,13 +104,29 @@ export class HomeScene {
       v.pads.forEach((s,i) => place(s, .18 + i*.32, s.offshore ? .651 : .71, pad * (s.offshore ? .85 : 1)));
       v.guards.slice(0,2).forEach((s,i) => place(s, .34 + i*.32, .734, pad*.46));
       const out = v.flight === 'away' || v.flight === 'preview';
-      const x = out ? .79 : .45, y = out ? .17 : height < 310 ? .257 : .224;
-      const ship = Math.min(width * .42, height * (height < 260 ? .32 : height < 335 ? .4 : .47)) * (out ? .44 : 1);
+      const x = out ? .79 : .45;
+      let y = out ? .17 : height < 310 ? .257 : .224;
+      let ship = Math.min(width * .42, height * (height < 260 ? .32 : height < 335 ? .4 : .47)) * (out ? .44 : 1);
+      // On compact screens clear both the fleet label and the action above it.
+      const hud = v.world.querySelector('.hw-horizon')?.getBoundingClientRect();
+      if (!out && hud && hud.left-left < x*width + .5*ship && hud.height) {
+        const bottom = v.world.querySelector('.hw-raid .hw-pin')?.getBoundingClientRect().top ?? top+height*.4;
+        ship = Math.min(ship, Math.max(42, (bottom-hud.bottom)*1.75));
+        y = (bottom+hud.bottom-2*top)*.5/height;
+      }
       v.fleet.slice(0,5).forEach((s,i) => {
         if (!i) place(s,x,y,ship);
         else place(s,x+((i%2 ? -1 : 1) * (i>2 ? .15 : .56)) * ship / width,
-          y+(i>2 ? -.36 : .26)*ship/height,ship*.31);
+          y+(i>2 ? -.36 : width<540 ? .19 : .26)*ship/height,ship*.31);
       });
+      // Plot up to three distant fleet contacts. A queue by itself is
+      // not evidence of a raid. The horizon button opens the actual orbit.
+      const n = Math.min(3,v.visitors || 0);
+      const d = Math.min(width*.17,height*.205,out ? ship : ship*.66)*(n>1 ? .77 : 1);
+      for (let i=0; i<n; i++) {
+        place({ id:'contact'+i, type:1, built:true, online:true, contact:v.raided ? 'enemy' : 'neutral' },
+          (out ? .43 : .83)+(i ? .073 : 0), (out ? .16 : .36)+(i===1 ? -.087 : i ? .087 : 0), i ? d*.6 : d);
+      }
       this.models.set(pieces, v.flight);
     }
     this.lights.visible = !still;

@@ -6,9 +6,11 @@
 
 Start with **Battle**, try the **Daily challenge**, or pick **Last engagement** to watch a real fight and try your own orders with **Refight**. Training runs locally. Enlist when you want to build a base and give real orders on the Structs testnet.
 
+Returning to a colony? Open **Homeworld → [Your Shift](docs/LIVING-GALAXY.md)**. See what changed while you were away, inspect a visitor in orbit or finish a production run. Your guild can ask for an escort design even before you follow the campaign.
+
 Try **Base → [Struct Mastery](docs/STRUCT-MASTERY.md)** for nine hands-on drills. Select an extractor on Homeworld to line up its laser in **Mine Blaster**. Build the matching machine to race a daily ghost or challenge your guild. Practice is free.
 
-Play **Team → [Black Sunrise](docs/LIVING-WAR.md)** to scout two approaches, fit an escort and decide whether to risk your fleet. In **War Table → Calls**, ask another station for help. Come back to **Homeworld → Briefing** to see who answered and replay the decisions that followed.
+Play **Team → [Black Sunrise](docs/LIVING-WAR.md)** to scout two approaches, fit an escort and decide whether to risk your fleet. In **War Table → Calls**, ask another station for help. Come back to **Homeworld → Your Shift** to see who answered and replay the decisions that followed.
 
 Open **Team → [War Table](docs/WAR-TABLE.md)** to play **Guild Campaigns**. Follow the crew across five worlds in Nightfall. Try the pilot’s last order, then create a campaign around a network planet and pass it to your guild. Guests can play the entire exercise.
 
