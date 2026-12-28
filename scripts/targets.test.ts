@@ -1,6 +1,6 @@
 /* Raid planner fixtures. This process has no wallet, chain or submission transport. */
 import assert from 'node:assert/strict';
-import { checkFleet, coverage, defence, fleetWeapons, raidAssessment, raidBlock, rankTargets, sameRaid, scout, targets, weaponForLayer } from '../src/game/targets';
+import { checkFleet, coverage, defence, fleetWeapons, raidAssessment, raidBlock, rankTargets, sameRaid, scout, ScoutError, targets, weaponForLayer } from '../src/game/targets';
 import { type PlayerState, type OwnedStruct } from '../src/game/empire';
 import { type RawFleet, type RawPlayer, type StructFull } from '../src/chain/lcd';
 import { store } from '../src/chain/store';
@@ -59,7 +59,7 @@ globalThis.fetch = async input => {
     return Response.json({ Player: players.find(x => x.id === id), gridAttributes: { ore: '12', load: powered ? '1' : '3', capacity: '2' } });
   }
   if (url.pathname.includes('/planet/')) return Response.json({
-    Planet: { id, owner: id.replace('2-', '1-'), status: complete ? 'complete' : 'active',
+    Planet: { id, name: 'Rill', owner: id.replace('2-', '1-'), status: complete ? 'complete' : 'active',
       ...(id === '2-2' ? { locationListStart: visitor, locationListCount: count, locationListExtra: extra } : {}) },
     planetAttributes: { planetaryShield: '25' }, gridAttributes: { ore: '999' },
   });
@@ -91,6 +91,8 @@ assert.equal(rankTargets(list, 'shield')[0].playerId, '1-2');
 assert.equal(rankTargets(list, 'opening').at(-1)?.playerId, '1-5', 'queue behind a visiting fleet');
 
 const t = await scout('2-2');
+assert.equal(t.worldName, 'Rill', 'the scout carries the actual world name');
+assert.ok(sameRaid(t, {...t, worldName:'New Rill'}), 'renaming a world does not change the destination or the risk');
 assert.equal(t.ore, 12, 'only the player’s stored ore is at stake');
 assert.equal(t.firstBlock, 18);
 assert.equal(t.defence, 'armed');
@@ -150,5 +152,5 @@ fleetOnline = true;
 powered = false;
 await assert.rejects(checkFleet(p), /power/);
 complete = true;
-await assert.rejects(scout(t.planetId), /no longer active/);
+await assert.rejects(scout(t.planetId), e=>e instanceof ScoutError && /no longer active/.test(e.message));
 console.log('raid planner: target selection, fleet readiness, risk changes and LCD fixtures passed');

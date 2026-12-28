@@ -3,13 +3,16 @@
  * is extrapolated while the player is waiting for a fleet move. */
 import * as THREE from 'three';
 import type { HarborBeat } from '../game/harborBattle';
+import { WORLD_PALETTES } from '../screens/battle/env';
 import { HarborFire } from './harborFire';
+import { worldLook } from './helionShore';
 import type { Craft } from './voyage';
 import type { Pad } from './voyageField';
 
 const {min,max,sin,cos,PI}=Math;
 const {smoothstep:ease,lerp}=THREE.MathUtils;
 const V=THREE.Vector3;
+const amber=new THREE.Color(1.7,.87,.2), guard=new THREE.Color(.1,1.45,1.6), reply=new THREE.Color(2,.052,.01);
 export const approach=3.9;
 type Berth={pad:Pad;size:number;heading:number;side:number;wing:number;drop:number};
 
@@ -22,12 +25,82 @@ function traces(count:number,color:number) {
   return lines;
 }
 
+// A single relief pass under the installation line, even while the sights
+// are hidden for a hit. A negative footprint is sea. Keep the relief out of
+// the pick list so the ship, its control and the globe stay in that order.
+function terrain(planet:string) {
+  const {seed,palette}=worldLook(planet,WORLD_PALETTES);
+  const grid=new THREE.PlaneGeometry(2.52,2.24,34,26);
+  const g=new THREE.InstancedBufferGeometry();
+  g.setAttribute('position',grid.attributes.position);
+  g.setIndex(grid.index);
+  const mesh=new THREE.Mesh(g,new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,side:THREE.DoubleSide,forceSinglePass:true,
+    uniforms:{
+      base:{value:[new THREE.Vector4(),new THREE.Vector4(),new THREE.Vector4()]},
+      sea:{value:new THREE.Color(palette[0])}, stone:{value:new THREE.Color(palette[2])},
+      seed:{value:seed}, clock:{value:0},
+    },
+    vertexShader:`
+      uniform vec4 base[3];
+      uniform float seed;
+      varying vec3 p;
+      varying float land;
+      void main(){
+        vec4 site=base[gl_InstanceID];
+        land=step(0.,site.w);
+        vec2 q=position.xy;
+        float n=fract(sin(dot(q,vec2(37.,73.))+seed)*567.3);
+        // An intact pad at the crest, broken ridges on the flanks.
+        float rim=smoothstep(.4,.78,length(q));
+        q+=land*rim*(n-.5)*.08;
+        float h=.012+q.y*.205-.085*q.y*q.y;
+        h+=land*rim*(.133*n+.068*sin(q.x*14.+seed)-.104+.09*q.y);
+        p=vec3(q.x,h,-q.y);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(site.xyz+p*abs(site.w),1.);
+      }`,
+    fragmentShader:`
+      uniform vec3 stone,sea;
+      uniform float clock;
+      varying vec3 p;
+      varying float land;
+      void main(){
+        float r=length(p.xz*vec2(.99,1.04));
+        float shadow=smoothstep(.36,.58,r);
+        vec3 col;
+        if(land>.5){
+          vec3 normal=normalize(cross(dFdx(p),dFdy(p)));
+          float sun=max(0.,dot(normal,vec3(-.79,.46,.4)));
+          col=vec3(.018,.027,.05)+stone*.06;
+          col+=(.29*stone+vec3(.32,.144,.032))*pow(sun,1.7)*vec3(1.32,.92,.68);
+          col*=.92+.08*sin(115.*p.y+5.*p.x);
+        }else{
+          float wave=sin(11.*p.x+12.*p.z-clock)+sin(22.*p.z+clock*1.4);
+          float glint=.5+.5*sin(75.*p.z+wave*1.8-clock*2.);
+          float foam=pow(.5+.5*cos(45.*r+wave*1.45-2.*clock),6.)*(1.-smoothstep(.47,.84,r));
+          col=sea*1.4+vec3(.0,.18,.21)*(.59+.23*wave);
+          col+=vec3(.22,.87,1.)*(.45*foam+pow(glint,5.)*(.26+.11*wave));
+          float lights=abs(abs(p.x+.058*wave)-.19);
+          col+=vec3(1.23,.35,.12)*exp(-15.*lights)*glint*step(.32,p.z);
+        }
+        gl_FragColor=vec4(col*(.19+.81*shadow),1.-smoothstep(.59,1.04,r));
+      }`,
+  }));
+  mesh.frustumCulled=mesh.visible=false;
+  mesh.renderOrder=3;
+  return mesh;
+}
+
 export class RaidStage {
   readonly root=new THREE.Group();
   private fire=new HarborFire(this.root);
   private surface=new THREE.Sphere();
   private stars=traces(185,0x90eaff);
-  private shields=traces(144,0xffb060);
+  private shields=traces(224,0xffffff);
+  private hover='';
+  private across=new V();
+  private forward=new V();
+  private coast?:ReturnType<typeof terrain>;
   private berths:Berth[]=[];
   private w=0;
   private h=0;
@@ -47,14 +120,26 @@ export class RaidStage {
   get impact() {return this.beat?.kind==='recoil' ? .3 : this.beat?.guard ? .87 : .71;}
   get duration() {return this.impact+((this.beat?.guard || this.beat?.to)?.destroyed?1.46:1);}
   get travelling() {return this.travel<approach;}
-  constructor(readonly origin:string) {
+  constructor(readonly origin:string,private planet:string) {
     this.travel=origin?0:approach;
+    this.shields.material.vertexColors=true;
+    this.shields.material.blending=THREE.NormalBlending;
+    this.shields.geometry.setAttribute('color',new THREE.BufferAttribute(
+      new Float32Array(this.shields.geometry.attributes.position.array.length),3));
+    this.shields.renderOrder=4;
     this.root.add(this.stars,this.shields);
   }
   dispose() {
     this.fire.dispose();
+    this.coast?.geometry.dispose();
+    this.coast?.material.dispose();
     for (const l of [this.stars,this.shields]) {l.geometry.dispose();l.material.dispose();}
     this.root.removeFromParent();
+    this.clearBerths();
+  }
+  private clearBerths() {
+    // Landing lights return to the shared pool when the formation changes.
+    for (const {pad} of this.berths) pad.lamp.renderOrder=0;
     this.berths=[];
   }
   private at(point:THREE.Vector3,x:number,y:number,z:number) {
@@ -67,7 +152,8 @@ export class RaidStage {
     const width=this.w=v?10.8:16.4, height=this.h=width/ratio;
     this.distance=width*h/w/.728;this.pitch=pitch;
     const tag=min(42,area*.16)*width/w;
-    this.berths=[];
+    this.clearBerths();
+    let sites=0;
     for (const side of [-1,1]) {
       const line=pads.filter(s=>(s.piece.side==='own'?-1:1)===side);
       for (let i=0;i<line.length;i++) {
@@ -88,24 +174,32 @@ export class RaidStage {
         frame.height=m.height*size;
         frame.center=building?frame.height*.5:0;
         this.at(m.position,x*width,y*height+tag*.45,z).y-=frame.center;
+        const layer=pad.piece.ambit;
+        if (building && side>0 && (layer==='land' || layer==='water')) {
+          if (!this.coast) this.root.add(this.coast=terrain(this.planet));
+          pad.lamp.renderOrder=4;
+          this.coast.material.uniforms.base.value[sites++].set(...m.position.toArray(),layer==='land'?size:-size);
+        }
         const heading=building?(m.typeId===19?-2.65:.52):side===1?PI+.44:-.44;
         const drop=max(frame.height*.54,size*.21);
         this.berths.push({pad,size,heading,side,wing,drop});
       }
     }
+    if (this.coast) this.coast.geometry.instanceCount=sites;
     return width;
   }
   overPlanet(ray:THREE.Ray) {
     return !this.beat && !this.travelling && ray.intersectsSphere(this.surface.set(this.globe.position,this.globe.scale.x));
   }
   link(hover:string) {
+    this.hover=hover;
     if (this.travelling || this.beat) return;
     const lead=this.berths.find(x=>x.side<0 && x.pad.piece.state==='selected');
     if (!lead) return;
-    const locks=this.berths.filter(({pad:{piece:s}})=>s.state==='locked' || s.state==='ready' && s.id===hover);
+    const locks=this.berths.filter(({pad:{piece:s}})=>s.state==='locked');
     return {mode:'battle' as const,intercept:false,frames:[lead.pad.frame!,...locks.map(({pad})=>pad.frame!)]};
   }
-  private course() {
+  private course(camera:THREE.Camera) {
     const {travel:t,w,h,stars,globe,departure,vertical:v}=this;
     const skip=ease(t,.27,1.44), warp=skip*(1-ease(t,2.05,3.28)), drift=ease(t,1.62,approach);
     if (departure) {
@@ -113,9 +207,14 @@ export class RaidStage {
       departure.scale.setScalar(min(11,.52*w*(1+13/this.distance))*(1-skip*.91));
     }
     // Keep the near limb behind even the rear wing on ultrawide displays.
-    const r=min(11.5,(v?.48:.27)*w*(1+14/this.distance));
+    const r=min(11.5,(v?.51:.304)*w*(1+14/this.distance));
     const rise=ease(t,1.3,3.67);
-    this.at(globe.position,w*lerp(.065,v?.095:.365,drift),h*lerp(.09,v?.39:-.094,drift),-14);
+    // Keep the distant world behind the formation as the pilot banks the
+    // camera. Its limb stays beyond the far wing at every bearing.
+    this.at(globe.position,w*lerp(.065,v?.046:.338,drift),h*lerp(.09,v?.34:-.058,drift),0);
+    this.delta.copy(camera.position).normalize();
+    globe.position.multiplyScalar(1+14/this.distance);
+    globe.position.addScaledVector(this.delta,-14-globe.position.dot(this.delta));
     globe.scale.setScalar(lerp(.12,r,rise));
     stars.visible=warp>0;
     if (!stars.visible) return;
@@ -137,32 +236,70 @@ export class RaidStage {
     if (x) p.copy(x.pad.hull!.root.position).y+=x.pad.frame!.center;
     return x;
   }
-  private cover(t:number) {
-    const {shields,berths,start,end,delta}=this, points=shields.geometry.attributes.position;
+  private cannon() {
+    // A planetary salvo is credited to the world. Use the open limb so
+    // the extractor under the sights doesn't appear to fire.
+    this.at(this.start,this.w*(this.vertical?.21:.12),this.h*(this.vertical?.04:-.29),-1.4);
+  }
+  private cover(camera:THREE.Camera) {
+    const {shields,berths,start,end,delta,across,forward}=this;
+    const {position:points,color}=shields.geometry.attributes;
     const shooter=berths.find(x=>x.pad.piece.side==='own' && x.pad.piece.state==='selected');
+    const locked=berths.some(x=>x.pad.piece.state==='locked');
+    const hover=!locked && berths.find(x=>x.pad.piece.state==='ready' && x.pad.piece.id===this.hover);
     let n=0;
-    // Solid arches protect the ward. Broken lines point back at the
-    // selected attacker, and can cross layers independently of the arch.
-    const arc=(id:string,other:string,dashed=false)=>{
-      if (!this.center(id,start) || !this.center(other,end)) return;
-      const steps=dashed?24:12;
-      for (let i=0;i<steps && n<points.count;i++) for (let j=0;j<2;j++) {
-        const u=(i+(dashed?j*.48+(t*.86)%.52:j))/steps;
-        delta.lerpVectors(start,end,u).y+=sin(PI*u)*.56;
-        points.setXYZ(n++,delta.x,delta.y,delta.z);
+    const point=(c:THREE.Color)=>{
+      if (n>=points.count) return;
+      points.setXYZ(n,delta.x,delta.y,delta.z);
+      color.setXYZ(n++,c.r,c.g,c.b);
+    };
+    // A possible reply bends away from the outgoing sightline, even on a
+    // portrait display. Direction stays legible without animation.
+    const arc=(id:string,other:string,c:THREE.Color)=>{
+      if (!id) this.cannon();
+      else if (!this.center(id,start)) return;
+      if (!this.center(other,end)) return;
+      const dashed=c===reply,steps=dashed?19:12;
+      forward.subVectors(end,start).normalize();
+      across.crossVectors(forward,camera.position).normalize();
+      // The low cannon arc clears the middle of the formation. Keep the
+      // dashes still so this can't be confused with a shot in flight.
+      const bow=!id?-.066*(this.vertical?this.w:this.h):dashed?this.w*.076:c===guard?.59:0;
+      for (let i=0;i<steps;i++) for (let j=0;j<2;j++) {
+        const u=(i+(dashed?j*.56:j))/steps;
+        delta.lerpVectors(start,end,u).addScaledVector(across,sin(PI*u)*bow);
+        point(c);
+      }
+      if (dashed) {
+        const r=this.w*(this.vertical?.025:.014);
+        for (const side of [-1,1]) {
+          delta.lerpVectors(start,end,.5).addScaledVector(across,bow);
+          point(c);
+          delta.addScaledVector(forward,-r).addScaledVector(across,r*.65*side);
+          point(c);
+        }
       }
     };
+    if (shooter && hover) arc(shooter.pad.piece.id,hover.pad.piece.id,amber);
+    const compare=(x:Berth)=>hover?x===hover:!locked || x.pad.piece.state==='locked';
+    if (shooter && berths.some(x=>compare(x) && x.pad.piece.cannon)) arc('',shooter.pad.piece.id,reply);
     for (const {pad:{piece}} of berths) {
-      if (piece.guards) for (const id of piece.guards) arc(piece.id,id);
-      if (shooter && piece.counters) for (const id of piece.counters) arc(id,shooter.pad.piece.id,true);
+      if (piece.guards) for (const id of piece.guards) arc(piece.id,id,guard);
+      // One trace per possible responder, including a counter from a
+      // different layer or a guard also selectable as a target.
+      if (shooter && berths.some(x=>compare(x) && x.pad.piece.counters?.includes(piece.id)))
+        arc(piece.id,shooter.pad.piece.id,reply);
     }
     shields.geometry.setDrawRange(0,n);
-    points.needsUpdate=true;
-    shields.material.opacity=.84;
+    points.needsUpdate=color.needsUpdate=true;
   }
-  draw(t:number,still:boolean) {
-    this.course();
+  draw(t:number,still:boolean,camera:THREE.Camera) {
+    this.course(camera);
     const {travelling,travel,beat:b,vertical:v}=this;
+    if (this.coast) {
+      this.coast.visible=!travelling && this.coast.geometry.instanceCount>0;
+      this.coast.material.uniforms.clock.value=still?0:t;
+    }
     const sweep=ease(travel,2.11,approach);
     for (const {pad,size,heading,side,wing,drop} of this.berths) {
       const m=pad.hull as Craft,{root:r}=m;
@@ -193,7 +330,7 @@ export class RaidStage {
       pad.label.position.copy(pad.lamp.position).y-=size*.066;
     }
     this.shields.visible=!b && !travelling;
-    if (this.shields.visible) this.cover(t);
+    if (this.shields.visible) this.cover(camera);
     this.fire.clear();
     if (!b) return;
     const {start,end,aim,delta,time,impact}=this, hit=b.guard || b.to;
@@ -202,7 +339,7 @@ export class RaidStage {
     // already left the formation. Keep its last impact point.
     if (!from && b.kind==='blast') start.copy(this.wreck);
     else if (!from && b.kind!=='cannon') return;
-    else if (!from) this.at(start,this.w*(v?.22:.39),this.h*(v?.26:-.33),-1.4);
+    else if (!from) this.cannon();
     if (!this.center(b.to.id,aim)) return;
     const target=this.center(hit.id,end);
     if (!target) return;

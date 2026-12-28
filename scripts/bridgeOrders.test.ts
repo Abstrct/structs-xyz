@@ -28,9 +28,10 @@ class ElementStub extends EventTarget {
   querySelector() {return null;}
 }
 const buttons:ElementStub[]=[];
+const words:string[]=[];
 const page = {
   hidden:false, body:new ElementStub(),
-  createTextNode:()=>new ElementStub(),
+  createTextNode:(text:string)=>{words.push(text);return new ElementStub();},
   createElement(tag:string) {
     const el = new ElementStub();
     if (tag==='button') buttons.push(el);
@@ -61,7 +62,7 @@ let unlocked=true;
 const account={index:p.account,address:p.address,playerId:p.playerId};
 Object.defineProperties(wallet,{accounts:{value:[account]},unlocked:{get:()=>unlocked}});
 txq.paused=true;
-const {issue,operationBlock,verifyQueued}=await import('../src/game/bridgeOrders');
+const {issue,operationBlock,verifyQueued,departureCost}=await import('../src/game/bridgeOrders');
 
 function decide(approve:boolean) {
   assert.equal(buttons.length,2,'a confirmation has both choices');
@@ -179,7 +180,24 @@ foes.get('5-89')!.health--;
 assert.equal(await matchesReview(launch),false,'a new scout reading changes the launch decision');
 away();
 assert.equal(await matchesReview(launch),false,'a departure cannot be repeated from the destination');
+const next=await scout('2-82');
+words.length=0;
+const changeCourse=request({kind:'launch',target:{...next,name:next.playerId,worldName:'Rill'}});
+const warning=words.find(w=>w.includes('this raid'));
+assert.match(warning || '',/attack Rill/);
+assert.doesNotMatch(warning || '',/\d+-\d+/);
+assert.ok(words.indexOf('Check identities')>words.indexOf(warning!));
+assert.ok(words.some(w=>w.includes(next.playerId) && w.includes(next.planetId)));
+decide(false);
+assert.equal(await changeCourse,undefined);
+assert.equal(txq.jobs.length,0);
 home(false);
+const homeName=p.planet!.Planet.name;
+p.planet!.Planet.name=p.planetId;
+assert.doesNotMatch(departureCost(p),/\d+-\d+/);
+p.planet!.Planet.name='Rill';
+assert.match(departureCost(p),/Leave Rill for good.*stored ore/);
+p.planet!.Planet.name=homeName;
 p.planet!.gridAttributes!.ore='0';
 const explore=await checked({kind:'explore'},'MsgPlanetExplore',{playerId:p.playerId});
 p.planet!.gridAttributes!.ore='1';

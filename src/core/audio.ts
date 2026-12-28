@@ -28,7 +28,7 @@ class AudioEngine {
   constructor() {
     try { this.muted = localStorage.getItem('structs.muted') === '1'; } catch { /* storage unavailable */ }
     // Start on the first gesture, and resume after any later interruption (iOS, OS audio focus).
-    const unlock = () => { if (!this.ctx) this.init(); else if (this.ctx.state === 'suspended' && !this.muted) void this.ctx.resume(); };
+    const unlock = () => { if (!this.muted) this.init(); };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
   }
@@ -53,7 +53,6 @@ class AudioEngine {
       fetch(url).then((r) => r.arrayBuffer()).then((b) => this.ctx!.decodeAudioData(b)).then((buf) => this.buffers.set(k, buf)).catch(() => { /* optional */ });
     }
     this.startDrone();
-    if (this.muted) void this.ctx.suspend();
   }
 
   private volume = 0.8;
@@ -65,6 +64,7 @@ class AudioEngine {
   setMuted(m: boolean) {
     this.muted = m;
     try { localStorage.setItem('structs.muted', m ? '1' : '0'); } catch { /* ignore */ }
+    if (!m && !this.ctx) { this.init(); return; }
     if (this.ctx) {
       this.master.gain.setTargetAtTime(m ? 0 : this.volume, this.ctx.currentTime, 0.05);
       // Muted means silent and idle: suspend the graph so the score costs no CPU.

@@ -1,10 +1,11 @@
+import { reportText, worldName } from '../../game/helionNames';
 import { h } from '../../core/dom';
 import { typeOf } from '../../data/catalogue';
 import { station } from '../../game/watch/brief';
 import { briefing, onShift, related, type CrewAction, type Observation } from '../../game/watch/crew';
 import { chartStart } from '../../game/watch/visits';
 import { pulseHours } from '../../game/watch/pulse';
-import { action, buttons, label, link, stamp, symbol } from './kit';
+import { action, buttons, label, link, observed, stamp, symbol } from './kit';
 import { avatar, designLinks } from './members';
 
 // A trip to the source carries no receipt in the URL or in history. Only
@@ -79,8 +80,8 @@ export function recap(fallback: HTMLElement, scope: () => string, follow: (perso
   }
 
   function relatedReports(context: string, peers: CrewAction[]) {
-    const caption = context.length === 64 ? 'Same transaction' :
-      'Also at ' + (context.startsWith('12-') ? 'depot ' : 'planet ') + context;
+    const caption = context.length === 64 ? 'Reported together' :
+      'Also at ' + reportText(context);
     return h('div', { class: 'gw-related', role: 'group', 'aria-label': caption },
       label(caption), ...peers.map(e => {
         const returning = origin === e.token;
@@ -91,12 +92,12 @@ export function recap(fallback: HTMLElement, scope: () => string, follow: (perso
           if (next) choose(next, next.role, returning ? undefined : origin || chosen.token);
         });
         jump.classList.add(e.role);
-        const name = e.playerName && e.playerName !== e.playerId ? h('bdi', null, e.playerName) : null;
+        const name = e.playerName || 'Unknown pilot';
         jump.append(avatar(e.playerId), h('div', null,
-          h('span', null, name, name && ' ', e.playerId),
+          h('span', null, h('bdi', null, name)),
           h('b', null, e.title + (e.hull ? ' · ' + typeOf(e.hull).type : '')), h('time', null, stamp(e.at))),
           symbol(returning ? 'back' : station[e.role].glyph));
-        if (returning) jump.setAttribute('aria-label', 'Return to ' + e.playerId + ' · ' + e.title + ' · ' + stamp(e.at));
+        if (returning) jump.setAttribute('aria-label', 'Return to ' + name + ' · ' + e.title + ' · ' + stamp(e.at));
         return jump;
       }));
   }
@@ -108,7 +109,7 @@ export function recap(fallback: HTMLElement, scope: () => string, follow: (perso
       painted = '';
       return;
     }
-    const { role, playerId, playerName, at, height, path, subject } = row;
+    const { role, playerId, playerName, path, subject } = row;
     const newer = rows.find(e => e.role === role && e.token !== row.token);
     const read = seen.has(row.token);
     track = feed.filter(e => e.role === role && onShift(e, clock));
@@ -131,16 +132,16 @@ export function recap(fallback: HTMLElement, scope: () => string, follow: (perso
       const source = market || link(path?.startsWith('/combat/') ? 'Watch replay' : planet ? 'View planet' :
         path?.startsWith('/player/') ? 'View player' : 'View source', path || '/watch/log');
       source.dataset.k = 'gw-brief-source';
-      const start = test || (planet && role === 'scout' && link('Scout ' + planet, '/watch/scout/' + planet, true));
+      const start = test || (planet && role === 'scout' && link('Scout ' + worldName(planet), '/watch/scout/' + planet, true));
       if (start) start.dataset.k = test ? 'gw-brief-test' : 'gw-brief-scan';
       box.className = 'gw-briefing ' + role;
       member.replaceChildren(avatar(playerId), 'Log');
-      member.setAttribute('aria-label', 'Crew log · ' + (playerName && playerName !== playerId ? playerName + ' ' : '') + playerId);
+      member.setAttribute('aria-label', 'Crew log · ' + (playerName || 'Unknown pilot'));
       report.replaceChildren(
         label(station[role].name + (read ? ' · Seen' : ' · Unseen')),
         h('h2', null, row.title), ...(subject ? [h('span', null, subject)] : []),
-        h('bdi', null, playerName || playerId), playerName && playerId !== playerName ? ' ' + playerId : '',
-        h('time', null, stamp(at) + (height ? ' · #' + height : '')));
+        h('bdi', null, playerName || 'Unknown pilot'),
+        observed(row));
       box.replaceChildren(tabs, face,
         ...(track.length > 1 ? [timeline(index, bins)] : []),
         buttons(source, start || null, newer ? action(newer.at > row.at ? 'Newer report' : 'Highlight',

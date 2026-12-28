@@ -11,6 +11,7 @@ import { empire } from './empire';
 import { toast } from '../core/dom';
 import { audio } from '../core/audio';
 import { safeEach } from '../core/util';
+import { displayName, orderProblem } from './helionNames';
 
 export interface Enlistment {
   index: number;
@@ -30,10 +31,14 @@ type Pending = Pick<Enlistment, 'index' | 'name' | 'guildId' | 'guildName' | 'pf
 
 let stalled: AbortController | undefined;
 let current: Enlistment | null = null;
+// A visible arrival panel already presents this job's outcome and retry.
+// Keep a separate notice for a pilot who went elsewhere while waiting.
+const presented = new WeakSet<Enlistment>();
 const listeners = new Set<() => void>();
 const emit = () => safeEach(listeners, (f) => f());
 
 export const enlisting = {
+  presented(job: Enlistment) { if (job === current && job.status !== 'running') presented.add(job); },
   get current(): Enlistment | null { return current; },
   get running(): boolean { return current?.status === 'running'; },
   onChange(f: () => void) { listeners.add(f); return () => listeners.delete(f); },
@@ -121,17 +126,24 @@ async function work(p: Pending) {
     job.status = 'done';
     emit();
     audio.stinger('secure', 0.6);
-    toast(`Welcome to ${p.guildName}, ${p.name}`, 'player', 5000);
+    if (!presented.has(job)) toast(`Welcome to ${displayName(p.guildName,'the crew')}, ${p.name}`, 'player', 5000);
     void empire.refresh(pid);
   } catch (e) {
     if (!live()) return;
     job.status = 'failed';
-    job.error = (e as Error).message;
+    job.error = orderProblem(e, e instanceof GuildBlockedError ?
+      'This guild is closed to new arrivals here.' : 'The guild couldn’t confirm your place. Try again or choose another guild.');
     emit();
     // A guild that refuses this website will refuse again: don't retry it on every visit.
-    if (e instanceof GuildBlockedError) { clear(); toast(job.error + ' Try another guild.', 'enemy', 7000); return; }
-    stalled = new AbortController();
-    toast('Enlisting stalled: ' + job.error, 'enemy', 7000, { label: 'Retry', run: retryEnlist, signal: stalled.signal });
+    if (e instanceof GuildBlockedError) {
+      clear();
+      if (!presented.has(job)) toast(job.error + ' Try another guild.', 'enemy', 7000);
+      return;
+    }
+    if (!presented.has(job)) {
+      stalled = new AbortController();
+      toast(job.error, 'enemy', 7000, { label: 'Retry', run: retryEnlist, signal: stalled.signal });
+    }
   }
 }
 

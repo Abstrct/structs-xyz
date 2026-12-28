@@ -1,3 +1,4 @@
+import { contact, distinct } from './names';
 import { h } from '../../core/dom';
 import { store } from '../../chain/store';
 import { friendlyRoster } from '../../game/targets';
@@ -6,13 +7,13 @@ import { action, age, note, symbol, type Page } from './kit';
 
 /** A few leads from data already in the game. Recent events only establish
  * activity, not a planet's current ore, visitor list or flagship status. */
-export function contacts(page: Page, input: HTMLInputElement) {
+export function contacts(page: Page, choose: (planet: string, name: string) => void) {
   const list = h('div', { class: 'gw-readings' });
   const more = action('More planets', 'more-planets', () => show(true));
   const changed = h('div', { role: 'status' });
   const box = h('details', { class: 'gw-entry gw-contacts' },
     h('summary', null, symbol('eye'), h('span', null, 'Find a planet')),
-    note('Public roster · Choose an ID, then scan to verify it. Known allies and pinned planets are left out.'),
+    note('Choose a world, then scan for defences. Times show recent activity. Allies and pinned worlds are left out.'),
     changed, list, more);
   const matches = (player: string, id: string, friendly: ReturnType<typeof friendlyRoster>) => {
     const p = store.players.get(player), planet = store.planets.get(id);
@@ -49,7 +50,13 @@ export function contacts(page: Page, input: HTMLInputElement) {
     more.hidden = leads.length <= 3;
     more.textContent = leads.length <= cursor + 3 ? 'First planets' : 'More planets';
     list.replaceChildren();
-    for (const { id, player, at } of leads.slice(cursor, cursor + 3)) {
+    const names = distinct(leads.map(({ id, player }) => {
+      const p = store.players.get(player)!;
+      const { world, crew } = contact({ planetId: id, playerId: player, name: p.name || '', guildId: p.guildId });
+      return world + ' · ' + crew;
+    }));
+    for (const [offset, { id, player, at }] of leads.slice(cursor, cursor + 3).entries()) {
+      const name = names[cursor + offset];
       const pick = action('', 'pick-' + id, () => {
         // The roster or a saved pin can change while this list is open.
         if (!matches(player, id, friendlyRoster()) || journal().sightings.some(s => s.target.planetId === id)) {
@@ -59,13 +66,9 @@ export function contacts(page: Page, input: HTMLInputElement) {
           return;
         }
         box.open = false;
-        input.value = id;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        const scan = input.form?.querySelector('button');
-        scan?.focus();
-        input.form?.scrollIntoView({ block: 'nearest' });
+        choose(id, name);
       });
-      pick.append(h('b', null, id), h('span', null, player), at ?
+      pick.append(h('b', null, name), at ?
         h('time', { 'data-gw-at': at, title: 'Public activity' }, age(at)) : h('span', null, 'Roster'));
       list.append(pick);
     }

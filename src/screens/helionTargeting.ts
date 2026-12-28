@@ -1,0 +1,264 @@
+/** Scans, aiming and confirmed volleys for both forms of control. The
+ * field and raid scenes can load these without loading the list interface. */
+import { live, txEvents, type LiveTx } from '../chain/live';
+import { audio } from '../core/audio';
+import { AMBITS, AMBIT_NAME, counterReach, type Ambit } from '../data/catalogue';
+import { currentReading } from '../game/bridge';
+import { readArena, volleys, type Arena, type Volley } from '../game/bridgeFight';
+import { guardDuty } from '../game/bridgeYard';
+import type { Review } from '../game/bridgeReadiness';
+import { formatDecimal, gridHealth } from '../game/economy';
+import { empire, type OwnedStruct, type PlayerState } from '../game/empire';
+import { worldName } from '../game/helionNames';
+import { approaches, type Approach } from '../game/helionMove';
+import type { Site } from '../game/landfall';
+import { scout, ScoutError, type Scout } from '../game/targets';
+import { getTx } from '../wallet/tx';
+
+export type Station='build'|'defend'|'raid'|'battle';
+export interface Selection { unit?:string; type?:number; planet?:string; replay?:string; event?:number; manage?:boolean }
+export interface OrderHost {
+  /** The actual commander reading, before hiding confirmed casualties. */
+  reading:()=>PlayerState;
+  volley:()=>void;
+  lost:(id:string)=>boolean;
+  update:()=>void;
+  orders:()=>void;
+  chart:()=>void;
+  close:()=>void;
+  vault:()=>void;
+  recall:()=>void;
+  fight:(id?:string,origin?:string)=>void;
+  step:(kind:'mine'|'refine',id:string)=>void;
+  send:(review:Review)=>void;
+}
+
+export const isWorld=(id?:string)=>!!id && /^2-[1-9]\d*$/.test(id);
+export const flight=(p:PlayerState)=>p.fleet?.status==='away'?p.fleet.locationId:'';
+export const lostContact=['Signal lost','Choose a target when the fleet reports back.'] as const;
+
+// Show the planet's last confirmed defenses and spare watts alongside the
+// proposed switch. A queued order must never change either reading.
+export function batteryReport(p:PlayerState,s:OwnedStruct) {
+  const a=p.planet?.planetAttributes;
+  if (s.typeId!==19 || !s.built || !a || s.locationId!==p.planetId || p.planet?.Planet.id!==p.planetId ||
+      !currentReading(p)) return;
+  const {headroom}=gridHealth(p);
+  const number=(value?:string)=>/^\d+$/.test(value || '')?value:'—';
+  return 'Shield '+number(a.planetaryShield)+' · Guns '+number(a.defensiveCannonQuantity || '0')+' · '+
+    formatDecimal(headroom<0n?-headroom:headroom,3,{group:true})+' W '+(headroom<0n?'short':'free');
+}
+
+export const position=(site:Site,command=false)=>AMBIT_NAME[site.ambit]+(command?' · Flagship':'');
+// Equivalent empty pads used to crowd other layers out of the move preview.
+// Keep the same concrete site as long as it remains available.
+export function layerChoices(sites:Site[],selected:string) {
+  const layers=new Map<Ambit,Site>();
+  for (const site of sites) if (!layers.has(site.ambit) || site.id===selected) layers.set(site.ambit,site);
+  return [...layers.values()];
+}
+export function interceptors(p:PlayerState,s:OwnedStruct,ambit=s.ambit) {
+  return s.defenders.filter(id=>{
+    const d=p.structs.get(id);
+    return d?.type?.canDefend && '5-'+d.protectedStructIndex===s.id && d.built && d.online && d.health>0 && !d.destroyed && d.ambit===ambit &&
+      d.locationId===p.fleetId && (d.locationId===s.locationId || s.locationId===p.fleet?.locationId);
+  }).length;
+}
+export function moveLine(p:PlayerState,s:OwnedStruct,site:Site,map?:Map<Ambit,Approach>,loading=false) {
+  if (s.typeId!==1) return 'Move to '+position(site)+'.';
+  const before=map?.get(s.ambit as Ambit), after=map?.get(site.ambit);
+  const guns=after?.guns;
+  const reach=!guns ? loading?'Scanning…':'Range unknown' : guns.length ?
+    'In reach of '+guns.slice(0,2).join(' + ')+(guns.length>2?' +'+(guns.length-2):'') :
+    before?.guns.length?'Out of their reach':'No guns in range';
+  return reach+' · '+(!map && s.defenders.some(id=>!p.structs.has(id))?'Cover uncertain':
+    'Interceptors '+(before?.cover ?? interceptors(p,s))+' → '+(after?.cover ?? interceptors(p,s,site.ambit)));
+}
+/** Assignment and interception are different. A distant guard can lose
+ * counterfire duty without taking away the last local block. */
+export function leaving(p:PlayerState,s:OwnedStruct,lost:(id:string)=>boolean) {
+  if (!s.protectedStructIndex) return {text:''};
+  const post=guardDuty(p,s);
+  if (!post || lost(post.ward.id) || post.escorts.some(g=>lost(g.id))) return {text:' Current cover uncertain.'};
+  const {ward,escorts}=post;
+  const blocks=(g:OwnedStruct)=>g.built && g.online && g.health>0 && g.ambit===ward.ambit &&
+    (g.locationId===ward.locationId || p.fleet?.locationId===p.planetId);
+  const n=escorts.filter(blocks).length;
+  const risk=!n && blocks(s) ? ward.id : undefined;
+  const name=ward.type!.defaultCosmeticName;
+  return {risk,text:risk?' Leaves '+name+' exposed. Last interceptor.':
+    ' Leaves '+name+(n?' with '+n+' interceptor'+(n===1?'':'s')+'.':'. No block lost.')};
+}
+export function guardLine(unit:Pick<OwnedStruct,'type'|'ambit'>,ward:OwnedStruct) {
+  const t=unit.type!, from=unit.ambit as Ambit;
+  const reach=AMBITS.filter(a=>counterReach(t,from,a)).map(a=>AMBIT_NAME[a]);
+  const action=from===ward.ambit?'Can intercept in '+AMBIT_NAME[from]:'Different layers. Cannot intercept';
+  return action+' · '+(reach.length?'Counters '+reach.join(', '):'No counterfire')+'.';
+}
+
+export class HelionTargeting {
+  mode:Station='build';
+  protected tool:'guard'|'manage'|'move'='guard';
+  protected planet='';
+  protected target?:Scout;
+  protected failure='';
+  protected loading=false;
+  private request?:AbortController;
+  private scanAt=0;
+  get version() { return this.arena?.readAt || this.scanAt; }
+  private actor='';
+  protected arena?:Arena;
+  protected picks:string[]=[];
+  protected shots:Volley[]=[];
+  private shotAt=0;
+  protected report='';
+  private replaying=false;
+  private witnessed=new Set<string>();
+  private lastFire=0;
+  private unsubscribe?:()=>void;
+  protected session=0;
+  constructor(protected host:OrderHost) {}
+  // Both interaction styles use this orbit's scan, subscriptions and receipts.
+  get exchange() {
+    return {arena:this.arena,loading:this.loading,failure:this.failure,planet:this.planet,
+      shot:this.shots[0],report:this.report};
+  }
+  // Keep the chosen ship and destination. Only a new scan can arm them.
+  interrupt() {
+    this.request?.abort();
+    this.picks=[]; this.failure=''; this.loading=false; this.scanAt=0;
+    this.target=this.arena=undefined;
+  }
+  close() {
+    this.interrupt();
+    this.unsubscribe?.(); this.unsubscribe=undefined;
+    this.session++;
+    this.shots=[]; this.report='';
+    this.planet='';
+  }
+  open(p:PlayerState,mode:Station,opt:Selection={}) {
+    this.close();
+    this.actor=p.playerId;
+    this.mode=mode;
+    if (mode==='raid' || mode==='battle') {
+      const away=flight(p);
+      this.planet=opt.planet || away || (mode==='battle'?p.planetId:'');
+      if (mode==='battle') this.unsubscribe=live.onTx(tx=>this.received(tx));
+      if (this.planet) void this.scan();
+      if (opt.replay) void this.replay(opt.replay,opt.event);
+    }
+  }
+  beginMove(p:PlayerState) {
+    this.mode='defend'; this.tool='move';
+    this.arena=undefined;
+    this.planet=flight(p) || p.planetId;
+    void this.scan(true);
+  }
+  approaches(p:PlayerState,ship:OwnedStruct) {
+    if (ship.typeId===1 && this.arena && currentReading(p))
+      return approaches(p,ship,this.arena,this.host.lost);
+  }
+  protected async scan(quiet=false) {
+    const planet=this.planet;
+    if (!isWorld(planet) || !currentReading(this.host.reading())) return;
+    this.request?.abort();
+    const ctl=this.request=new AbortController();
+    this.failure='';
+    this.loading=true;
+    this.scanAt=Date.now();
+    if (!quiet) this.host.update();
+    try {
+      if (this.mode!=='raid') {
+        const next=await readArena(planet,ctl.signal);
+        if (ctl.signal.aborted) return;
+        const old=this.arena;
+        if (old && this.picks.length && this.picks.some(id=>JSON.stringify(old.structs.get(id))!==JSON.stringify(next.structs.get(id)))) {
+          this.picks=[]; this.report='Target status changed. Pick the targets again.'; this.shotAt=Date.now();
+        }
+        this.arena=next;
+      } else {
+        const target=await scout(planet,ctl.signal);
+        if (!ctl.signal.aborted) this.target=target;
+      }
+    } catch (error) {
+      if (ctl.signal.aborted) return;
+      this.failure=error instanceof ScoutError?error.message:'Lost contact with '+worldName(planet,this.host.reading())+'. Scan again or choose another world.';
+      this.arena=undefined; this.target=undefined; this.picks=[];
+    } finally { if (!ctl.signal.aborted) {this.loading=false; this.host.update();} }
+  }
+  recheck() {
+    this.picks=[];
+    if (this.planet) void this.scan();
+  }
+  // A skipped harbor scene should go straight back to targeting, even
+  // when the list view still has a few frames of the same volley left.
+  finishExchange() {
+    if (!this.shots.length) return;
+    this.shots=[];
+    this.report='';
+    this.scanAt=0;
+    void empire.refresh(this.actor);
+  }
+  private presentShot() {
+    const hit=this.shots[0];
+    this.report=(this.replaying?'Replay · ':'')+hit.line+(hit.toLayer?' · '+AMBIT_NAME[hit.toLayer as Ambit]:'');
+    if (!this.replaying && !hit.miss && !document.hidden && this.planet!==empire.players.get(this.actor)?.planetId)
+      audio.play(hit.blocked?'shield':'impact',.5);
+  }
+  /** Age and delivery are separate. After an exchange keep the participants
+   * on screen long enough to show the witnessed shots before reading new HP. */
+  tick() {
+    if (this.mode==='defend' && this.tool!=='move') return;
+    if (!currentReading(this.host.reading())) {
+      if (this.loading || this.arena || this.target) {this.interrupt();this.host.update();}
+      return;
+    }
+    const now=Date.now();
+    if (this.shots.length && now-this.shotAt>950) {
+      this.shots.shift(); this.shotAt=now;
+      if (!this.shots.length) { this.scanAt=0; void empire.refresh(this.actor); }
+      else this.presentShot();
+      this.host.update();
+    }
+    if (!this.shots.length && this.report && now-this.shotAt>7000) {this.report='';this.host.update();}
+    if (!this.shots.length && this.planet && !this.loading && !this.failure &&
+        now-this.scanAt>(this.mode==='raid'?45_000:25_000)) void this.scan(true);
+  }
+  private received(tx:LiveTx,replay=false,event?:number) {
+    const hits=volleys(tx,this.actor,event,id=>Number(this.arena?.structs.get(id)?.Struct.type) || undefined);
+    if (!hits.length) return;
+    if (!replay) {
+      const hash=tx.hash.toUpperCase();
+      if (this.witnessed.has(hash) || tx.height<this.lastFire) return;
+      this.lastFire=tx.height;
+      if (this.witnessed.size>=64) this.witnessed.delete(this.witnessed.values().next().value!);
+      this.witnessed.add(hash);
+      this.host.volley();
+    }
+    this.replaying=replay;
+    this.shotAt=Date.now();
+    // A present-day position is useful for a live shot, never for a replay.
+    const layer=(id:string)=>this.arena?.structs.get(id)?.Struct.operatingAmbit;
+    this.shots=hits.slice(0,12).map(hit=>replay?{...hit,id:hit.id+'-replay-'+this.shotAt}:
+      {...hit,fromLayer:hit.fromLayer || layer(hit.from),toLayer:hit.toLayer || layer(hit.to)});
+    this.presentShot();
+    this.picks=[];
+    this.host.update();
+  }
+  private async replay(hash:string,event?:number) {
+    const session=this.session;
+    if (!/^[0-9a-f]{64}$/i.test(hash)) return;
+    try {
+      const result=await getTx(hash);
+      if (session!==this.session) return;
+      if (!result || result.code || !result.events) throw Error('Receipt unavailable.');
+      this.received({...txEvents(result),height:result.height,hash,time:Date.now()},true,event);
+      if (!this.shots.length) this.report='No shots involving this commander.';
+    } catch {
+      if (session!==this.session) return;
+      this.report='No battle report yet.';
+    }
+    this.shotAt=Date.now();
+    this.host.update();
+  }
+}

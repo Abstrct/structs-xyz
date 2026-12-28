@@ -148,13 +148,15 @@ export interface StationFlow {
   raw: bigint; load: bigint; connections: bigint; max: bigint; share: bigint; incomplete?: boolean;
 }
 export function stationFlow(s: StationFlow, feed: bigint, sale = 0n) {
+  // v0.24 UpdateSubstationConnectionCapacity stores the first pilot's
+  // prospective share even while the station has no recipients.
   if (s.incomplete || s.raw + feed < 0n || s.load + sale < 0n ||
-      connectionShare(substationUsable(s.raw), s.load, s.connections, s.max) !== s.share) return null;
+      connectionShare(substationUsable(s.raw), s.load, s.connections || 1n, s.max) !== s.share) return null;
   const capacity = substationUsable(s.raw + feed), load = s.load + sale;
   if (capacity < load) return null;
   const share = connectionShare(capacity, load, s.connections, s.max);
   const next = connectionShare(capacity, load, s.connections + 1n, s.max);
-  return { share, change: share - s.share, next, capped: s.max > 0n && share === s.max };
+  return { share, change: s.connections ? share - s.share : 0n, next, capped: s.max > 0n && share === s.max };
 }
 
 /** Minimum gross top-up to actually reach a connected rig. Round UP twice,

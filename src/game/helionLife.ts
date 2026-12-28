@@ -2,9 +2,12 @@
  * an order, a credit, or the intent of a visiting player. */
 import type { ProductionView } from '../chain/lcd';
 import type { OwnedStruct, PlayerState } from './empire';
-import { stepMatches } from './voyage';
+import { deadline, stepMatches } from './voyage';
 
 export type RigMode='off'|'idle'|'running'|'held'|'credited';
+
+/** Use the smoke threshold on the pier, at the berth and when choosing a guard. */
+export const critical=(s:OwnedStruct)=>s.built && !s.destroyed && s.health>0 && s.health*2<=(s.type?.maxHealth || 0);
 
 export function rigReading(p:PlayerState,s:OwnedStruct,now:number) {
   const step=p.steps.get(s.id);
@@ -12,12 +15,42 @@ export function rigReading(p:PlayerState,s:OwnedStruct,now:number) {
     stepMatches(p,s.id,s.typeId,step) && Number(p.day?.deadline)*1000>now ? step : undefined;
 }
 
+/** The number on a rig is progress towards the next payout. A solved
+ * day with no streak is a closed shift, never a fresh zero waiting for a tap. */
+export function rigMarker(step:ProductionView) {
+  if (step.solvedToday && !step.progress) return 'Done';
+  return step.progress+'/'+step.required+(step.solvedToday?' ✓':'');
+}
+
+/** Credit lasts until the next day. Zero progress after a credit can also
+ * mean the working rig was lost, so never infer an ore or Alpha payout. */
+export function rigCaption(p:PlayerState,s:OwnedStruct,now:number,ready:boolean) {
+  const v=rigReading(p,s,now);
+  if (!v) return 'Checking shift';
+  const left=deadline(Number(p.day!.deadline)*1000-now);
+  const count='/'+v.required;
+  const visiting=p.account<0;
+  if (v.solvedToday) return (v.progress?v.progress+count+' done · '+(visiting?'Next shift':'Resume'):'Done today · Next shift')+' in '+left;
+  if (v.activationBlocker==='bound_elsewhere') return 'Another rig has this shift';
+  if (v.activationBlocker==='no_ore' || v.submissionBlocker==='no_ore') return v.kind===1?'Vein empty':'Needs ore';
+  if (harborAlert(p,now)) return v.progress+count+(visiting?' done · Orbit blocked':' done · Clear orbit');
+  if (s.online!==v.online) return 'Checking shift';
+  const mode=rigMode(s,v,p.online,false);
+  if (visiting && mode==='idle') return v.progress+count+' done · Idle';
+  if (ready || mode==='running') {
+    const action=ready?'Step':v.kind===1?'Mining':'Refining';
+    return action+' '+(v.progress+1)+count+' · '+left+' left';
+  }
+  return !p.online?(visiting?'Grid offline':'Check grid'):v.progress+count+' done · On hold';
+}
+
 export function rigMode(s:OwnedStruct,step:ProductionView|undefined,powered:boolean,blocked:boolean):RigMode {
-  if (!powered || !s.built || s.destroyed || !step) return 'off';
-  if (step.solvedToday) return 'credited';
-  if (!step.hasOre || s.online!==step.online) return 'off';
-  if (!step.online) return step.activationBlocker || step.job ? 'off' : 'idle';
-  if (!step.job || step.job.step!==step.nextStep || (step.submissionBlocker &&
+  if (!powered || !s.built || s.destroyed || !step?.attempt || s.online!==step.online) return 'off';
+  if (step.solvedToday) return !step.online && !step.job && (!step.activationBlocker ||
+    step.activationBlocker==='solved_today') ? 'credited' : 'off';
+  if (!step.hasOre || step.nextStep!==step.progress+1) return 'off';
+  if (!step.online) return step.activationBlocker || step.job || step.submissionBlocker!=='inactive' ? 'off' : 'idle';
+  if (!step.job || step.job.step!==step.nextStep || step.activationBlocker!=='active' || (step.submissionBlocker &&
       !['activation_block','under_raid'].includes(step.submissionBlocker))) return 'off';
   return blocked || step.underRaid || step.submissionBlocker==='under_raid' ? 'held' : 'running';
 }

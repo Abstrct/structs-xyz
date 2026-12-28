@@ -1,7 +1,9 @@
 /** Live voyage relationships are backed by public positions or receipts.
  * Run offline without opening the guild lobby, a vault, or any socket. */
 import assert from 'node:assert/strict';
-import type { RawFleet, RawPlayer } from '../src/chain/lcd';
+import { displayName, orderProblem, reportText, worldName } from '../src/game/helionNames';
+import { labelChart } from '../src/game/helionCharts';
+import { lcd, LcdError, type RawFleet, type RawGuild, type RawPlayer } from '../src/chain/lcd';
 import { live, type LiveTx } from '../src/chain/live';
 import { store, type FeedItem } from '../src/chain/store';
 import type { PlayerState } from '../src/game/empire';
@@ -27,6 +29,10 @@ store.hydrate({
 const me = {playerId:'1-1', account:0, address:'first', guildId:gid, planetId:'2-1', fleetId:'9-1',
   planet:{ Planet:{id:'2-1',owner:'1-1',locationListStart:'9-2'} }, fleet:fleet(1,1), readAt:now-100, readHeight:100} as PlayerState;
 const pinned = {...me, account:-1};
+store.guilds.set('0-7',{id:'0-7',name:'Horizon'} as RawGuild);
+assert.equal(store.guildName('0-7'),'Horizon');
+store.setGuildNames([{id:'0-7',name:'Horizon Fleet'}]);
+assert.equal(store.guildName('0-7'),'Horizon Fleet');
 Object.defineProperty(wallet,'active',{value:{index:0,address:'first',playerId:'1-1'}});
 live.state = 'live';
 live.lastBlockAt = now-50;
@@ -40,6 +46,8 @@ assert.deepEqual(orbit.nearby.map(r=>[r.name,r.urgent,r.path]), [
 ], 'the chain queue determines order, and a loop cannot repeat visitors');
 assert.match(orbit.nearby[0].source,/Guild fleet/);
 assert.equal(orbit.nearby[0].at, me.readAt);
+assert.match(orbit.nearby[0].line,/Blue’s fleet is first in orbit over your homeworld/);
+assert.match(orbit.crew[0].line,/Anchor’s fleet is at home/);
 assert.deepEqual(orbit.crew.map(r=>[r.name,r.title,r.at]),[['Anchor','On station',0]],
   'a quiet roster is a formation to inspect, never an inferred crisis');
 assert.equal(voyageNetwork(pinned, [], [], now).nearby[0].urgent,false);
@@ -159,7 +167,7 @@ try {
   assert.equal(shots[0].at,now-1800,'A repeated hash cannot renew the warning');
   assert.equal(attacks,1);
   assert.equal(shots[0].path,'/combat/'+hash+'/event/1');
-  assert.match(shots[0].line,/destroyed 5-88/);
+  assert.match(shots[0].line,/destroyed the target/);
   assert.equal(shots[0].urgent,true);
   const loss = {type:'EventOreTheft',data:{victimPlayerId:'1-1',thiefPlayerId:'1-3',amount:'19'}};
   wire?.({hash:'DE'.repeat(32),height:86,time:now-62_000,events:[loss]});
@@ -169,19 +177,35 @@ try {
   assert.equal(theft.playerId,'1-3');
   assert.match(theft.line,/19 ore/);
   assert.equal(theft.planetId,undefined,'a theft receipt identifies pilots but cannot place a planet');
-  const target={targetPlayerId:'1-1',targetStructId:'5-88'};
+  const target={targetPlayerId:'1-1',targetStructId:'5-88',targetStructTypeId:'14'};
   const burst={type:'EventAttack',data:{attackerPlayerId:'1-2',eventAttackShotDetail:[
-    target,target,{...target,blocked:true,blockedByStructId:'5-44',blockerDestroyed:true},
+    target,target,{...target,blocked:true,blockedByStructId:'5-44',blockedByStructTypeId:'1',blockerDestroyed:true},
   ]}};
   wire?.({hash:'FF'.repeat(32),height:103,time:now,events:[burst]});
   wire?.({hash:'FA'.repeat(32),height:102,time:now,events:[attack]});
   exchange.update(independent);
-  assert.match(exchange.receipts[0].line,/destroyed 5-44 guarding 5-88/);
+  assert.match(exchange.receipts[0].line,/destroyed Spearpoint guarding Lasersword/);
   assert.deepEqual(exchange.receipts.map(r=>r.height),[103,102,101,86]);
   assert.equal(logs.at(-1)!.nearby.filter(s=>s.id.startsWith('shot:')).length,3);
   for (let i=0;i<20;i++) wire?.({hash:String(i).padStart(64,'0'),height:104+i,time:now,events:[attack]});
   assert.equal(exchange.receipts.length,12);
   assert.equal(exchange.receipts[0].height,123);
+  const outcome=(amount:string)=>({type:'EventOreTheft',data:{thiefPlayerId:'1-1',victimPlayerId:'1-2',amount}});
+  wire?.({hash:'CF'.repeat(32),height:124,time:now,events:[outcome('1')]});
+  exchange.update(independent);
+  const result=logs.at(-1)!.nearby.filter(s=>s.source==='Encounter');
+  assert.equal(result[0].title,'Ore seized');
+  assert.equal(result[0].settled,true);
+  assert.equal(result[0].urgent,false);
+  assert.equal(result[0].path,'/command/refine');
+  assert.equal(result[1].title,'Earlier exchange');
+  assert.equal(result[1].urgent,false);
+  wire?.({hash:'BC'.repeat(32),height:125,time:now,events:[outcome('0')]});
+  exchange.update(independent);
+  assert.match(logs.at(-1)!.nearby.find(s=>s.source==='Encounter')!.line,/left without ore/);
+  wire?.({hash:'CA'.repeat(32),height:126,time:now,events:[attack]});
+  exchange.update(independent);
+  assert.equal(logs.at(-1)!.nearby.find(s=>s.source==='Encounter')!.urgent,true);
   exchange.update({...independent,account:-1});
   assert.equal(exchange.receipts.length,0);
   assert.ok(logs.at(-1)!.nearby.every(r=>!r.id.startsWith('theft:') && !r.id.startsWith('shot:')));
@@ -190,4 +214,30 @@ try {
   live.onTx = onTx;
 }
 assert.equal(wire,undefined);
+
+const lookup=lcd.planet, reads:string[]=[];
+lcd.planet=async id=>{
+  reads.push(id);
+  if (id==='2-99') throw new LcdError('LCD 503',503);
+  return {Planet:{id:'2-4',name:'Rill'}} as Awaited<ReturnType<typeof lookup>>;
+};
+try {
+  let changes=0;
+  await labelChart(['2-1','2-4','2-4','2-99'],me,()=>{changes++;});
+  await labelChart(['2-4','2-99','2-5'],me,()=>{changes++;});
+  assert.deepEqual(reads,['2-4','2-99','2-5']);
+  assert.ok(changes);
+  assert.equal(worldName('2-4',me),'Rill');
+  assert.notEqual(worldName('2-5',me),'Rill','a mismatched result cannot label another world');
+  assert.equal(displayName('Planet 2-99','Home'),'Home');
+  assert.equal(displayName('Rill (2-4)','Home'),'Rill');
+  assert.equal(reportText('Fleet 9-2 listed at home',me),'Blue’s fleet is at home');
+  assert.equal(reportText('Structs 5-88 · Land · Slot 2',me),'a machine · Land');
+  assert.equal(reportText('Allocation 6-18 at substation 4-8 · 10-15 W',me),'the feed at the station · 10-15 W');
+  assert.equal(reportText('Provider 10-22 · Agreement 11-12 · 2-3 days',me),'the provider · the rental · 2-3 days');
+  assert.equal(reportText('Fleet 9-2 in orbit over 2-4 · 75 W · 2026-12-28',me),'Blue’s fleet in orbit over Rill · 75 W · 2026-12-28');
+  assert.equal(reportText('5-1 attacked 5-88',me),'a machine attacked a machine');
+  assert.equal(orderProblem(new LcdError('LCD 404 on 5-109',404),'Scan again'),'Scan again');
+  assert.equal(orderProblem(new Error('Restore power first.'),'Scan again'),'Restore power first.');
+} finally { lcd.planet=lookup; }
 console.log('ok   Voyage contacts, public receipts, quiet rosters, account isolation and teardown');

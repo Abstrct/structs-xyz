@@ -39,7 +39,8 @@ import { adviceIcon, face, head, pill, tip, vital } from '../ui/dcbase';
 import { keepFocus } from '../ui/keepFocus';
 import { openTargets } from '../ui/targets';
 import { openChannel } from '../ui/channel';
-import { kids, taskRow, jobRow, fmtRate } from '../ui/opsDock';
+import { taskRow, jobRow } from '../ui/opsDock';
+import { kids, fmtRate } from '../ui/orderFormat';
 import { stepText } from '../game/steps';
 import { AMBITS, AMBIT_NAME, rigKind, typeOf, hasWeapon, weaponLabel, reachLabel, canTargetAmbit, type Ambit, type StructType, type WeaponSystem } from '../data/catalogue';
 

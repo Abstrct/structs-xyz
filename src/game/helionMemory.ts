@@ -45,5 +45,52 @@ export function replayPath(c:Contact) {
   return match?'/combat/'+match[1]+'/event/'+match[2]:undefined;
 }
 export function earlierContact(id:string,other:string,exclude:readonly string[]) {
-  return remembered(id).find(c=>c.playerId===other && !exclude.includes(c.id));
+  return encountersWith(id,other).find(c=>!exclude.includes(c.id));
+}
+
+/** Personal observations stay in a separate, local notebook. They cannot
+ * manufacture an encounter, a replay link or an order. */
+const notesKey=(id:string)=>'structs.pilotNotes.1:'+LCD_URL+':'+id;
+type Note={other:string; text:string; at:number};
+const notes=new Map<string,Note[]>();
+export function notebook(id:string) {
+  if (!pilot.test(id)) return [];
+  const k=notesKey(id);
+  try {
+    const raw=JSON.parse(localStorage.getItem(k) || '[]');
+    if (Array.isArray(raw)) return raw.slice(0,32).filter((n:Note)=>n && pilot.test(n.other) &&
+      n.other!==id && text(n.text) && n.text.length<=180 && Number.isSafeInteger(n.at)) as Note[];
+  } catch { /* A missing disk copy does not invalidate the session. */ }
+  return notes.get(k) || [];
+}
+export function pilotNote(id:string,other:string) {
+  return notebook(id).find(n=>n.other===other)?.text || '';
+}
+export function savePilotNote(id:string,other:string,value:string) {
+  if (!pilot.test(id) || !pilot.test(other) || other===id) return false;
+  const line=value.trim();
+  if (line && (!text(line) || line.length>180)) return false;
+  const rows=notebook(id).filter(n=>n.other!==other);
+  if (line) rows.unshift({other,text:line,at:Date.now()});
+  if (rows.length>32) return false;
+  const k=notesKey(id);
+  try {
+    if (rows.length) localStorage.setItem(k,JSON.stringify(rows));
+    else localStorage.removeItem(k);
+    notes.set(k,rows);
+    return true;
+  } catch { return false; }
+}
+
+/** Only the directly involved pilot can compare past exchanges. Stored
+ * records are ordered by event time and deduplicated against this visit. */
+export function encountersWith(id:string,other:string,live:VoyageSignal[] = []) {
+  if (!pilot.test(id) || !pilot.test(other) || other===id) return [];
+  const known=new Set<string>();
+  const bouts=[...live.filter(s=>s.source==='Encounter'), ...remembered(id)];
+  return bouts.filter(c=>{
+    if (c.playerId!==other || !valid(id,c) || known.has(c.id)) return false;
+    known.add(c.id);
+    return true;
+  }).sort((a,b)=>b.at-a.at).slice(0,32);
 }

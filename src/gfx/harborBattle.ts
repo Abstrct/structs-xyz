@@ -2,6 +2,7 @@
  * comes from an EventAttack. All movement here is local to the camera. */
 import * as THREE from 'three';
 import type { LiveTx } from '../chain/live';
+import { pilotName } from '../game/helionNames';
 import { audio } from '../core/audio';
 import { AMBIT_NAME, typeOf } from '../data/catalogue';
 import type { PlayerState } from '../game/empire';
@@ -14,7 +15,12 @@ const V=THREE.Vector3;
 const {smoothstep}=THREE.MathUtils;
 const {min,sin,exp}=Math;
 const side=(a:HarborActor)=>a.side==='home' ? -1 : 1;
-const name=(a:HarborActor)=>a.typeId ? (a.side==='visitor'?'Visiting ':'')+typeOf(a.typeId).defaultCosmeticName : 'Planetary cannon';
+function name(a:HarborActor) {
+  if (!a.typeId) return 'Planetary cannon';
+  const pilot=a.pilot && pilotName(a.pilot,'');
+  const owner=pilot && pilot.length<=18?pilot+'’s ':a.side==='visitor'?'Visiting ':'';
+  return owner+typeOf(a.typeId).defaultCosmeticName;
+}
 const receiver=(b:HarborBeat)=>b.guard || b.to;
 const involved=(b:HarborBeat|undefined,a:HarborActor)=>b && (b.from.id===a.id || b.to.id===a.id);
 // Fixed hulls retain their contact pose on old receipts. Buildings keep

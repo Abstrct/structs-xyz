@@ -20,6 +20,9 @@
   .voyage .hr-command .hf-info small { font-size:10px; letter-spacing:.045em }
   .voyage .hr-command .hf-bar .hf-key { flex:auto }
 }
+@media(max-width:600px) {
+  .voyage[data-field=raid] .hl-pin[data-kind=visitor] { max-width:98px }
+}
 @media(max-width:480px) {
   .voyage .hr-strip button { padding-inline:4px; font-size:11px; overflow-wrap:anywhere }
 }
@@ -28,4 +31,13 @@
   .voyage .hr-strip button { min-height:30px; padding-block:2px }
   .voyage[data-field=raid] .hr-command .hf-info { max-width:37ch }
   .voyage[data-field=raid] .hl-pin { min-height:28px; padding-block:2px; font-size:11px }
+}
+.voyage .vy-location .hr-alarm { background:#522333eb; border-color:#ff9879a8; color:#ffdebd; max-width:min(68vw,43ch);
+  text-align:left; font-variant-numeric:tabular-nums; min-height:36px; white-space:normal; line-height:1.15 }
+.voyage .vy-location .hr-alarm:is(:hover,:focus-visible) { background:#843641; color:white }
+.voyage .vy-location .hr-alarm svg,.voyage .hr-alarm~.vy-list { flex-shrink:0 }
+.voyage .hr-alarm span { text-wrap:balance; overflow-wrap:normal }
+.voyage .hr-alarm~.vy-list { white-space:nowrap }
+@media (max-height:540px) and (orientation:landscape) {
+  .voyage .vy-location .hr-alarm { max-width:27vw; font-size:11px }
 }

@@ -3,7 +3,8 @@
  * home world lit in its guild's colour; fleets away on raids drawn as arcs;
  * and the chain's live events flaring where they happen. */
 import { academy } from '../game/academy';
-import { term } from '../ui/guide';
+import { displayName, pilotName, reportText, worldName } from '../game/helionNames';
+import { term } from '../ui/glossary';
 import { tip } from '../ui/dcbase';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -47,11 +48,19 @@ const RAID_CALL: Record<string, string> = { 'began a raid on': 'RAID', 'is raidi
 /** An icon as a node (its meaning goes in the parent's title). */
 const ico = (name: string, size = 16, cls = '') => h('span', { class: 'dw-ico' + (cls ? ' ' + cls : ''), html: icon(name, size) });
 
-/** A feed line cut down to who, what and how much: names and numbers, ▸ between two parties, a
- * call for the result. The store's sentence stays the row's title; one this doesn't recognise
- * is shown as it was said. */
-function terse(item: FeedItem): (string | HTMLElement | null)[] {
-  const t = item.text;
+const guildLabel = (id: string) => displayName(store.guildName(id), 'Unnamed guild');
+const flyTo = (id: string) => 'Fly to ' + worldName(id);
+
+/** Resolve the generated report once for both the full reading and the
+ * compact line. Keep the event and its destination separate from names. */
+function news(item: FeedItem) {
+  const text = item.text.replace(/^Guild (0-\d+) minted/, (_, id) => guildLabel(id) + ' minted')
+    .replace(/[\s·,]+slot\s*#?\d+\b/gi, '');
+  return reportText(text).replace(/^New commander a pilot /, 'A new commander ')
+    .replace(/^a (pilot|fleet)\b/, 'A $1').replace(/^an uncharted world\b/, 'An uncharted world');
+}
+
+function terse(item: FeedItem, t: string): (string | HTMLElement | null)[] {
   const who = (s: string) => h('b', { class: 'fw-who' }, s);
   const to = () => h('span', { class: 'fw-to' }, '▸');
   const n = (v: string, cls = '') => h('b', { class: 'fw-n ' + cls }, v);
@@ -78,15 +87,15 @@ function terse(item: FeedItem): (string | HTMLElement | null)[] {
         return [who(m[1]), to(), m[2], m[3] ? n('-' + m[3], 'bad') : null, m[6] ? said('DESTROYED', 'kill') : m[5] ? said('BLOCKED', 'block') : m[4] ? said('EVADED') : null];
       break;
     case 'raid':
-      if ((m = t.match(/^(.+) (began a raid on|is raiding|breached|was repelled from|demilitarized|retreated from|broke the shields of) planet (.+)$/)))
+      if ((m = t.match(/^(.+) (began a raid on|is raiding|breached|was repelled from|demilitarized|retreated from|broke the shields of) (.+)$/)))
         return [who(m[1]), to(), m[3], said(RAID_CALL[m[2]], item.tone === 'player' ? 'good' : 'kill')];
       break;
-    case 'explore': if ((m = t.match(/^(.+) discovered planet (.+)$/))) return [who(m[1]), n('+'), m[2]]; break;
+    case 'explore': if ((m = t.match(/^(.+) discovered (.+)$/))) return [who(m[1]), n('+'), m[2]]; break;
     case 'player': if ((m = t.match(/^New commander (.+) came online$/))) return [who(m[1]), said('NEW', 'good')]; break;
-    case 'other': if ((m = t.match(/^Planet (.+) is spent/))) return [m[1], said('SPENT')]; break;
+    case 'other': if ((m = t.match(/^(.+) is spent/))) return [m[1], said('SPENT')]; break;
     case 'guild':
       if ((m = t.match(/^A new guild is founded: (.+)$/))) return [said('NEW', 'good'), who(m[1])];
-      if ((m = t.match(/^Guild (.*) minted tokens/))) return [who(m[1] || '?'), n('+'), pic('bank')];
+      if ((m = t.match(/^(.+) minted tokens/))) return [who(m[1]), n('+'), pic('bank')];
       break;
   }
   return [t];
@@ -131,6 +140,7 @@ export class GalaxyScreen implements Screen {
   private selectRing: THREE.Mesh;
   private root!: HTMLElement;
   private feedEl!: HTMLElement;
+  private feedLabels = new WeakMap<Element, () => void>();
   private statsEl!: HTMLElement;
   private guildEl!: HTMLElement;
   private basesEl!: HTMLElement;
@@ -499,17 +509,31 @@ export class GalaxyScreen implements Screen {
   private addFeedRow(item: FeedItem, animate: boolean) {
     if (!this.feedEl) return;
     const tone = item.tone === 'player' ? 'c-player' : item.tone === 'enemy' ? 'c-enemy' : item.tone === 'neutral' ? 'c-neutral' : item.tone === 'warn' ? 'c-warn' : 'c-secondary';
-    const when = h('span', { class: 'when', 'data-at': String(item.at), title: 'block #' + formatInt(item.height) }, ago(Date.now() - item.at));
+    const when = h('span', { class: 'when', 'data-at': String(item.at) }, ago(Date.now() - item.at));
     // A picture for the kind (its word in the title), then who, what and how much.
     const kind = KIND_LABEL[item.kind] || 'Event';
-    const row = h('div', { class: 'feed-row', style: animate ? '' : 'animation:none', title: `${kind}: ${item.text}${item.planetId ? '\nFly to ' + item.planetId : ''}` },
+    const destination = item.planetId;
+    const what = destination ? h('button', { class: 'what', style: 'background:none;border:none;padding:0;cursor:pointer' })
+      : h('div', { class: 'what', role: 'img' });
+    const row = h('div', { class: 'feed-row', style: animate ? '' : 'animation:none' },
       when,
       h('span', { class: 'fw-kind ' + tone, role: 'img', 'aria-label': kind, html: icon(KIND_ICON[item.kind] || 'news', 16) }),
-      // Names hold their width; the words between them give way first on a narrow feed.
-      h('div', { class: 'what' }, ...terse(item).map((x) => (typeof x === 'string' ? h('span', { class: 'fw-t' }, x) : x))),
+      what,
       // Attacks can be watched again, staged from their EventAttack.
       item.kind === 'attack' && item.hash ? h('button', { class: 'feed-watch', title: 'Replay this attack in the combat theatre', 'aria-label': 'Watch this attack', onclick: (e: Event) => { e.stopPropagation(); audio.play('select'); this.navigate('/combat/' + item.hash); } }, ico('play', 12)) : null);
-    if (item.planetId) row.addEventListener('click', () => { audio.play('select'); this.focusPlanet(item.planetId!, true); });
+    if (destination) row.addEventListener('click', () => { audio.play('select'); this.focusPlanet(destination, true); });
+    // The roster and planet survey can arrive after the first reports.
+    // Update the words in place without moving focus or counting new events.
+    const refresh = () => {
+      const text = news(item);
+      const title = kind + ' · ' + text + (destination ? '\n' + flyTo(destination) : '');
+      if (row.title === title) return;
+      row.title = title;
+      what.setAttribute('aria-label', title);
+      what.replaceChildren(...terse(item, text).map(x => typeof x === 'string' ? h('span', { class: 'fw-t' }, x) : x || ''));
+    };
+    refresh();
+    this.feedLabels.set(when, refresh);
     // Newest first: live rows go on top; history slots in below anything newer.
     row.dataset.h = String(item.height);
     const after = item.replay ? [...this.feedEl.children].find((c) => Number((c as HTMLElement).dataset.h) < item.height) : this.feedEl.firstElementChild;
@@ -534,7 +558,7 @@ export class GalaxyScreen implements Screen {
       const label = state === 'live' ? 'Live' : state === 'down' ? 'Offline' : 'Connecting';
       status.className = 'chip ' + (state === 'live' ? 'player' : 'warn');
       status.replaceChildren(h('span', { class: state === 'live' ? 'dot pulse' : 'dot' }), label);
-      activity.className = status.className + ' s-only dw-live';
+      activity.className = status.className + ' dw-live';
       activity.title = label;
       activity.setAttribute('aria-label', label);
       activity.replaceChildren(h('span', { class: state === 'live' ? 'dot pulse' : 'dot' }));
@@ -583,12 +607,11 @@ export class GalaxyScreen implements Screen {
       feedHead.setAttribute('aria-expanded', String(feedOpen));
       audio.play('select');
     };
-    const feedHead = h('button', { type: 'button', class: 'panel-head dw-feed-head', 'aria-expanded': String(feedOpen), title: 'Builds, mining, raids and attacks across the galaxy, as blocks land. Click one to fly there.', onclick: toggleFeed },
-        h('span', { class: 'dw-head' }, ico('news', 20), h('span', { class: 't-label' }, 'Activity'), unseen),
-        h('span', { class: 'chip x-only' }, 'tm.event=Tx'), activity);
+    const feedHead = h('button', { type: 'button', class: 'panel-head dw-feed-head', 'aria-expanded': String(feedOpen), title: 'Reports from across the galaxy. Select a world to fly there.', onclick: toggleFeed },
+        h('span', { class: 'dw-head' }, ico('news', 20), h('span', { class: 't-label' }, 'Activity'), unseen), activity);
     const right = h('div', { class: 'galaxy-right panel' + (feedOpen ? '' : ' shut') },
       feedHead,
-      h('div', { class: 'feed-empty t-tiny c-hint', title: 'Replaying the last few hundred blocks, then listening live: builds, mining, raids and attacks appear here as blocks land.' }, 'Listening…'),
+      h('div', { class: 'feed-empty t-tiny c-hint', title: 'Listening for discoveries, construction and battles.' }, 'Listening…'),
       this.feedEl);
     this.replayEl = h('div', { class: 'replay-label t-label c-neutral' });
     const replayBtn = h('button', { class: 'btn ghost mini', title: 'Watch the galaxy grow, from the very first planet to today (H)', onclick: () => this.startReplay() }, ico('play', 12), 'History');
@@ -676,10 +699,10 @@ export class GalaxyScreen implements Screen {
       const c = '#' + new THREE.Color(store.guildColor(g.id)).getHexString();
       const n = store.members(g.id);
       return h('button', {
-        class: 'guild-row membership' + (this.guildFilter === g.id ? ' active' : ''), title: `${store.guildName(g.id)} · ${formatInt(n)} members: light up their worlds`, 'aria-pressed': this.guildFilter === g.id ? 'true' : 'false',
+        class: 'guild-row membership' + (this.guildFilter === g.id ? ' active' : ''), title: `${guildLabel(g.id)} · ${formatInt(n)} members · Light up their worlds`, 'aria-pressed': this.guildFilter === g.id ? 'true' : 'false',
         style: `--share:${100 * n / Math.max(1, store.players.size)}%; --guild:${c}`,
         onclick: () => { audio.play('select'); this.guildFilter = this.guildFilter === g.id ? null : g.id; this.applyGuildFilter(); this.renderGuilds(); },
-      }, h('i', { class: 'swatch', style: `background:${c}; box-shadow:0 0 8px ${c}` }), h('span', { class: 'grow dw-ell' }, store.guildName(g.id)), h('span', { class: 'num dw-num' }, ico('team', 13), formatInt(n)));
+      }, h('i', { class: 'swatch', style: `background:${c}; box-shadow:0 0 8px ${c}` }), h('span', { class: 'grow dw-ell' }, guildLabel(g.id)), h('span', { class: 'num dw-num' }, ico('team', 13), formatInt(n)));
     });
     let solo = 0;
     for (const p of store.players.values()) if (!p.guildId) solo++;
@@ -706,11 +729,10 @@ export class GalaxyScreen implements Screen {
     const top = [...this.heat.entries()].filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 5);
     if (!top.length) { this.hotEl.replaceChildren(h('div', { class: 't-tiny c-hint', title: 'Nothing has happened yet' }, 'Quiet')); return; }
     this.hotEl.replaceChildren(...top.map(([pid, v]) => {
-      const owner = store.homeOf.get(pid) || store.planets.get(pid)?.owner || '';
-      return h('button', { class: 'guild-row', title: `Fly to ${pid}`, onclick: () => { audio.play('select'); this.focusPlanet(pid, true); } },
+      const title = flyTo(pid);
+      return h('button', { class: 'guild-row', title, 'aria-label': title, onclick: () => { audio.play('select'); this.focusPlanet(pid, true); } },
         h('i', { class: 'swatch', style: `background:#ff8c59; opacity:${(0.35 + Math.min(1, v) * 0.65).toFixed(2)}; box-shadow:0 0 ${Math.round(4 + v * 8)}px #ff8c59` }),
-        h('span', { class: 'grow', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, owner ? store.playerName(owner) : pid),
-        h('span', { class: 'num c-hint' }, pid));
+        h('span', { class: 'grow dw-ell' }, worldName(pid)), ico('planet', 13));
     }));
   }
 
@@ -781,22 +803,22 @@ export class GalaxyScreen implements Screen {
     }
     // Each fight: its result as a picture (destroyed, hit, nothing), attacker ▸ target, how long ago.
     this.combatEl.replaceChildren(...this.combatRecs.slice(0, 4).map((r) => {
-      const s = summarize(r.attack, (id) => store.playerName(id));
+      const s = summarize(r.attack, pilotName);
       const at = Date.parse(r.time);
       const target = r.attack.eventAttackShotDetail?.[0]?.targetPlayerId;
       return h('button', { class: 'guild-row', title: `${s.title} — ${s.result}`, onclick: () => { audio.play('select'); this.navigate('/combat/' + r.hash + '/e'); } },
         ico(s.tone === 'kill' ? 'boom' : s.tone === 'hit' ? 'target' : 'shield', 14, 'dw-res-' + s.tone),
-        h('span', { class: 'grow dw-ell' }, h('b', null, store.playerName(r.attack.attackerPlayerId)), h('span', { class: 'fw-to' }, '▸'), target ? store.playerName(target) : '—'),
-        h('span', { class: 'num c-hint' }, Number.isFinite(at) ? ago(Date.now() - at) : '#' + r.height));
+        h('span', { class: 'grow dw-ell' }, h('b', null, pilotName(r.attack.attackerPlayerId)), h('span', { class: 'fw-to' }, '▸'), target ? pilotName(target) : '—'),
+        h('span', { class: 'num c-hint' }, Number.isFinite(at) ? ago(Date.now() - at) : '—'));
     }));
   }
 
   private renderBases() {
     if (!this.basesEl || !store.planets.size) return;
     const top = store.busiestPlanets.slice(0, 6);
-    this.basesEl.replaceChildren(...top.map((p) => h('button', { class: 'guild-row', title: `${store.playerName(p.owner)} · ${p.structs} structs on ${p.id}`, onclick: () => { audio.play('select'); this.focusPlanet(p.id, true); } },
+    this.basesEl.replaceChildren(...top.map((p) => h('button', { class: 'guild-row', title: `${flyTo(p.id)} · ${p.structs} structs`, onclick: () => { audio.play('select'); this.focusPlanet(p.id, true); } },
       h('i', { class: 'swatch', style: `background:#${new THREE.Color(store.guildColor(store.players.get(p.owner)?.guildId || '')).getHexString()}` }),
-      h('span', { class: 'grow', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, store.playerName(p.owner)),
+      h('span', { class: 'grow dw-ell' }, pilotName(p.owner, worldName(p.id))),
       h('span', { class: 'num dw-num' }, ico('build', 13), String(p.structs)))));
   }
 
@@ -1053,40 +1075,44 @@ export class GalaxyScreen implements Screen {
     const fact = (pic: string, label: string, value: string | HTMLElement, cls = '') => [
       h('span', { class: 'dw-k', title: label, role: 'img', 'aria-label': label, html: icon(pic, 15) }),
       typeof value === 'string' ? h('span', { class: cls, title: label }, value) : value];
-    const status = lite && !lite.active ? h('span', { class: 'dw-call spent', title: 'Spent: its ore ran out' }, 'SPENT') : h('span', { class: 'dw-call good', title: 'Active' }, 'ACTIVE');
+    const status = !lite ? h('span', null, 'Unknown') : !lite.active ? h('span', { class: 'dw-call spent', title: 'Spent: its ore ran out' }, 'SPENT') : h('span', { class: 'dw-call good', title: 'Active' }, 'ACTIVE');
+    const heading = h('div', { class: 't-label-lg c-player dw-ell' }, worldName(planetId));
     const card = h('div', { class: 'planet-card panel ' + (raided.length ? 'enemy' : 'player') },
-      h('div', { class: 'panel-head' }, h('span', { class: 'dw-head' }, ico('planet', 20), h('span', { class: 't-label' }, planetId)), h('button', { class: 'btn ghost icon', 'aria-label': 'Close', onclick: () => this.select(null) }, '×')),
+      h('div', { class: 'panel-head' }, h('span', { class: 'dw-head' }, ico('planet', 20), h('span', { class: 't-label' }, raided.length ? 'Raid in progress' : 'Planet')), h('button', { class: 'btn ghost icon', 'aria-label': 'Close', onclick: () => this.select(null) }, '×')),
       h('div', { class: 'panel-body row', style: 'align-items:flex-start' },
         player ? portrait(player.pfpClientRenderAttributes, 'player', player.id) : h('div', { class: 'pfp' }),
         h('div', { class: 'col grow', style: 'gap:6px; min-width:0' },
-          h('div', { class: 't-label-lg c-player dw-ell' }, lite?.name || (player ? (player.name || player.id) + '’s world' : 'Unclaimed world')),
+          heading,
           h('div', { class: 'kv dw-kv' },
-            ...fact('team', 'Commander', player ? (player.name || player.id) : '—'),
-            ...fact('flag', 'Guild', player ? store.guildName(player.guildId) : '—'),
+            ...fact('team', 'Commander', owner ? pilotName(owner) : '—'),
+            ...fact('flag', 'Guild', player ? guildLabel(player.guildId) : '—'),
             ...fact('health', 'Status', status),
-            ...fact('ship', 'Raiders', raided.length ? raided.map((f) => store.playerName(f.owner)).join(', ') : '0', raided.length ? 'c-enemy' : ''),
+            ...fact('ship', 'Raiders', raided.length ? raided.map((f) => pilotName(f.owner)).join(', ') : '0', raided.length ? 'c-enemy' : ''),
           ),
           h('div', { class: 'row wrap', style: 'margin-top:4px; gap:6px' },
             h('button', { class: 'btn solid', title: 'Open the planet map', onclick: () => { audio.play('confirm'); this.dive(planetId); } }, ico('planet', 16), 'Open'),
             player ? h('button', { class: 'btn ghost', title: 'Their base (look, don’t touch)', onclick: () => { audio.play('select'); this.navigate('/command/' + player.id); } }, ico('base', 16), 'Base') : null,
             h('button', { class: 'btn ghost', title: 'Plan a campaign here', onclick: () => this.navigate('/war/plan/' + planetId) }, ico('flag', 16), 'Plan'),
-            player ? h('button', { class: 'btn ghost x-only', title: 'Copy the player id', onclick: () => copyText(player.id, 'Copied ' + player.id, 1200) }, player.id) : null),
+            player ? h('button', { class: 'btn ghost x-only', title: 'Copy the pilot ID', onclick: () => copyText(player.id, 'Pilot ID copied', 1200) }, 'Copy ID') : null),
         )));
     this.root.appendChild(card);
     this.cardEl = card;
-    // Fill in the live readout: ore left, shield and slots built, straight from the LCD.
+    // Count installations. A world's capacity can vary.
     const readout = h('div', { class: 'dw-readout', title: 'Reading the world' }, 'Reading…');
     card.querySelector('.kv')?.after(readout);
     void lcd.planet(planetId).then((pf) => {
-      if (this.selected !== planetId) return;
+      if (this.selected !== planetId || pf.Planet.id !== planetId) return;
+      heading.textContent = displayName(pf.Planet.name, worldName(planetId));
+      if (!lite) status.textContent = pf.Planet.status === 'active' || pf.Planet.status === '0' ? 'Active' : 'Spent';
       const ore = Number(pf.gridAttributes?.ore || 0), max = Number(pf.Planet.maxOre || 0);
       const shield = Number(pf.planetAttributes?.planetaryShield || 0);
       const n = AMBITS_LIST.reduce((s, a) => s + (pf.Planet[a] || []).filter(Boolean).length, 0);
-      readout.title = `Ore ${ore}/${max} · Shield ${shield} · ${n}/16 slots built`;
+      const sites = n + (n === 1 ? ' installation' : ' installations');
+      readout.title = `Ore ${ore}/${max} · Shield ${shield} · ${sites}`;
       readout.replaceChildren(
         h('span', { class: 'dw-num c-neutral', title: `Ore left: ${ore} of ${max}` }, ico('ore', 14), `${ore}/${max}`),
         h('span', { class: 'dw-num', title: `Planetary shield ${shield}` }, ico('shield', 14), String(shield)),
-        h('span', { class: 'dw-num', title: `${n} of 16 slots built` }, ico('build', 14), `${n}/16`));
+        h('span', { class: 'dw-num', title: sites, 'aria-label': sites }, ico('build', 14), String(n)));
     }).catch(() => { readout.textContent = 'No readout'; readout.title = 'Live readout unavailable'; });
   }
 
@@ -1185,7 +1211,7 @@ export class GalaxyScreen implements Screen {
         const pk = picks[i];
         if (!pk) return;
         const owner = store.homeOf.get(pk.id);
-        el.textContent = owner ? store.playerName(owner) : pk.id;
+        el.textContent = owner ? pilotName(owner, worldName(pk.id)) : worldName(pk.id);
       });
     }
     const w = window.innerWidth, hh = window.innerHeight;
@@ -1246,10 +1272,10 @@ export class GalaxyScreen implements Screen {
       // Attacks, kills and how long ago, as numbers behind their pictures; a click watches the latest.
       this.canvasTip = true;
       showTooltip(this.pointerPx.x, this.pointerPx.y, h('div', null,
-        h('div', { class: 'spread' }, h('span', { class: 't-label c-enemy dw-tt' }, ico('battle', 14), 'Battle'), h('span', { class: 't-tiny c-hint' }, e.planetId)),
+        h('div', { class: 'spread' }, h('span', { class: 't-label c-enemy dw-tt' }, ico('battle', 14), 'Battle'), h('span', { class: 't-tiny c-hint' }, worldName(e.planetId))),
         h('div', { class: 'dw-tt-row', 'aria-label': `${e.count} attacks, ${e.kills} destroyed` }, ico('target', 13), String(e.count), e.kills ? ico('boom', 13, 'c-enemy') : null, e.kills ? String(e.kills) : null,
-          ico('clock', 13), Number.isFinite(at) ? ago(Date.now() - at) : '#' + e.last.height),
-        h('div', { class: 't-tiny c-hint' }, (owner ? store.playerName(owner) + ' · ' : '') + '▶ click to watch'),
+          ico('clock', 13), Number.isFinite(at) ? ago(Date.now() - at) : '—'),
+        h('div', { class: 't-tiny c-hint' }, (owner ? pilotName(owner) + ' · ' : '') + '▶ Watch the battle'),
       ), 'enemy');
       return;
     }
@@ -1264,13 +1290,13 @@ export class GalaxyScreen implements Screen {
     if (id === this.heroId) this.hoverRing.position.copy(this.heroPos);
     else planetPosition(idIndex(id), this.hoverRing.position);
     this.hoverRing.visible = true;
-    const owner = store.homeOf.get(id);
+    const owner = store.homeOf.get(id) || store.planets.get(id)?.owner;
     const pl = owner ? store.players.get(owner) : undefined;
     const lite = store.planets.get(id);
     this.canvasTip = true;
     showTooltip(this.pointerPx.x, this.pointerPx.y, h('div', null,
-      h('div', { class: 'spread' }, h('span', { class: 't-label c-player' }, pl?.name || owner || id), h('span', { class: 't-tiny c-hint' }, id)),
-      h('div', { class: 'dw-tt-row' }, pl ? store.guildName(pl.guildId) : 'Unclaimed', lite ? ico('build', 13) : null, lite ? String(lite.structs) : null),
+      h('div', { class: 'spread' }, h('span', { class: 't-label c-player' }, worldName(id)), owner && h('span', { class: 't-tiny c-hint' }, pilotName(owner))),
+      h('div', { class: 'dw-tt-row' }, pl ? guildLabel(pl.guildId) : null, lite ? ico('build', 13) : null, lite ? String(lite.structs) : null),
     ), 'player');
   }
 
@@ -1372,7 +1398,7 @@ export class GalaxyScreen implements Screen {
       const v = S3.copy(p).project(this.camera);
       const onScreen = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
       this.meLabel.style.display = onScreen ? '' : 'none';
-      this.meLabel.textContent = commander.state?.name || 'You';
+      this.meLabel.textContent = displayName(commander.state?.name, 'You');
       this.meLabel.style.transform = `translate(${((v.x + 1) / 2) * window.innerWidth}px, ${((1 - v.y) / 2) * window.innerHeight - 22}px) translate(-50%, -100%)`;
     } else {
       this.meRing.visible = false;
@@ -1422,7 +1448,10 @@ export class GalaxyScreen implements Screen {
     this.updateHover();
     // Refresh relative timestamps occasionally.
     if (Math.floor(t) !== Math.floor(t - dt) && Math.floor(t) % 5 === 0) {
-      this.feedEl?.querySelectorAll<HTMLElement>('.when[data-at]').forEach((el) => { el.textContent = ago(Date.now() - Number(el.dataset.at)); });
+      this.feedEl?.querySelectorAll<HTMLElement>('.when[data-at]').forEach((el) => {
+        el.textContent = ago(Date.now() - Number(el.dataset.at));
+        this.feedLabels.get(el)?.();
+      });
     }
     void GALAXY_RADIUS;
   }

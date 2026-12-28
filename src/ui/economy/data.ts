@@ -29,11 +29,15 @@ export interface ProviderRow {
   id: string; substationId: string; rate: Coin; accessPolicy: string; owner: string; creator: string;
   capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string;
   providerPenalty: bigint; consumerPenalty: bigint; load: bigint;
+  /** A failed grid read is not an empty book of contracts. */
+  loadUnknown?: boolean; penaltyUnknown?: boolean;
   rateCapacity: string;
   /** Being retired, or on hold for repair: it takes no new, longer or resized rentals. */
   shut: '' | 'closing' | 'on hold';
 }
 export interface AgreementRow { id: string; providerId: string; allocationId: string; capacity: bigint; startBlock: bigint; endBlock: bigint; creator: string; owner: string }
+export type RawProviderFull = RawProvider & { creator: string; providerCancellationPenalty: string; consumerCancellationPenalty: string };
+export type RawAgreement = { id: string; providerId: string; allocationId: string; capacity: string; startBlock: string; endBlock: string; creator: string; owner: string };
 export interface BankRow extends BankPool { guildId: string; address: string; denom: string; name: string; tag: string; unit: string; owner: string }
 
 export interface Galaxy {
@@ -106,9 +110,24 @@ function bankLabels(guildId: string, directory: GuildEntry[]): Pick<BankRow, 'na
   return { name: entry?.meta?.name || label.name, tag: entry?.meta?.tag || label.tag, unit: unitName ? unitName.toUpperCase() : (entry?.meta?.tag || label.tag) };
 }
 
+// Direct signing checks and the directory must read the same price and
+// penalties. Missing terms cannot silently become a zero exit fee.
+const validPenalty=(value:string)=>/^(?:0(?:\.\d{1,18})?|1(?:\.0{1,18})?)$/.test(value);
+export function providerRow(p:RawProviderFull, grid:Grid):ProviderRow {
+  return {
+    id:p.id, substationId:p.substationId, rate:p.rate, accessPolicy:p.accessPolicy, owner:p.owner, creator:p.creator,
+    capacityMinimum:p.capacityMinimum, capacityMaximum:p.capacityMaximum, durationMinimum:p.durationMinimum, durationMaximum:p.durationMaximum,
+    providerPenalty:decOf(p.providerCancellationPenalty), consumerPenalty:decOf(p.consumerCancellationPenalty), load:big0(grid.load),
+    rateCapacity:p.rateCapacity || '1', shut:p.reserveSetAside?'on hold':p.closing?'closing':'',
+    loadUnknown:!/^\d+$/.test(grid.load || ''),
+    penaltyUnknown:!validPenalty(p.providerCancellationPenalty) || !validPenalty(p.consumerCancellationPenalty),
+  };
+}
+export const agreementRow = (a:RawAgreement):AgreementRow => ({
+  ...a, capacity:big0(a.capacity), startBlock:big0(a.startBlock), endBlock:big0(a.endBlock),
+});
+
 async function loadGalaxy(): Promise<Galaxy> {
-  type RawProviderFull = RawProvider & { creator: string; providerCancellationPenalty: string; consumerCancellationPenalty: string };
-  type RawAgreement = { id: string; providerId: string; allocationId: string; capacity: string; startBlock: string; endBlock: string; creator: string; owner: string };
   type RawVal = { operator_address: string; jailed: boolean; status: string; tokens: string; description: { moniker: string; website: string }; commission: { commission_rates: { rate: string } } };
   type RawGuildFull = RawGuild & { bankConvertInFee?: string; bankConvertOutFee?: string };
 
@@ -176,12 +195,8 @@ async function loadGalaxy(): Promise<Galaxy> {
     })).sort((a, b) => (b.fuel > a.fuel ? 1 : b.fuel < a.fuel ? -1 : 0)),
     validators, subs: subMap,
     allocs: allocs.map((a, i) => ({ id: a.id, type: a.type, sourceObjectId: a.sourceObjectId, destinationId: a.destinationId, controller: a.controller, creator: a.creator, power: big0(aGrids[i].power) })),
-    providers: providers.map((p, i) => ({
-      id: p.id, substationId: p.substationId, rate: p.rate, accessPolicy: p.accessPolicy, owner: p.owner, creator: p.creator,
-      capacityMinimum: p.capacityMinimum, capacityMaximum: p.capacityMaximum, durationMinimum: p.durationMinimum, durationMaximum: p.durationMaximum,
-      providerPenalty: decOf(p.providerCancellationPenalty), consumerPenalty: decOf(p.consumerCancellationPenalty), load: big0(pGrids[i].load), rateCapacity: p.rateCapacity || '1', shut: p.closing ? 'closing' : p.reserveSetAside ? 'on hold' : '',
-    })),
-    agreements: agreements.map((a) => ({ id: a.id, providerId: a.providerId, allocationId: a.allocationId, capacity: big0(a.capacity), startBlock: big0(a.startBlock), endBlock: big0(a.endBlock), creator: a.creator, owner: a.owner })),
+    providers: providers.map((p,i)=>providerRow(p,pGrids[i])),
+    agreements: agreements.map(agreementRow),
     infusions, banks, guilds: guildMap,
     blockSeconds: clock.seconds, height: clock.height, loadedAt: Date.now(), unbondingSeconds: staking,
   };

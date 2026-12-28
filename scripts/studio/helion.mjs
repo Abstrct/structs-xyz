@@ -10,8 +10,9 @@ if (dir) mkdirSync(dir, { recursive:true });
 const order = id => '[data-order="' + id + '"]';
 async function fly(view) {
   const b = await openBrowser(view, { siteBase:site.base, reducedMotion:!!view.mobile,
-    flags:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
+    flags:['--mute-audio','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
     init:`{ const Socket=WebSocket; (${offline})(); const Offline=WebSocket;
+      if (location.origin===${JSON.stringify(site.base)}) localStorage.setItem("structs.muted","1");
       window.WebSocket=class extends Socket {
         constructor(url,...args) { if(new URL(url).host!==location.host) return new Offline(); super(url,...args); }
       };
@@ -28,6 +29,9 @@ async function fly(view) {
     const point = await until(`(()=>{const el=$(${JSON.stringify(sel)});if (!el) return;
       el.scrollIntoView({block:'nearest'});const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
       return el.contains(document.elementFromPoint(x,y)) && {x,y}})()`);
+    await pressAt(point);
+  }
+  async function pressAt(point) {
     if (view.mobile) {
       await b.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
       await b.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -52,6 +56,7 @@ async function fly(view) {
       return outside||clipped||covered ? [[e.className,e.textContent.slice(0,32),Math.round(r.x),Math.round(r.y),outside,clipped,covered]]:[];
     })`);
     if (dir) writeFileSync(dir+'/'+view.w+'-'+name+'.jpg',await b.shot('jpeg',92));
+    assert.doesNotMatch(await read("$('.helion').innerText"),/\bslot\s*\d+\b/i);
     assert.deepEqual(issues,[],view.w+' '+name+' '+JSON.stringify(issues));
   }
   const play = async ids => { for (const id of ids.split(' ')) await press(order(id)); };
@@ -63,13 +68,23 @@ async function fly(view) {
     await b.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
     await load();
     await frame('title');
+    assert.equal(await read("$('.hl-start').textContent"),'Practice');
+    assert.equal(await read("$('.hl-live').textContent"),'Watch live');
+    assert.doesNotMatch(await read("$('.hl-cover').innerText"),/console/i);
     await press('.hl-drill');
     await until("$('.helion').dataset.mode==='practice'");
     await frame('practice');
     await play('space');
+    assert.match(await read("$('.hl-dock p').textContent"),/Longshot/);
+    assert.equal(await read("$('.hl-pin[data-anchor=fit]').textContent"),'LandLongshot');
     await frame('preview');
     await play('move');
     assert.match(await read("$('.hl-dock h2').textContent"),/lost/);
+    await play('yard');
+    await frame('command-pad');
+    await press('[data-anchor="fleet"]');
+    await play('plan-1 commit-build');
+    await frame('replacement');
     await play('retry water move');
     assert.match(await read("$('.hl-dock h2').textContent"),/saved/);
     await frame('saved');
@@ -78,11 +93,21 @@ async function fly(view) {
     await frame('leviathan');
     await play('change land move yard');
     await frame('berth');
-    await press('[data-anchor="fleet"]');
-    await play('plan-1');
+    // Click the glowing empty pier itself, clear of its DOM label.
+    await pressAt(await until(`(()=>{
+      const world=window.__structs.screens().helion.world, p=world.project('mine');
+      for (const offset of [10,15,20,25,30]) {
+        const x=Math.round(p.x), y=Math.round(p.y-offset);
+        if (document.elementFromPoint(x,y)===$('.hl-world') && world.pick(x,y,['mine'])==='mine') return {x,y};
+      }
+    })()`));
+    await play('plan-14');
     await frame('blueprint');
+    assert.match(await read("$('.hl-dock h2').textContent"),/Lasersword/);
     await play('commit-build');
     await frame('built');
+    assert.equal(await read("window.__structs.txq.jobs.length"),0);
+    assert.equal(await read("window.__structs.screens().helion.world.mine.root.visible"),true);
     assert.equal(await read("localStorage.getItem('structs.helion.log.v1')"),null);
     await press('[aria-label="Done"]');
     if (view.w===320) {
@@ -121,6 +146,7 @@ async function fly(view) {
     await b.send('Page.navigate',{url:'about:blank'});
     await load();
     await until("$('.hl-story-start').textContent.includes('Continue')");
+    assert.equal(await read("$('.hl-start').textContent"),'Continue');
     await press('.hl-story-start');
     await play('confirm');
     await frame('receipt');
@@ -138,8 +164,9 @@ async function fly(view) {
     await play('replace resume');
     assert.match(await read("$('.hl-ore').textContent"),/^0/);
     await press('.hl-menu');
-    await press('.hl-drawer [aria-label="Live console"]');
-    await until("location.pathname.endsWith('/ops/health') && $('.ops-nav') && !document.body.classList.contains('helion-mode')");
+    assert.doesNotMatch(await read("$('.hl-drawer').innerText"),/console/i);
+    await press('.hl-drawer [aria-label="Watch live"]');
+    await until("location.pathname.endsWith('/live') && $('.voyage') && !document.body.classList.contains('helion-mode')");
     assert.deepEqual(b.problems,[]);
   } finally {
     await b.close();

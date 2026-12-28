@@ -213,7 +213,7 @@ async function shift(view) {
     await read('scoutWorld.offline=true');
     await tap('scan');
     await wait("!!$('.gw-feedback .gw-caution')");
-    assert.ok(await read("$('.gw-summary').innerText.includes('Slots full')"));
+    assert.ok(await read("$('.gw-summary').innerText.includes('Orbit full')"));
     await read('scoutWorld.offline=false');
     // Inject public receipts, never a counter or text in the UI. An outsider's
     // event must not appear in the default guild's observed activity.
@@ -249,7 +249,8 @@ async function shift(view) {
     await wait("document.querySelectorAll('.gw-event').length===6");
     assert.equal(await read("document.querySelectorAll('.gw-bars .signal').length"),3);
     await tap('unseen-unclear');
-    await wait("document.querySelectorAll('.gw-event').length===2 && $('.gw-feed').innerText.includes('Clock ahead') && $('.gw-feed').innerText.includes('#801')");
+    await wait("document.querySelectorAll('.gw-event').length===2 && $('.gw-feed').innerText.includes('Clock ahead') && $('.gw-feed [data-event=\"1-9:refine:801\"] time')?.textContent==='Time unknown'");
+    assert.doesNotMatch(await read("$('.gw-feed').innerText"), /#\d+/);
     await shot('time-unclear');
     await tap('unseen-earlier');
     await wait("document.querySelectorAll('.gw-event').length===1 && $('.gw-feed').innerText.includes('Before chart')");
@@ -279,7 +280,8 @@ async function shift(view) {
     await tap('oldest');
     await wait("document.activeElement.dataset.event === '1-9:attack:900' && document.querySelectorAll('.gw-event').length===30");
     assert.equal(await read("Number($('.gw select[aria-label=\"Time range\"]').value)===shiftTest.start"),true);
-    assert.ok(await read("$('.gw-event').textContent.includes('#900') && $('.gw-event time').getAttribute('aria-label')?.includes('Unseen')"));
+    assert.ok(await read("$('.gw-event').dataset.event==='1-9:attack:900' && $('.gw-event time').getAttribute('aria-label')?.includes('Unseen')"));
+    assert.match(await read("$('.gw-event time').textContent"), /\d\d:\d\d:\d\d UTC/);
     assert.equal(await read("Date.parse($('.gw-event time').dateTime)"),await read('shiftTest.start + 3600000'));
     await shot('oldest-unseen');
     // A late receipt prepends without stealing focus. A correction moves
@@ -305,7 +307,7 @@ async function shift(view) {
       ]};
       for (const fn of __structs.live.txL) {fn(tx);fn(tx);}
     })()`);
-    await wait("$('.gw-feed').textContent.includes('Juno · SAM Launcher · 12-5') && $('.gw-feed').textContent.includes('Juno · Mining 2/3 · 2-9')");
+    await wait("$('.gw-feed').textContent.includes('Juno · SAM Launcher · the depot') && $('.gw-feed').textContent.includes('Juno · Mining 2/3 · ')");
     assert.equal(await read("document.querySelectorAll('.gw-feed a[href$=\"/economy/depot/12-5\"]').length"),1);
     await read("$('.gw-feed a[href$=\"/economy/depot/12-5\"]').scrollIntoView({block:'center',behavior:'instant'})");
     await shot('industry');
@@ -348,7 +350,7 @@ async function receive(link) {
     assert.equal(await b.evaluate("!!document.querySelector('.gw-design')"), false);
     assert.deepEqual(await b.evaluate("JSON.parse(localStorage.getItem('structs.record.v1') || '{}').missions || []"), []);
     await b.evaluate("Object.assign(scoutWorld,{height:430,owner:'1-45',away:false,visitors:0,ore:2,layer:'land'}); document.querySelector('[data-k=gw-scan]').click()");
-    await wait("document.querySelector('.gw-diff')?.textContent.includes('1-42 → 1-45')");
+    await wait("document.querySelector('.gw-diff')?.textContent.includes('Owner')");
     assert.ok(await b.evaluate("document.querySelector('.gw-diff').textContent.includes('Air → Land')"));
     assert.ok(title.startsWith(await b.evaluate("document.querySelector('.gw-design h2').textContent")));
     assert.ok(await b.evaluate("document.querySelector('.gw-feedback').textContent.includes('Owner changed')"));

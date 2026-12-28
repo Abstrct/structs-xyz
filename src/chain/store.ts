@@ -22,8 +22,8 @@ export interface FeedItem {
 
 type Fn<T> = (v: T) => void;
 
-/** Guild display names. Guild metadata lives off-chain (guild.json) behind
- * no CORS, so known guilds are named here and the rest fall back to id. */
+/** Last resort for older guilds that have neither a directory name nor
+ * a public name on chain. */
 const KNOWN_GUILDS: Record<string, { name: string; tag: string }> = {
   '0-1': { name: 'Orbital Hydro', tag: 'OH' },
 };
@@ -49,6 +49,7 @@ class Store {
   feed: FeedItem[] = [];
   /** Struct id → type id, learned from EventStruct payloads as they pass. */
   private structTypes = new Map<string, number>();
+  observedType(id:string) { return this.structTypes.get(id); }
   private coreP: Promise<void> | null = null;
   /** Rows that changed live during a paged roster read, by id. */
   private rosterChanges: Set<string> | null = null;
@@ -77,7 +78,7 @@ class Store {
   onFeed(f: Fn<FeedItem>) { this.feedL.add(f); return () => this.feedL.delete(f); }
   onChange(f: Fn<{ kind: 'player' | 'fleet' | 'planet'; id: string }>) { this.changeL.add(f); return () => this.changeL.delete(f); }
 
-  guildName(id: string) { return this.guildNames.get(id)?.name || KNOWN_GUILDS[id]?.name || (id ? `Guild ${id}` : 'Independent'); }
+  guildName(id: string) { return this.guildNames.get(id)?.name || this.guilds.get(id)?.name?.trim() || KNOWN_GUILDS[id]?.name || (id ? `Guild ${id}` : 'Independent'); }
   guildTag(id: string) { return this.guildNames.get(id)?.tag || KNOWN_GUILDS[id]?.tag || (id ? 'G' + idIndex(id) : '—'); }
   /** Names and tags from each guild's own guild.json (fed in by the app once the directory loads). */
   guildNames = new Map<string, { name: string; tag: string }>();

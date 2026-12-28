@@ -16,6 +16,10 @@ async function run(site,w,h,mobile) {
   const read=code=>b.evaluate(`(()=>{
     const $=s=>document.querySelector(s),x=window.__structs,f=window.fixture,p=f?.p,world=x?.screens().live?.world;
     const rigs=mode=>['5-14','5-15'].every(id=>world.pool.get(id)?.mode===mode && world.pool.get(id)?.industry);
+    const racks=()=>['5-14','5-15'].map(id=>{
+      const machine=world.pool.get(id),rack=machine.root.children.find(c=>c.isInstancedMesh);
+      return [machine.mode,rack.visible?rack.count:0];
+    });
     return (${code});
   })()`);
   const wait=async code=>{
@@ -60,6 +64,9 @@ async function run(site,w,h,mobile) {
     assert.equal(await read('x.engine.reduceMotion'),mobile);
     await wait("rigs('running') && world.wing.length===2 && !!world.patrol && !world.alert");
     await frame('home',650);
+    assert.deepEqual(await read('racks()'),[['running',11],['running',14]]);
+    const power="['5-14','5-15'].map(id=>world.bay.feeds.getComponent(world.sockets.get(id)))";
+    assert.deepEqual(await read(power),[1,1],'Both docks have power');
     await hud(true);
     await frame('patrol',750);
     const pose=()=>read(`({
@@ -98,6 +105,7 @@ async function run(site,w,h,mobile) {
     await frame('arrival',mobile?0:330);
     await wait('world.alarm>.9');
     await frame('held',260);
+    assert.deepEqual(await read('racks()'),[['held',9],['held',12]]);
     const held=await pose();
     assert.notEqual(held.sun,before.sun,'The visitor changes the light on the hulls');
     for (const rig of held.rigs) {
@@ -118,21 +126,60 @@ async function run(site,w,h,mobile) {
       [2,'3000000',2,3],'Cycles and a passing fleet do not grant production credit');
     await read('window.sceneLife.power(false)');
     await wait("rigs('off')");
+    assert.match(await read("$('.notice-urgent').textContent"),/Grid offline/);
+    await read("x.notify({source:'Defense',level:'update',key:'power:1-90',text:'Power restored · Lyra'})");
+    assert.match(await read("$('.notice-urgent').textContent"),/Grid offline/,'Another colony cannot clear this outage');
     await frame('power',750);
+    assert.deepEqual(await read('racks()'),[['off',0],['off',0]],'A blackout must extinguish the signals');
+    assert.deepEqual(await read(power),[-1,-1],'Both circuits break in a blackout');
     assert.equal(await read('world.wing.length'),0,'No patrol with the grid down');
     for (const rig of (await pose()).rigs) assert.equal(rig.parts+rig.vapor,0,'No production effects with the grid down');
     await read('window.sceneLife.power(true)');
     await wait("rigs('running')");
+    assert.equal(await read("$('.notice-urgent').textContent"),'','The colony recovered during the warning');
+    await read('window.sceneLife.power(false)');
+    await wait("rigs('off')");
+    assert.match(await read("$('.notice-urgent').textContent"),/Grid offline/,'A second outage still needs a warning');
+    await read('window.sceneLife.power(true)');
+    await wait("rigs('running')");
+    assert.equal(await read("$('.notice-urgent').textContent"),'');
     await hud(false);
     await tap('tab-home');
     await tap('layer-land');
     await wait("world.board.view?.kind==='planet' && rigs('running')");
     await frame('field',650);
+    assert.deepEqual(await read(power),[1,1],'The Planet layout uses its own dock positions');
+    assert.deepEqual(await read("(world.observe(p,false),world.bay.feeds.toArray())"),[0,0,0,0],'An old reading cannot assert a live circuit');
+    assert.deepEqual(await read('(world.observe(p,false),racks())'),[['off',0],['off',0]]);
+    await read("world.observe(p,true)");
     await read('window.sceneLife.arrive()');
     await wait("world.alert && world.alarm>.9 && rigs('held')");
     await frame('field-held');
     await read('window.sceneLife.clear()');
     await wait("!world.alert && world.alarm<.07 && rigs('running')");
+    // Snapshot only. No local cycle or incoming visitor credited a step.
+    // Public reports may show an observed credit, never an invitation to act.
+    await read(`(()=>{
+      f.running=structuredClone(p.steps);
+      for(const [id,step] of p.steps) {
+        const closed=step.kind===2;
+        Object.assign(p.structs.get(id),{online:false,status:3});
+        Object.assign(step,{job:null,online:false,solvedToday:closed,nextStep:closed?0:step.progress+1,
+          activationBlocker:closed?'solved_today':'',submissionBlocker:'inactive'});
+      }
+      f.touch();
+    })()`);
+    await wait("world.pool.get('5-14')?.mode==='idle' && world.pool.get('5-15')?.mode==='credited'");
+    assert.deepEqual(await read('racks()'),[['idle',10],['credited',12]]);
+    await frame('ready-credit');
+    assert.deepEqual(await read('(world.observe({...p,account:-1},true),racks())'),[['off',5],['credited',12]]);
+    assert.deepEqual(await read("(world.observe({...p,retainedSteps:new Set(['5-14','5-15'])},true),racks())"),[['off',0],['off',0]]);
+    await read(`(()=>{
+      p.steps=f.running;
+      for(const id of p.steps.keys())Object.assign(p.structs.get(id),{online:true,status:7});
+      f.touch();
+    })()`);
+    await wait("rigs('running')");
     await tap('pin-5-14');
     await wait("$('.voyage').dataset.field==='unit'");
     await tap('Bridge menu');

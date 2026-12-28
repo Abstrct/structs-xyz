@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { RawFleet, RawPlanet, StructFull } from '../chain/lcd';
 import type { OwnedStruct } from '../game/empire';
-import { type Ambit, AMBITS, AMBIT_FLAG, AMBIT_NAME, canTargetAmbit, COMMAND_SHIP_ID, reachLabel, typeOf, type WeaponSystem, hasWeapon, WEAPON_SYSTEMS, weaponField } from '../data/catalogue';
+import { type Ambit, AMBITS, AMBIT_FLAG, AMBIT_NAME, canTargetAmbit, counterReach, COMMAND_SHIP_ID, reachLabel, typeOf, type WeaponSystem, hasWeapon, WEAPON_SYSTEMS, weaponField } from '../data/catalogue';
 import type { UnitView, SideV } from './battle/view';
 
 /* ── Rules ───────────────────────────────────────────────────────────────── */
@@ -143,10 +143,10 @@ export function defenses(f:Field, ward:OwnedStruct, shooter?:OwnedStruct, weapon
     }
     if (!counterable || !attacker || !reachable(f,s,attacker)) continue;
     const to=attacker.Struct.operatingAmbit as Ambit;
-    if ((from===to?type.counterAttackSameAmbit:type.counterAttack)>0 &&
-        WEAPON_SYSTEMS.some(w=>canTargetAmbit(type,w,from,to))) counters.push(id);
+    if (counterReach(type,from,to)) counters.push(id);
   }
-  const line=missing?'Cover uncertain':guards.length+' can intercept · '+counters.length+' can counter';
+  const line=missing?'Cover uncertain':(guards.length?guards.length+' can intercept':'No interceptors')+
+    ' · '+(counters.length?counters.length+' can counter':'No counterfire');
   return {guards,counters,line};
 }
 

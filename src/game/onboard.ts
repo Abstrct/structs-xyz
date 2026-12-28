@@ -61,7 +61,8 @@ export async function joinGuild(index: number, guildId: string, username: string
   });
   if (newOnly && /exist/i.test(Object.values(r.errors).join(' '))) throw Error('This player was already registered. Check Accounts.');
   if (!(r.status === 202 || r.success || /exist/i.test(Object.values(r.errors).join(' ')))) {
-    throw new Error('The guild refused the signup: ' + (Object.values(r.errors).join('; ') || `HTTP ${r.status}`));
+    const reason = Object.values(r.errors).filter(value=>typeof value==='string').join(' ').trim();
+    throw new Error(reason || 'The guild couldn’t accept your request. Try again or choose another guild.');
   }
   onStep('Your guild is creating your commander');
   for (let i = 0; i < 40; i++) {
@@ -70,7 +71,7 @@ export async function joinGuild(index: number, guildId: string, username: string
     checkAddress();
     if (a?.playerId && a.playerId !== '1-0') {
       wallet.setAccount(index, { playerId: a.playerId });
-      onStep(`You are ${a.playerId}`);
+      onStep('Commander ready');
       return a.playerId;
     }
   }

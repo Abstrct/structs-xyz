@@ -10,13 +10,13 @@ Open **Base → Helion**, pick **The Last Hour** on the illustrated menu, or vis
 
 Choose **Begin story** or **Continue** for the local campaign. **My bridge** and **Watch live** open the [live bridge](LIVE-BRIDGE.md) on the current account or a public world.
 
-For a thirty-second rehearsal, choose **Practice**. Move Spearpoint out of the SAM’s reach. Then add Leviathan and see which layer still works. Try replacing a lost flagship on its command pad. Skip or retry without changing Mira’s story. **Enlist** takes you to signup. Your first fleet comes with a flagship, so your first build can be a mine.
+New pilots start with **Practice** highlighted. Move Spearpoint out of the SAM’s reach. Then add Leviathan and see which layer still works. If you survive, tap the open pad on the pier and build Lasersword, your first mine. If you lose Spearpoint, try replacing her on the command pad. Skip or retry without changing Mira’s story. **Enlist** takes you to signup. Choose **Take command** to enter the live bridge or **Go to base** to open the base.
 
 Only orders advance the story clock. Take a look around before choosing.
 
 - Select a hull or a machine to move the camera and see its condition. Drag to orbit, scroll to zoom and double-click to recenter. **H** hides the controls.
 - Press **C** to check on the crew. Consider what each pilot would leave behind. The faster pilot has something to lose.
-- Use the numbered orders, a mouse, touch or the controller. **Esc** or **B** steps back. The story menu holds settings, the main menu and a link to the live console.
+- Use the numbered orders, a mouse, touch or the controller. **Esc** or **B** steps back. The story menu holds settings, the main menu and a link to the live bridge.
 - From a machine, **Train** opens its existing Struct Mastery drill. Come back through Helion and choose **Continue** to return to the last saved order.
 
 ## What can you save?
@@ -45,13 +45,13 @@ The crew, clock, queue, refinery payouts, raid outcomes and jump to the next wor
 
 The [flight log](../src/game/helionLog.ts) stores order IDs under `structs.helion.log.v1` and reconstructs the legal sequence on load. Clearing site data removes it. If storage is unavailable the current session still works.
 
-**Live console** leaves the story and opens `/ops/health`. Story orders do not sign, queue or submit live transactions. Existing live account services keep their own state. The story never transfers ore, Alpha or scores into a live account.
+**Watch live** or **My bridge** leaves the story and opens `/live`. Practice and story orders do not sign, queue or submit live transactions. Existing live account services keep their own state. The story never transfers ore, Alpha or scores into a live account.
 
 ## Verify a build
 
 - `npm run typecheck` checks the game and tools.
 - `npm test` includes [campaign cases](../scripts/helion.test.ts) for combat order, limited time, theft, recovery, the rematch, departure, resource conservation and saves.
-- `npm run test:helion` runs [isolated Chrome playthroughs](../scripts/studio/helion.mjs). Desktop and portrait touch exercise a successful watch, reload, replay branch, loss and live console handoff. Landscape touch checks the opening through combat. Set `STUDIO_HELION_SHOTS` to a directory to capture the scenes.
+- `npm run test:helion` runs [isolated Chrome playthroughs](../scripts/studio/helion.mjs). The rehearsal covers survival, loss and both builds. Desktop and portrait touch exercise a successful watch, reload, replay branch, loss and live bridge handoff. Landscape touch checks the opening through combat. Set `STUDIO_HELION_SHOTS` to a directory to capture the scenes.
 - `npm run build` builds and prerenders the project. `STUDIO_DIST=dist npm run test:helion` checks those exact files.
 
 The [design study](vision/README.md) describes the larger campaign and live client ideas that informed this story.

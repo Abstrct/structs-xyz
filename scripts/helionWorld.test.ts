@@ -69,6 +69,29 @@ equal(rack.visible,true);
 ok(!lit().some(Boolean),'new run');
 meter(11,13);
 equal(rack.visible,false,'never truncate a longer run into a full display');
+meter(7,6,'credited');
+equal(rack.visible,false,'malformed progress must not light the bank');
+const signals=new Set<string>();
+for (const mode of ['idle','running','held','credited'] as const) {
+  meter(5,6,mode);
+  ok(rack.visible && rack.count>8 && rack.count<=rack.instanceMatrix.count);
+  deepEqual(rack.instanceMatrix.array.slice(0,8*16),positions.slice(0,8*16),'A signal cannot move a credit');
+  deepEqual(lit().slice(0,6),[true,true,true,true,true,false]);
+  const geometry:number[]=Array.from(rack.instanceMatrix.array.slice(8*16,rack.count*16));
+  ok(geometry.every(Number.isFinite));
+  signals.add(String(geometry));
+  if (mode==='idle') equal(geometry[12],positions[7*16+12],'The pointer marks the next unlit socket');
+  const sent=rack.instanceMatrix.version;
+  meter(5,6,mode);
+  equal(rack.instanceMatrix.version,sent,'A static cue needs no animation or repeated buffer updates');
+}
+equal(signals.size,4,'Every signal has a distinct silhouette without colour');
+meter(11,12,'running');
+equal(rack.count,rack.instanceMatrix.count,'The longest bank and both chevrons fit in one draw');
+meter(0,6,'credited');
+ok(!lit().slice(0,6).some(Boolean),'A closed shift with zero progress does not imply a payout');
+meter(0,6,'off');
+equal(rack.count,8,'A neutral reading removes the signal');
 
 for(let i=1;i<=100;i++) {
   const {geometry}=make('2-'+i);

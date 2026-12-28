@@ -1,5 +1,6 @@
 /* A sighting is a record of public reads, never permission to send a fleet.
  * The block is a nearby tip, not a guarantee that every read came from it. */
+import { chartNames, displayName } from '../helionNames';
 import { lcd, LcdError, num } from '../../chain/lcd';
 import { live } from '../../chain/live';
 import { AMBITS, type Ambit } from '../../data/catalogue';
@@ -42,7 +43,7 @@ export function parseSighting(x: unknown): Sighting | null {
 }
 
 export async function observe(planetId: string, signal?: AbortSignal): Promise<Sighting> {
-  if (!id(planetId, 2)) throw new Error('Enter a planet ID such as 2-42.');
+  if (!id(planetId, 2)) throw new Error('Choose a planet to scout.');
   try {
     const target = await scout(planetId, signal);
     // Scout follows planet → owner → fleet → flagship. Check the planet again
@@ -59,25 +60,32 @@ export async function observe(planetId: string, signal?: AbortSignal): Promise<S
         num(a?.defensiveCannonQuantity) !== target.cannons)
       throw new Error('Visitors or defences changed during the read. Scout again.');
     const sighting = parseSighting({ target, at: Date.now(), height: Math.max(tip, recentTip()) });
-    if (!sighting?.height || target.defence === 'unknown') throw new Error('Incomplete fleet report. Scout again in a few blocks.');
+    if (!sighting?.height || target.defence === 'unknown') throw new Error('Incomplete fleet report. Wait a moment and scout again.');
+    // Only remember a world name from this verified read, never from a
+    // shared report. Names are deliberately absent from packed sightings.
+    const name = displayName(world.name, '');
+    if (name) {
+      chartNames.set(planetId, name);
+      if (chartNames.size > 128) chartNames.delete(chartNames.keys().next().value!);
+    }
     return sighting;
   } catch (e) {
-    if (e instanceof LcdError && e.status === 404) throw new Error('Planet or fleet missing. Check the planet ID and scout again.');
+    if (e instanceof LcdError && e.status === 404) throw new Error('Planet or fleet missing. Check the current world and scout again.');
     if (e instanceof Error && !(e instanceof LcdError) && !(e instanceof TypeError)) throw e;
-    throw new Error('Could not read the network. Check your connection and scout again.');
+    throw new Error('Signal lost. Check your connection and scout again.');
   }
 }
 
 const flagship = { armed: 'Online', away: 'Away', missing: 'Missing', offline: 'Offline', unknown: 'Unknown' };
 export function sightingStatus({ target: t }: Sighting): string {
-  if (queueFull(t)) return 'Slots full';
+  if (queueFull(t)) return 'Orbit full';
   if (t.queued) return 'Fleet ahead';
   if (t.defence === 'missing') return 'No flagship';
   if (t.defence === 'unknown') return 'Defence unknown';
   return 'Flagship ' + flagship[t.defence].toLowerCase();
 }
 
-type Change = { label: string; before: string; after: string; danger: boolean };
+export type Change = { label: string; before: string; after: string; danger: boolean };
 
 /** Compare decisions in the order a pilot makes them. Age, block height and the
  * idle counter tick naturally, so advancing the clock never creates an alert. */
@@ -101,7 +109,7 @@ export function changes(before: Sighting, after: Sighting): Change[] {
   add('Flagship HP', a.command ? a.health : '—', b.command ? b.health : '—', b.health > a.health);
   if (a.hidden || b.hidden) add('Stealth', a.hidden ? 'On' : 'Off', b.hidden ? 'On' : 'Off', b.hidden);
   add('Front visitor', a.visitor || 'None', b.visitor || 'None', !!b.visitor);
-  if (a.command && b.command) add('Flagship ID', a.command, b.command, true);
+  if (a.command && b.command) add('Flagship identity', a.command, b.command, true);
   add('Guild', a.guildId || 'None', b.guildId || 'None', true);
   if (a.name !== a.playerId && b.name !== b.playerId) add('Commander', a.name, b.name, false);
   return rows;

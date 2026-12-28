@@ -149,6 +149,21 @@ for (const mode of ['daily','classic','practice'] as const) {
   assert.equal(wires.left,start-wires.tick+(mode==='classic'?600:0));
   assert.deepEqual(wires.stats,[['Wires',3], ['Boards',1], ['Lives',3]]);
 
+  // Nine ticks is the last tap that keeps steering after release. The same
+  // destination held one tick longer is a drag, so releasing lets it coast.
+  const sweepFor = (held:number) => {
+    const game = sweep(opts);
+    for (let i=0; i<66; i++) {
+      game.tick++;
+      game.step({ ...neutral(), x:190, y:255, tap:i===0, down:i<held });
+    }
+    assert.equal(game.stats[2][1],0,'The path must avoid the ore');
+    return game.score;
+  };
+  assert(sweepFor(9)>0,'A tap keeps the destination');
+  assert.equal(sweepFor(10),0,'A released drag stops before cleaning 1%');
+  assert(sweepFor(66)>0,'A held drag keeps sweeping');
+
   const bunker = sweep(opts);
   const driveRight: Controls = { ...neutral(), dx:1 };
   while (!bunker.done && bunker.left) {

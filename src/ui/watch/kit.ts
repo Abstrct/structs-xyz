@@ -23,8 +23,13 @@ export const note = (text: string, caution = false) => h('p', { class: caution ?
 export const buttons = (...nodes: (HTMLElement | null | false)[]) => h('div', { class: 'gw-buttons' }, ...nodes);
 export const label = (text: string) => h('span', { class: 'gw-label' }, text);
 export const panel = (...nodes: (HTMLElement | null | false)[]) => h('section', { class: 'gw-panel' }, ...nodes);
-export function stamp(at: number) {
-  return at ? new Date(at).toISOString().slice(5, 16).replace('T', ' ') + ' UTC' : 'Time unknown';
+export function stamp(at: number, precise = false) {
+  return at ? new Date(at).toISOString().slice(5, precise ? 19 : 16).replace('T', ' ') + ' UTC' : 'Time unknown';
+}
+// A second can contain several observations. Keep the original height
+// attached for matching while the crew reads the same clock across stations.
+export function observed({ at, height }: { at: number; height: number }) {
+  return h('time', { 'data-height': height }, stamp(at, true));
 }
 export function age(at: number, now = Date.now()) {
   const s = Math.floor((now - at) / 1000);

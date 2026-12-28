@@ -2,7 +2,10 @@
  * every route lands in the hub that lists it, every lesson can be finished (a check or a quiz with
  * one right answer among distinct choices), every glossary and guide reference resolves, and every
  * screen the router knows has a guide card. */
-import { HUBS, hubFor, placeFor, GLOSSARY, termByKey, GUIDES, TRACKS, LESSONS, lessonById, trackOf } from '../src/data/learn';
+import { GLOSSARY, termByKey } from '../src/data/glossary';
+import { HUBS, hubFor, placeFor, TRACKS, LESSONS, lessonById, trackOf } from '../src/data/learn';
+import { questions } from '../src/data/quiz';
+import { GUIDES } from '../src/data/guides';
 import { ROUTES, describeRoute } from '../src/data/seo';
 import { looksLikePhrase, newMnemonic } from '../src/wallet/keys';
 import { matchupQuestion, canHit, priceQuestion, codeQuestion } from '../src/game/practice';
@@ -65,7 +68,8 @@ for (const l of LESSONS) {
     ok(reaches, `${l.id}: "Try it" (${l.go}) leads to what the check wants (${r})`);
   }
   if (l.quiz) {
-    const q = l.quiz;
+    const q = { ...questions[l.id], ...l.quiz };
+    ok(q.q.length > 8, `${l.id}: quiz has a prompt`);
     ok(q.choices.length >= 2 && q.choices.length <= 4, `${l.id}: 2–4 choices`);
     ok(new Set(q.choices.map((c) => c.toLowerCase())).size === q.choices.length, `${l.id}: distinct choices`);
     ok(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.choices.length, `${l.id}: the answer is one of the choices`);

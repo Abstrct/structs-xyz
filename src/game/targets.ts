@@ -16,6 +16,7 @@ export interface Target {
   ore: number; shield: number; idle: number; defence: Defence; queued: boolean;
 }
 export interface Scout extends Target {
+  worldName?: string;
   command: string; layer: string; health: number; cannons: number;
   visitor: string; visitors: number; capacity: number;
   firstBlock: number; guards: number; hidden: boolean;
@@ -126,10 +127,13 @@ export async function targets(): Promise<Target[]> {
   return list;
 }
 
+/** A scout's own report is safe to display. Transport failures are not. */
+export class ScoutError extends Error {}
+
 async function fleetOf(p: RawPlayer, signal?: AbortSignal) {
   if (!p.fleetId) return;
   const fleet = await lcd.fleet(p.fleetId, signal);
-  if (fleet?.id !== p.fleetId || fleet.owner !== p.id) throw new Error('Fleet ownership changed. Scan again.');
+  if (fleet?.id !== p.fleetId || fleet.owner !== p.id) throw new ScoutError('Fleet ownership changed. Scan again.');
   return fleet;
 }
 
@@ -137,24 +141,24 @@ async function fleetOf(p: RawPlayer, signal?: AbortSignal) {
 export async function scout(planetId: string, signal?: AbortSignal): Promise<Scout> {
   if (!/^2-\d+$/.test(planetId)) throw new Error('Enter a planet ID such as 2-42.');
   const { Planet: w, planetAttributes: a } = await lcd.planet(planetId, signal);
-  if (w.id !== planetId || !['active', '0'].includes(w.status) || !w.owner) throw new Error('This planet is no longer active.');
+  if (w.id !== planetId || !['active', '0'].includes(w.status) || !w.owner) throw new ScoutError('This planet is no longer active.');
   const { Player: p, gridAttributes: g } = await lcd.player(w.owner, signal);
-  if (p.id !== w.owner || p.planetId !== planetId) throw new Error('The owner has moved to a new planet.');
+  if (p.id !== w.owner || p.planetId !== planetId) throw new ScoutError('The owner has moved to a new planet.');
   const fleet = await fleetOf(p, signal);
   const command = fleet?.status === 'onStation' ? fleet.commandStruct : '';
   const ship = command ? await lcd.struct(command, signal) : null;
   if (ship && (ship.Struct.owner !== p.id || ship.Struct.locationId !== fleet?.id || ship.Struct.id !== command))
-    throw new Error('The defending fleet changed. Scout again.');
+    throw new ScoutError('The defending fleet changed. Scout again.');
   const shield = num(a?.planetaryShield), range = raidRange(shield);
-  if (!Number.isSafeInteger(shield) || !Number.isSafeInteger(num(g?.ore))) throw new Error('Incomplete planet report.');
+  if (!Number.isSafeInteger(shield) || !Number.isSafeInteger(num(g?.ore))) throw new ScoutError('Incomplete planet report.');
   // The home fleet occupies no visitor slot. A front visitor alone fills a
   // default planet, even on older responses that omit the numeric counters.
   const visitors = Math.max(w.locationListStart ? 1 : 0, num(w.locationListCount));
   const capacity = 1 + num(w.locationListExtra);
   if (!Number.isSafeInteger(visitors) || !Number.isSafeInteger(capacity) || capacity < 1)
-    throw new Error('Could not verify visitor capacity. Scout again.');
+    throw new ScoutError('Could not verify visitor capacity. Scout again.');
   return {
-    playerId: p.id, planetId, name: p.name || p.id, guildId: p.guildId, ore: num(g?.ore), shield,
+    playerId: p.id, planetId, worldName: w.name, name: p.name || p.id, guildId: p.guildId, ore: num(g?.ore), shield,
     idle: idle(num(g?.lastAction)), queued: visitors > 0, visitor: w.locationListStart || '', visitors, capacity,
     defence: fleet ? defence(fleet, ship) : 'missing', command, layer: ship?.Struct.operatingAmbit || '',
     hidden: !!(ship?.structAttributes?.isHidden || (num(ship?.structAttributes?.status) & 16)),

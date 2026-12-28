@@ -3,10 +3,9 @@ import { h, portrait } from '../../core/dom';
 import { AMBIT_NAME, typeOf } from '../../data/catalogue';
 import { observedCrew, type Member, type Observation } from '../../game/watch/crew';
 import { trialFor } from '../../sim/trials';
-import { action, age, buttons, label, link, note, stamp, symbol } from './kit';
+import { action, age, buttons, label, link, note, observed, stamp, symbol } from './kit';
 
 export const avatar = (id: string) => portrait(store.players.get(id)?.pfpClientRenderAttributes, 'sm', id);
-const block = (row: Observation) => row.height ? ' · #' + row.height : '';
 
 /** A confirmed hull type can open an exercise, never a saved target.
  * The receipt locates a listing but does not establish current supply. */
@@ -17,7 +16,7 @@ export function designLinks({ hull: id, path }: Observation) {
   test.dataset.k = 'gw-test-' + id;
   const yard = /^\/economy\/depot\/(12-\d+)$/.exec(path || '');
   if (!yard) return [test];
-  const market = link('View listing · ' + yard[1], yard[0] + '-hull-' + id);
+  const market = link('View listing', yard[0] + '-hull-' + id);
   market.dataset.k = 'gw-market-' + id;
   return [test, market];
 }
@@ -41,19 +40,18 @@ export function memberPanel(change: () => void, fallback: HTMLElement) {
   function card(person: Member) {
     const { id, name, signals, design } = person;
     const header = h('div', { class: 'gw-face ' + (signals[0]?.role || '') }, avatar(id),
-      h('div', null, label(id), h('h2', null, h('bdi', null, name))));
+      h('div', null, h('h2', null, h('bdi', null, name))));
     const el = h('section', { class: 'gw-member-card' }, header,
       signals.length ? label('Latest by activity · all times') : note('No dated actions observed.'));
     for (const row of signals) {
       const signal = h('a', { class: 'gw-signal ' + row.role, href: row.path || '/player/' + id,
         'data-k': 'gw-signal-' + row.role },
         symbol(row.role === 'maker' ? 'build' : row.role === 'scout' ? 'eye' : 'ship'),
-        h('span', null, h('b', null, row.title + block(row)), row.subject && h('span', null, row.subject),
-          h('time', null, stamp(row.at))));
+        h('span', null, h('b', null, row.title), row.subject && h('span', null, row.subject), observed(row)));
       el.append(signal);
     }
     if (design?.hull) {
-      if (!signals.includes(design)) el.append(note(design.title + block(design) + ' · ' + stamp(design.at)));
+      if (!signals.includes(design)) el.append(h('p', { class: 'gw-note' }, design.title + ' · ', observed(design)));
       el.append(...designLinks(design));
     }
     const profile = link('View player', '/player/' + id);
@@ -85,7 +83,7 @@ export function memberPanel(change: () => void, fallback: HTMLElement) {
       if (names !== next) {
         names = next;
         menu.replaceChildren(h('option', { value: '' }, 'Everyone'),
-          ...options.map(p => h('option', { value: p.id }, p.id + (p.name === p.id ? '' : ' · ' + p.name))));
+          ...options.map(p => h('option', { value: p.id }, p.name)));
       }
     }
     menu.value = person?.id || '';
@@ -93,7 +91,7 @@ export function memberPanel(change: () => void, fallback: HTMLElement) {
     else body.replaceChildren(...[...faces].map(([id,row]) => {
       const button = action('', 'member-' + id, () => choose(id));
       button.className = 'gw-face ' + row.role;
-      button.append(avatar(id), h('div', null, h('bdi', null, members.get(id)!.name), h('small', null, id),
+      button.append(avatar(id), h('div', null, h('bdi', null, members.get(id)!.name),
         h('span', null, row.title), h('time', { title: stamp(row.at), 'data-gw-at': row.at }, age(row.at, now))));
       return button;
     }));

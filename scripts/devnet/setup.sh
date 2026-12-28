@@ -208,6 +208,24 @@ cmd_bootstrap() {
   if [ "$("$STRUCTSD" query structs player "$p1" "${Q[@]}" | jq -r '.Player.planetId // ""')" = "" ]; then
     tx structs planet-explore "$p1" --from alice
   fi
+  # Optional unguilded opponents for Helion. Only the disposable test home
+  # gets this pilot. Keep the ordinary campaign's player and planet order.
+  if [ "${RIVAL_WORLD:-0}" = 1 ]; then
+    [ "$CHAIN_ID" = "structs-devnet-1" ] || die "Rival fixture requires structs-devnet-1"
+    if ! "$STRUCTSD" keys show rival "${KR[@]}" >/dev/null 2>&1; then
+      "$STRUCTSD" keys add rival "${KR[@]}" >/dev/null 2>&1
+    fi
+    a=$(addr rival); pid=$(player_of "$a")
+    if [ -z "$pid" ] || [ "$pid" = "1-0" ]; then
+      tx bank send "$bob" "$a" 20000000ualpha --from bob
+      tx staking delegate "$val" 5000000ualpha --from rival
+      pid=$(player_of "$a")
+      tx structs player-update-name "$pid" Vela --from rival
+    fi
+    if [ "$("$STRUCTSD" query structs player "$pid" "${Q[@]}" | jq -r '.Player.planetId // ""')" = "" ]; then
+      tx structs planet-explore "$pid" Rill --from rival
+    fi
+  fi
   cmd_env
 }
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { lcd, type OwnerDiversity, type PlayerFull, type ProductionView, type StructFull } from '../src/chain/lcd';
 import { typeOf, type Ambit } from '../src/data/catalogue';
-import { checkYard, moveSites, wards, yardBlock, yardKey, yardSites, type YardOrder } from '../src/game/bridgeYard';
+import { checkYard, guardDuty, moveSites, wards, yardBlock, yardKey, yardSites, type YardOrder } from '../src/game/bridgeYard';
 import type { OwnedStruct, PlayerState } from '../src/game/empire';
 import type { TxJob } from '../src/wallet/queue';
 
@@ -152,6 +152,29 @@ lcd.diversity=async()=>({stored:{ownerId:owner},storedCapacity:String(remote.cap
 lcd.entity=async<T>()=>({gridAttributes:{connectionCapacity:String(remote.connectionCapacity)}} as T);
 lcd.production=async id=>({production:remote.steps.get(id)!,window:remote.day!});
 const cancel:YardOrder={kind:'cancel',id:'5-14'};
+// Reassignment and stand-down both expose the previous ward. A second
+// guard going dark changes the decision, even when the assignment count
+// stays constant. The queue's independent read must catch this too.
+{
+  const colony=state(), ward=colony.structs.get(ship)!;
+  const a=add(colony,9,'land',0,{protectedStructIndex:1});
+  const b=add(colony,8,'land',1,{protectedStructIndex:1});
+  const mine=add(colony,14,'land');
+  ward.defenders=[b.id,a.id];
+  const transfer:YardOrder={kind:'defend',id:a.id,ward:mine.id};
+  const cancel:YardOrder={kind:'clear',id:a.id};
+  assert.deepEqual(guardDuty(colony,a),{ward,escorts:[b]});
+  remote=structuredClone(colony);
+  remote.structs.get(ship)!.defenders.reverse();
+  for (const order of [transfer,cancel]) await checkYard(colony,order);
+  Object.assign(remote.structs.get(b.id)!,{status:3,online:false});
+  for (const order of [transfer,cancel]) await assert.rejects(checkYard(colony,order),/changed/);
+  b.protectedStructIndex=0;
+  assert.equal(guardDuty(colony,a),undefined);
+  colony.structs.delete(b.id);
+  assert.equal(guardDuty(colony,a),undefined);
+  remote=structuredClone(p);
+}
 const original=structuredClone(p);
 for (const o of [move,guard,cancel,build(15,'land'),{kind:'off',id:ship}] as YardOrder[]) await checkYard(p,o);
 assert.deepEqual(p,original);

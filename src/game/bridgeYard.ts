@@ -179,9 +179,31 @@ export function yardBlock(p:PlayerState,o:YardOrder,jobs:TxJob[]):string {
   }
 }
 
+/** What is being given up when a ship changes guard duty? A missing
+ * defender or disagreement between the two readings means unknown cover.
+ * Limit follow-up reads to the fleet's actual capacity. */
+export function guardDuty(p:PlayerState,s:OwnedStruct) {
+  const ward=unit(p,'5-'+s.protectedStructIndex);
+  if (!ward || !ward.defenders.includes(s.id)) return;
+  const escorts:OwnedStruct[]=[];
+  const rest=ward.defenders.filter(id=>id!==s.id).sort();
+  if (rest.length>16) return;
+  for (const id of rest) {
+    const g=unit(p,id);
+    if (!g?.type?.canDefend || g.protectedStructIndex!==s.protectedStructIndex || escorts.includes(g)) return;
+    escorts.push(g);
+  }
+  return {ward,escorts};
+}
+
 function subjects(p:PlayerState,o:YardOrder) {
   if (o.kind==='build') return o.typeId===COMMAND_SHIP_ID ? [] : [p.fleet!.commandStruct];
-  return o.kind==='defend' ? [o.id,o.ward] : [o.id];
+  const ids=o.kind==='defend' ? [o.id,o.ward] : [o.id];
+  if (o.kind==='defend' || o.kind==='clear') {
+    const guard=p.structs.get(o.id), duty=guard && guardDuty(p,guard);
+    if (duty) return [...new Set([...ids,duty.ward.id,...duty.escorts.map(g=>g.id)])];
+  }
+  return ids;
 }
 
 /** Capture facts, not the block or UI state. A change of machine, defender,

@@ -10,8 +10,19 @@
   pointer-events:auto }
 .voyage .hf-info { min-width:0; max-width:40ch; text-shadow:0 1px 5px #000d23 }
 .voyage .hf-info small { display:block; color:var(--ice); font-weight:800; font-size:11px; letter-spacing:.16em; text-transform:uppercase }
-.voyage .hf-info h2 { font:900 clamp(23px,1.85vw,32px)/1.12 var(--face); text-transform:uppercase; margin:3px 0; overflow-wrap:anywhere }
+.voyage .hf-info h2 { font:900 clamp(23px,1.85vw,32px)/1.12 var(--face); text-transform:uppercase; margin:3px 0; text-wrap:balance; overflow-wrap:anywhere }
 .voyage .hf-info p { font-size:14px; color:#daedfa; line-height:1.28 }
+.voyage .hf-info p.hf-choice { color:#ffdb95; font-weight:700; margin-top:3px }
+.voyage .hf-info:has(.hf-choice) p { text-wrap:balance }
+.voyage .hf-bar:has([data-k=compare-rig]) { display:grid; grid-template-columns:1fr 1.28fr 1fr }
+.voyage .hf-bar:has([data-k=compare-rig]) .hf-key:not(:disabled)>span { white-space:normal; text-wrap:balance }
+@media (min-width:781px), (max-height:480px) {
+  .voyage .hf-bar:has([data-k=compare-rig]) { width:min(48vw,570px); flex-shrink:0 }
+}
+@media (max-width:1100px) {
+  .voyage .hf-bar:has([data-k=compare-rig]) .hf-key { padding-inline:4px }
+  .voyage .hf-bar:has([data-k=compare-rig]) .hl-glyph { display:none }
+}
 .voyage .hf-bar,.voyage .hf-layers,.voyage .hf-pages,.voyage .hf-plans { display:flex; justify-content:center; align-items:stretch; gap:8px; min-width:0 }
 .voyage .hf-bar:empty { display:none }
 .voyage .hf-key,.voyage .hf-layers button,.voyage .hf-plans button {
@@ -87,13 +98,15 @@
   .voyage .hf-plans img { width:35px; height:35px }
   .voyage .hf-pages { gap:3px }
   .voyage .hf-key:has(small) .hl-glyph,.voyage[data-field=unit] .hf-key:not(.hf-icon) .hl-glyph { display:none }
+  .voyage[data-field=unit] .hf-bar .hf-key { overflow-wrap:normal; min-width:min-content; padding-inline:5px }
+  .voyage[data-field=unit] .hf-bar:has(>:nth-child(5)) .hf-key { flex-basis:28% }
 }
 @media (max-width:600px) {
   .voyage[data-field] .hl-pin { max-width:86px; flex-direction:column; gap:1px; min-height:33px; padding:3px 6px; font-size:12px }
   .voyage[data-field] .hl-pin[data-state=open] { flex-direction:row; gap:4px }
   .voyage[data-field] .hl-pin[data-state=open] span:not(.hl-glyph) { display:none }
   .voyage[data-field] .hl-pin[data-state=open] b { font-size:12px }
-  .voyage .hf-key[data-k=field-raid] { flex:0; flex-direction:column }
+  .voyage .hf-key:is([data-k=field-raid],[data-k=field-rebuild],[data-k=field-orders]) { flex:0; flex-direction:column }
   .voyage[data-field] .hl-head .vy-deck { display:flex }
 }
 @media(max-height:660px) and (max-width:780px) {
@@ -125,7 +138,7 @@
   .voyage .hf-plans img { width:32px; height:32px }
   .voyage .hf-key:not(.hf-icon) .hl-glyph { display:none }
 }
-.voyage[data-field] .hf-key[data-k=field-raid] { min-width:44px; white-space:nowrap }
+.voyage[data-field] .hf-key:is([data-k=field-raid],[data-k=field-rebuild],[data-k=field-orders]) { min-width:44px; white-space:nowrap }
 .voyage[data-field] .hl-pin[data-ambit]:not([data-state=open]) b { display:flex; align-items:center; gap:3px }
 @media (max-width:600px) {
   .voyage[data-field] .hl-pin[data-ambit]:not([data-state=open]) { padding-inline:3px }
@@ -136,7 +149,11 @@
   .voyage[data-field] .hl-pin i { display:none }
   .voyage[data-field] .hl-pin b { font-size:11px }
 }
-.voyage .hf-key[data-k=field-raid]>span { white-space:nowrap; overflow-wrap:normal }
+.voyage .hf-key:is([data-k=field-raid],[data-k=field-rebuild],[data-k=field-orders])>span { white-space:nowrap; overflow-wrap:normal }
 .voyage[data-field] .hl-pin[data-kind=visitor][data-state=locked] { border-color:#ffb591; background:#692b2ef7; box-shadow:0 0 12px #ff5e4544 }
 .voyage[data-field] .hl-pin[data-kind=struct][data-state=locked] { border-color:var(--ice); background:#0a4f62f5; box-shadow:0 0 12px #4cffe544 }
 .voyage[data-field] .hl-pin[data-kind=struct][data-state=locked] b { color:var(--ice) }
+.voyage[data-field=guard] .hl-pin { max-width:min(41vw,156px) }
+@media (max-width:400px) {
+  .voyage .hf-key[data-k^=drill-] { flex-direction:column; gap:2px; min-height:44px; padding:2px; overflow-wrap:normal }
+}

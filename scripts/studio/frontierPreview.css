@@ -1,0 +1,32 @@
+/* A local rehearsal uses the same orbit and production views. Keep only
+ * the inputs which this practice world can actually honor. */
+html[data-frontier] body .screen.voyage .vy-head>.vy-location:has(.hr-alarm) { display:flex!important }
+html[data-frontier] .voyage .vy-location>*:not(.hr-alarm),
+html[data-frontier] body .voyage .vy-head>.vy-location:not(:has(.hr-alarm)) { display:none!important }
+html[data-frontier] body .voyage[data-field]:not([data-field=raid]) .vy-pins { display:block!important; pointer-events:none }
+html[data-frontier] body .voyage[data-field]:not([data-field=raid]) .hl-pin,
+html[data-frontier] body.practice-end .voyage .hl-pin { pointer-events:none }
+html[data-frontier] body .voyage[data-field]:not([data-field=raid]) .vy-bottom { display:block!important }
+html[data-frontier] body .voyage[data-field]:not([data-field=raid],[data-field=attack]) .vy-bottom :is(button,.hf-bar) { display:none!important }
+html[data-frontier] body.practice-end .voyage .vy-pins:not([hidden]) { display:block!important }
+/* Only the home fight can accept combat input after returning. Keep all
+   normal aiming, weapon and shot checks, and let Back release a lock. */
+html[data-frontier] body.practice-defense:not(.practice-busy) .voyage[data-field=attack] :is(.hl-world,.hl-pin) { pointer-events:auto!important }
+html[data-frontier] body.practice-defense .voyage[data-field=attack] .vy-bottom [data-k=field-raid],
+html[data-frontier] body.practice-busy .voyage[data-field=attack] .hf-bar,
+html[data-frontier] body.practice-busy .voyage[data-field=attack] button,
+html[data-frontier] body.practice-defense .voyage .vy-pins[hidden] { display:none!important }
+html[data-frontier] #practice button[hidden] { display:none }
+html[data-frontier] #practice .practice-action { color:#05182b; background:#98fbea }
+html[data-frontier] body:has(.confirm-back) #practice { pointer-events:none;z-index:0 }
+@media(max-width:620px) {
+  #practice:has(.practice-action:not([hidden])) { grid-template-columns:1fr auto auto }
+  #practice .practice-action { grid-column:2;grid-row:1/3 }
+  #practice:has(.practice-action:not([hidden])) [data-k=practice-restart] { grid-column:3 }
+}
+html[data-frontier] .voyage:not([data-field=raid]) .hl-pin[data-state=open] { display:none }
+html[data-frontier] body[data-practice-pick] .voyage .hl-world,
+html[data-frontier] body[data-practice-pick=defend] .voyage .hl-pin:is([data-k=pin-5-1],[data-k=pin-5-4],[data-k=pin-5-2]),
+html[data-frontier] body[data-practice-pick=rig] .voyage .hl-pin[data-k=pin-5-14] { pointer-events:auto!important }
+html[data-frontier] body[data-practice-pick=defend] .voyage .hl-pin[data-ambit=space][data-kind=struct],
+html[data-frontier] body[data-practice-pick=rig] .voyage .hl-pin[data-k=pin-5-14] { outline:2px solid #8feadd; outline-offset:3px }

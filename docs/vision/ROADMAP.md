@@ -2,7 +2,7 @@
 
 **Proposed production plan · January–December 2027** · Baseline `db2e3da` · [Interactive year](roadmap.html) · [Six perspectives](roadmap.html#crew) · [Four layers](roadmap.html#layers) · [Power exercise](roadmap.html#power)
 
-The starting conditions below describe the baseline. See the [studio handoff](../HELION-STUDIO.md) for the [playable offline shift](../HELION-STUDIO.md#play-the-shift), local changes by month, team briefs and outstanding release checks.
+The starting conditions below describe the baseline. See the [studio handoff](../HELION-STUDIO.md) for the [playable offline shift](../HELION-STUDIO.md#play-the-shift), local changes by month, team briefs and outstanding release checks. [After the first colony](NEXT.md) takes the same six roles into shared play and recovery. [The last interceptor](COVER.md) follows a crew suggestion through a field exercise and the choice to borrow, build or buy a guard.
 
 *At dawn, the drill stops. Mira has enough ore for one last run. She can tear down the colony now or wait for an ally who may never come. When the fleet lifts off, she should be able to name the ship she saved, the person who answered and the machine she chose to leave behind.*
 

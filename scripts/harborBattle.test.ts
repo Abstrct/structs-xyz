@@ -5,7 +5,7 @@ import type { RawPlayer, StructFull } from '../src/chain/lcd';
 import { txEvents, type LiveTx } from '../src/chain/live';
 import type { Arena } from '../src/game/bridgeFight';
 import type { OwnedStruct, PlayerState } from '../src/game/empire';
-import { harborBeats, raidBeats } from '../src/game/harborBattle';
+import { harborBeats, raidBeats, lastStand } from '../src/game/harborBattle';
 
 // Real receipt. A cruiser fires at a bomber. A one-HP interceptor takes
 // the hit, two defenders counter and the untouched bomber fires back.
@@ -52,6 +52,21 @@ const packet=(...events:unknown[])=>({...tx,hash:tx.hash.toLowerCase(),
   events:events.map(data=>({type:'EventAttack',data}))});
 function read(s:object,a:object={}) {
   return harborBeats(p,packet(null,{eventAttackDetail:{...attack,eventAttackShotDetail:[s],...a}}));
+}
+{
+  const returned=player(p.playerId,p.fleetId,'');
+  returned.fleet!.commandStruct='';
+  const old={planet:planetId,fleet:p.fleetId,command:'5-1',front:'9-2136',home:true};
+  const packetFor=(changes:object={})=>packet({...attack,eventAttackShotDetail:[{...shot,
+    targetStructId:old.command,targetStructTypeId:'1',targetStructLocationId:p.fleetId,targetHealthBefore:'2',
+    targetHealthAfter:'0',targetDestroyed:true,...changes}]});
+  assert.equal(lastStand(returned,packetFor(),old)?.beats[0].to.id,old.command);
+  assert.equal(returned.planet!.Planet.locationListStart,'','a replay never restores a live visitor');
+  for (const change of [{front:''},{front:'9-9'},{home:false},{planet:'2-2'},{fleet:'9-9'},{command:'5-9'}])
+    assert.equal(lastStand(returned,packetFor(),{...old,...change}),undefined);
+  assert.equal(lastStand(returned,packetFor({targetDestroyed:false}),old),undefined);
+  returned.fleet!.commandStruct='5-10';
+  assert.equal(lastStand(returned,packetFor(),old),undefined);
 }
 assert.equal(read(shot)[0].to.location,planetId);
 assert.equal(read(shot)[0].to.ambit,undefined,'old reports cannot borrow a layer from a live pad');

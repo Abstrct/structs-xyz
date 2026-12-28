@@ -8,7 +8,7 @@ import { validId } from './depotId';
 import type { PlayerState } from './empire';
 
 export interface HarborActor {
-  id:string; typeId:number; side:'home'|'visitor'; location:string; ambit?:Ambit;
+  id:string; pilot?:string; typeId:number; side:'home'|'visitor'; location:string; ambit?:Ambit;
   before?:number; after?:number; destroyed?:boolean;
 }
 export interface HarborBeat {
@@ -72,7 +72,10 @@ function actor(p:PlayerState,home:boolean,row:object,prefix:Role,raid?:Arena):Ha
   // A surviving ship can move between impact and playback. Never fill a
   // historical gap from its current location or the replacement's slot.
   const ambit=AMBITS.find(a=>a===field('OperatingAmbit') && (typeOf(typeId).possibleAmbit & AMBIT_FLAG[a]));
-  return {id,typeId,location,side:home?'home':'visitor',ambit};
+  const source=prefix==='attackerStruct'?(row as RawAttack).attackerPlayerId:
+    prefix==='targetStruct'?(row as RawShot).targetPlayerId:undefined;
+  const pilot=known?.owner || (validId(source,'1-')?source:undefined);
+  return {id,typeId,location,side:home?'home':'visitor',ambit,...(pilot?{pilot}:{})};
 }
 
 // HP loss can be smaller than the nominal damage on a finishing blow.
@@ -95,6 +98,26 @@ export function harborBeats(p:PlayerState,tx:LiveTx):HarborBeat[] {
   if (!planet || planet.id!==p.planetId || planet.owner!==p.playerId ||
       (planet.status && !['active','0'].includes(planet.status))) return [];
   return exchange(p,tx);
+}
+
+/** A closed game can miss the last hit. Require the same home and fleet,
+ * the previously observed enemy at the front, and the exact old flagship.
+ * Never fetch an old ship's type or layer from the current roster. */
+export function lastStand(p:PlayerState,tx:LiveTx,old:{planet:string;fleet:string;front?:string;command:string;home?:boolean}) {
+  if (!old.home || !validId(old.front,'9-') || !validId(old.command,'5-') || !p.planet ||
+      old.planet!==p.planetId || old.fleet!==p.fleetId || p.fleet?.commandStruct!=='' ||
+      p.fleet.locationId!==p.planetId || p.planet.Planet.locationListStart) return;
+  const beats=harborBeats({...p,structs:new Map(),planet:{...p.planet,
+    Planet:{...p.planet.Planet,locationListStart:old.front!}}},tx);
+  const fatal=beats.find(b=>b.from.location===old.front && b.to.id===old.command &&
+    b.to.typeId===1 && b.to.location===old.fleet && b.to.destroyed);
+  if (!fatal) return;
+  const event=fatal.id.split(':')[1];
+  const record=tx.events.filter(e=>e.type==='EventAttack')[Number(event)]?.data;
+  const attack=(record?.eventAttackDetail ?? record) as RawAttack;
+  if (!attack.eventAttackShotDetail.some(s=>s.targetStructId===old.command && s.targetPlayerId===p.playerId &&
+      s.targetDestroyed===true)) return;
+  return {height:tx.height,beats:beats.filter(b=>b.id.split(':')[1]===event)};
 }
 
 /** Sides follow the camera's pilot. In a raid, home means the pilot's

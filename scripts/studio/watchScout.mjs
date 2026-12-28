@@ -103,6 +103,8 @@ export async function checkScout(b) {
   await key('Enter', 'Enter');
   await tap('.tg-row[data-id="2-42"]');
   await until("$('.tg-world h2')?.textContent === 'Vega' && !!$('.tg-watch')");
+  assert.match(await read("$('.tg-world small').textContent"), /Helion/);
+  assert.doesNotMatch(await read("$('.tg').innerText"), /\b[01259]-\d+\b/);
   assert.equal(await read("$('.tg-review').textContent"), 'Enlist');
   assert.equal(await read("$('.tg-watch').textContent"), 'Save to Watch');
   assert.equal(await read("$('.tg-foot').scrollWidth <= $('.tg-foot').clientWidth + 1"), true, 'planner actions overflowed');
@@ -119,7 +121,14 @@ export async function checkScout(b) {
   assert.deepEqual([s.target.visitors, s.target.capacity], [0, 1]);
   await tap('.tg-watch');
   const route = fromScout ? '/watch/scout/2-42' : '/watch/scout';
-  await until("location.pathname.endsWith('" + route + "') && !$('.targets-back') && $('.gw-summary')?.innerText.includes('2-42')");
+  await until("location.pathname.endsWith('" + route + "') && !$('.targets-back') && $('.gw-summary')?.innerText.includes('Vega')");
+  assert.doesNotMatch(await read("$('.gw-body').innerText"), /\b[01259]-\d+\b/);
+  assert.ok(await read("!$('.gw-lookup input').value && !$('.gw-lookup details').open"));
+  await read("$('.gw-verify summary').scrollIntoView({block:'center',behavior:'instant'})");
+  await tap('.gw-verify summary');
+  await until("$('.gw-verify').innerText.includes('2-42') && $('.gw-verify').innerText.includes('1-42')");
+  await tap('.gw-verify summary');
+  await until("!$('.gw-verify').textContent.includes('2-42')");
   assert.equal(await read('scoutWorld.writes'), 0);
   assert.equal(await read('__structs.txq.jobs.length'), 0, 'scouting queued a signed action');
   console.log('Guild Watch · guest saved an unoccupied planet at block', s.height);

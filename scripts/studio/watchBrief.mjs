@@ -167,7 +167,8 @@ async function check(base, view) {
     await wait(`root?.open && get('${role}')?.getAttribute('aria-pressed') === 'true' && source === '${path}'`);
     assert.equal(await read(`all('.gw-briefing').length`), 1);
     assert.equal(await read(`all('.gw-recap [aria-pressed=true]').length`), 1);
-    assert.doesNotMatch(await read('card.textContent'), /Battle over|Signal from/);
+    assert.doesNotMatch(await read('card.textContent'), /Battle over|Signal from|\b[01259]-\d+\b/);
+    assert.doesNotMatch(await read("all('.gw-briefing [aria-label]').map(e=>e.ariaLabel).join(' ')"), /\b[01259]-\d+\b/);
   };
   const back = async (role,path) => {
     await read(`history.back()`);
@@ -270,9 +271,9 @@ async function check(base, view) {
         await tap('earlier');
         await track('maker', depot, 'earlier');
         await read(`crew.roster('1-19', undefined)`);
-        await wait(`!card?.textContent.includes('${name}') && card?.textContent.includes('1-19')`);
+        await wait(`!card?.textContent.includes('${name}') && card?.textContent.includes('Unknown pilot')`);
         const face = await read(`card.querySelector('.gw-face').innerText`);
-        assert.equal(face.match(/1-19/g)?.length, 1, 'Missing nickname should resolve to one player ID: ' + face);
+        assert.equal(face.match(/Unknown pilot/g)?.length, 1, 'Missing nickname should resolve to a neutral name: ' + face);
         await layout('id');
         await read(`crew.roster('1-19','Juno')`);
         await wait(`card?.textContent.includes('Juno')`);
@@ -291,7 +292,7 @@ async function check(base, view) {
     await layout('captain');
     await tap('earlier');
     await track('captain', '/player/1-27', 'earlier');
-    assert.match(await read('card.textContent'), /1-27/);
+    assert.match(await read('card.textContent'), /Aster/);
     assert.doesNotMatch(await read('card.textContent'), /2-9[12]|replay/i);
     assert.deepEqual(await read(`Array.from(card.querySelectorAll('a'), route)`), ['/player/1-27']);
     await layout('ambiguous');
@@ -343,7 +344,7 @@ async function check(base, view) {
     await read(`Array.from({length:492}, (_,i) => crew.add('1-9','theft',5500+i,i<480 ? 0 : 15,'2-69'))`);
     await wait(`$('.gw-feed').textContent.includes('Ore seized')`);
     assert.equal(await read(`card.querySelector('.gw-face button[data-k=gw-brief-log]')?.textContent.trim()`), 'Log');
-    assert.match(await read(`get('log').getAttribute('aria-label')`), /Juno.*1-9/);
+    assert.match(await read(`get('log').getAttribute('aria-label')`), /Juno · Contact/);
     const beforeLog = await journal();
     await read(`(() => {
       window.peakRows = 0;

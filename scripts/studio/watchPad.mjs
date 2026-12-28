@@ -120,13 +120,13 @@ async function check(base, view, pad) {
     await stepTo('[data-k=gw-depot-id]');
     await stepTo('[data-k=gw-supply]');
     await activate();
-    await wait("$('.gw-supply-result')?.textContent.includes('#820')");
+    await wait("$('.gw-supply-result')?.dataset.height === '820'");
     await stepTo('[data-k=gw-listing]');
     await stepTo('.gw-supply [data-k^=gw-source-]');
     const spare = await read("e.dataset.k.slice(10)");
     await activate();
     await wait("!!$('[aria-pressed=true][data-k=gw-hull-" + spare + "]')");
-    await wait("$('.gw-supply-result')?.textContent.includes('#820')");
+    await wait("$('.gw-supply-result')?.dataset.height === '820'");
     await wait(`(() => {
       const r = e.getBoundingClientRect();
       return e.matches('.gw-design h2') && e.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
@@ -200,21 +200,21 @@ async function check(base, view, pad) {
       await wait("e.getAttribute('aria-pressed')==='true' && !!$('.gw-briefing." + job + " .gw-face')");
     }
     await stepTo('[data-k=gw-brief-earlier]');
-    await wait("$('.gw-briefing .gw-face').textContent.includes('#303')");
+    await wait("$('.gw-briefing .gw-face time')?.dataset.height==='303'");
     await press(pad ? 'LEFT' : 'ArrowLeft');
-    await wait("$('.gw-briefing .gw-face').textContent.includes('#302')");
+    await wait("$('.gw-briefing .gw-face time')?.dataset.height==='302'");
     await focused('[data-k=gw-brief-earlier]');
     await press(pad ? 'RIGHT' : 'ArrowRight');
-    await wait("$('.gw-briefing .gw-face').textContent.includes('#303')");
+    await wait("$('.gw-briefing .gw-face time')?.dataset.height==='303'");
     await focused('[data-k=gw-brief-later]');
     await stepTo('.gw-related button');
     await activate();
     await focused('[data-k=gw-brief-scout]');
-    await wait("$('.gw-briefing .gw-face').textContent.includes('#290')");
+    await wait("$('.gw-briefing .gw-face time')?.dataset.height==='290'");
     await stepTo('.gw-related button');
     await activate();
     await focused('[data-k=gw-brief-captain]');
-    await wait("$('.gw-briefing .gw-face').textContent.includes('#303')");
+    await wait("$('.gw-briefing .gw-face time')?.dataset.height==='303'");
     await stepTo('[data-k=gw-brief-source]');
     await back();
     await wait("!!$('.gw-recap') && !$('.gw-recap').open && !$('.gw-briefing')");

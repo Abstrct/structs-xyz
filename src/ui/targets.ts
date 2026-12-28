@@ -4,7 +4,8 @@ import '../styles/targets.css';
 import { h, toast, confirmBox } from '../core/dom';
 import { audio } from '../core/audio';
 import { currentRoute } from '../core/nav';
-import { checkFleet, coverage, friendlyRoster, openShield, queueFull, raidBlock, rankTargets, sameRaid, scout, targets, type Scout, type Sort, type Target } from '../game/targets';
+import { checkFleet, coverage, friendlyRoster, openShield, queueFull, raidBlock, rankTargets, sameRaid, scout, ScoutError, targets, type Scout, type Sort, type Target } from '../game/targets';
+import { chartNames, displayName, orderProblem, pilotName, worldName } from '../game/helionNames';
 import { store } from '../chain/store';
 import { live } from '../chain/live';
 import type { Sighting } from '../game/watch/scout';
@@ -23,8 +24,12 @@ const state = (t: Target | Scout) => 'visitors' in t && queueFull(t) ? 'Full' : 
   : !raidRange(t.shield) ? 'Check' : openShield(t) ? 'Open' : t.defence === 'armed' ? 'Defended' : 'Scout';
 const badge = (t: Target) => h('span', { class: 'tg-status ' + state(t).toLowerCase() }, state(t));
 const status = (text: string) => h('div', { class: 'tg-message', role: 'status' }, text);
+const pilot = (t: Pick<Target, 'name' | 'playerId'>) => displayName(t.name, pilotName(t.playerId));
+const destination = (t: Target & Pick<Scout, 'worldName'>) =>
+  displayName(t.worldName, worldName(t.planetId, undefined, t.playerId));
+const subtitle = (t: Target) => destination(t) + ' · Shield ' + t.shield;
 const risk = (p: PlayerState, t: Scout, friendly = friendlyRoster()) => [
-  p.fleet?.status === 'away' ? 'Leaving ' + p.fleet.locationId + ' ends your current visit.' : '',
+  p.fleet?.status === 'away' ? 'Leaving ' + worldName(p.fleet.locationId, p) + ' ends your current visit.' : '',
   p.ore ? 'All ' + p.ore + ' of your stored ore can be stolen while you’re away.' : 'Your home is open while you’re away. You have no stored ore.',
   p.planet?.Planet.locationListStart ? 'A visitor is already at your base.' : '',
   t.queued && !queueFull(t) ? 'Your fleet would join behind ' + t.visitors + ' visiting fleet' + (t.visitors > 1 ? 's.' : '.') : '',
@@ -51,8 +56,8 @@ function intel(t: Scout, p: PlayerState | undefined) {
       : 'Keep the game open and your commander unlocked while the fleet takes the ore.';
   return [
     h('div', { class: 'tg-world' }, h('img', { src: '/img/sortie.webp', alt: '', draggable: false }),
-      h('div', null, h('small', null, [t.planetId, store.guildTag(t.guildId)].filter(Boolean).join(' · ')),
-        h('h2', null, t.name), h('div', { class: 'tg-sub' }, badge(t),
+      h('div', null, h('small', null, [destination(t), displayName(store.guildName(t.guildId), '')].filter(Boolean).join(' · ')),
+        h('h2', null, pilot(t)), h('div', { class: 'tg-sub' }, badge(t),
           t.idle ? 'Last move ' + blocksToDuration(t.idle) + ' ago' : 'Activity unknown'))),
     h('div', { class: 'tg-metrics' }, metric('ore', t.ore, 'Ore held'), metric('shield', t.shield, 'Shield'),
       metric('clock', t.firstBlock ? '~' + blocksToDuration(t.firstBlock) : '—', 'Min. wait')),
@@ -69,6 +74,12 @@ let dismiss: (() => void) | undefined;
 async function readTarget(id: string): Promise<Sighting> {
   const target = await scout(id);
   const at = Date.now();
+  // Keep a scouted name searchable after the pilot inspects another world.
+  const name = displayName(target.worldName, '');
+  if (name) {
+    chartNames.set(id, name);
+    if (chartNames.size > 128) chartNames.delete(chartNames.keys().next().value!);
+  }
   return { target, at, height: at - live.lastBlockAt < 15_000 ? live.height : 0 };
 }
 
@@ -112,7 +123,8 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
     if (!loaded) void scan();
   } }, ico('back'), 'Targets');
   const exit = h('button', { class: 'btn ghost', 'aria-label': 'Close raid planner', onclick: close }, '×');
-  const panel = h('section', { class: 'modal panel tg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Raid planner' },
+  const panel = h('section', { class: 'modal panel tg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Raid planner',
+    style: { overflowWrap: 'anywhere' } },
     h('div', { class: 'tg-head' }, ico('target', 26), h('h1', null, 'Raid planner'), ready, refresh, exit),
     h('div', { class: 'tg-body' },
       h('div', { class: 'tg-search' }, h('div', { class: 'tg-tools' }, query, order), list),
@@ -134,21 +146,24 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
 
   function paintList(choose = false, filtering = false) {
     const needle = query.value.trim().toLowerCase();
-    const hits = data.filter(t => !needle || [t.planetId, t.name, t.playerId].some(x => x.toLowerCase().includes(needle)));
+    const current = (t: Target) => report?.target.planetId === t.planetId ? report.target : t;
+    const hits = data.filter(t => {
+      const row = current(t);
+      return !needle || [row.planetId, row.playerId, pilot(row), destination(row)].some(x => x.toLowerCase().includes(needle));
+    });
     // An indexed shortlist can arrive after the detailed read. Show the same
     // queue, flagship and ore on both sides of the report being saved.
-    const rows = rankTargets(hits, order.value as Sort).slice(0, 60)
-      .map(t => report?.target.planetId === t.planetId ? report.target : t);
+    const rows = rankTargets(hits, order.value as Sort).slice(0, 60).map(current);
     list.replaceChildren(...rows.map(t => h('button', { class: 'tg-row', 'data-id': t.planetId, 'aria-pressed': String(t.planetId === selected),
       onclick: () => { audio.play('select'); void inspect(t.planetId); } },
-      h('span', { class: 'tg-name' }, h('strong', null, t.name), h('small', null, t.planetId, ' · Shield ' + t.shield)),
+      h('span', { class: 'tg-name' }, h('strong', null, pilot(t)), h('small', null, subtitle(t))),
       badge(t), h('span', { class: 'tg-ore' }, ico('ore', 15), String(t.ore)))));
     // The public shortlist only includes rivals holding ore. A known planet
     // can still be inspected directly, with the same risks and confirmation.
     const direct = /^2-[1-9]\d{0,19}$/.test(needle) && !rows.some(t => t.planetId === needle);
     if (direct) list.prepend(h('button', { class: 'btn secondary tg-lookup', onclick: () => void inspect(needle) },
-      ico('eye'), 'Scout ' + needle));
-    if (!rows.length && !direct) list.append(status(needle ? 'No matching targets.' : 'No rival holds with ore found. Enter a planet ID to scout or refresh after the next mining cycle.'));
+      ico('eye'), 'Scout ' + worldName(needle)));
+    if (!rows.length && !direct) list.append(status(needle ? 'No matching targets.' : 'No rivals holding ore. Check again after the next mining cycle.'));
     if (rows.length) list.append(h('p', { class: 'tg-caption' }, 'Stored ore outside your guild. Select a target to verify its defences.'));
     if (filtering && !rows.some(t => selected === t.planetId)) {
       selected = '';
@@ -187,7 +202,7 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
     const s = report;
     const t = s?.target;
     const reason = p && t ? raidBlock(p, t, moving()) : '';
-    ready.textContent = p ? p.name + ' · ' + coverage(p, '').ships + ' online' : playerId ? 'Loading fleet' : 'Scout mode';
+    ready.textContent = p ? pilot(p) + ' · ' + coverage(p, '').ships + ' online' : playerId ? 'Loading fleet' : 'Scout mode';
     if (!t || busy) return;
     const link = (label: string, run: () => void) => h('button', { class: 'btn solid tg-review', onclick: run }, label);
     const cta = wallet.state === 'empty' || !playerId ? link('Enlist', () => go('/lobby'))
@@ -202,7 +217,7 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
       title: label + ' · ' + seen.toLocaleString(), onclick: () => void save(s) },
       ico(saved === s ? 'check' : 'flag', 16), h('span', null, label));
     foot.replaceChildren(h('div', { class: 'tg-reason' + (issue ? ' c-warn' : ''), role: 'status' },
-      issue || reason || (p ? 'Fleet ready · ' + p.fleetId : playerId ? 'Reading your commander…' : 'Enlist to send a fleet.'),
+      issue || reason || (p ? pilot(p) + '’s fleet is ready' : playerId ? 'Reading your commander…' : 'Enlist to send a fleet.'),
       saved === s ? h('small', null, temporary ? 'Saved in this tab only' : 'Saved locally') : issue || reason ? null :
         h('small', { title: seen.toLocaleString() }, 'Seen ' + seen.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))),
       h('button', { class: 'btn ghost tg-map', 'aria-label': 'Planet', title: 'Planet', onclick: () => go('/planet/' + t.planetId) }, ico('eye'), h('span', null, 'Planet')),
@@ -217,7 +232,8 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
     if (row) {
       row.querySelector('.tg-status')?.replaceWith(badge(t));
       row.querySelector('.tg-ore')?.replaceChildren(ico('ore', 15), String(t.ore));
-      row.querySelector('small')?.replaceChildren(t.planetId + ' · Shield ' + t.shield);
+      row.querySelector('strong')?.replaceChildren(pilot(t));
+      row.querySelector('small')?.replaceChildren(subtitle(t));
     }
     details.replaceChildren(...intel(t, me()).filter((n): n is HTMLDivElement => !!n));
     details.scrollTop = 0;
@@ -233,7 +249,7 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
     panel.classList.add('chosen');
     if (focus && backBtn.getClientRects().length) backBtn.focus({ preventScroll: true });
     list.querySelectorAll<HTMLElement>('.tg-row').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.id === id)));
-    details.replaceChildren(status('Checking ' + id + ' and its fleet…'));
+    details.replaceChildren(status('Checking ' + worldName(id) + ' and its fleet…'));
     foot.replaceChildren();
     try {
       const t = await readTarget(id);
@@ -241,7 +257,7 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
       show(t);
     } catch (e) {
       if (token !== revision || !back.isConnected) return;
-      details.replaceChildren(status('Could not scout ' + id + '. ' + (e as Error).message),
+      details.replaceChildren(status(e instanceof ScoutError ? e.message : 'Lost contact with ' + worldName(id) + '. Scout again.'),
         h('button', { class: 'btn', onclick: () => void inspect(id) }, 'Retry'));
     }
   }
@@ -266,14 +282,15 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
 
   async function review(p: PlayerState, t: Scout) {
     if (busy || report?.target !== t || !back.isConnected) return;
-    const base = location.href;
+    const base = location.href, origin = p.fleet?.locationId;
     const valid = () => {
       if (!back.isConnected || location.href !== base || report?.target !== t) return false;
       const signer = wallet.account(p.account);
       if (!wallet.unlocked || key !== wallet.activeIndex || signer?.address !== p.address || signer?.playerId !== p.playerId)
         throw new Error('Commander changed or vault locked. Reopen the raid planner.');
       const fresh = me();
-      if (!fresh || fresh.fleetId !== p.fleetId || fresh.planetId !== p.planetId || fresh.account !== p.account || fresh.ore !== p.ore)
+      if (!fresh || fresh.fleetId !== p.fleetId || fresh.fleet?.locationId !== origin ||
+        fresh.planetId !== p.planetId || fresh.account !== p.account || fresh.ore !== p.ore)
         throw new Error('Your position changed. Check your base and review again.');
       const why = raidBlock(fresh, t, moving());
       if (why) throw new Error(why);
@@ -285,8 +302,8 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
       if (!valid()) return;
       const warning = risk(p, t);
       panel.inert = true;
-      const answer = await confirmBox('Send ' + p.name + '’s fleet to ' + t.name + '?',
-        (t.ore ? 'Up to ' + t.ore + ' stored ore in reach. ' : '') + warning, 'Send fleet', 'enemy');
+      const answer = await confirmBox('Send ' + pilot(p) + '’s fleet to ' + destination(t) + '?',
+        pilot(t) + ' · ' + (t.ore ? 'Up to ' + t.ore + ' stored ore in reach. ' : '') + warning, 'Send fleet', 'enemy');
       if (!answer || !valid()) return;
       foot.replaceChildren(status('Rechecking both fleets…'));
       const [latest, ore] = await Promise.all([readTarget(t.planetId), checkFleet(p)]);
@@ -299,10 +316,10 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
       }
       act.fleetMove(p, t.planetId);
       audio.play('warp');
-      toast('Course set for ' + t.name, 'player');
+      toast('Course set for ' + destination(latest.target), 'player');
       go(p.playerId === wallet.active?.playerId ? '/command' : '/command/' + p.playerId);
     } catch (e) {
-      if (back.isConnected) issue = (e as Error).message;
+      if (back.isConnected) issue = orderProblem(e, 'Could not verify the raid. Scout again.');
     } finally {
       busy = false;
       panel.inert = false;

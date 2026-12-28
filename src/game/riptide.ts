@@ -40,26 +40,30 @@ const action=(id:string,label:string,hint:string):HelionChoice=>({id,label,hint}
 const retry=action('retry','Try again','Back to Air');
 const change=action('change','Change layer','Check another route');
 const another=action('twin','Add Leviathan','Face two weapons');
-const pad=action('pad','Flagship · Build','Select the command position');
 
 export class Rehearsal {
   readonly state:HelionState;
   readonly beat:HelionBeat;
   readonly view:'riptide'|'berth';
+  readonly blueprint;
   constructor(readonly step:Step='choose',readonly layer:Ambit='air',readonly twin=false) {
     const result=riptide(layer,twin);
     const fight=['choose','preview','result'].includes(step);
     const lost=!result.hp;
+    // Saving Spearpoint opens the same first build a recruit will see
+    // at home. Only a lost hull needs its command position refilled.
+    const plan=this.blueprint=lost?ship:typeOf(14);
+    const name=plan.defaultCosmeticName;
     const where=AMBIT_NAME[layer];
-    const lock=result.locks.map(id=>id===10?'SAM':'Leviathan').join(' + ');
-    const event = !fight ? 'Practice only · Mira’s ships and ore stay here.' :
-      twin ? 'SAM hits Air and Space. Leviathan hits Space and Water.' : 'The SAM on Land can hit Air and Space.';
+    const lock=result.locks.map(id=>typeOf(id).defaultCosmeticName).join(' + ');
+    const event = !fight ? (lost?'Fleet · Flagship berth':'Land · Mining pad') :
+      twin ? 'Longshot hits Air and Space. Leviathan hits Space and Water.' : 'Longshot, a Land SAM, can hit Air and Space.';
     this.view = fight?'riptide':'berth';
     this.state = {...beginHelion(),layer:(fight?where:'Space') as HelionState['layer'],visitor:fight,escortHp:0,
-      hp:fight?(step==='result'?result.hp:2):step==='finish'?ship.maxHealth:0,event,
+      hp:fight?(step==='result'?result.hp:2):lost && step==='finish'?ship.maxHealth:result.hp,event,
       effect:step==='result'?(lost?'hit':'move'):step==='finish'?'build':'none'};
     const scene=(title:string,line:string,choices:HelionChoice[],facts:HelionBeat['facts']=[]):HelionBeat=>({
-      chapter:fight?'Riptide · Practice':'Fleet · Practice',lens:'home',speaker:'Mira',title,line,choices,facts,
+      chapter:fight?'Riptide · Practice':lost?'Fleet · Practice':'Planet · Practice',lens:'home',speaker:'Mira',title,line,choices,facts,
     });
     switch (step) {
       case 'choose':
@@ -67,34 +71,37 @@ export class Rehearsal {
           AMBITS.map(a=>action(a,AMBIT_NAME[a],a==='air'?'Hold position':'Preview move')));
         break;
       case 'preview': {
-        const threat=result.locks.length===2?'Both weapons have a shot.':lock==='SAM'?'The SAM still has a shot.':'Leviathan still has a shot.';
+        const threat=result.locks.length===2?'Both weapons have a shot.':lock+' still has a shot.';
         this.beat=scene((layer==='air'?'Hold in ':'Move to ')+where,
           lock?threat+' A hit costs both hull lights.':'No weapon can reach us there. We keep both hull lights.',
           [action('move',layer==='air'?'Hold position':'Move ship · ⚡ '+ship.moveCharge,'Resolve this shot'),change],
-          [['Lock',lock||'Broken'],['Tank',result.cover?'Can guard':'Out of layer']]);
+          [['Lock',lock||'Broken'],['Breakaway',result.cover?'Can guard':'Out of layer']]);
         break;
       }
       case 'result':
         this.beat=scene(lost?'Spearpoint lost':'Spearpoint saved',lost?
-          (result.locks[0]===10?'The SAM':'Leviathan')+' reached us in '+where+'. Try another layer, or practice rebuilding.':
-          'Both lights are still on. Let’s practice replacing a flagship in a fleet that lost one.',
-          [...lost?[retry]:[],action('yard',lost?'Rebuild':'Practice a build','New fleet · local only'),...lost?[]:[retry],...twin?[]:[another]],
+          typeOf(result.locks[0]).defaultCosmeticName+' reached us in '+where+'. Try another layer, or practice rebuilding.':
+          'Both lights are still on. Spearpoint can guard the hold while we dig for ore.',
+          [...lost?[retry]:[],action('yard',lost?'Rebuild':'Build a mine',lost?'Replace Spearpoint':'Land on the pier'),...lost?[]:[retry],...twin?[]:[another]],
           [['Hull',result.hp+'/'+ship.maxHealth],['Layer',where]]);
         break;
       case 'pad':
-        this.beat=scene('Build your flagship','Select the command position. The flagship has its own pad in every fleet.',[pad]);
+        this.beat=lost?scene('Replace Spearpoint','Tap the empty command pad. Every fleet has one spot for its flagship.',
+          [action('pad','Flagship · Build','Select the command position')]):
+          scene('Break ground','Let’s fill the hold. Tap the glowing pad on the pier to choose a machine.',
+            [action('pad','Land · Build','Choose the open pad')]);
         break;
       case 'plan':
-        this.beat=scene('Choose a blueprint','Preview the ship and check the power it needs.',[
-          action('plan-1',ship.defaultCosmeticName,ship.type+' · '+formatPower(ship.buildDraw))]);
+        this.beat=scene('Choose a blueprint',lost?'Check what it takes to rebuild our flagship.':'Lasersword digs up ore. Check the power it needs.',[
+          action('plan-'+plan.id,name,plan.type+' · '+formatPower(plan.buildDraw))]);
         break;
       case 'blueprint':
-        this.beat=scene('Spearpoint','A preview costs nothing. In Command, Build Spearpoint sends a real order.',[
-          action('commit-build','Build Spearpoint · ⚡ '+ship.buildCharge,'Practice only'),action('plans','Change','Back to blueprints')],
-          [['To build',formatPower(ship.buildDraw)],['Online',formatPower(ship.passiveDraw)]]);
+        this.beat=scene(name,lost?'Power her up to protect the hold.':'A mine takes three daily steps to lift one ore. Let’s set her down.',[
+          action('commit-build','Build '+name+' · ⚡ '+plan.buildCharge,'Practice only'),action('plans','Change','Back to blueprints')],
+          [['To build',formatPower(plan.buildDraw)],['Online',formatPower(plan.passiveDraw)]]);
         break;
       case 'finish':
-        this.beat=scene('Practice complete','Your first fleet comes with a flagship. On your planet, pick an empty pad to preview a mine. Build sends the live order.',
+        this.beat=scene('Practice complete','Your first fleet comes with a flagship. On your bridge, tap a pad to preview a mine. Build Lasersword starts real construction.',
           [retry,...twin?[]:[another]]);
     }
   }
@@ -104,7 +111,7 @@ export class Rehearsal {
     if (layer) return new Rehearsal('preview',layer,this.twin);
     if (id==='twin') return new Rehearsal('choose','air',true);
     if (id==='retry'||id==='change') return new Rehearsal('choose','air',this.twin);
-    const next:Record<string,Step>={move:'result',yard:'pad',pad:'plan','plan-1':'blueprint',plans:'plan','commit-build':'finish'};
+    const next:Record<string,Step>={move:'result',yard:'pad',pad:'plan',['plan-'+this.blueprint.id]:'blueprint',plans:'plan','commit-build':'finish'};
     return new Rehearsal(next[id],this.layer,this.twin);
   }
 }

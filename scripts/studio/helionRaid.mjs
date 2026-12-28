@@ -38,7 +38,10 @@ function observe() {
       if (b.id!==previous) rows.push({id:b.id,kind:b.kind,from:b.from.id,to:b.to.id,guard:b.guard?.id,
         damage:b.damage,particles:0});
       const row=rows.at(-1);
-      if (stage.time>=stage.impact) row.landed=true;
+      if (stage.time>=stage.impact) {
+        row.landed=true;
+        row.sites=stage.coast?.visible?stage.coast.geometry.instanceCount:0;
+      }
       stage.root.traverseVisible(mesh=>{
         if (!mesh.isInstancedMesh || !mesh.count) return;
         const m=mesh.instanceMatrix;
@@ -112,11 +115,39 @@ async function run(site,w,h,mobile) {
     await sleep(300);
     await capture(name);
     await check();
+    assert.doesNotMatch(await read('hud'),/\b(?:[012459]-\d+|slot\s*\d+)\b/i,name+' shows internal identifiers');
     const clipped=await read(`[...document.querySelectorAll('.voyage[data-field=raid] :is(.hr-strip,.hf-hud,.hl-pin,nav button,[data-k=commit-fire])')]
       .filter(el=>{const r=el.getBoundingClientRect();return r.width && (r.x< -1 || r.right>innerWidth+1 || r.top< -1 || r.bottom>innerHeight+1)})
       .map(el=>el.dataset.k || el.className)`);
     assert.deepEqual(clipped,[],w+' '+name+' clipped '+clipped.join(', '));
   };
+  // Compare each drawn footprint to the actual model base. A planetary
+  // shield lives in orbit even while it's listed under Installations.
+  const terrain=()=>read(`(()=>{
+    const coast=stage.coast;
+    if (!coast?.visible) return [];
+    return coast.material.uniforms.base.value.slice(0,coast.geometry.instanceCount).map(site=>{
+      const hull=[...scene.world.pool].find(([,m])=>m.position.distanceToSquared(site)<1e-6);
+      return [hull?.[0],site.w<0?'water':'land'];
+    });
+  })()`);
+  const forecast=()=>read(`(()=>{
+    const g=stage.shields.geometry,n=g.drawRange.count,{position,color}=g.attributes;
+    const ready=[],shields=[];
+    for (const {pad} of stage.berths) {
+      const u=pad.icon.material.uniforms;
+      if (pad.icon.visible && u.reach.value>0) ready.push(pad.piece.id);
+      if (pad.icon.visible && u.cover.value) shields.push(pad.piece.id);
+    }
+    const shades=new Set();
+    let replies=0;
+    for (let i=0;i<n;i++) {
+      shades.add(color.getX(i));
+      if (color.getX(i)>color.getY(i)*3) replies++;
+    }
+    return {ready:ready.sort(),shields,shades:shades.size,replies,
+      finite:n<=position.count && position.array.slice(0,n*3).every(Number.isFinite)};
+  })()`);
   const direct=async key=>{
     await tap(key);
     assert.equal(await read("!!$('.confirm-back')"),false,key+' should act without another prompt');
@@ -153,9 +184,12 @@ async function run(site,w,h,mobile) {
     await wait('!scene.pending');
     if (name==='counter') await read("trial.fire('repeat')");
     await wait(`trial.rows.length>=${start+expected.length} && trial.rows.at(-1).landed`);
+    if (name==='incoming') assert.doesNotMatch(await read("$('.notice-urgent')?.textContent || ''"),/Under fire/i,
+      'a witnessed shot cannot leave a second warning over the next choice');
     await capture(name);
     await wait("stage && !stage.beat && !!$('.hr-strip') && !/Counterfire|Intercept|Incoming fire/i.test(hud)");
     await wait("field.awaiting.size>0 && !!$('.hl-event')");
+    assert.deepEqual((await forecast()).ready,[],'no range marks while the impact awaits a new scan');
     const rows=await read('trial.rows.slice('+start+')');
     assert.equal(rows.length,expected.length,'each recorded beat plays once');
     for (const [i,row] of rows.entries()) {
@@ -199,13 +233,70 @@ async function run(site,w,h,mobile) {
     assert.match(await read('hud'),/Rill.+8 ore.+Shield 75.+Guns 1/);
     assert.match(await read('hud'),/flagship/i);
     await frame('orbit');
+    assert.ok(await read("(()=>{const pin=$('[data-k=pin-5-89]');return pin.scrollWidth<=pin.clientWidth})()"),
+      'the layer and flagship designation fit inside the target pin');
+    assert.deepEqual(await terrain(),[]);
 
     await pick('5-4');
     await wait("field.source==='5-4'");
+    await wait("$('[data-k=pin-5-89]').dataset.state==='ready'");
+    await read("$('[data-k=pin-5-89]').focus()");
+    await frame('preview');
+    const flag=await forecast();
+    assert.deepEqual(flag.ready,['5-88','5-89']);
+    assert.deepEqual(flag.shields,['5-89']);
+    assert.ok(flag.finite && flag.replies && flag.shades===3,'separate aim, guard and reply paths');
+    assert.match(await read("$('[data-k=pin-5-89]').getAttribute('aria-label')"),/Skylight may intercept.*Spearpoint.*Skylight may counter/);
+    await read("$('[data-k=pin-5-88]').focus()");
+    await wait("stage.hover==='5-88'");
+    await frame('compare-guard');
+    const guard=await forecast();
+    assert.ok(guard.replies>0 && guard.replies<flag.replies,'only the escort can answer this shot');
+    assert.equal(await read("field.targets.length || !!$('[data-k=commit-fire]')"),false,'focus never locks or fires');
+    // A guard whose position no longer agrees with its fleet makes this
+    // read unusable. Old hulls can stay, old firing solutions cannot.
+    await read("f.foes.get('5-88').slot++");
+    await tap('raid-scan');
+    await wait("!!field.failure && !field.request && !$('[data-k=pin-5-89]').title.includes('In range')");
+    await frame('lost-guard');
+    assert.deepEqual(await forecast(),{ready:[],shields:[],shades:0,replies:0,finite:true});
+    await read("f.foes.get('5-88').slot--");
+    await tap('raid-scan');
+    await wait("!field.failure && !field.request && $('[data-k=pin-5-89]').title.includes('Skylight may intercept')");
+    await tap('pin-5-88');
+    assert.match(await read('hud'),/If Skylight falls, Spearpoint loses cover/);
+    await frame('expose');
+    await tap('pin-5-88');
     await pick('5-89');
     await wait("!!$('[data-k=commit-fire]:enabled')");
     assert.match(await read('hud'),/Vela.*1 can intercept · 2 can counter/);
     await frame('lock');
+    // A visitor arrives at home while Skylight has a lock over Rill.
+    // Reading the signal must be reversible and never authorize a shot.
+    await read("p.planet.Planet.name='Sundown',f.away(true)");
+    await wait("!!$('[data-k=home-alarm]')");
+    assert.match(await read("$('[data-k=home-alarm]').textContent"),/Lasersword.*2\/3/);
+    await frame('alarm');
+    await tap('home-alarm');
+    await wait("!!$('[data-k=raid-home]') && !$('[data-k=commit-fire]')");
+    assert.match(await read('hud'),/Rill.*Lyra’s fleet over Sundown.*reset.*2 ore at home.*gives up/);
+    await frame('compare');
+    await tap('raid-stay');
+    await wait("!!$('.hr-strip') && !field.source && !field.targets.length");
+    await tap('home-alarm');
+    await tap('raid-home');
+    await wait("field?.inspectedId==='5-14' && !stage && hud.includes('Lasersword')");
+    await capture('rig');
+    await check();
+    await tap('tab-fleet');
+    await wait("!!$('.hr-strip') && !!$('[data-k=home-alarm]') && !field.source");
+    await read("f.away()");
+    await wait("!$('[data-k=home-alarm]')");
+    await check();
+    await pick('5-4');
+    await wait("field.source==='5-4'");
+    await pick('5-89');
+    await wait("!!$('[data-k=commit-fire]:enabled')");
     await send('commit-fire','fire','StructAttack',{operatingStructId:'5-4',targetStructId:['5-89'],weaponSystem:'primaryWeapon'});
     assert.equal(await read('trial.rows.length'),0,'no fire on enqueue');
     assert.deepEqual(await hp(),[6,3,3,6,3,6]);
@@ -220,28 +311,46 @@ async function run(site,w,h,mobile) {
     assert.equal(await read("$('[data-k=pin-5-96]').dataset.ambit"),'space','a planetary shield operates in Space');
     assert.equal(await read("$('[data-k=pin-5-99]').dataset.ambit"),'land');
     await tap('pin-5-2');
+    await frame('accelerator');
+    assert.deepEqual((await forecast()).ready,['5-99']);
+    assert.ok((await forecast()).replies>0,'warn of planetary return fire');
+    assert.match(await read("$('[data-k=pin-5-99]').title"),/Cannon fire possible/);
+    await tap('arm-secondaryWeapon');
+    await frame('plasma');
+    assert.deepEqual((await forecast()).ready,['5-96','5-97']);
+    assert.ok((await forecast()).replies>0,'the cannon still covers the planet’s orbital installations');
+    assert.equal(await read("!!$('[data-k=commit-fire]')"),false);
+    await tap('arm-primaryWeapon');
     await tap('pin-5-99');
+    assert.match(await read("$('[data-k=pin-5-99]').title"),/Lookout/);
     await frame('defenses');
+    assert.deepEqual(await terrain(),[['5-99','land']]);
 
     // The cannon takes damage between the tap and the final scan.
     // The changed battlefield must stop the shot before enqueue.
     await delayShot();
     await read("f.foes.get('5-99').health--,trial.resumeScan()");
     await wait("!scene.pending && $('[data-k=pin-5-99]')?.title.includes('5 HP')");
+    assert.match(await read("$('[data-k=notice]')?.textContent || ''"),/Battle changed/);
     await check();
     await tap('raid-surface');
     await wait("!!$('[data-k=pin-5-94]') && !!$('[data-k=pin-5-95]')");
     assert.equal(await read("$('[data-k=pin-5-95]').dataset.ambit"),'water');
     await tap('pin-5-94');
+    assert.match(await read("$('[data-k=pin-5-94]').title"),/Lasersword/);
+    assert.match(await read("$('[data-k=pin-5-95]').title"),/Greybox/);
+    assert.doesNotMatch(await read('document.body.innerText'),/Battle changed/);
     await frame('industry');
+    assert.deepEqual(await terrain(),[['5-94','land'],['5-95','water']]);
     await send('commit-fire','fire','StructAttack',{operatingStructId:'5-2',targetStructId:['5-94'],weaponSystem:'primaryWeapon'});
     await exchange('planet',[
-      {kind:'shot',from:'5-2',to:'5-94',damage:2},
-      {kind:'cannon',from:'2-89',to:'5-2',damage:1},
+      {kind:'shot',from:'5-2',to:'5-94',damage:2,sites:2},
+      {kind:'cannon',from:'2-89',to:'5-2',damage:1,sites:2},
     ]);
     assert.deepEqual(await hp(),[6,2,1,6,2,4]);
     await tap('raid-orbit');
     await wait("!!$('[data-k=pin-5-89]')");
+    assert.deepEqual(await terrain(),[]);
     // Switch mounts, then interrupt Fire before the final scan returns.
     await tap('arm-secondaryWeapon');
     await tap('pin-5-89');
@@ -268,13 +377,29 @@ async function run(site,w,h,mobile) {
       assert.doesNotMatch(await read('hud'),/\b(?:proofs?|blocks?)\b/i);
       assert.ok(!await read("!!$('[data-k=pin-5-89]')"),'the fallen flagship left the roster');
       await frame('hold');
+      await read('f.away(true)');
+      await tap('home-alarm');
+      await wait("!!$('[data-k=raid-stay]')");
+      assert.match(await read("hud"),/Earliest breach|Holding position/);
+      await frame('dilemma');
+      await read('f.away()');
+      await wait("!$('[data-k=home-alarm]') && !!$('.hr-strip')");
       await read('trial.win()');
       await wait("/Raid successful.*8 ore seized/i.test(hud)");
       await frame('breach');
     } else {
+      await read('f.away(true)');
+      await tap('home-alarm');
+      await tap('return');
+      await wait("!!$('.confirm-back button.danger')");
+      await read('f.away()');
+      await click('.confirm-back button.danger');
+      await wait("!scene.pending && !$('.confirm-back') && !$('[data-k=home-alarm]')");
+      await check();
       await send('return','return','FleetMove',{fleetId:'9-123',destinationLocationId:'2-80'});
       await read('trial.recall()');
       await wait("/Fleet recalled/i.test(hud)");
+      assert.match(await read('hud'),/Fleet recalled from Rill/);
     }
     assert.equal(await read('p.fleet.locationId'),'2-89','hold position until the return snapshot');
     await read('trial.home()');

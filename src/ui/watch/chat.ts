@@ -8,7 +8,7 @@ import { challengePath } from '../../game/turnLinks';
 import { readRelay } from '../../game/watch/patrol';
 
 export interface Crew {
-  comms: Pick<typeof comms, 'state' | 'session' | 'myPlayerId' | 'myGuildId' | 'me' | 'guildLobby' | 'roomByAlias' | 'send'>;
+  comms: Pick<typeof comms, 'state' | 'session' | 'myPlayerId' | 'myGuildId' | 'me' | 'guildLobby' | 'roomByAlias' | 'send'> & Partial<Pick<typeof comms,'nameOf'>>;
   wallet: { unlocked: boolean; active: { address: string; playerId?: string } | null };
   empire: { commander: { playerId: string; guildId: string } | null };
 }
@@ -44,9 +44,11 @@ export async function postBrief(crew: Crew, title: string, url: string, connecte
 
 /** Guild Watch reports and Helion replies share the same audience check. */
 export async function postToLobby(crew: Crew, message: Outgoing, connected: () => boolean,
-  confirm: (dest: { player: string; alias: string; guild: string }) => Promise<boolean>) {
+  confirm: (dest: { player: string; alias: string; guild: string }) => Promise<boolean>,
+  accepted?: (eventId:string)=>void) {
   const dest = writable(crew), session = crew.comms.session;
-  if (!dest || !connected() || message.replyTo && message.replyTo.roomId !== dest.roomId) return 'unavailable';
+  if (!dest || !connected() || message.replyTo && message.replyTo.roomId !== dest.roomId ||
+      message.guildWatch && (message.guildWatch.guild!==dest.guild || message.replyTo)) return 'unavailable';
   if (!await confirm(dest)) return 'cancelled';
   // Matrix updates rooms in place. Compare primitive snapshots as well as
   // references in case the room was replaced, or a new session signed in.
@@ -54,7 +56,16 @@ export async function postToLobby(crew: Crew, message: Outgoing, connected: () =
   if (!next || !connected() || session !== crew.comms.session || dest.account !== next.account ||
       dest.guild !== next.guild || dest.player !== next.player || dest.me !== next.me ||
       dest.alias !== next.alias || dest.roomId !== next.roomId || dest.room !== next.room) return 'changed';
-  await crew.comms.send(dest.roomId, message);
+  // Matrix appends a local echo synchronously and then confirms its event id.
+  // Follow only that exact row, never a similar message from another device.
+  const before=dest.room.timeline.at(-1);
+  const delivery=crew.comms.send(dest.roomId, message);
+  const echo=dest.room.timeline.at(-1);
+  const txn=echo!==before && echo?.pending && echo.sender===dest.me ? echo.txnId : undefined;
+  await delivery;
+  if (txn && echo && !echo.pending && !echo.failed && echo.txnId===txn && echo.id.startsWith('$') &&
+      dest.room.byId.get(echo.id)===echo && session===crew.comms.session && dest.room===channel(crew)?.room)
+    accepted?.(echo.id);
   return { alias: dest.alias };
 }
 

@@ -33,7 +33,7 @@ const CALLSIGNS = ['Vesper', 'Kestrel', 'Onyx', 'Halcyon', 'Rook', 'Tamsin', 'Ci
 const KEY = 'structs.doctrine';
 const defaults = (): Doctrine => ({ enabled: false, commanderAutopilot: false, sweepAbove: 2, rally: '', delegate: false });
 
-export interface Birth { index: number; name: string; role: Role; steps: string[]; error?: string; done?: boolean; startedAt: number }
+export interface Birth { index: number; name: string; role: Role; steps: string[]; error?: string; done?: boolean; startedAt: number; owner?:string; address?:string }
 export type HelperResult = { name: string; ok: boolean; text: string };
 
 export function sameAccount(a: VaultAccount | null, b: VaultAccount) {
@@ -82,6 +82,9 @@ export async function freshHelperIndex(owner:VaultAccount) {
 export class Replicants {
   births: Birth[] = [];
   intents = new Map<string, string>();
+  /** An exception before a queue entry exists is still relevant to the operator.
+   * Keep it in this tab, scoped to the actor and the commander that ran it. */
+  interruptions = new Map<string,{owner:string;actor:VaultAccount;at:number}>();
   benched = new Map<string, number>();
   private listeners = new Set<() => void>();
   private lastRun = 0;
@@ -142,7 +145,7 @@ export class Replicants {
     if (this.births.some(b => !b.done && !b.error)) throw new Error('Signup in progress.');
     const guild=cmdr.guildId;
     const callsign = `${CALLSIGNS[(index - 1) % CALLSIGNS.length]}-${index}`;
-    const birth: Birth = { index, name: callsign, role, steps: [], startedAt: Date.now() };
+    const birth: Birth = { index, name: callsign, role, steps: [], startedAt: Date.now(),owner:owner.address };
     this.births.unshift(birth);
     const step = (s: string) => { birth.steps.push(s); this.emit(); };
     try {
@@ -152,6 +155,7 @@ export class Replicants {
       // Keep this key outside the automation roster until registration has
       // returned a new, empty player. Interruption leaves a manual key only.
       const account = wallet.addAccount(index, callsign, 'key');
+      birth.address=account.address;
       step('New key ready');
       const pid = await joinGuild(index, guild, callsign, step, undefined, true);
       const {Player}=await lcd.player(pid);
@@ -186,6 +190,7 @@ export class Replicants {
     try { localStorage.removeItem(KEY); } catch { /* no vault */ }
     this.births = [];
     this.intents.clear();
+    this.interruptions.clear();
     this.benched.clear();
     this.emit();
   }
@@ -204,8 +209,15 @@ export class Replicants {
         if (!a.playerId || !sameAccount(wallet.primary, owner)) continue;
         try {
           const result = await dispatchNext(this, a);
-          if (result) this.intents.set(a.playerId, result);
-        } catch (e) { this.intents.set(a.playerId, 'Orders failed: ' + (e as Error).message); }
+          if (result) {
+            this.intents.set(a.playerId, result);
+            this.interruptions.delete(a.address);
+          }
+        } catch (e) {
+          this.intents.set(a.playerId, 'Orders failed: ' + (e as Error).message);
+          if (sameAccount(wallet.primary,owner) && sameAccount(wallet.account(a.index),a))
+            this.interruptions.set(a.address,{owner:owner.address,actor:a,at:Date.now()});
+        }
       }
       this.emit();
     } catch (e) { console.warn('[replicants]', e); }

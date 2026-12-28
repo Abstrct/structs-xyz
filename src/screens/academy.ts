@@ -6,18 +6,21 @@
  *   /academy/career              the mission ladder
  *   /academy/glossary            every word, explained */
 import '../styles/learn.css';
+import '../styles/academy.css';
 import '../styles/dc-lab.css';
 import type { Engine } from '../core/engine';
 import { h } from '../core/dom';
 import { audio } from '../core/audio';
 import { PanelScreen } from './panelScreen';
-import { TRACKS, GLOSSARY, lessonById, trackOf, type Lesson, type LessonCheck, type Track } from '../data/learn';
+import { GLOSSARY } from '../data/glossary';
+import { TRACKS, lessonById, trackOf, type Lesson, type LessonCheck, type Track } from '../data/learn';
+import { questions } from '../data/quiz';
 import { academy } from '../game/academy';
 import { record, RANKS, xpFor } from '../game/record';
 import { MISSIONS, progress } from '../game/missions';
 import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
-import { glossaryList } from '../ui/guide';
+import { glossaryList } from '../ui/glossary';
 import { icon } from '../ui/icons';
 import { replaceRoute } from '../core/nav';
 import { keepFocus } from '../ui/keepFocus';
@@ -463,12 +466,13 @@ export class AcademyScreen extends PanelScreen {
     return h('div', { class: 'ac-lesson open' + (done ? ' done' : '') + (isNext ? ' next' : ''), 'data-lesson': l.id },
       h('div', { class: 'ac-lesson-head static' },
         h('span', { class: 'ac-num' }, ...(done ? [h('span', { html: icon('check', 14) })] : [String(i + 1)])),
-        h('span', { class: 'ac-lesson-title' }, l.title),
+        // The layer key below already names all four battlegrounds.
+        h('span', { class: 'ac-lesson-title' }, l.id === 'ambits' ? 'Targeting' : l.title),
         // What kind of lesson, as a plain word: not a button, so nothing that looks pressable.
         h('span', { class: 'ac-kind', title: l.quiz ? 'Answer the quiz to finish' : 'Do it in the game to finish' }, kind),
         h('span', { class: 'ac-xp' + (done ? ' got' : ''), title: `${l.xp} XP` }, h('span', { html: icon(done ? 'check' : 'star', 12) }), `+${l.xp}`)),
       h('div', { class: 'ac-lesson-body' },
-        h('p', { class: 'ac-learn' }, l.learn),
+        l.id === 'ambits' ? this.targetLayers(l.learn) : h('p', { class: 'ac-learn' }, l.learn),
         l.quiz ? this.quiz(l, done) : null,
         l.check ? h('div', { class: 'ac-do', title: done ? 'Done' : 'To finish' }, h('span', { class: 'ac-do-ico', html: icon(done ? 'check' : 'flag', 16) }), h('span', { class: 't-body' }, done ? 'You did it.' : doText(l.check))) : null,
         h('div', { class: 'row wrap' },
@@ -476,6 +480,16 @@ export class AcademyScreen extends PanelScreen {
           l.go ? h('button', { class: 'btn' + (done || l.quiz ? ' ghost' : ' solid'), 'data-k': 'try', title: l.go === 'expert' ? (expertOn ? 'Expert mode is on (switch it off in the More menu)' : 'Switch Expert mode on') : done ? 'Try it again' : 'Try it', onclick: () => this.tryIt(l) },
             done || l.quiz ? h('span', { html: icon(l.go === 'palette' || l.go === 'expert' ? 'terminal' : 'play', 12) }) : h('span', { class: 'dc-face a mini' }, 'A'), tryWord) : null,
           done ? this.nextButton(l) : null)));
+  }
+
+  /** Use the practice board's symbols and colors, with a name on every layer. */
+  private targetLayers(lesson: string) {
+    const [legend, rule] = lesson.split('\n');
+    return h('div', { class: 'ac-learn' },
+      h('div', { class: 'ac-layer-key', role: 'img', 'aria-label': legend },
+        ...AMBITS.map(a => h('span', { class: 'ac-mx-layer', style: `--amb:var(--ambit-${a})` },
+          h('span', { class: 'ac-mx-ico', html: icon(a, 22) }), AMBIT_NAME[a]))),
+      rule);
   }
 
   /** Once a lesson is done: one press to the next one (in this track, else the next unfinished anywhere). */
@@ -501,14 +515,14 @@ export class AcademyScreen extends PanelScreen {
   }
 
   private quiz(l: Lesson, done: boolean): HTMLElement {
-    const q = l.quiz!;
+    const q = questions[l.id];
     const wrong = this.picked.get(l.id);
     const misses = academy.misses(l.id);
     const idx = order(l.id, q.choices.length);
     return h('div', { class: 'ac-quiz' },
       h('div', { class: 'ac-q' }, q.q),
       h('div', { class: 'ac-choices' }, ...idx.map((c, k) => {
-        const right = c === q.answer;
+        const right = c === l.quiz!.answer;
         const cls = done && right ? ' right' : !done && wrong === c ? (this.shake === 'quiz:' + l.id ? ' wrong shake' : ' wrong') : '';
         return h('button', { class: 'ac-choice' + cls, disabled: done, 'data-k': `q:${l.id}:${c}`, onclick: () => {
           // The answer keeps this lesson on show, so its result is seen before moving on.

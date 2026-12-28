@@ -46,7 +46,7 @@ export const act = {
   trash: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructTrash', { structId: s.id }, `Scrap ${name(s)}`, s.type?.buildCharge ?? 8),
   fleetMove: (p: PlayerState, destination: string, source?: string, review?: ReturnReview | TacticalReview) => q(p, 'MsgFleetMove', { fleetId: p.fleetId, destinationLocationId: destination }, destination === p.planetId ? 'Fleet returns home' : `Fleet sails for ${destination}`, undefined, source, review),
   explore: (p: PlayerState, source?: string, review?: TacticalReview) => q(p, 'MsgPlanetExplore', { playerId: p.playerId }, 'Explore a new planet', undefined, source, review),
-  renamePlanet: (p: PlayerState, nm: string) => q(p, 'MsgPlanetUpdateName', { planetId: p.planetId, name: nm }, `Name planet “${nm}”`),
+  renamePlanet: (p: PlayerState, nm: string, review?: import('./homeName').NameReview) => q(p, 'MsgPlanetUpdateName', { planetId: p.planetId, name: nm }, `Name planet “${nm}”`, undefined, 'you', review),
   renamePlayer: (p: PlayerState, nm: string) => q(p, 'MsgPlayerUpdateName', { playerId: p.playerId, name: nm }, `Rename to “${nm}”`),
   setPortrait: (p: PlayerState, attrs: Record<string, number>, source?: string) => q(p, 'MsgPlayerUpdatePfpClientRenderAttributes', { playerId: p.playerId, pfpClientRenderAttributes: JSON.stringify(attrs) }, 'New portrait', undefined, source),
   /** Alpha out of the player's vault: to a player or guild id, vault to vault; to an address, from the

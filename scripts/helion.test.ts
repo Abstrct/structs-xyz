@@ -19,7 +19,11 @@ equal(danger.order('move').state.hp,0);
 const saved=danger.order('change').order('water').order('move');
 equal(saved.state.hp,2);
 equal(saved.order('twin').order('water').order('move').state.hp,0);
-const blueprint=saved.order('yard').order('pad').order('plan-1');
+const mine=saved.order('yard').order('pad').order('plan-14');
+equal(mine.step,'blueprint');
+equal(mine.order('commit-build').state.hp,2,'landing a mine leaves Spearpoint intact');
+equal(saved.order('yard').order('pad').order('plan-1').step,'plan','a survivor needs no replacement');
+const blueprint=danger.order('move').order('yard').order('pad').order('plan-1');
 equal(blueprint.state.hp,0);
 equal(blueprint.order('plans').step,'plan');
 equal(blueprint.order('commit-build').state.hp,6);
@@ -74,7 +78,7 @@ const sam = play('test-sam', loadout);
 match(tank.event, /Out of range/);
 match(sam.event, /5 charge/);
 const dive = play('dive', sam);
-deepEqual(helionBeat(dive).facts, [['Target', 'Land'], ['SAM', 'Out of range'], ['Tank', '3 charge · 2 damage']]);
+deepEqual(helionBeat(dive).facts, [['Target', 'Land'], ['Longshot', 'Out of range'], ['Breakaway', '3 charge · 2 damage']]);
 const closed = play('count link auto ana test-sam dive report');
 equal(advanceHelion(closed, 'sail'), closed);
 ok(!play('stand', closed).launched);
@@ -106,7 +110,7 @@ deepEqual([stamped.stage, stamped.paid, stamped.auto, stamped.refine, stamped.or
 equal(advanceHelion(stamped, 'confirm'), stamped);
 const untested = play('report sail move wing hold', sam);
 deepEqual([untested.layer, untested.hp, untested.guard, untested.escortHp], ['Air', 2, false, 1]);
-match(untested.crewReport, /without the SAM/);
+match(untested.crewReport, /without Longshot/);
 
 // Held positions are exploitable. Alone, the rival learns to shoot the escort.
 const solo = play('report stand guard hold hold', sam);

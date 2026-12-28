@@ -64,6 +64,8 @@ function install(comms, session, newRoom, input, advance) {
   const { wallet, empire, txq, store, screens } = window.__structs;
   const { unit, day, p } = window.fixture;
   unit(14,{ ambit:'land', slot:0 }); day(14,1);
+  unit(14,{ id:'5-54', ambit:'water', slot:1 });
+  store.guilds.set(p.guildId, {id:p.guildId,name:'Sol'});
   store.players.set(p.playerId, {id:p.playerId, guildId:p.guildId, name:p.name});
   empire.refresh = async () => {};
   wallet.signMessage = () => { scoutWorld.writes++; throw Error('Signing disabled'); };
@@ -121,7 +123,7 @@ async function play(base, view) {
     throw Error('Waiting for ' + s + '\n' + await read('document.body.innerText.slice(-1100)') + '\n' + b.problems.join('\n'));
   };
   const tap = async k => {
-    const target = k === 'canvas' ? '$("canvas.sm-glass")' : 'el(' + JSON.stringify(k) + ')';
+    const target = k === 'canvas' ? '$("canvas.sm-glass")' : k==='identities' ? '$(".sm-break summary")' : 'el(' + JSON.stringify(k) + ')';
     await wait(target + '?.offsetWidth && !' + target + '.disabled');
     await read(target + '.scrollIntoView({block:"nearest",behavior:"instant"})');
     const p = await wait(`(() => { const e=${target}, r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
@@ -147,6 +149,8 @@ async function play(base, view) {
   const run = async mode => {
     await tap(mode);
     await wait(`mine?.mode === "${mode}" && mine.tick > 3 && !mine.done`);
+    assert.match(await read('$(".sm-info small").textContent'), /Lasersword · Water/);
+    assert.match(await read('$(".sm-telemetry>small").textContent'), /Nova · Helion/);
     await tap('canvas');
     await wait('mine?.locks === 1 && mine.tick - mine.inputs[0].tick >= 9');
     await key(' ', 'Space');
@@ -155,13 +159,21 @@ async function play(base, view) {
     await wait('mine?.resets === 1');
     assert.equal(await read('club.finish()'), 600);
     await wait('el("guild")?.offsetWidth');
+    assert.match(await read('el("home").textContent'), /Return to Lasersword/);
   };
+  const noKeys=async()=>assert.doesNotMatch(await read('$(".mastery").innerText'),/\b[0125]-\d+\b|chat\.invalid/);
   const review = async action => {
     await tap(action);
     await wait('el("confirm")?.offsetWidth && el("cancel")?.offsetWidth');
-    const contents = await read('$(".mastery [role=dialog]").textContent');
-    for (const word of ['1-340','600',...(action === 'submit' ? ['0-5','highest score'] : ['#sol:chat.invalid','forward'])])
+    await noKeys();
+    const contents = await read('$(".mastery [role=dialog]").innerText');
+    for (const word of ['Nova','Sol','600',...(action === 'submit' ? ['standings','highest score'] : ['lobby','forward'])])
       assert.ok(contents.includes(word),'Review missing ' + word);
+    assert.equal(await read('$(".sm-break details").open'),false);
+    await tap('identities');
+    const ids=await read('$(".sm-break details").innerText');
+    for(const id of ['1-340','0-5',...(action==='post'?['#sol:chat.invalid']:[])]) assert.ok(ids.includes(id));
+    await tap('identities');
     assert.equal(await read('club.sent.length'), 0);
   };
   try {
@@ -171,7 +183,13 @@ async function play(base, view) {
     await b.evaluate(`(${setup})(${JSON.stringify(types)})`);
     await read('window.installMastery()');
     await wait('club.session.open');
-    await read('void __structs.navigate("/mastery/mine-blaster")');
+    await read('void __structs.navigate("/mastery/mine-blaster/5-54")');
+    await wait('el("home")?.offsetWidth');
+    await noKeys();
+    await tap('systems');
+    await wait('el("mine-blaster")?.offsetWidth');
+    await noKeys();
+    await tap('mine-blaster');
     await run('classic');
     await tap('guild');
     await wait('document.body.innerText.toLowerCase().includes("astrid")');
@@ -189,12 +207,14 @@ async function play(base, view) {
     await review('submit');
     await tap('confirm');
     await wait('club.posts.length === 1 && !el("confirm")');
+    await wait('$(".mastery [role=status]")?.textContent.includes("Sol · Your best · 600")');
     assert.deepEqual(await read('club.posts'), [{ interface_name:'structs-xyz', game_name:'mine-blaster', score:600 }]);
     await wait('document.body.innerText.toLowerCase().includes("tunde")');
     const standings = await read('[...document.querySelectorAll(".sm-standings .sm-entry")].map(r=>r.textContent)');
     assert.match(standings[0], /#1.*Astrid.*1,?200/);
     assert.match(standings[1], /#2.*Nova.*600/);
     assert.match(standings[2], /#3.*Tunde.*150/);
+    await noKeys();
     await shot('club');
     await tap('back');
     await run('daily');
@@ -208,6 +228,7 @@ async function play(base, view) {
     await review('post');
     await tap('confirm');
     await wait('club.sent.length === 1');
+    await wait('$(".mastery [role=status]")?.textContent.includes("Sol lobby · Challenge sent")');
     const [{id,msg}] = await read('club.sent');
     assert.equal(id, '!sol:chat.invalid');
     assert.equal(msg.msgtype, 'm.text');
@@ -230,6 +251,7 @@ async function play(base, view) {
     await wait('$(".mastery[data-view=today] .sm-entry")?.offsetWidth');
     await wait('$(".sm-standings")?.textContent.toLowerCase().includes("astrid") && /1,?400/.test(document.body.innerText)');
     assert.doesNotMatch(await read('document.body.innerText'), /bogus|echo/i);
+    await noKeys();
     await read('club.retract()');
     await wait('document.querySelectorAll(".sm-standings .sm-entry").length===1 && !/1,?400/.test($(".sm-standings").textContent)');
     await tap('all');
@@ -250,6 +272,17 @@ async function play(base, view) {
     await tap('pause');
     await tap('leave');
     await wait('el("daily")?.offsetWidth');
+    // An unavailable rig must never be replaced by the other extractor.
+    await read('fixture.p.structs.get("5-54").destroyed=true, __structs.empire.emit()');
+    await wait('!el("daily") && el("practice")?.offsetWidth');
+    assert.doesNotMatch(await read('el("home").textContent'),/Lasersword/);
+    await read('fixture.p.structs.get("5-54").destroyed=false, __structs.empire.emit()');
+    await wait('el("daily")?.offsetWidth');
+    await read('__structs.wallet.active.playerId="1-777", __structs.empire.emit()');
+    await wait('!el("daily") && !location.pathname.includes("5-54")');
+    assert.doesNotMatch(await read('$(".mastery").innerText'), /Nova|Helion · Water/i);
+    await tap('home');
+    await wait('location.pathname.endsWith("/live") && !$(".mastery")');
     assert.equal(await read('club.posts.length + club.sent.length'), 2);
     assert.deepEqual(b.problems, []);
     console.log(view.w, '· classic and daily, keyboard and pointer, stale reviews, one guild score and one replay passed offline.');

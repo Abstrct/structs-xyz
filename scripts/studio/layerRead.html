@@ -28,14 +28,15 @@ b{color:#85e8d9}
 <body class="mono">
 <small>HELION &nbsp; / &nbsp; FIELD TEST</small>
 <h1>Five seconds over the harbor</h1>
-<p>Which layer is Spearpoint in? Can the escort intercept? Which enemy could hit the flagship with its primary weapon? Consider a Land SAM and a Water Leviathan. Either, both or neither can be in range.</p>
+<p>Where are Spearpoint and its escort? Can the escort take a hit for the flagship? Which enemy could hit the flagship with its primary weapon? Consider Longshot on Land and Leviathan in Water. Either, both or neither can be in range.</p>
 <nav>
   <button id="show">Show a frame</button>
   <button id="answer" disabled>Reveal</button>
   <select aria-label="Capture size" id="device"><option value="960">Desktop</option><option value="390">Phone</option></select>
+  <select aria-label="Formation set" id="mix"><option value="balanced">Balanced flight</option><option value="same">Same layer</option><option value="all">All formations</option></select>
   <label><input type="checkbox" checked id="mono"> Grayscale</label>
 </nav>
-<main aria-live="polite">Four silent frames. Call your answer aloud before revealing the result.</main>
+<main aria-live="polite">Eight silent frames. Call your answer aloud before revealing the result.</main>
 <details>
   <summary>Compare all four layers</summary>
   <section id="sheet"></section>
@@ -52,16 +53,32 @@ const shot=t=>{
 };
 const key=t=>{
   const caption=document.createElement('figcaption'),name=document.createElement('b');
-  name.textContent=t.name+' · '+t.guard+' can intercept. ';
-  const threat=t.sam && t.sub?'Both weapons reach Spearpoint.':t.sam?'Only the SAM reaches Spearpoint.':
+  name.textContent='Spearpoint in '+t.name+' · '+t.guard+' in '+t.guardLayer+(t.block?' can intercept. ':' cannot intercept. ');
+  const threat=t.sam && t.sub?'Both weapons reach Spearpoint.':t.sam?'Only Longshot reaches Spearpoint.':
     t.sub?'Only Leviathan reaches Spearpoint.':'Neither weapon reaches Spearpoint.';
   caption.append(name,threat);
   return caption;
 };
-let pool=[],current,timer;
+const mix=get('mix');
+let pool=[],current,timer,round=[],turn=0;
+function prepare(){
+  const same=cases.filter(t=>t.block);
+  // Four familiar matches, plus a different escort for each layer.
+  // Rotate the offset so every mismatch can be seen in three flights.
+  const shift=1+(turn++%3);
+  round=mix.value==='same'?same:mix.value==='all'?cases:
+    same.flatMap((t,i)=>[t,cases.find(c=>c.layer===t.layer && c.from===same[(i+shift)%same.length].layer)]);
+  pool=round.slice();
+  refresh();
+}
+mix.onchange=()=>{
+  prepare();
+  main.textContent=round.length+' silent frames. Name the layers, cover and threat.';
+  show.textContent='Show a frame';
+};
 function refresh(){
   document.body.classList.toggle('phone',device.value==='390');
-  sheet.replaceChildren(...cases.map(t=>{
+  sheet.replaceChildren(...round.map(t=>{
     const fig=document.createElement('figure');
     fig.append(shot(t),key(t));
     return fig;
@@ -70,12 +87,17 @@ function refresh(){
 device.onchange=refresh;
 get('mono').onchange=e=>document.body.classList.toggle('mono',e.target.checked);
 show.onclick=async()=>{
-  if(!pool.length) pool=cases.slice();
+  if(!pool.length) prepare();
   current=pool.splice(Math.floor(Math.random()*pool.length),1)[0];
   document.querySelector('details').open=false;
-  device.disabled=show.disabled=answer.disabled=true;
+  mix.disabled=device.disabled=show.disabled=answer.disabled=true;
   const image=shot(current);
-  await image.decode();
+  try {await image.decode();} catch {
+    pool.push(current);
+    main.textContent='Frame unavailable. Capture the exercise again.';
+    mix.disabled=device.disabled=show.disabled=false;
+    return;
+  }
   main.replaceChildren(image);
   main.scrollIntoView({block:'nearest'});
   timer=setTimeout(()=>{
@@ -87,11 +109,11 @@ show.onclick=async()=>{
 answer.onclick=()=>{
   clearTimeout(timer);
   main.replaceChildren(shot(current),key(current));
-  device.disabled=show.disabled=false;
+  mix.disabled=device.disabled=show.disabled=false;
   answer.disabled=true;
   show.textContent=pool.length?'Next frame':'Play again';
 };
-refresh();
+prepare();
 </script>
 </body>
 </html>

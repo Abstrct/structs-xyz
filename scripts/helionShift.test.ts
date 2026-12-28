@@ -41,3 +41,79 @@ assert.equal(remembered(other).length,0);
 assert.equal(remembered(pilot).length,2);
 assert.equal('path' in remembered(pilot)[1],false);
 console.log('ok   Safe return, changed production attempts and attributed encounters');
+
+const {encountersWith,pilotNote,savePilotNote}=await import('../src/game/helionMemory');
+assert.deepEqual(encountersWith(pilot,other,[first,first]).map(c=>c.id),[second.id,first.id]);
+assert.equal(encountersWith(other,pilot).length,0);
+assert.equal(savePilotNote(pilot,other,'Try a guard in Air.'),true);
+assert.equal(pilotNote(pilot,other),'Try a guard in Air.');
+assert.equal(pilotNote(other,pilot),'');
+assert.equal(savePilotNote(pilot,other,'x'.repeat(181)),false);
+assert.equal(savePilotNote(pilot,pilot,'This is me.'),false);
+assert.equal(savePilotNote(pilot,other,'  '),true);
+assert.equal(pilotNote(pilot,other),'');
+assert.equal(remembered(pilot).length,2);
+
+// The two starts are alternatives on the current grid. An account, queue
+// or daily change must remove the comparison without sending either order.
+const {rigChoice,shiftWatts}=await import('../src/game/rigChoice');
+const {empire}=await import('../src/game/empire');
+const {live}=await import('../src/chain/live');
+const {txq}=await import('../src/wallet/queue');
+const {wallet}=await import('../src/wallet/wallet');
+const {typeOf}=await import('../src/data/catalogue');
+const now=Date.now();
+const units=[14,15].map((typeId,slot)=>({
+  id:'5-'+typeId,typeId,type:typeOf(typeId),built:true,online:false,materialized:true,health:3,
+  locationId:world,locationType:'planet',ambit:'land',slot,
+}));
+const home={id:world,owner:pilot,status:'active',land:units.map(s=>s.id),locationListCount:'0'};
+const day={day:'7',height:'10',deadline:String(Math.floor(now/1000)+600),rules:{mineSteps:3,refineSteps:6}};
+const steps=units.map(({id},i)=>({
+  structId:id,playerId:pilot,planetId:world,kind:i+1,attempt:'4',progress:i?5:2,required:i?6:3,nextStep:i?6:3,
+  hasOre:true,solvedToday:false,online:false,underRaid:false,job:null,activationBlocker:'',submissionBlocker:'inactive',
+}));
+const colony={account:0,address:'alice',playerId:pilot,planetId:world,online:true,ore:1,readAt:now,readHeight:10,
+  day,planet:{Planet:home,gridAttributes:{ore:'1'}},structs:new Map(units.map(s=>[s.id,s])),
+  steps:new Map(steps.map(s=>[s.structId,s])),capacity:1_000_000n,connectionCapacity:450_000n,load:75_000n,structsLoad:725_000n,
+} as unknown as PlayerState;
+Object.defineProperty(wallet,'active',{value:{index:0,playerId:pilot,address:'alice'}});
+empire.players.set(pilot,colony);
+live.state='live';live.lastBlockAt=now;live.height=10;
+const choice=()=>rigChoice(colony,units[1].id);
+const next=choice()!;
+assert.equal(next.first.name,'Greybox');
+assert.equal(next.first.remaining,'1 step to Alpha');
+assert.equal(next.other.remaining,'1 step to ore');
+assert.deepEqual([next.headroom,next.first.left,next.other.left,next.short],[650_000n,150_000n,150_000n,350_000n]);
+assert.match(next.reset,/Reset in (9|10) min/);
+assert.equal(rigChoice(colony,'5-3'),undefined);
+assert.equal(rigChoice({...colony}),undefined,'A previous reading cannot represent the commander');
+steps[0].progress=0;steps[0].nextStep=1;
+assert.equal(choice()?.other.remaining,'3 steps to ore');
+colony.connectionCapacity=799_999n;
+assert.equal(shiftWatts(choice()!.short),'0.001 W');
+colony.connectionCapacity=450_000n;
+function hide<T extends object>(object:T,patch:Partial<T>) {
+  const previous={...object};
+  Object.assign(object,patch);
+  assert.equal(choice(),undefined,'Hide comparison for '+Object.keys(patch).join(', '));
+  Object.assign(object,previous);
+}
+for (const patch of [{connectionCapacity:800_000n},{connectionCapacity:299_999n},{account:-1},{ore:0},{readAt:now-61_000},
+  {online:false},{load:-1n}]) hide(colony,patch);
+hide(home,{locationListCount:'1'});
+hide(home,{land:['',units[1].id]});
+hide(colony.planet!.gridAttributes!,{ore:'0'});
+hide(day.rules,{refineSteps:5});
+hide(day,{deadline:String(Math.floor(now/1000))});
+for (const step of steps) for (const patch of [{underRaid:true},{online:true},{hasOre:false},
+  {attempt:''},{solvedToday:true},{playerId:other},{nextStep:0}]) hide(step,patch);
+colony.retainedSteps=new Set([units[1].id]);
+assert.equal(choice(),undefined);
+colony.retainedSteps.clear();
+assert.ok(choice());
+assert.equal(txq.jobs.length,0);
+txq.jobs.push({playerId:pilot,status:'queued',msgs:[]} as unknown as typeof txq.jobs[number]);
+assert.equal(choice(),undefined,'A pending load change can spend the apparent headroom');
+console.log('ok   Two ready rigs, exact headroom, stale reports and daily changes');

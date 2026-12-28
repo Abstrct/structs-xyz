@@ -90,6 +90,10 @@ eq(connectionShare(1_000n, 0n, 2n, 300n), 300n, 'the owner’s ceiling per conne
 eq(connectionShare(1_000n, 0n, 10n, 300n), 100n, 'a ceiling is not a floor');
 eq(connectionShare(10n, 20n, 3n), 0n, 'over-allocated substation shares nothing');
 eq(connectionShare(10n, 0n, 0n), 0n, 'no connections');
+const vacant={raw:2_000_000n,connections:0n,load:1_000_000n,share:800_000n,max:0n};
+eq(stationFlow(vacant,1_000_000n)?.change,0n,'an empty substation delivers no change to existing pilots');
+eq(stationFlow(vacant,1_000_000n)?.next,1_700_000n,'keeper reports the first connection even on an empty grid');
+eq(stationFlow({...vacant,share:1n},0n),null,'reject inconsistent first-pilot share');
 // Greybox needs 500 W, with 300 W spare. A paid, disconnected rental
 // adds nothing. Once connected the station shares 900 W across four players.
 const small = { raw: 0n, connections: 4n, max: 0n, load: 0n, share: 0n };

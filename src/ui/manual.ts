@@ -6,7 +6,7 @@ import { touchWords } from '../core/touch';
 import { audio } from '../core/audio';
 import { HUBS, LESSONS, trackOf } from '../data/learn';
 import { academy } from '../game/academy';
-import { glossaryList } from './guide';
+import { glossaryList } from './glossary';
 import { icon } from './icons';
 
 type Tab = 'start' | 'places' | 'keys' | 'words' | 'about';

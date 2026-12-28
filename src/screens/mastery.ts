@@ -4,9 +4,11 @@ import { audio } from '../core/audio';
 import { copyText, h, toast, ui } from '../core/dom';
 import { goTo, replaceRoute, routeUrl } from '../core/nav';
 import type { Engine, Screen } from '../core/engine';
-import { typeOf } from '../data/catalogue';
+import { AMBIT_NAME, typeOf, type Ambit } from '../data/catalogue';
+import { store } from '../chain/store';
 import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
+import { displayName, pilotName, worldName } from '../game/helionNames';
 import { watchKey } from '../game/watch/store';
 import { comms } from '../chat/matrix';
 import { postBrief, channel } from '../ui/watch/chat';
@@ -26,6 +28,13 @@ const err = (e:unknown) => e instanceof Error ? e.message : 'Connection lost. Tr
 const path = (s:Station, code:string) => routeUrl(home(s))+'#run='+code;
 const title = (t:string) => h('h1',null,t);
 const display = (s:Station, r?:Result) => r ? unit(s,r.score) : '—';
+const guildName=(id:string)=>displayName(store.guildName(id),'Your guild');
+const commanderName=()=>displayName(empire.commander?.name,pilotName(empire.commander?.playerId || '','Commander'));
+const layer=(ambit:string)=>AMBIT_NAME[ambit as Ambit] || 'Deployed';
+function commander() {
+  const p=empire.commander, a=wallet.active;
+  return p && p.account>=0 && a?.index===p.account && a.address===p.address && a.playerId===p.playerId ? p : null;
+}
 function portrait(id:number) {
   const img=h('img',{alt:'',draggable:false});
   void structPortrait(id).then(src=>{if(src)img.src=src;});
@@ -39,7 +48,8 @@ export class MasteryScreen implements Screen {
   private root!: HTMLElement;
   private surface!: HTMLElement;
   private station=stations[0];
-  private serial='';
+  private origin?:{station:Station; serial:string; world:string};
+  private address='';
   private owner='';
   private signature='';
   private day='';
@@ -55,11 +65,12 @@ export class MasteryScreen implements Screen {
   enter(params:Record<string,string>) {
     this.root=h('div',{class:'screen mastery','data-pad-scroll':''});
     ui().append(this.root);
-    this.serial=params.machine||'';
-    const assigned=empire.commander?.structs.get(this.serial);
+    const assigned=commander()?.structs.get(params.machine);
     this.station=stations.find(s=>s.id===params.station) || stations.find(s=>assigned?.typeId===s.type) ||
       stations.find(s=>machine(empire.commander,s)) || stations[0];
     if(params.station==='station' && assigned) replaceRoute(home(this.station)+'/'+assigned.id);
+    this.origin=params.machine?{station:this.station,serial:params.machine,world:commander()?.planetId || ''}:undefined;
+    this.address=wallet.active?.address || '';
     this.owner=watchKey();
     this.signature=this.identity();
     this.day=dailyKey();
@@ -72,23 +83,45 @@ export class MasteryScreen implements Screen {
 
   private identity() {
     const p=empire.commander;
-    return [watchKey(),wallet.active?.address,p?.guildId,p?.planetId,...(p?[...p.structs.values()].filter(s=>s.built&&!s.destroyed&&s.typeId>=14).map(s=>s.id).sort():[])].join('/');
+    return [watchKey(),wallet.active?.address,p?.account,p?.guildId,p?.planetId,p?.planet?.Planet.name,
+      ...(p?[...p.structs.values()].filter(s=>s.built&&!s.destroyed&&s.typeId>=14).map(s=>[s.id,s.typeId,s.locationId,s.ambit].join(':')).sort():[])].join('/');
   }
 
   private sync=()=>{
     if(!this.root?.isConnected)return;
     const identity=this.identity();
     if(identity===this.signature)return;
-    const switched=this.owner!==watchKey();
+    const address=wallet.active?.address || '', switched=this.owner!==watchKey() || this.address!==address;
     this.owner=watchKey();
     this.signature=identity;
-    if(switched) { this.serial=''; this.ghost=this.ghostPreference(); }
+    if(switched) {
+      this.address=address;
+      if(this.origin) replaceRoute(home(this.station));
+      this.origin=undefined; this.ghost=this.ghostPreference();
+    }
+    if(this.origin && !this.origin.world) this.origin.world=commander()?.planetId || '';
     if(!switched && this.flight && (this.flight.source || this.flight.tape.mode==='practice' || this.rig()))return;
     if(this.flight)toast('Station changed. This drill stopped.','warn');
     this.landing();
   };
-  private rig() {
-    return machine(empire.commander,this.station,this.serial) ?? machine(empire.commander,this.station);
+  // A drill opened from a rig stays bound to it, even after browsing other stations.
+  // Never silently replace a lost machine with the first extractor on the planet.
+  private rig(s=this.station) {
+    const p=commander(), from=this.origin?.station.type===s.type?this.origin:undefined;
+    if(!p || (from && from.world!==p.planetId))return;
+    const m=machine(p,s,from?.serial);
+    return m && m.locationId===p.planetId?m:undefined;
+  }
+  private homeButton() {
+    const station=this.origin?.station || this.station, m=this.rig(station), p=commander();
+    const label=m?'Return to '+typeOf(station.type).defaultCosmeticName:'Helion';
+    const pilot=p?.playerId, world=p?.planetId, address=p?.address, serial=m?.id;
+    return button('home',label,'back',()=>{
+      const now=commander();
+      if(!now || now.playerId!==pilot || now.address!==address) return goTo('/live');
+      const exact=serial && now.planetId===world && this.rig(station)?.id===serial;
+      goTo('/live/'+pilot+(exact?'/'+serial:''));
+    });
   }
   private active() {return this.owner===watchKey() && !!this.rig() && this.root.isConnected;}
   private ghostPreference() {
@@ -121,32 +154,29 @@ export class MasteryScreen implements Screen {
   private back=()=>button('back','Station','back',this.landing);
   private guildButton=()=>button('guild','Guild','team',()=>this.guild(false));
   private select(s:Station) {
-    if(s.type!==this.station.type)this.serial='';
     this.station=s;
-    replaceRoute(home(s)+(this.serial?'/'+this.serial:''));
+    replaceRoute(home(s)+(this.origin?.station.type===s.type?'/'+this.origin.serial:''));
     audio.play('select');this.landing();
   }
 
   private landing=()=>{
-    const s=this.station, p=empire.commander, m=this.rig(), t=typeOf(s.type), r=records(this.owner,s);
+    const s=this.station, p=commander(), m=this.rig(), t=typeOf(s.type), r=records(this.owner,s);
     const i=stations.indexOf(s), cycle=(n:number)=>this.select(stations[(i+n+stations.length)%stations.length]);
     this.set('landing');
-    const head=h('header',{class:'sm-head'},
-      button('home','Homeworld','back',()=>goTo(s.type===14?'/command/mine':s.type===15?'/command/refine':'/command')),
-      small('Struct Mastery'));
+    const head=h('header',{class:'sm-head'},this.homeButton(),small('Struct Mastery'));
     const interactive=h('section',{class:'sm-intro'},
       h('div',{class:'sm-id'},portrait(s.type),h('div',null,small(t.defaultCosmeticName+' · '+t.type),
-        h('b',null,m?m.id+'  /  '+(m.locationId===p?.planetId?p.planet?.Planet.name||m.locationId:m.locationId)+'  ·  '+m.ambit:'Simulator'))),
+        h('b',null,m && p?layer(m.ambit)+' · '+worldName(m.locationId,p)+' · '+commanderName():'Simulator'))),
       title(s.title),h('strong',{class:'sm-tag'},s.goal),para(s.type===14?'Tap to lock each gap over the beam.':s.help));
     if(m){
       const daily=button('daily','Daily · '+clock(s.daily),'daily',()=>void this.start('daily'),'primary');
       const classic=button('classic','Classic · '+clock(s.classic),'record',()=>void this.start('classic'));
       interactive.append(row(daily,classic),h('div',{class:'sm-note'},small('Today  '+display(s,r.today)),small('Best  '+display(s,r.best))));
     } else {
-      const link=!p?'/command':s.type===14?'/command/mine':s.type===15?'/command/refine':'/command/'+p.playerId;
+      const missing=this.origin?.station.type===s.type && !!p;
       interactive.append(row(button('practice','Practice · 0:30','ship',()=>void this.start('practice'),'primary'),
-        button('build','Build','build',()=>goTo(link))),
-        h('div',{class:'sm-note'},'Build to unlock Daily and Classic.'));
+        button('build',missing?'Check world':'Build','build',()=>goTo('/live'))),
+        h('div',{class:'sm-note'},missing?'That machine is unavailable. Practice stays open.':'Build to unlock Daily and Classic.'));
     }
     interactive.append(row(m?button('practice','Practice','target',()=>void this.start('practice')):null,
       button('records','Logbook','rules',()=>this.log()),this.guildButton()));
@@ -163,8 +193,8 @@ export class MasteryScreen implements Screen {
     const strip=h('div',{class:'sm-systems'});
     for (const type of new Set(stations.map(s=>s.type))){
       const list=stations.filter(s=>s.type===type);
-      const open=machine(empire.commander,list[0]);
-      strip.append(h('section',null,portrait(type),h('div',null,small(typeOf(type).type+(open?' · '+open.id:' · Training')),
+      const open=this.rig(list[0]);
+      strip.append(h('section',null,portrait(type),h('div',null,small(typeOf(type).type+' · '+(open?layer(open.ambit):'Training')),
         row(...list.map(s=>button(s.id,s.title,s.icon,()=>this.select(s),s===this.station?'chosen':''))))));
     }
     this.surface.append(this.back(),title('Base systems'),strip);
@@ -228,8 +258,8 @@ export class MasteryScreen implements Screen {
       const ghost=!source && tape?replay(s,factory,tape):undefined;
       this.root.dataset.view='running';this.surface.replaceChildren();audio.play('warp');
       this.run=operate(this.engine,this.surface,f,ghost,rig?.createRig,signal,
-        source?'Recording':m?typeOf(s.type).defaultCosmeticName+' '+m.id:'Practice · '+typeOf(s.type).defaultCosmeticName,
-        source?'Flight recorder':(empire.commander?.name || 'Training crew')+'  /  '+typeOf(s.type).defaultCosmeticModelNumber,
+        source?'Recording':m?typeOf(s.type).defaultCosmeticName+' · '+layer(m.ambit):'Practice · '+typeOf(s.type).defaultCosmeticName,
+        source?'Flight recorder':m?commanderName()+' · '+worldName(m.locationId,commander() || undefined):'Training crew',
         m?.ambit==='water',this.landing,()=>this.debrief(f,ghost,factory));
     }catch(e){
       if(!signal.aborted) {this.landing();toast('Station unavailable. Reload and try again.','warn');console.error(e);}
@@ -259,7 +289,7 @@ export class MasteryScreen implements Screen {
       const best=splits.sort((a,b)=>b.saved-a.saved)[0];
       if(best?.saved>0)tip='You drilled shaft '+best.shaft+' '+(best.saved/60).toFixed(2)+'s faster than the ghost.';
     }
-    this.surface.append(this.back(),small(s.title+'  /  '+mode+date),
+    this.surface.append(this.origin?row(this.back(),this.homeButton()):this.back(),small(s.title+'  /  '+mode+date),
       title(improved&&prev?'New best':mode==='practice'?'Drill complete':'Shift complete'),
       h('div',{class:'sm-score'},unit(s,res.score)),small(note),
       ...(mode!=='practice'?[medal(s,res.score)]:[]),row(...f.stats.map(([k,v])=>metric(k,v))),
@@ -270,7 +300,7 @@ export class MasteryScreen implements Screen {
     if(temporary)this.surface.append(para('Storage unavailable. This run stays in this tab.'));
   }
 
-  private review(text:string) {
+  private review(d:{player:string;guild:string;alias?:string},text:string) {
     const signal=this.page.signal, main=this.surface;
     main.inert=true;
     return new Promise<boolean>(resolve=>{
@@ -278,7 +308,11 @@ export class MasteryScreen implements Screen {
       const close=(ok:boolean)=>{main.inert=false;overlay.remove();resolve(ok);};
       const cancel=button('cancel','Cancel','back',()=>close(false));
       signal.addEventListener('abort',()=>close(false),{once:true});
-      overlay.append(h('article',null,small('Review · '+this.station.title),para(text),row(cancel,button('confirm','Confirm','send',()=>close(true),'primary'))));
+      const where=guildName(d.guild)+(d.alias?' lobby':' standings');
+      const details=h('details',null,h('summary',null,'Check identities'),para('Pilot · '+d.player),
+        para('Guild · '+d.guild),d.alias?para('Lobby · '+d.alias):null);
+      overlay.append(h('article',null,small(this.station.title),h('strong',null,commanderName()+' → '+where),para(text),
+        details,row(cancel,button('confirm',d.alias?'Post replay':'Send score','send',()=>close(true),'primary'))));
       this.root.append(overlay);cancel.focus();
     });
   }
@@ -293,8 +327,12 @@ export class MasteryScreen implements Screen {
         const valid=()=>this.active()&&!signal.aborted&&records(this.owner,s).best?.code===best.code;
         if(!valid())return;
         if(!tape||tape.mode!=='classic'||scoreOf(s,f,tape)!==best.score)throw new Error('The record no longer matches its replay.');
-        const score=await postScore(s.id,best.score,valid,d=>this.review('Send your Classic best of '+unit(s,d.score)+' as '+d.player+' to guild '+d.guild+'? The guild stores your highest score. Your replay stays here.'));
-        if(!signal.aborted&&score!=null){toast('Guild best · '+unit(s,score),'player');this.guild(false);}
+        let audience='';
+        const score=await postScore(s.id,best.score,valid,d=>{
+          audience=guildName(d.guild);
+          return this.review(d,'Send your Classic best of '+unit(s,d.score)+'? The guild stores your highest score. Your replay stays here.');
+        });
+        if(!signal.aborted&&score!=null)this.guild(false,audience+' · Your best · '+unit(s,score));
       }catch(e){if(!signal.aborted)toast(err(e),'warn');}
       finally {submit.disabled=false;}
     });
@@ -308,34 +346,39 @@ export class MasteryScreen implements Screen {
       post.disabled=true;
       try {
         const valid=()=>!signal.aborted&&this.active()&&res.day===dailyKey();
-        const result=await postBrief(crew,'Struct Mastery · '+s.title+' · '+res.day,path(s,res.code),valid,
-          d=>this.review('Post your daily replay ('+unit(s,res.score)+') to '+d.alias+' as '+d.player+'? Anyone with the link can replay and forward it.'));
+        let audience='';
+        const result=await postBrief(crew,'Struct Mastery · '+s.title+' · '+res.day,path(s,res.code),valid,d=>{
+          audience=guildName(d.guild);
+          return this.review(d,'Post your daily replay ('+unit(s,res.score)+')? Anyone with the link can replay and forward it.');
+        });
         if(signal.aborted||result==='cancelled')return;
         if(typeof result==='string')toast(result==='changed'?'Guild or session changed. Review again.':'Join your guild chat to post a challenge.','warn');
-        else {toast('Challenge sent to '+result.alias,'player');this.guild(true);}
-      }catch(e){if(!signal.aborted)toast(err(e),'warn');}
+        else this.guild(true,audience+' lobby · Challenge sent');
+      }catch{if(!signal.aborted)toast('Couldn’t confirm delivery. Check guild chat before posting again.','warn');}
       finally {post.disabled=false;}
     });
     return post;
   }
 
-  private guild(daily:boolean) {
+  private guild(daily:boolean,receipt?:string) {
     const s=this.station,r=records(this.owner,s),signal=this.set(daily?'today':'guild');
     const list=h('section',{class:'sm-standings','aria-live':'polite'},para('Reading guild standings…'));
     const toggle=row(button('all','Classic','record',()=>this.guild(false),daily?'':'chosen'),
       button('today','Today','daily',()=>this.guild(true),daily?'chosen':''));
     const action=daily?r.today&&this.postButton(r.today):this.submitButton();
     this.surface.append(this.back(),small(s.title),title('Guild standings'),toggle);
+    if(receipt)this.surface.append(h('p',{role:'status'},receipt));
     if(action)this.surface.append(action);
     this.surface.append(list);
     const show=(e:unknown)=>{ if(!signal.aborted)list.replaceChildren(para(err(e)),button('connect','Guild Hall','team',()=>goTo('/guild'))); };
     if(daily){
       watchDaily(s,()=>this.guild(true),signal);
-      if(!channel(crew)) { list.replaceChildren(para('Join your guild chat to race today’s shared runs.'),button('chat','Open chat','chat',()=>goTo('/comms')));return;}
+      const lobby=channel(crew);
+      if(!lobby) { list.replaceChildren(para('Join your guild chat to race today’s shared runs.'),button('chat','Open chat','chat',()=>goTo('/comms')));return;}
       void load(s.id).then(f=>dailyBoard(s,f,signal)).then(rows=>{
         if(signal.aborted)return;
-        list.replaceChildren(small(dailyKey()+' UTC · Shared runs'),...rows.map(r=>h('div',{class:'sm-entry'},
-          h('b',{title:r.sender},'#'+(rows.findIndex(x=>x.score===r.score)+1)+'  '+(r.sender===comms.me?'You':r.sender.split(':')[0])),
+        list.replaceChildren(small(guildName(lobby.guild)+' lobby · '+dailyKey()+' UTC'),...rows.map(r=>h('div',{class:'sm-entry'},
+          h('b',null,'#'+(rows.findIndex(x=>x.score===r.score)+1)+'  '+(r.sender===lobby.me?'You':displayName(comms.nameOf(r.sender,lobby.room),'Guild member'))),
           small(unit(s,r.score)),button('race','Race','target',()=>void this.invite(r.code)))),
           para(rows.length?'Best per sender from up to ten replays in 100 recent lobby messages. A replay can be forwarded.':'No replays yet. Share a daily run to set the pace.'));
       }).catch(show);
@@ -343,9 +386,9 @@ export class MasteryScreen implements Screen {
     }
     const paint=(board:Board)=>{
       if(signal.aborted)return;
-      list.replaceChildren(small(board.checked+' of '+board.total+' players checked · Guild '+board.guild),
+      list.replaceChildren(small(guildName(board.guild)+' · '+board.checked+' of '+board.total+' players checked'),
         ...board.rows.map(r=>h('div',{class:'sm-entry'+(r.player===board.player?' mine':'')},
-          h('b',null,'#'+r.rank+'   '+r.name+(r.player===board.player?' · You':'')),small(unit(s,r.score)))),
+          h('b',null,'#'+r.rank+'   '+displayName(r.name,pilotName(r.player,'Guild member'))+(r.player===board.player?' · You':'')),small(unit(s,r.score)))),
         para(board.rows.length?'All-time Classic bests submitted by players.':'No Classic records here yet.'));
       if(board.more){
         const more=button('more','Check more','down',()=>{more.disabled=true;void board.more!(signal).then(paint).catch(show);});

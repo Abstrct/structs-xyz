@@ -1,7 +1,8 @@
 import '../../styles/watch-readiness.css';
 import { h } from '../../core/dom';
-import { blocksToDuration } from '../../core/util';
+import { blocksToDuration, cap } from '../../core/util';
 import { typeOf, weaponField, weaponLabel } from '../../data/catalogue';
+import { pilotName, worldName } from '../../game/helionNames';
 import { empire } from '../../game/empire';
 import { friendlyRoster, raidAssessment, weaponForLayer } from '../../game/targets';
 import { callReason, holdReasons, station, type Brief, type HoldReason } from '../../game/watch/brief';
@@ -9,7 +10,7 @@ import { followHold } from '../../game/watch/follow';
 import { counterFits, type Proposal } from '../../game/watch/shift';
 import { changes, pendingMove, reviewCurrent, type Sighting } from '../../game/watch/scout';
 import { txq } from '../../wallet/queue';
-import { action, buttons, label, link, note, panel, stamp, symbol } from './kit';
+import { action, buttons, label, link, note, observed, panel, stamp, symbol } from './kit';
 
 export type Plan = Proposal | undefined;
 
@@ -24,14 +25,14 @@ export function afterHold(call: Extract<Brief, { role: 'captain' }>, s: Sighting
       (call.reason ? ' · ' + callReason(call) : '')), h('time', null, stamp(call.at))),
     h('h2', null, title), note(detail),
     h('div', { class: 'gw-row' }, h('b', null, symbol(post.glyph), 'Next · ' + post.name),
-      h('time', null, 'Scans near #' + call.sight.height + ' → #' + s.height)));
+      h('span', null, 'Scans · ', observed(call.sight), ' → ', observed(s))));
 }
 
 export function proposalView(plan: Proposal, s: Sighting, shared: boolean) {
   const fits = counterFits(plan, s);
   const reason = plan.layer !== s.target.layer ? 'Recheck the layer' : 'Concealed · match the layer';
   return note((shared ? 'Shared proposal' : 'Last blueprint') + ' · ' + typeOf(plan.hull).type +
-    (fits ? ' covers ' + plan.layer : ' · ' + reason), !fits);
+    (fits ? ' covers ' + cap(plan.layer) : ' · ' + reason), !fits);
 }
 
 export function assess(s: Sighting, plan: Plan, before?: Sighting, prepare?: (reason: HoldReason) => void) {
@@ -45,7 +46,7 @@ export function assess(s: Sighting, plan: Plan, before?: Sighting, prepare?: (re
   for (const reason of hold) risk.append(note(reason, true));
   const warnings = before ? changes(before, s).filter(c => c.danger) : [];
   if (warnings.length) risk.append(note('Watch changed · ' + warnings.map(c => c.label).join(', '), true));
-  if (leaving) risk.append(note('Sailing ends your visit to ' + leaving + '.', true));
+  if (leaving) risk.append(note('Sailing ends your visit to ' + worldName(leaving, p || undefined) + '.', true));
   if (t.guards) risk.append(note(t.guards + (t.guards === 1 ? ' guard link' : ' guard links') +
     ' · Readiness unknown. Same-layer guards may block. Others may counter.', true));
   else if (p && fresh && !hold.length) risk.append(note(t.defence === 'armed'
@@ -64,10 +65,10 @@ export function assess(s: Sighting, plan: Plan, before?: Sighting, prepare?: (re
   }
   if (p) {
     const where = here ? 'At target' : leaving ? 'Away' : 'Home';
-    const fleet = h('div', { class: 'gw-roster' }, label('Fleet ' + (p.fleetId || 'unconfirmed') + ' · ' + p.playerId),
-      h('b', null, at ? where + ' · ' + at : 'Location unknown'),
+    const fleet = h('div', { class: 'gw-roster' }, label((p.fleetId ? 'Fleet' : 'Fleet unconfirmed') + ' · ' + pilotName(p.playerId)),
+      h('b', null, at ? where + ' · ' + worldName(at, p) : 'Location unknown'),
       note(!p.online ? 'Grid offline' : !at ? 'Verify the fleet at your base.' : ships.length + ' online' + (t.layer ? ' · ' + escorts.length +
-        (escorts.length === 1 ? ' escort can hit ' : ' escorts can hit ') + t.layer : ' · no layer confirmed')));
+        (escorts.length === 1 ? ' escort can hit ' : ' escorts can hit ') + cap(t.layer) : ' · no layer confirmed')));
     const fits = plan && counterFits(plan, s);
     const match = fits && p.online && at && escorts.find(e => e.typeId === plan.hull);
     if (plan && !match) {
@@ -81,12 +82,12 @@ export function assess(s: Sighting, plan: Plan, before?: Sighting, prepare?: (re
       if (!e.type || !ws) continue;
       fleet.append(h('div', { class: 'gw-row' + (match === e ? ' maker' : '') },
         h('b', null, e.type.type + (match === e ? ' · Matches plan' : '')),
-        h('span', null, e.id + ' · ' + e.ambit + ' slot ' + (e.slot + 1) + ' → ' + t.layer),
+        h('span', null, e.type.defaultCosmeticName + ' · ' + cap(e.ambit) + ' → ' + cap(t.layer)),
         h('span', null, weaponLabel(e.type, ws) + ' · ' + weaponField(e.type, ws, 'Charge') + ' charge')));
     }
     risk.append(fleet);
   } else risk.append(note('Connect a commander to check your firepower and ore at home.'));
-  if (t.firstBlock) risk.append(note('Earliest puzzle attempt · ' + t.firstBlock + ' blocks from shield drop (about ' + blocksToDuration(t.firstBlock) + ')'));
+  if (t.firstBlock) risk.append(note('Earliest raid attempt · about ' + blocksToDuration(t.firstBlock) + ' after shields fall.'));
   risk.append(buttons(moving && link('Check orders', '/ops/queue'),
     p && (hold.length || leaving || visitors) ? link('Review base', '/command/' + p.playerId) : null,
     t.guards || here ? link(t.guards ? 'Inspect guards' : 'View planet', '/planet/' + t.planetId) : null,

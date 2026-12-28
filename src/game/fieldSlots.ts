@@ -117,8 +117,13 @@ export function flagshipPad(p:PlayerState,ambit:Ambit,jobs:TxJob[]):Pad|undefine
 
 export function defaultLayer(p:PlayerState,yard:Yard,jobs:TxJob[]):Ambit {
   const layers=AMBITS.map(ambit=>layerPads(p,yard,ambit,jobs));
+  if (p.account<0) {
+    const contacts=layers.flat().filter(pad=>pad.unit);
+    return contacts.find(pad=>RIG_TYPES.has(pad.unit!.typeId))?.ambit || contacts[0]?.ambit ||
+      (yard==='planet'?'land':flagshipPad(p,'space',jobs)?.ambit || 'space');
+  }
   const openings=layers.map(layer=>layer.find(pad=>pad.types.length)).filter((pad):pad is Pad=>!!pad);
-  const ready=(pad:Pad,typeId:number)=>p.account<0 || !yardBlock(p,{kind:'build',typeId,ambit:pad.ambit,slot:pad.slot},jobs);
+  const ready=(pad:Pad,typeId:number)=>!yardBlock(p,{kind:'build',typeId,ambit:pad.ambit,slot:pad.slot},jobs);
   if (yard==='planet') for (const id of RIG_TYPES) {
     const rig=openings.find(pad=>pad.types.includes(id));
     if (rig && ready(rig,id)) return rig.ambit;

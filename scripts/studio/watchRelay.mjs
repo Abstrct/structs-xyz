@@ -117,9 +117,10 @@ try {
     await tap('scan');
     await tap('hull-5');
     await tap('supply-open');
-    // The input exists before Chrome finishes dispatching the touch click.
+    // The picker exists before Chrome finishes dispatching the touch click.
     // Scroll towards Check supply only after the disclosure has opened.
-    await wait("$('.gw-supply[open] input')?.value === '12-3'");
+    await wait("$('.gw-supply[open] [data-k=gw-depot-id]')?.value === '12-3'");
+    assert.doesNotMatch(await read("$('.gw-supply').innerText"), /\b12-3\b|\b0-3\b/);
     await tap('supply');
     await wait("!!$('[data-k=gw-source-7]')");
     assert.equal(await read("!!$('[data-k=gw-source-10], [data-k=gw-hull-10]')"), false);
@@ -172,9 +173,10 @@ try {
     await tap('scan');
     await tap('assess');
     await wait("$('.gw-roster')?.textContent.includes('Matches plan')");
-    assert.ok(await read("$('.gw-roster').textContent.includes('5-18') && $('.gw-body').textContent.includes('1 guard link')"));
+    assert.ok(await read("$('.gw-roster').textContent.includes('SAM Launcher') && $('.gw-body').textContent.includes('1 guard link')"));
     assert.equal(await read("$('.gw-verdict h2').textContent"),'Hold position');
-    assert.match(await read("$('.gw-roster').textContent"), /Home · 2-17.*5-18 · land slot 1 → air.*RPTR Missile · 5 charge/);
+    assert.match(await read("$('.gw-roster').textContent"), /Home · .+ · Land → Air.*RPTR Missile · 5 charge/);
+    assert.doesNotMatch(await read("$('.gw-roster').innerText"), /\b[01259]-\d+\b|slot \d+/);
     assert.ok(await read("$('.gw-body').textContent.includes('Readiness unknown') && !!$('.gw-verdict ~ .gw-buttons a[href$=\"/planet/2-42\"]')"));
     assert.equal(await read("!!$('[data-k=gw-review]')"),false);
     assert.equal(await read('window.depotReads'), 0, 'A shared plan triggered a supply read');
@@ -223,11 +225,13 @@ try {
     await tap('assess');
     await wait("$('.gw-verdict h2')?.textContent==='Request review'");
     await wait("$('.gw-after')?.textContent.includes('A visitor slot reopened')");
-    assert.ok(await read("$('.gw-after').textContent.includes('#730 → #738')"),'comparison lost the original hold');
+    assert.deepEqual(await read("Array.from(document.querySelectorAll('.gw-after time[data-height]'), t => +t.dataset.height)"),
+      [730,738],'comparison lost the original hold');
+    assert.match(await read("$('.gw-after').textContent"), /Scans · .*:\d\d UTC → .*:\d\d UTC/);
     await read("$('.gw-after').scrollIntoView({block:'center',behavior:'instant'})");
     await shot('reopened');
     await read("Object.assign(__structs.empire.commander.fleet,{status:'away',locationId:'2-5'}), __structs.txq.emitLocal()");
-    await wait("$('.gw-roster').textContent.includes('Away · 2-5') && $('.gw-body').textContent.includes('Sailing ends your visit to 2-5')");
+    await wait("$('.gw-roster').textContent.includes('Away · ') && $('.gw-body').textContent.includes('Sailing ends your visit to ')");
     await read("$('.gw-verdict').scrollIntoView({block:'center',behavior:'instant'})");
     await shot('onward');
     assert.deepEqual((await reports()).map(b=>[b.role,b.reason,b.sight.height]), [['captain','slot',730]]);
@@ -239,7 +243,8 @@ try {
     await world({ away:true, visitors:0, ore:7, height:740, guildId:'0-2' });
     await tap('scan');
     await wait("$('.gw-diff')?.textContent.includes('Visitor slots') && $('.gw-suggestion').textContent.includes('Fleet Commander')");
-    assert.match(await read("$('.gw-after')?.textContent"), /Shared hold.*A visitor slot reopened.*#730 → #740/);
+    assert.match(await read("$('.gw-after')?.textContent"), /Shared hold.*A visitor slot reopened.*Scans · .* UTC → .* UTC/);
+    assert.deepEqual(await read("Array.from(document.querySelectorAll('.gw-after time[data-height]'), t => +t.dataset.height)"), [730,740]);
     await read("$('.gw-after').scrollIntoView({block:'center',behavior:'instant'})");
     await shot('open');
     await tap('reply-captain');
@@ -321,10 +326,17 @@ try {
       };
     })()`);
     assert.equal(facts.name,'Shared scan comparison');
-    assert.deepEqual(facts.columns,['2-42','Earlier','Later']);
+    assert.match(facts.columns[0], /Helion|Vega’s world|Uncharted world/);
+    assert.deepEqual(facts.columns.slice(1),['Earlier','Later']);
+    assert.doesNotMatch(await read("$('.gw-both table').innerText"), /\b[01259]-\d+\b/);
+    const guild = await read("__structs.store.guildName('0-2')") === 'Guild 0-2' ? 'Unknown guild' : await read("__structs.store.guildName('0-2')");
+    assert.match(facts.rows[2][1], /^(Vega|Unknown pilot)$/);
     assert.equal(facts.rows.length,17);
-    assert.deepEqual(facts.rows.slice(1,6),[
-      ['Block','730','741',true],['Owner','1-42','1-42',false],['Guild','0-2','0-2',false],
+    const [, scans] = JSON.parse(Buffer.from(comparison.split('#brief=')[1], 'base64url'));
+    const [prior,current] = [scans.prior,scans.sight].map(s => new Date(s.at).toISOString().slice(0,19).split('T'));
+    assert.deepEqual(facts.rows.slice(0,6),[
+      ['Date',prior[0],current[0],prior[0]!==current[0]],['Time UTC',prior[1],current[1],prior[1]!==current[1]],
+      ['Owner',facts.rows[2][1],facts.rows[2][1],false],['Guild',guild,guild,false],
       ['Ore','4','7',true],['Visitors','1 / 1','0 / 1',true],
     ]);
     assert.equal(facts.spill,false,'phone clipped a comparison cell');

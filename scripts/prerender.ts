@@ -11,7 +11,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ROUTES, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, type RouteDoc } from '../src/data/seo';
-import { GLOSSARY, HUBS, TRACKS, type Track } from '../src/data/learn';
+import { GLOSSARY } from '../src/data/glossary';
+import { HUBS, TRACKS, type Track } from '../src/data/learn';
+import { questions } from '../src/data/quiz';
 import { AMBIT_NAME, DEFENSE_NAME, PASSIVE_NAME, STRUCT_TYPES, ambitsOf, controlName, hasWeapon, reachLabel, roleOf, weaponLabel, type StructType, type WeaponSystem } from '../src/data/catalogue';
 
 const DIST = resolve(process.argv[2] || join(dirname(new URL(import.meta.url).pathname), '..', 'dist'));
@@ -86,7 +88,7 @@ function homePage(): Page {
 
 /** One Academy track: every lesson's idea and its quiz question, on one page. */
 function trackPage(t: Track): Page {
-  const lessons = t.lessons.map((l) => `      <h2 id="${esc(l.id)}"><a href="/academy/${t.id}/${esc(l.id)}">${esc(l.title)}</a></h2>\n      <p>${esc(l.learn)}</p>${l.quiz ? `\n      <p><em>Quiz:</em> ${esc(l.quiz.q)}</p>` : ''}${l.go ? `\n      <p><a href="${esc(l.go === 'palette' ? '/academy' : l.go)}">Try it</a> · ${l.xp} XP</p>` : `\n      <p>${l.xp} XP</p>`}`).join('\n');
+  const lessons = t.lessons.map((l) => `      <h2 id="${esc(l.id)}"><a href="/academy/${t.id}/${esc(l.id)}">${esc(l.title)}</a></h2>\n      <p>${esc(l.learn)}</p>${l.quiz ? `\n      <p><em>Quiz:</em> ${esc(questions[l.id].q)}</p>` : ''}${l.go ? `\n      <p><a href="${esc(l.go === 'palette' ? '/academy' : l.go)}">Try it</a> · ${l.xp} XP</p>` : `\n      <p>${l.xp} XP</p>`}`).join('\n');
   const html = [
     `      <h1>${esc(t.label)}: ${esc(t.tagline)}</h1>`,
     `      <p>${t.lessons.length} short lessons in the Structs Academy. Each one finishes when you do the thing or answer its quiz, and pays experience toward your rank; finish the track for the ${esc(t.badge)} badge. Nothing here needs an account.</p>`,

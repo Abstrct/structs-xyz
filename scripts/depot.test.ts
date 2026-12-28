@@ -8,6 +8,9 @@ import { empire, type PlayerState } from '../src/game/empire';
 import { typeOf } from '../src/data/catalogue';
 import { readView, verifySaleHull, prepareOrder, reviewOrder, terms, saleReady, saleReview, saleStillReady, supplyAt, validDepot, QUOTE_MS, type View, type Quote } from '../src/ui/economy/depotData';
 import { LCD_URL, type StructFull } from '../src/chain/lcd';
+import { checkBid, otherBids, yardPlan } from '../src/ui/economy/yardPlans';
+import { callsign } from '../src/game/callsign';
+import { arrivedHull } from '../src/ui/economy/depotArrival';
 
 const memory = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => memory.get(k), setItem: (k: string, v: string) => memory.set(k, v) } });
@@ -20,6 +23,23 @@ function fixture(index: number): View {
   };
 }
 const source = readView(fixture(1)), receiver = readView(fixture(2)), tank = source.rows[0];
+// A 3D construction preview can outlive the price a player saw. Compare
+// only the original yard's tokens and list viable alternatives separately.
+const plan = yardPlan(source,tank);
+assert.equal(checkBid(plan,[receiver,source]).status,'same');
+assert.equal(checkBid(plan,[{...source,rows:[{...tank,bid:89n}]}]).status,'lower');
+assert.equal(checkBid(plan,[{...source,rows:[{...tank,bid:91n}]}]).status,'higher');
+assert.equal(checkBid(plan,[receiver]).status,'unknown');
+assert.equal(checkBid(plan,[{...source,denom:receiver.denom}]).status,'unknown');
+assert.equal(checkBid(plan,[{...source,height:499n}]).status,'unknown');
+for (const loss of [{powered:false},{supply:source.draw+299999n},{rows:[{...tank,stock:tank.maximum}]},
+  {rows:[{...tank,take:0n}]},{rows:[]}]) {
+  const closed={...source,...loss};
+  assert.equal(checkBid(plan,[closed]).status,'closed');
+  assert.deepEqual(otherBids([closed,receiver],receiver.id,9),[]);
+}
+assert.deepEqual(otherBids([source,receiver],source.id,9),[{yard:receiver,row:receiver.rows[0]}]);
+assert.deepEqual(otherBids([source,receiver],source.id,10),[]);
 const quote: Quote = { total: '100', unitPrice: '100', denom: source.denom, requiredPower: '75000', supply: '3000000', drawAfter: '1200000', height: '501' };
 const buy = { kind: 'buy', slot: 0 } as const;
 const imports = { kind: 'import', receiver, quantity: '2' } as const;
@@ -252,4 +272,49 @@ for (const [playerId, wrapped] of [['1-9', true], ['1-10', false]] as const) {
   ] } as TxJob);
   assert.equal(firstShipment(playerId).typeId, 9);
 }
-console.log('Fleet Depot v0.24 listings, quote ceilings, vaults, permissions, sale work and shipment progress passed');
+// A patrol route always leads to the delivered ship, even if two identical
+// ships have changed berths. A second job in the same block is irrelevant.
+{
+  const details={playerId:pid,callerAddress:actor.address,planetId:'2-1',fleetId:'9-1',typeId:'9',structId:'5-8',depotId:'12-1'};
+  const incoming:TxJob={account:0,signer:actor.address,playerId:pid,status:'success',height:800,
+    id:'delivery',label:'Buy Breakaway',lane:'action',source:'you',attempts:1,maxAttempts:1,createdAt:1,updatedAt:2,
+    msgs:[{typeUrl:'/structs.structs.MsgFleetDepotBuy',value:{deliveryMode:'fleet',depotId:'12-1',typeId:'9'}}],
+    events:[{type:'EventFleetDepotShipIn',data:details}]};
+  const hull={id:'5-8',typeId:9,type:typeOf(9),built:true,online:true,blockStartBuild:761,slot:1,
+    locationId:'9-1',locationType:'fleet',ambit:'land',protectedStructIndex:0,defenders:[]};
+  const other={...hull,id:'5-6',slot:0,blockStartBuild:740};
+  const flagship={...hull,id:'5-2',typeId:1,type:typeOf(1),defenders:['5-8']};
+  const pilot={...actor,account:0,planetId:'2-1',fleetId:'9-1',readHeight:802,
+    fleet:{id:'9-1',owner:pid,locationType:'planet',locationId:'2-1',status:'onStation',land:['5-6','5-8']},
+    structs:new Map([['5-6',other],['5-8',hull],['5-2',flagship]])} as unknown as PlayerState;
+  const jobs=[{...incoming,msgs:[]},incoming,{...incoming,status:'failed'} as TxJob];
+  const found=arrivedHull(pilot,jobs);
+  assert.equal(found?.id,hull.id);
+  assert.equal(found?.name,'Breakaway B');
+  const second={...incoming,id:'other',events:[{type:'EventFleetDepotShipIn',data:{...details,structId:other.id}}]};
+  for (const deliveries of [[second,incoming],[incoming,second],[{...second,height:801},incoming]]) {
+    assert.equal(arrivedHull(pilot,deliveries,incoming.id)?.name,'Breakaway B');
+    assert.equal(arrivedHull(pilot,deliveries,second.id)?.name,'Breakaway A');
+    assert.equal(arrivedHull(pilot,deliveries,'unseen'),undefined);
+  }
+  assert.equal(arrivedHull(pilot,[incoming,{...second,height:801}])?.id,other.id);
+  const twin=pilot.structs.get(hull.id)!;
+  const earlier=pilot.structs.get(other.id)!;
+  const visible=[{...twin,id:'5-1',locationId:'9-8'},twin,{...twin,id:'5-3',destroyed:true},earlier];
+  assert.equal(callsign({...twin},visible),'Breakaway B');
+  assert.equal(callsign(earlier,visible.reverse()),'Breakaway A');
+  assert.equal(callsign(earlier,[earlier,{...earlier,id:'5-10'}]),'Breakaway A','Stable across numeric digit boundaries');
+  assert.equal(callsign(twin,[{...twin,locationId:'9-2'},twin]),'Breakaway');
+  assert.equal(found?.hint,'Land · 75 W · Unassigned');
+  for (const mismatch of [{account:1},{signer:'another'},{playerId:'1-2'},{unknown:true},{height:803},{events:[]}])
+    assert.equal(arrivedHull(pilot,[{...incoming,...mismatch}]),undefined);
+  for (const mismatch of [{planetId:'2-2'},{fleetId:'9-3'},{callerAddress:'another'},{depotId:'12-2'},{typeId:'8'}])
+    assert.equal(arrivedHull(pilot,[{...incoming,events:[{type:'EventFleetDepotShipIn',data:{...details,...mismatch}}]}]),undefined);
+  hull.protectedStructIndex=2;
+  assert.equal(arrivedHull(pilot,jobs)?.hint,'Land · 75 W · Guards Spearpoint');
+  hull.online=false;
+  assert.match(arrivedHull(pilot,jobs)!.hint,/Offline/);
+  pilot.fleet!.land[1]='';
+  assert.equal(arrivedHull(pilot,jobs),undefined);
+}
+console.log('Fleet Depot v0.24 listings, quote ceilings, vaults, permissions, sale work and delivery handoffs passed');

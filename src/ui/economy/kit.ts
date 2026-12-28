@@ -1,3 +1,4 @@
+import { displayName, pilotName } from '../../game/helionNames';
 /* Shared parts for the Economy tabs: the context each tab renders with, stat tiles, meters,
  * draft-keeping inputs, live previews and the one door every action goes through
  * (confirm → queue). */
@@ -10,10 +11,14 @@ import { icon } from '../icons';
 import { formatPower } from '../../core/util';
 import { decimalProblem, formatDecimal } from '../../game/economy';
 import type { Mine } from './data';
+import { reviewedActors, type Actor } from './actors';
 import type { OwnedStruct } from '../../game/empire';
-import { coinAmount, describePlan, funded } from '../../chain/vault';
+import { coinAmount, describePlan, funded, type FundingPlan } from '../../chain/vault';
 
 export interface EcoCtx {
+  /** World-backed trade keeps the commander fixed and places hulls on the field. */
+  bridge?: { build:(id:number)=>void; orders:()=>void; close:()=>void;
+    escort?:import('../../screens/helionField').EscortLookup };
   host: HTMLElement;
   /** The player this wallet acts as on this screen (null: no wallet player yet). */
   me: Mine | null;
@@ -123,13 +128,16 @@ export function preview(inputs: (HTMLInputElement | HTMLSelectElement)[], comput
 type Msg = { typeUrl: string; value: Record<string, unknown> };
 type TradeReview=import('./deliveryReview').DeliveryReview | import('./depotData').DepotReview;
 export interface Act {
+  /** Optional return path for one exact order, retained only by the view that asked. */
+  ticket?: {id:string};
+  identities?: string;
   title: string; text: string; ok?: string; tone?: 'player' | 'enemy'; label: string; msgs: Msg[];
-  /** Final validation after the commander reviews a time-sensitive quote. */
-  beforeQueue?: () => Promise<void | TradeReview>;
+  /** False means the station refused the order and explains why in place. */
+  beforeQueue?: () => Promise<void | TradeReview | false>;
   /** Sign as another wallet account than the screen's acting player. */
-  as?: { account: number; playerId?: string };
+  as?: Actor;
   /** One transaction per signer instead of `msgs` (each player signing for itself). */
-  each?: { as: { account: number; playerId?: string }; label: string; msgs: Msg[] }[];
+  each?: { as: Actor; label: string; msgs: Msg[] }[];
 }
 
 export const shortAddr = (a: string) => (a.length > 20 ? `${a.slice(0, 10)}…${a.slice(-6)}` : a);
@@ -142,36 +150,71 @@ export function actorName(account: number, playerId?: string): string {
 /** The only way a tab writes to the chain: confirm exactly what will happen — and as whom — then
  * queue it for that account. Returns true once queued. */
 export async function act(ctx: EcoCtx, a: Act): Promise<boolean> {
+  if (ctx.bridge && (!ctx.current?.() || !ctx.me)) return false;
   if (wallet.state === 'empty') { openVault(); return false; }
-  const me = a.as ? { account: a.as.account, playerId: a.as.playerId } : ctx.me;
-  const jobs = a.each ?? (me ? [{ as: me, label: a.label, msgs: a.msgs }] : []);
+  const me = a.as ?? ctx.me;
+  const {jobs, matches} = reviewedActors(a.each ?? (me ? [{ as: me, label: a.label, msgs: a.msgs }] : []));
   if (!jobs.length || jobs.some((j) => j.as.account < 0)) { toast('Enlist a commander first: your vault joins you to a guild', 'warn', 4200); openVault('join'); return false; }
   const operator=wallet.active?.address;
-  const who = jobs.length === 1 ? `As ${actorName(jobs[0].as.account, jobs[0].as.playerId)}: ` : `As each player's own account, ${jobs.map((j) => actorName(j.as.account, j.as.playerId)).join('; ')}: `;
-  if (!(await confirmBox(a.title, who + a.text, a.ok || 'Queue it', a.tone || 'player'))) return false;
+  const who = ctx.bridge && ctx.me ? pilotName(ctx.me.playerId,displayName(ctx.me.player.name,'Commander'))+' · ' : jobs.length === 1 ? `As ${actorName(jobs[0].as.account, jobs[0].as.playerId)}: ` : `As each player's own account, ${jobs.map((j) => actorName(j.as.account, j.as.playerId)).join('; ')}: `;
+  if (!(await confirmBox(a.title, who + a.text, a.ok || (ctx.bridge ? a.title : 'Queue it'), a.tone || 'player',
+    ctx.bridge && ctx.me ? [ctx.me.playerId,ctx.me.address,a.identities].filter(Boolean).join(' · ') : undefined))) return false;
   try {
+    if (ctx.bridge && (!ctx.current?.() || operator!==wallet.active?.address)) throw Error('Review the order with your current commander.');
     let review:(TradeReview & {operator:string}) | undefined;
     if (a.beforeQueue) {
       const terms=await a.beforeQueue();
+      if (terms===false) { audio.play('deny'); return false; }
       if (terms) {
         if (!operator || operator!==wallet.active?.address || jobs.length!==1 || terms.address!==ctx.me?.address ||
             terms.player!==ctx.me.playerId) throw Error('Commander changed. Review the order again.');
         review={...terms,operator};
       }
-      if (ctx.current?.() === false || !ctx.me || !wallet.accounts.some(x =>
-        x.index === ctx.me!.account && x.address === ctx.me!.address && x.playerId === ctx.me!.playerId))
-        throw new Error('Commander changed. Review the order again.');
+      if (ctx.current?.() === false || !ctx.me) throw new Error('Commander changed. Review the order again.');
     }
-    for (const j of jobs) txq.enqueue(j.msgs.map((m) => ({ typeUrl: m.typeUrl, value: { ...m.value } })), { account: j.as.account, playerId: j.as.playerId, label: j.label, source: 'you', ...(review ? {review} : {}) });
+    // Each actor comes from the displayed account record. Recheck the entire
+    // selection before queuing even the first move in a group.
+    if (!matches(wallet.accounts))
+      throw new Error('Commander changed. Review the order again.');
+    const sent = new Set<string>();
+    for (const j of jobs) {
+      const job=txq.enqueue(j.msgs.map((m) => ({ typeUrl: m.typeUrl, value: { ...m.value } })), {
+        account: j.as.account, playerId: j.as.playerId, label: ctx.bridge ? a.title : j.label,
+        source: 'you', ...(review ? {review} : {})
+      });
+      sent.add(job.id);
+      if (a.ticket && jobs.length===1) a.ticket.id=job.id;
+    }
     audio.play('confirm');
-    if (!wallet.unlocked) toast(`Queued: ${a.label}. Unlock the vault to sign it.`, 'warn', 6000, { label: 'Unlock', run: () => openVault() });
-    else toast(`Queued: ${a.label}`, 'player');
+    if (!wallet.unlocked) toast(ctx.bridge ? 'Unlock the vault to sign this order.' : `Queued: ${a.label}. Unlock the vault to sign it.`, 'warn', 6000, { label: 'Unlock', run: () => openVault() });
+    else if (ctx.bridge) {
+      // A delivery can land before the toast fades. Never clear a newer alert
+      // or keep a subscription alive for a long-running order.
+      const pending = toast(a.title+' · Order pending', 'player');
+      if (pending) {
+        const stop = txq.onSettled(job => {
+          if (sent.delete(job.id) && !sent.size) { pending.remove(); stop(); }
+        });
+        setTimeout(stop, 3600);
+      }
+    } else toast(`Queued: ${a.label}`, 'player');
+    ctx.bridge?.close();
     return true;
   } catch (e) {
     audio.play('deny');
-    toast((e as Error).message, 'enemy', 6000);
+    toast(tradeError(ctx,e), 'enemy', 6000);
     return false;
   }
+}
+
+/** Keep useful eligibility and price messages. A network diagnostic offers
+ * no next move and may contain account addresses or object keys. */
+export function tradeError(ctx:EcoCtx,e:unknown) {
+  const text=e instanceof Error ? e.message : 'Could not read the order.';
+  if (!ctx.bridge) return text;
+  if (text.startsWith('The chain refused')) return 'The depot declined the order. Check its stock and power.';
+  return /https?:|structs1|\b\d+-\d+\b|fetch|response|JSON|timed? out|\(\d{3}\)|\/structs\//i.test(text)
+    ? 'Lost contact with the station. Refresh and check the offer.' : text.replace('this allocation','this feed');
 }
 
 export const M = (name: string, value: Record<string, unknown>) => ({ typeUrl: `/structs.structs.${name}`, value });
@@ -188,11 +231,11 @@ export function spendable(me: Mine | null | undefined, denom = 'ualpha'): { vaul
 
 /** A spend from the player's vault, with any shortfall collected first in the same transaction.
  * `note` says so in words for the confirm box. */
-export function fromVault(me: Mine, need: bigint, spend: Msg[], denom = 'ualpha'): { msgs: Msg[]; note: string; missing: bigint } {
+export function fromVault(me: Mine, need: bigint, spend: Msg[], denom = 'ualpha'): { msgs: Msg[]; note: string; missing: bigint; plan?:FundingPlan } {
   if (!me.funds) return { msgs: spend, note: ` Paid from ${me.playerId}'s vault.`, missing: 0n };
   const { msgs, plan } = funded(me.funds, need, spend, denom);
   const fmt = (u: bigint) => (denom === 'ualpha' ? alphaText(u, 6) : `${u} ${denom}`);
-  return { msgs, note: ` Paid from ${me.playerId}'s vault.${describePlan(plan, fmt)}`, missing: plan.missing };
+  return { msgs, plan, note: ` Paid from ${me.playerId}'s vault.${describePlan(plan, fmt)}`, missing: plan.missing };
 }
 
 /** The vault line under a form: what it holds and what the keys add. */
@@ -251,7 +294,7 @@ export function disclose(ctx: EcoCtx, key: string, label: string, build: () => N
   const open = ctx.drafts.get('open:' + key) === '1';
   const holder = h('div', { class: 'eco-disclose' + (open ? ' on' : '') });
   const face = (on: boolean) => {
-    b.textContent = on ? '✕' : label;
+    b.textContent = on ? ctx.bridge ? 'Hide' : '✕' : label;
     b.setAttribute('aria-label', on ? `Hide the ${label} form` : label);
     b.classList.toggle('dct-x', on);
   };

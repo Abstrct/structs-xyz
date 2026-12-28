@@ -84,7 +84,7 @@ async function check(base, view) {
     if (process.env.STUDIO_WATCH_SHOTS)
       writeFileSync(process.env.STUDIO_WATCH_SHOTS + '/related-' + label + '-' + width + '.jpg', await b.shot('jpeg', 92));
   };
-  const role = (key, block) => wait(`get('${key}')?.getAttribute('aria-pressed')==='true' && face?.textContent.includes('#${block}')`);
+  const role = (key, block) => wait(`get('${key}')?.getAttribute('aria-pressed')==='true' && face?.querySelector('time')?.dataset.height==='${block}'`);
   const jump = async (index, key, block) => {
     await tap('peers[' + index + ']');
     await role(key, block);
@@ -101,12 +101,17 @@ async function check(base, view) {
     await tap("get('')");
     await role('scout', 6001);
     await wait('peers.length===2');
-    assert.deepEqual(await read('peers.map(e=>e.querySelector("span").textContent)'), ['Aster 1-27','Juno 1-19']);
-    assert.match(await read('group.innerText'), /planet 2-42/i);
+    const peerNames = await read('peers.map(e=>e.querySelector("span").textContent)');
+    assert.equal(peerNames[0], 'Aster');
+    assert.match(peerNames[1], /^Juno · Contact/);
+    assert.doesNotMatch(await read('group.innerText'), /\b[01259]-\d+\b/);
+    assert.match(await read('group.innerText'), /Also at (Helion|Vega’s world|an uncharted world)/i);
     await layout('planet');
     await jump(1, 'captain', 6002);
     assert.equal(await read('path(get("source"))'), '/planet/2-42');
-    assert.match(await read('peers[0].textContent'), /Juno 1-9/);
+    assert.match(await read('peers[0].textContent'), /Juno · Contact/);
+    assert.notEqual(await read('peers[0].querySelector("span").textContent'), peerNames[1]);
+    assert.doesNotMatch(await read("peers[0].getAttribute('aria-label')"), /\b1-\d+\b/);
     await jump(1, 'maker', 6003);
     assert.match(await read('face.textContent'), /Mining 2\/3/);
     await jump(0, 'scout', 6001);
@@ -143,7 +148,7 @@ async function check(base, view) {
     await tap("get('maker')");
     await role('maker',6102);
     assert.equal(await read('path(get("source"))'), '/economy/depot/12-5-hull-10');
-    assert.match(await read('group.innerText'), /depot 12-5/i);
+    assert.match(await read('group.innerText'), /Also at the depot/i);
     assert.equal(await read('peers.length'), 1);
     await layout('yard');
     await jump(0,'maker',6101);
@@ -161,13 +166,13 @@ async function check(base, view) {
     })()`);
     await wait(`$('.gw-feed').textContent.includes('Attack recorded')`);
     await tap("get('captain')");
-    await wait(`group?.textContent.includes('Same transaction') && peers.length===1`);
+    await wait(`group?.textContent.includes('Reported together') && peers.length===1`);
     assert.doesNotMatch(await read('group.textContent'), /1-9|battle|win|victory/i);
     const fight = '/combat/' + archiveHash;
     assert.equal(await read("path(get('source'))"), fight + '/by/1-19');
     await layout('fleet');
     await jump(0,'captain',6200);
-    assert.match(await read('group.textContent'), /Same transaction/);
+    assert.match(await read('group.textContent'), /Reported together/);
     assert.equal(await read("path(get('source'))"), fight + '/by/1-27');
     await tap("get('source')");
     await wait("$('.dw-atk .dw-name')?.textContent === 'Aster'", 18000);

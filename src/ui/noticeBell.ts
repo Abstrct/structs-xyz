@@ -3,7 +3,7 @@ import { notices, priority, type Entry } from '../core/notices';
 
 // When the harbor tells this exact story, retire only its transient
 // banner. The notice and unread badge remain, as do unrelated alerts.
-let showing: { attack?: string; alert: HTMLElement } | undefined;
+let showing: { attack?: string; grid?: string; alert: HTMLElement } | undefined;
 export function dismissAttackBanner(attack: string) {
   if (showing?.attack === attack) showing.alert.textContent = '';
 }
@@ -32,13 +32,17 @@ export function noticeBell() {
     bell.title = 'Notifications' + (unread.length ? ' · ' + unread.length + ' new' : '') + (notices.quiet ? ' · Quiet' : '');
     bell.setAttribute('aria-label', bell.title);
     count.textContent = high.length > 9 ? '9+' : high.length ? String(high.length) : '';
-    if (!urgent || notices.quiet) alert.textContent = '';
-    if (entry?.level !== 'urgent' || entry.count > 1 || notices.quiet || document.hidden || document.querySelector('.modal-back')) return;
+    // A restoration supersedes only the matching grid's on-screen warning.
+    // Both readings stay in history. Another outage can follow immediately,
+    // even while the feed is grouping incidents from the same commander.
+    const grid=entry?.source==='Defense' && entry.key?.startsWith('power:')?entry.key:undefined;
+    if (!urgent || notices.quiet || (grid && grid===showing?.grid && entry?.level==='update')) alert.textContent = '';
+    if (entry?.level !== 'urgent' || (entry.count > 1 && !grid) || notices.quiet || document.hidden || document.querySelector('.modal-back')) return;
     clearTimeout(timer);
     // Borrow the non-interactive readout. Its position follows the HUD
     // through phone rotation, safe areas and the narrow landscape layout.
     (document.querySelector('.lf-pilot + .lf-stats') ?? document.body).append(alert);
-    showing = { attack: entry.attack, alert };
+    showing = { attack: entry.attack, grid, alert };
     alert.dataset.source = entry.source;
     alert.textContent = entry.text;
     timer = window.setTimeout(() => { showing = undefined; alert.textContent = ''; document.body.append(alert); }, 5400);

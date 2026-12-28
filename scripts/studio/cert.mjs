@@ -20,15 +20,18 @@
  * usage: node scripts/studio/cert.mjs [route…]   e.g. node scripts/studio/cert.mjs /sim /academy
  *        STUDIO_VIEWS=desktop,tv     which sizes (default desktop,tv,phone)
  *        STUDIO_URL=http://localhost:5173   test a running dev server instead of a fresh build
+ *        STUDIO_OFFLINE=1           loopback only, results in cert-local
  *        STUDIO_SETTLE=9000          ms each screen runs before it is measured
  *        STUDIO_JOBS=3               browsers at once */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openBrowser, pool, serveSite, sleep, GL } from './cdp.mjs';
+import {offline as isolatedWorld} from './landfall.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const BUDGETS = JSON.parse(readFileSync(join(ROOT, 'studio/budgets.json'), 'utf8'));
-const OUT = join(ROOT, 'studio/reports/cert');
+const offline = process.env.STUDIO_OFFLINE === '1';
+const OUT = join(ROOT, 'studio/reports', offline ? 'cert-local' : 'cert');
 const SHOTS = join(OUT, 'shots');
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(SHOTS, { recursive: true });
@@ -134,7 +137,11 @@ const budgetFor = (route) => ({ ...BUDGETS.default, ...(BUDGETS.screens[route] |
 
 async function certify(route, view, base) {
   let b;
-  try { b = await openBrowser(view, { siteBase: base }); } catch (e) {
+  try {
+    b = await openBrowser(view, { siteBase: base, init: offline ? '(' + isolatedWorld + ')()' : undefined, flags: offline ? [
+      '--mute-audio', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+    ] : [] });
+  } catch (e) {
     return { route, view: view.name, problems: ['harness: ' + (e?.message || e)], warnings: [], pass: false };
   }
   const r = { route, view: view.name, problems: b.problems, warnings: [] };
@@ -142,6 +149,7 @@ async function certify(route, view, base) {
     // A route may name a state after '#' (budgets.json › states): an action run once the screen has
     // settled, so in-play screens (a battle mid-fight, the galaxy without its title) are measured too.
     const [path, state] = route.split('#');
+    if (offline) await b.send('Network.setBlockedURLs', { urls: ['https://*', 'wss://*', 'ws://*'] });
     await b.send('Page.navigate', { url: base + path });
     await sleep(SETTLE);
     // On a loaded machine boot can outlast the settle: wait until the boot screen, the prerendered
@@ -181,6 +189,8 @@ async function certify(route, view, base) {
 }
 
 const t0 = Date.now();
+if (offline && process.env.STUDIO_URL && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/?$/.test(process.env.STUDIO_URL))
+  throw Error('Offline certification needs a loopback preview.');
 const site = await serveSite();
 const jobs = routes.flatMap((route) => views.map((view) => ({ route, view })));
 console.log(`cert: ${jobs.length} checks (${routes.length} screens × ${views.map((v) => v.name).join('/')}), GL ${GL}, ${JOBS} at a time`);
@@ -257,5 +267,5 @@ code{color:#fff}
 <h1>CERT</h1>
 <div class="sum">${summary.checks} checks · ${summary.failed} failed · ${summary.warned} over budget · desktop words ${summary.words}${summary.wordsBefore != null ? ` (baseline ${summary.wordsBefore})` : ''} · GL ${GL} · ${Math.round(summary.ms / 1000)} s · ${summary.at}</div>
 <main>${results.map(card).join('\n')}</main>`);
-console.log(`cert: ${summary.failed ? summary.failed + ' failed' : 'all passed'}, ${summary.warned} over budget · desktop words ${summary.words}${summary.wordsBefore != null ? ` (baseline ${summary.wordsBefore})` : ''} · report studio/reports/cert/index.html`);
+console.log(`cert: ${summary.failed ? summary.failed + ' failed' : 'all passed'}, ${summary.warned} over budget · desktop words ${summary.words}${summary.wordsBefore != null ? ` (baseline ${summary.wordsBefore})` : ''} · report ${join(OUT, "index.html")}`);
 process.exit(summary.failed ? 1 : 0);

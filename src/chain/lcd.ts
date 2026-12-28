@@ -149,7 +149,9 @@ export const lcd = {
   vault: (ownerId: string) => get<RawVault>(`/structs/vault/${encodeURIComponent(ownerId)}`),
   stakeShare: (reactorId: string) => get<StakeShare>(`/structs/reactor/${encodeURIComponent(reactorId)}/stake-share`),
   diversity: (ownerId: string) => get<OwnerDiversity>(`/structs/owner/${encodeURIComponent(ownerId)}/reactor-diversity`),
-  /** Every address registered to a player (its primary and any linked keys). */
+  /** The pilot's actual mining and refining assignments. A daily credit can
+   * outlive the rig it came from in an individual machine report. */
+  productionByPlayer: (id: string) => get<{window: ProductionWindow; mine: ProductionView; refine: ProductionView}>(`/structs/production/player/${encodeURIComponent(id)}`),
   /** One extractor's or refinery's daily step, with the window it is in. */
   production: (structId: string) => get<{ window: ProductionWindow; production: ProductionView }>(`/structs/production/struct/${encodeURIComponent(structId)}`),
   buildWork: (structId: string) => get<WorkView>(`/structs/work/build/${encodeURIComponent(structId)}`),

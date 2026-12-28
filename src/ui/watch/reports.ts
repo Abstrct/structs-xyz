@@ -1,5 +1,7 @@
 import '../../styles/watch-inbox.css';
 import { h, confirmBox, copyText, toast } from '../../core/dom';
+import { displayName, pilotName } from '../../game/helionNames';
+import { affiliation, changeLine, contact } from './names';
 import { routeUrl } from '../../core/nav';
 import { withBase } from '../../core/base';
 import { comms } from '../../chat/matrix';
@@ -12,6 +14,7 @@ import { DAY, patrolName, relayPath } from '../../game/watch/patrol';
 import { journal, writeJournal, saveReport, temporaryJournal, watchKey } from '../../game/watch/store';
 import { sightingStatus, type Sighting, changes } from '../../game/watch/scout';
 import { AMBIT_NAME, typeOf } from '../../data/catalogue';
+import { cap } from '../../core/util';
 import { action, age, buttons, label, link, note, panel, stamp, symbol, type Page } from './kit';
 import { scanPair } from './compare';
 
@@ -40,11 +43,11 @@ function newer(b: Brief, reports: Brief[]) {
     r.sight.target.planetId === target?.planetId && r.sight.target.playerId === target.playerId);
 }
 
-export function heading(b: Brief, reports?: Brief[]) {
-  const planet = b.sight?.target.planetId;
-  if (b.role === 'maker') return (b.depot ? 'Escort request · ' + b.depot + ' · ' : '') +
+export function heading(b: Brief, reports?: Brief[], publicPost = false) {
+  const planet = publicPost ? '' : b.sight && contact(b.sight.target).world;
+  if (b.role === 'maker') return (b.depot ? 'Escort request · ' : '') +
     typeOf(b.hull).type + ' vs ' + AMBIT_NAME[b.layer] + (planet ? ' · ' + planet : '');
-  if (b.role === 'scout') return (b.prior ? 'Two scans · ' : '') + sightingStatus(b.sight) + ' · ' + planet;
+  if (b.role === 'scout') return (b.prior ? 'Two scans · ' : '') + sightingStatus(b.sight) + (planet ? ' · ' + planet : '');
   const earlier = newer(b, reports || journal().reports);
   return [earlier && 'Earlier call', b.call === 'hold' ? 'Hold position' : 'Review requested', planet, callReason(b)].filter(Boolean).join(' · ');
 }
@@ -68,23 +71,33 @@ export function reportTitle(b: Brief, page: Page) {
 export function summary(s: Sighting, old?: Sighting) {
   const t = s.target;
   const diff = old && changes(old, s);
+  const { world, crew } = contact(t);
+  const keys = h('div');
+  const verify = h('details', { class: 'gw-verify' }, h('summary', null, 'Verify contact'),
+    note(s.height ? 'Observed near block ' + s.height : 'Block unknown'), keys);
+  verify.ontoggle = () => {
+    keys.replaceChildren();
+    if (verify.open) for (const item of old ? [old, s] : [s]) {
+      const t = item.target;
+      keys.append(note([stamp(item.at), t.planetId, t.playerId, t.guildId, t.command, t.visitor].filter(Boolean).join(' · ')));
+    }
+  };
   const when = h('time', { title: stamp(s.at), 'data-gw-at': s.at }, age(s.at));
   const scope = h('div', { class: 'gw-orbit', 'aria-hidden': 'true',
     style: '--used:' + (t.visitors / t.capacity) * 100 + '%;--hue:' + (Number(t.planetId.slice(-3).replace(/\D/g, '')) * 137 % 360) },
     h('i'), t.command && symbol('ship', 16));
   return h('div', { class: 'gw-summary' },
     h('div', { class: 'gw-contact' }, scope, h('div', null,
-      h('div', { class: 'gw-row' }, h('b', null, t.planetId + ' · ' + sightingStatus(s)), when),
-      note((t.name === t.playerId ? '' : t.name + ' · ') + t.playerId + (t.guildId ? ' · ' + t.guildId : '') +
-        (s.height ? ' · near block ' + s.height : ' · block unknown')))),
+      h('div', { class: 'gw-row' }, h('b', null, world + ' · ' + sightingStatus(s)), when),
+      note(crew))),
     h('dl', { class: 'gw-stats' }, ...[
       ['Ore', t.ore], ['Shield', t.shield], ['Visitors', t.visitors + '/' + t.capacity],
-      ['Flagship', t.layer ? t.layer + ' · ' + t.health + ' HP' : t.defence], ['Guards', t.guards], ['Cannons', t.cannons],
+      ['Flagship', t.layer ? cap(t.layer) + ' · ' + t.health + ' HP' : t.defence], ['Guards', t.guards], ['Cannons', t.cannons],
     ].map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v)))),
     t.hidden && note('Concealed. Match its layer to hit.', true),
     old && diff && h('div', { class: 'gw-diff' }, label((old.at < s.at && old.height <= s.height ? 'Since ' : 'Compared with ') + stamp(old.at)),
-      diff.length ? diff.map(c => h('p', { class: c.danger ? 'gw-caution' : '' }, c.label + ' · ' + c.before + ' → ' + c.after))
-        : note('No change in tracked conditions.')));
+      diff.length ? diff.map(c => h('p', { class: c.danger ? 'gw-caution' : '' }, changeLine(c)))
+        : note('No change in tracked conditions.')), verify);
 }
 
 const crew = { comms, wallet, empire };
@@ -93,7 +106,7 @@ const seenKey = (dest: NonNullable<ReturnType<typeof channel>>) => 'xyz.watch.se
 export function share(b: Brief, remove?: HTMLElement) {
   const hash = pack(b), url = routeUrl(reportPath) + hash;
   const owner = watchKey();
-  const subject = () => station[b.role].name + ' · ' + heading(b);
+  const subject = () => station[b.role].name + ' · ' + heading(b, undefined, true);
   const includes = (b.role === 'scout' && b.prior ? '\nBoth scans · ' + stamp(b.prior.at) + ' → ' + stamp(b.sight.at) : '') +
     (b.sight ? '\nIncludes target, ore, defences, visitors and observation time.' : '');
   const copy = action('Copy link', 'copy', () => copyText(url, 'Report link copied'));
@@ -103,8 +116,8 @@ export function share(b: Brief, remove?: HTMLElement) {
     try {
       const title = subject();
       const result = await postBrief(crew, title, url, () => post.isConnected && owner === watchKey() && title === subject(), dest => {
-        const preview = 'As ' + dest.player + ' in ' + dest.alias + ' (' + dest.guild + '). This chat may be public. Share the report and its link?\n\n' + title + includes;
-        return confirmBox('Post briefing', preview, 'Post briefing', 'player');
+        const preview = 'As ' + pilotName(dest.player) + ' in ' + affiliation(dest.guild) + '’s lobby. This chat may be public. Share the report and its link?\n\n' + title + includes;
+        return confirmBox('Post briefing', preview, 'Post briefing', 'player', [dest.player, dest.guild, dest.alias].join(' · '));
       });
       if (typeof result === 'string') {
         if (result === 'unavailable') toast('Unlock and check that this player can post in your guild lobby in Chat.', 'warn', 5000);
@@ -112,7 +125,7 @@ export function share(b: Brief, remove?: HTMLElement) {
         return;
       }
       post.textContent = 'Posted';
-      toast('Briefing posted to ' + result.alias, 'player');
+      toast('Briefing posted to the guild lobby', 'player');
     } catch {
       post.textContent = 'Check Chat';
       toast('Post unconfirmed. Check the message in Chat before retrying.', 'warn', 6000);
@@ -261,14 +274,15 @@ export function inbox(host: HTMLElement, page: Page, role?: Role) {
     const dest = channel(crew);
     const rows = read(dest?.room);
     if (schedule(dest ? rows : undefined)) previous = '';
-    const names = rows.map(row => comms.nameOf(row.sender, dest?.room));
+    const senderName = (id: string) => displayName(comms.nameOf(id, dest?.room), 'Unknown pilot');
+    const names = rows.map(row => senderName(row.sender));
     // Practice invitations stay separate from field reports, badge counts
     // and receipt markers. Only the current lobby supplies suggestions.
     const invites = dest ? practiceLinks(dest.room, watchUrl).map(p => ({
-      ...p, name: comms.nameOf(p.sender, dest.room),
+      ...p, name: senderName(p.sender),
     })) : [];
     const turns = dest ? turnInvites(dest.room, routeUrl('/')).map(t => ({
-      ...t, name: comms.nameOf(t.sender, dest.room),
+      ...t, name: senderName(t.sender),
     })) : [];
     const turnId = JSON.stringify(turns);
     const key = dest ? JSON.stringify([dest.account, dest.me, dest.guild, dest.alias, dest.roomId, names, invites, turnId]) : 'offline';
@@ -317,7 +331,7 @@ export function inbox(host: HTMLElement, page: Page, role?: Role) {
     chooser.hidden = !dest || (!rows.length && !filter.value);
     tip.hidden = true;
     if (chooser.hidden && document.activeElement === filter) chat.focus();
-    alias.textContent = dest ? dest.alias : 'Guild lobby';
+    alias.textContent = dest ? affiliation(dest.guild) + ' · Lobby' : 'Guild lobby';
     incoming.replaceChildren();
     if (dest) {
       let newest = 0, seen = Infinity;

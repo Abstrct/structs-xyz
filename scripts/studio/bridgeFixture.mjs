@@ -123,6 +123,6 @@ export function installTactics() {
     if (url.origin===location.origin) return offlineRead(request,init);
     throw Error('Offline fixture has no '+url.pathname);
   };
-  Object.assign(fixture,{foes,target,touch,home:(visiting=true)=>position(false,visiting),away:()=>position(true,false)});
+  Object.assign(fixture,{foes,target,touch,home:(visiting=true)=>position(false,visiting),away:(visiting=false)=>position(true,visiting)});
   fixture.home();
 }

@@ -2,10 +2,10 @@ import { LCD_URL } from '../chain/lcd';
 import { confirmBox, toast } from '../core/dom';
 import { txq, type TxJob } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
-import { typeOf } from '../data/catalogue';
 import { act } from './actions';
 import { formatDecimal } from './economy';
 import { empire, type PlayerState } from './empire';
+import { machineName, orderProblem, worldName } from './helionNames';
 import { ordersFor } from './landfall';
 import { checkFleet } from './targets';
 
@@ -45,6 +45,7 @@ export async function recallFleet(p: PlayerState, active: () => boolean): Promis
   if (reviewing?.() || !active()) return;
   const { playerId, account, address, planetId, guildId, fleetId } = p;
   const origin = p.fleet?.locationId, ship = p.fleet?.commandStruct;
+  const front=p.planet?.Planet.locationListStart, count=visitorCount(p);
   const valid = () => {
     if (reviewing !== active || !active() || document.hidden) return;
     const key = wallet.account(account);
@@ -55,6 +56,8 @@ export async function recallFleet(p: PlayerState, active: () => boolean): Promis
         current.planetId !== planetId || current.guildId !== guildId || current.fleetId !== fleetId ||
         current.fleet?.locationId !== origin || current.fleet?.commandStruct !== ship)
       throw new Error('Fleet or home changed. Refresh and review again.');
+    if (current.planet?.Planet.locationListStart!==front || visitorCount(current)!==count)
+      throw new Error('Home orbit changed. Check the visitors before recalling.');
     const why = recallReason(current, txq.jobs);
     if (why) throw new Error(why);
     return current;
@@ -78,7 +81,7 @@ export async function recallFleet(p: PlayerState, active: () => boolean): Promis
     toast('Recall ordered', 'player');
   } catch (error) {
     if (reviewing === active && active()) {
-      toast((error as Error).message || 'Could not check the fleet. Try again.', 'warn');
+      toast(orderProblem(error,'Could not check the fleet. Try again.'), 'warn');
       if (wallet.active?.playerId === playerId) void empire.refresh(playerId);
     }
   } finally { if (reviewing === active) reviewing = undefined; }
@@ -145,21 +148,21 @@ function record(p: PlayerState, compare: boolean): Arrival | undefined {
   const lines: string[] = [];
   const returned = old.fleet === next.fleet && old.location !== w.id && next.location === w.id;
   if (old.fleet === next.fleet && old.location !== next.location)
-    lines.push(next.location === w.id ? 'Fleet back home' : 'Fleet now at ' + next.location);
+    lines.push(next.location === w.id ? 'Fleet back home' : 'Your fleet is in orbit of ' + worldName(next.location,p));
   if (old.visitors !== next.visitors) lines.push('Visiting fleets · ' + old.visitors + ' → ' + next.visitors);
   if (typeof old.powered === 'boolean' && next.powered !== old.powered)
     lines.push(next.powered ? 'Power restored' : 'Grid offline');
   const building = new Set(Array.isArray(old.building) ? old.building.slice(0,64) : []);
   const completed = units.filter(s => s.built && building.has(s.id));
   if (completed.length) lines.push(completed.length === 1 ?
-    (typeOf(completed[0].typeId)?.type || 'Struct') + ' built' : completed.length + ' builds complete');
+    machineName(completed[0].id,p) + ' built' : completed.length + ' builds complete');
   if (old.ore !== next.ore) lines.push('Ore held · ' + old.ore + ' → ' + next.ore);
   const delta = BigInt(next.alpha) - BigInt(old.alpha);
   if (delta) lines.push('Alpha ' + (delta > 0n ? '+' : '') + formatDecimal(delta, 6));
   for (const s of steps) {
     const last = old.progress?.[s.structId];
     if (typeof last === 'number' && Number.isSafeInteger(last) && last >= 0 && last !== s.progress)
-      lines.push((s.kind === 1 ? 'Extractor' : 'Refinery') + ' · ' + last + ' → ' + s.progress + ' steps');
+      lines.push(machineName(s.structId,p,s.kind === 1 ? 'Extractor' : 'Refinery') + ' · ' + last + ' → ' + s.progress + ' steps');
   }
   if (lines.length) return { from:old.at, fromHeight:old.height, at:next.at, height:next.height,
     lines, commissioned:completed.map(s => s.id), returned };

@@ -1,7 +1,6 @@
 /* The ops dock: a console that slides up over any screen — the transaction queue and the
  * proof-of-work engine, live. The full-page version lives at #/ops; this is the glance. */
 import { h, copyText } from '../core/dom';
-import { notices, notify } from '../core/notices';
 import { audio } from '../core/audio';
 import { txq, type TxJob } from '../wallet/queue';
 import { pow, type PowTask } from '../pow/pow';
@@ -12,6 +11,7 @@ import { ago, formatInt } from '../core/util';
 import { openVault } from './vault';
 import { goTo } from '../core/nav';
 import { icon } from './icons';
+import { fmtRate, kids } from './orderFormat';
 
 export function jobRow(j: TxJob, compact = false): HTMLElement {
   const acct = wallet.account(j.account);
@@ -90,12 +90,6 @@ export function taskRow(t: PowTask): HTMLElement {
     t.error && !t.won ? h('div', { class: 't-tiny c-enemy' }, t.error) : null);
 }
 
-/** Hashes per second, in the unit that reads best. */
-export function fmtRate(r: number): string { return r >= 1e9 ? `${(r / 1e9).toFixed(2)} GH/s` : r >= 1e6 ? `${(r / 1e6).toFixed(2)} MH/s` : `${Math.round(r / 1e3)} kH/s`; }
-
-/** Children without the gaps (replaceChildren would print "null"). */
-export function kids(...xs: (Node | null | undefined | false)[]): Node[] { return xs.filter((x): x is Node => !!x); }
-
 export function fmtSecs(s: number) {
   if (s < 90) return `${Math.round(s)}s`;
   if (s < 5400) return `${Math.round(s / 60)}m`;
@@ -148,77 +142,4 @@ export function opsDock() {
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   dock = { el, open, toggle: () => { if (el.classList.contains('open')) close(); else open(); audio.play('select'); } };
   return dock;
-}
-
-// History keeps only the outcome and a read-only destination. The signed
-// job, detailed error and any retry controls stay in the queue.
-const queue = { label: 'Queue', run: () => opsDock().open('queue') };
-function receipt(text: string, hash?: string, attention = false) {
-  const action = hash && /^[a-f0-9]{64}$/i.test(hash) ? { label: 'Replay', run: () => goTo('/combat/' + hash) } : queue;
-  notify({ source: 'Orders', level: attention ? 'attention' : 'update', text, action });
-}
-
-/** One receipt for each landed or failed job, even when several settle together. */
-let narrated = false;
-export function narrateJobs() {
-  if (narrated) return;
-  narrated = true;
-  let lastSound = 0;
-  const audible = () => {
-    if (notices.quiet || Date.now() - lastSound < 1500) return false;
-    lastSound = Date.now();
-    return true;
-  };
-  txq.onSettled((j) => {
-    if (j.status !== 'failed' && j.status !== 'success') return;
-    const action = j.source === 'pow' ? j.label.replace(/ · proof.*$/, '').replace(/ 5-\d+$/, '') : j.label;
-    if (j.status === 'failed') {
-      if (audible()) audio.play('deny', 0.6);
-      return receipt((j.unknown ? 'Outcome unknown · ' : 'Order failed · ') + action, undefined, true);
-    }
-    const ev = j.events || [];
-    const get = (type: string) => ev.filter((e) => e.type === type).map((e) => {
-      // A typed event's attribute is its one field (…Detail); some payloads arrive still wrapped.
-      const d = (e.data || {}) as Record<string, any>;
-      const k = Object.keys(d);
-      const inner = d[k[0]];
-      return (k.length === 1 && /Detail$/.test(k[0]) && inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : d) as Record<string, any>;
-    });
-    const attacks = get('EventAttack');
-    if (attacks.length) {
-      const shots = attacks.flatMap((a) => a.eventAttackShotDetail || []);
-      const kills = shots.filter((x: any) => x.targetDestroyed).length;
-      const dmg = shots.reduce((n: number, x: any) => n + Number(x.damage || 0), 0);
-      const evaded = shots.filter((x: any) => x.evaded || x.evadedByPlanetaryDefenses).length;
-      const lost = attacks.some((a) => a.recoilDamageDestroyedAttacker || a.planetaryDefenseCannonDamageDestroyedAttacker) || shots.some((x: any) => x.targetCounterDestroyedAttacker || x.postDestructionDamageDestroyedAttacker);
-      if (audible()) audio.play(kills ? 'explosion' : dmg ? 'impact' : 'evade', 0.45);
-      return receipt(`${kills ? `${kills} destroyed · ` : ''}${dmg} damage${evaded ? ` · ${evaded} evaded` : ''}${lost ? ' · your struct fell' : ''}`, j.hash, lost);
-    }
-    const raid = get('EventRaid')[0];
-    if (raid && (raid.status === 'raidSuccessful' || String(raid.status) === '3')) {
-      const seized = get('EventOreTheft').reduce((n, x) => n + Number(x.amount || 0), 0);
-      if (audible()) audio.stinger('alpha', 0.65);
-      return receipt(`Raid successful · ${seized} ore seized`);
-    }
-    const mined = get('EventOreMine')[0];
-    const refined = get('EventAlphaRefine')[0];
-    if (mined || refined) {
-      if (audible()) audio.play('charge', 0.5);
-      return receipt(mined ? `+${mined.amount} ore mined · Refine before raiders arrive` : `+${refined.amount} alpha refined`);
-    }
-    // A daily step that paid nothing yet: say how far the run has got (the last step's ore or alpha is above).
-    const step = get('EventProduction').find((x) => x.action === 'credited');
-    if (step && !step.payout) {
-      const v = step.production || {}, mine = Number(v.kind) === 1;
-      return receipt(`${mine ? 'Mining' : 'Refining'} step ${step.creditedStep}/${v.required} done. Switch on again after midnight UTC.`);
-    }
-    const hash = get('EventHashSuccess')[0];
-    // A finished rig comes up switched off (v0.24): its first step waits for the player.
-    if (hash?.category === 'build') {
-      if (audible()) audio.play('shield', 0.5);
-      const label = action.replace(/\bBuild /, '');
-      return receipt(label + (/Ore (Extractor|Refinery)\b/.test(label) ? ' built · Switch on for today’s step' : ' built'));
-    }
-    receipt((j.source === 'pow' ? 'Finished · ' : 'Confirmed · ') + action);
-  });
 }

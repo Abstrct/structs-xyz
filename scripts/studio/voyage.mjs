@@ -12,6 +12,15 @@ function install() {
   live.state='live';
   live.lastBlockAt=Date.now();
   p.ore=2;
+  p.planet.Planet.name='Helion';
+  const mora=structuredClone(p);
+  Object.assign(mora,{playerId:'1-503',account:-1,name:'Mora',planetId:'2-81',fleetId:'9-504'});
+  Object.assign(mora.planet.Planet,{id:mora.planetId,owner:mora.playerId,name:'Rill'});
+  Object.assign(mora.fleet,{id:mora.fleetId,locationId:mora.planetId,owner:mora.playerId,commandStruct:'5-888'});
+  const flagship=mora.structs.get('5-1');
+  Object.assign(flagship,{id:'5-888',locationId:mora.fleetId});
+  mora.structs=new Map([[flagship.id,flagship]]);
+  empire.players.set(mora.playerId,mora);
   p.alpha=3000000n;
   p.planet.Planet.locationListCount='0';
   p.planet.Planet.locationListStart='';
@@ -33,6 +42,8 @@ function install() {
   const read=window.fetch;
   window.fetch=(r,o={})=>{
     if ((o.method || r.method || 'GET')!=='GET') throw Error('No network writes');
+    if (new URL(r.url || r,location.href).pathname.endsWith('/structs/planet/2-81'))
+      return Promise.resolve(Response.json(mora.planet));
     if (new URL(r.url || r,location.href).pathname.endsWith('/production/struct/5-14'))
       return Promise.resolve(Response.json({window:p.day,production:{...p.steps.get('5-14'),...window.fixture.change}}));
     return read(r,o);
@@ -47,8 +58,8 @@ function install() {
 const shots=process.env.STUDIO_VOYAGE_SHOTS;
 if (shots) mkdirSync(shots,{recursive:true});
 async function run(site,w,h,mobile) {
-  const b=await openBrowser({w,h,mobile,dpr:1},{siteBase:site.base,init:'('+offline+')();',
-    flags:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
+  const b=await openBrowser({w,h,mobile,dpr:1},{siteBase:site.base,init:'('+offline+')(); if(location.origin==='+JSON.stringify(site.base)+') localStorage.setItem("structs.muted","1");',
+    flags:['--mute-audio','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
   const read=code=>b.evaluate(`(()=>{const $=s=>document.querySelector(s), x=window.__structs, f=window.fixture; return (${code})})()`);
   const wait=async code=>{
     for(let i=0;i<100;i++){const v=await read(code); if(v)return v; await sleep(80);}
@@ -65,11 +76,16 @@ async function run(site,w,h,mobile) {
     await sleep(160);
   };
   const tap=key=>click('[data-k="'+key+'"]');
+  const namesOnly=async()=>assert.doesNotMatch(await read("$('.voyage').innerText"),/\b\d+-\d+\b|\bslot\s*\d+\b/i);
   const frame=async id=>{
     await sleep(420);
+    await namesOnly();
     if (shots) writeFileSync(shots+'/vy-'+id+'-'+w+'.jpg',await b.shot('jpeg',91));
     const clipped=await read(`[...document.querySelectorAll('.voyage :is(.hl-choice,.hl-text,.hl-head button,nav button,.hl-facts,.hl-event,.hl-pin)')].filter(el=>{const r=el.getBoundingClientRect();return r.width && (r.right>innerWidth+1||r.x< -1||r.top< -1||r.bottom>innerHeight+1)}).map(el=>el.textContent)`);
     assert.deepEqual(clipped,[],w+' '+id+' clipped '+clipped.join(','));
+    const split=await read(`[...document.querySelectorAll('.vy-location .hl-tool>span:not(.hl-glyph)')]
+      .filter(x=>x.getBoundingClientRect().height>24).map(x=>x.textContent)`);
+    assert.deepEqual(split,[],w+' '+id+' split labels');
   };
   try {
     await b.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
@@ -78,6 +94,14 @@ async function run(site,w,h,mobile) {
     await b.evaluate(`(${setup})(${JSON.stringify(types)}); (${install})()`);
     await wait("!!$('.voyage[data-mode=command] [data-k=step-5-14]')");
     await frame('ready');
+    const help=async()=>{
+      for(const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent',{type,key:'?',code:'Slash',modifiers:8});
+    };
+    await help();
+    await wait("$('.guide-card')?.innerText.includes('Your orders here change your world')");
+    assert.doesNotMatch(await read("$('.guide-card').innerText"),/proofs|receipts|\d+-\d+/);
+    await help();
+    await wait("!$('.guide-card')");
     // A fresh read replaces the object even when the visible choices are unchanged.
     await patch('window.fixture.p={...p};empire.players.set(p.playerId,window.fixture.p)');
     await sleep(480);
@@ -96,21 +120,69 @@ async function run(site,w,h,mobile) {
     assert.equal(await read("f.orders[0].review.day"),'820');
     await wait("!$('[data-k=step-5-14]')");
     await wait("!$('.toast')");
-    await patch(`clear();p.planet.Planet.locationListStart='9-506';p.planet.Planet.locationListCount='1';
+    await patch(`const localKey=Object.keys(localStorage).find(k=>k.startsWith('xyz.voyage.v1:'));
+      const then=Date.now()-86400000;
+      localStorage.setItem(localKey.replace('xyz.voyage.v1:','structs.encounters.1:'),JSON.stringify([
+        {id:'shot:'+'A'.repeat(64)+':2',at:then-5000,playerId:'1-509',name:'Lyra',title:'Incoming fire',line:'Lyra fired on 5-14.'},
+        {id:'theft:'+'B'.repeat(64)+':1',at:then,playerId:'1-509',name:'Lyra',title:'Ore stolen',line:'Lyra took 1 ore from Nova.'},
+        {id:'theft:'+'C'.repeat(64)+':0',at:then,playerId:'1-510',name:'Vela',title:'Ore stolen',line:'Vela took 3 ore from Nova.'}
+      ]));
+      clear();p.planet.Planet.locationListStart='9-506';p.planet.Planet.locationListCount='1';
       Object.assign(store.fleets.get('9-506'),{status:'away',locationId:p.planetId});
       Object.assign(p.steps.get('5-14'),{online:true,underRaid:true}); p.structs.get('5-14').online=true`);
     await wait("$('.voyage').dataset.report==='orbit'");
+    await wait("$('.hl-event')?.textContent.includes('Lyra · Ore stolen')");
     await frame('orbit');
     await tap('contact-orbit:2-80:9-506');
     await wait("$('.hl-dock').innerText.includes('Lyra')");
     await frame('contacts');
+    assert.match(await read("$('.hl-dock').innerText"),/Lyra’s fleet is first in orbit over Helion/i);
+    await tap('pilot-history');
+    await wait("!!$('[data-k=note-save]')");
+    await namesOnly();
+    const encounters=await read("$('.hl-drawer').innerText");
+    assert.match(encounters,/Lyra took 1 ore[\s\S]*Lyra fired on Lasersword/i);
+    assert.doesNotMatch(encounters,/Vela/);
+    await read("($('.vy-contact').parentNode.querySelector('input').value='Cover the mine first.',true)");
+    await tap('note-save');
+    await tap('Close');
+    await tap('pilot-history');
+    await wait("$('.hl-drawer input')?.value==='Cover the mine first.'");
+    if (shots) writeFileSync(shots+'/vy-encounters-'+w+'.jpg',await b.shot('jpeg',91));
+    await tap('note-clear');
+    await wait("$('.hl-drawer input')?.value===''");
+    await tap('Close');
+    assert.equal(await read('f.orders.length'),1);
     await tap('tab-guild');
     await wait("$('.hl-dock')?.innerText.includes('Mora')");
+    await wait("$('.hl-dock')?.innerText.toLowerCase().includes('rill')");
     await frame('guild');
+    assert.match(await read("$('.hl-dock').innerText"),/Mora’s fleet is at home/i);
+    assert.match(await read("$('.hl-dock').innerText"),/Rill/i);
+    assert.doesNotMatch(await read("$('.hl-dock').innerText"),/Scout world/i);
+    assert.ok(await read(`!!$('[data-k="/live/1-503/fleet"]')`));
+    await tap('/live/1-503/fleet');
+    await wait("$('.voyage[data-mode=watch]')?.dataset.tab==='fleet'");
+    await namesOnly();
+    assert.equal(await read("$('.vy-belt').hidden"),true,'a visit must not offer command of a guildmate’s fleet');
+    if (shots) writeFileSync(shots+'/vy-formation-'+w+'.jpg',await b.shot('jpeg',91));
+    await help();
+    await wait("$('.guide-card')?.innerText.includes('This pilot keeps command')");
+    assert.doesNotMatch(await read("$('.guide-card').innerText"),/Choose Build/);
+    await click('.guide-card .guide-x');
+    await tap('My bridge');
+    await wait("$('.voyage[data-mode=command]')?.dataset.report==='mine' && x.screens().live.focus==='5-14'");
+
+    assert.match(await read("$('.hl-event').innerText"),/Now/i);
+    await tap('tab-now');
+    await wait("$('.voyage').dataset.report==='orbit'");
+    assert.equal(await read("f.orders.length"),1);
     await tap('tab-fleet');
     await frame('fleet');
     await tap('tab-home');
     await tap('Reports');
+    await wait(`!!$('[data-k="5-15"]')`);
+    await namesOnly();
     await tap('5-15');
     await wait("$('.voyage').dataset.report==='rig'");
     await patch("p.ore=4;p.fleet.status='away';p.fleet.locationId='2-82'");
@@ -123,16 +195,23 @@ async function run(site,w,h,mobile) {
     assert.equal(await read('f.orders.length'),1);
     await tap('Log');
     await wait("$('.hl-drawer')?.innerText.includes('Observation')");
+    await namesOnly();
     assert.doesNotMatch(await read("$('.hl-drawer').innerText"),/\b(proofs?|blocks?|receipts?|transactions?)\b/i);
     await tap('Close');
     await tap('Bridge menu');
+    await wait("!!$('.vy-stations')");
+    await namesOnly();
+    if (shots) writeFileSync(shots+'/vy-menu-'+w+'.jpg',await b.shot('jpeg',91));
     await tap('Standing priority');
     await tap('goal-fleet');
     assert.equal(await read("$('.voyage').dataset.report"),'orbit','emergency wins');
     await patch("p.planet.Planet.locationListStart='';p.planet.Planet.locationListCount='0';p.steps.get('5-14').underRaid=false");
     await wait("$('.voyage').dataset.report==='fleet'");
+    await help();
+    await wait("!!$('.guide-card')");
     await patch("wallet.active.playerId='1-501'; wallet.emit()");
     await wait("$('.voyage')?.dataset.mode==='watch'");
+    assert.equal(await read("!!$('.guide-card')"),false,'losing command dismisses action tips');
     assert.equal(await read("!!$('[data-k=recall]')"),false);
     assert.equal(await read('f.orders.length'),1);
     await read("x.navigate('/helion')");

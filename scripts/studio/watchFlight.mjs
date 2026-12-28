@@ -181,10 +181,11 @@ try {
     assert.equal(sightings[0].target.planetId, '2-42');
     await tap('[data-k=gw-hull-7]', true);
     await until(`$('.gw-design').textContent.includes('Your saved counter')`);
+    assert.match(await read(`$('.gw-design').textContent`), /Blueprint saved · Helion/);
     assert.equal(await read(`!!$('[data-k=gw-pack-plan]:enabled')`), false, 'Offered an identical counter');
     await tap('[data-k=gw-hull-10]', true);
     await until(`$('.gw-design h2')?.textContent === 'SAM Launcher'`);
-    assert.match(await read(`$('.gw-design').textContent`), /High Altitude Interceptor.*Air slot/);
+    assert.match(await read(`$('.gw-design').textContent`), /High Altitude Interceptor.*fires from Air/);
     assert.equal(await read(`!!$('[data-k=gw-pack-plan]:enabled')`), false, 'Offered an Air escort in a Land bay');
 
     await tap('[data-k=gw-hull-5]', true);
@@ -192,6 +193,8 @@ try {
     const pack = '[data-k=gw-pack-plan]';
     await until(`$('${pack}')?.getAttribute('aria-pressed') === 'false'`);
     assert.match(await read(`$('${pack}').textContent`), /High Altitude Interceptor/);
+    assert.match(await read(`$('.gw-pack').textContent`), /Saved · Helion/);
+    assert.doesNotMatch(await read(`$('.gw-pack').textContent`), /#\d+|\b2-42\b/);
     assert.equal(await read(`$('.gw-compare thead th:last-child').textContent`), 'High Altitude Interceptor');
     await tap('.gw-power summary', true);
     await tap('[data-k=gw-lower]', true);
@@ -247,9 +250,12 @@ try {
       await until(`!!$('.rf-open') && !$('.dc-debrief').closest('.modal').inert`);
       await tap('.rf-open', true);
       await until(`!!$('${proposal}') && !!$('.rf-card')`);
+      assert.match(await read(`$('.rf-plan').textContent`), /Saved · Helion/);
+      assert.doesNotMatch(await read(`$('.rf-panel').textContent`), /\b2-42\b|#\d+|\bslot\b/i);
+      assert.match(await read(`$('.rf-line').textContent`), /Air · Squall A/);
       assert.equal(await read(`$('${proposal}').getAttribute('aria-pressed')`), 'false');
       await tap('[data-k=rf-slot]', true);
-      await until(`$('.rf-card').textContent.includes('Air · slot 2')`);
+      await until(`$('.rf-card').textContent.includes('Air · Squall B')`);
       await tap('[data-k=rf-hull]', true);
       await until(`$('.rf-card .rf-pair').textContent.includes('Stealth Bomber')`);
     };
@@ -258,7 +264,7 @@ try {
       await until(`$('.rf-pair').textContent.includes('High Altitude Interceptor')`);
       assert.equal(await read(`$('${proposal}').getAttribute('aria-pressed')`), 'true');
       assert.match(await read(`$('.rf-card').textContent`),
-        /Air · slot 2.*Pursuit Fighter.*High Altitude Interceptor.*3 → 3.*65 W more/);
+        /Air · Squall B.*Pursuit Fighter.*High Altitude Interceptor.*3 → 3.*65 W more/);
     };
     // Simulate edits in another tab between reading the card and pressing
     // the button. Keep the dialog mounted to test its final click checks.
@@ -305,14 +311,14 @@ try {
     assert.deepEqual(await read('s.liveSetup'), { ...opening, units: changed });
     assert.deepEqual(await progress(), earned, 'Refit awarded a second pass or mark');
     const comparison = await read(`$('.rf-result').textContent`);
-    assert.match(comparison, /Air slot 2.*Pursuit Fighter.*Win.*High Altitude Interceptor.*Win/);
+    assert.match(comparison, /Air · Squall B.*Pursuit Fighter.*Win.*High Altitude Interceptor.*Win/);
     for (const r of [before, after]) assert.ok(comparison.includes(`Win · ${r.turns} turns · ${r.damage} shot damage · ${r.counters} counter damage`));
     await until(`!$('.dc-debrief').closest('.modal').inert`);
     await tap('.rf-yard', true);
     await until(`location.pathname.endsWith('/watch/maker/2-42') && !!$('.gw-return') && !!$('.gw-design h2')`);
     const recap = await read(`$('.gw-return').textContent`);
     for (const text of ['Passed', 'Pursuit Fighter vs Air', `${before.turns} turns`, 'Refit · Practice only',
-      'Slot 2 · 65 W more to build',
+      'Air escort · 65 W more to build',
       'Inspect High Altitude Interceptor', 'Scout again', 'Assess fleet']) {
       assert.ok(recap.includes(text), `Missing "${text}" in ${recap}`);
     }
@@ -342,7 +348,7 @@ try {
     assert.match(await read(`$('.gw-design').textContent`), /Your saved counter/);
     assert.equal(await journal(), saved);
     assert.deepEqual(await progress(), earned);
-    console.log('2-42 · Air slot 2 · Pursuit Fighter', before, '→ High Altitude Interceptor', after, '· original preserved, no extra marks.');
+    console.log('Helion · Air · Squall B · Pursuit Fighter', before, '→ High Altitude Interceptor', after, '· original preserved, no extra marks.');
     const reads = await read('scoutWorld.reads');
     for (const role of ['scout','captain']) {
       await tap('.gw-return a[href$="/watch/'+role+'/2-42"]',true);
@@ -375,7 +381,7 @@ try {
     assert.doesNotMatch(JSON.stringify(call), /Vega|refit|trip|survived|fighter|interceptor|counterDamage|turns/i);
     await read("Object.assign(scoutWorld,{height:382,owner:'1-75'})");
     await tap('[data-k=gw-scan]',true);
-    await until("$('.gw-summary')?.textContent.includes('1-75') && !$('.gw-notes')");
+    await until("$('.gw-summary')?.textContent.includes('382') && $('.gw-diff')?.textContent.includes('Owner') && !$('.gw-notes')");
     assert.equal(await read("!!$('.gw-last').textContent.trim() || !!$('[data-k=gw-why]').value"),false);
     assert.deepEqual(JSON.parse(await journal()).reports.map(r=>r.role),['captain','maker']);
     console.log('Private results reached both stations without auto-scanning. A Water scan prompted a manual escort request without practice details. New owner cleared the notes.');
@@ -389,7 +395,7 @@ try {
     await shot('refit-entry', '.rf-open');
     await tap('.rf-open', true);
     await until("!!$('.rf-panel') && document.activeElement === $('.rf-body')");
-    assert.match(await current(), /Land · slot 1.*SAM Launcher.*Mobile Artillery.*2 → 1/);
+    assert.match(await current(), /Land · Longshot A.*SAM Launcher.*Mobile Artillery.*2 → 1/);
     for (const modifiers of [8, 0]) {
       for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent',
         { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
@@ -406,7 +412,7 @@ try {
     await until("!!$('.rf-panel')");
     await sleep(340);
     await tap('[data-k=rf-slot]', true);
-    await until("$('.rf-card').textContent.includes('Land · slot 2')");
+    await until("$('.rf-card').textContent.includes('Land · Longshot B')");
     await tap('[data-k=rf-hull]', true);
     await until("$('.rf-card').textContent.includes('Tank')");
     const selected = await current();
@@ -441,7 +447,7 @@ try {
     expected.units[2].type = 9;
     assert.deepEqual(changed,expected, 'rematch changed another unit, seed or slot');
     assert.equal(await read("localStorage.getItem('structs.watch.flights.v1')"),flight);
-    assert.match(await read("$('.rf-result')?.textContent"),/SAM LauncherWin.*TankWin/);
+    assert.match(await read("$('.rf-result')?.textContent"),/Land · Longshot B.*SAM LauncherWin.*TankWin/);
     await until("!$('.dc-debrief').closest('.modal').inert");
     await shot('refit-review', '.rf-result');
     if (process.argv.includes('--yard')) {
@@ -449,7 +455,7 @@ try {
       await until("!!$('.gw-return') && !!$('.gw-design h2')");
       const recap = await read("$('.gw-return').textContent");
       console.log(recap);
-      assert.match(recap, /Passed.*SAM Launcher vs Air.*Refit · Practice only.*Slot 2 · .*OriginalSAM LauncherWin.*\d+ shot damage.*RefitTankWin.*0 shot damage.*Tank cannot reach Air/);
+      assert.match(recap, /Passed.*SAM Launcher vs Air.*Refit · Practice only.*Land escort · .*OriginalSAM LauncherWin.*\d+ shot damage.*RefitTankWin.*0 shot damage.*Tank cannot reach Air/);
       assert.equal(await read("$('.gw-design h2').textContent"),'SAM Launcher');
       assert.equal(await read("$('.gw-power[open] input')?.value"),'95');
       assert.equal(await read("$('.gw-return a').pathname"),'/watch/maker/land-9');

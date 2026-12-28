@@ -2,7 +2,7 @@
  * /sync responses and /messages pages. Pure (no DOM, no network) so the tests can feed
  * it recorded payloads. The client owns one ChatState and asks this module to fold
  * each response into it; the UI only reads. */
-import { extractPills, playerOfUser, localpart, serverOf, stripReplyFallback, stripReplyHtml, type Pill } from './format';
+import { extractPills, playerOfUser, localpart, serverOf, stripReplyFallback, stripReplyHtml, GUILD_WATCH, type Pill } from './format';
 
 export const TIMELINE_CAP = 500;
 
@@ -28,6 +28,8 @@ export interface Msg {
   pending?: boolean; failed?: string; txnId?: string;
   /** A lobby stamp ('wave', 'thanks'…) carried as `xyz.structs.stamp`; the body is its plain fallback. */
   stamp?: string;
+  /** Untrusted Matrix extension. Only the crew reader interprets these fields. */
+  guildWatch?: unknown;
   /** Pagination token reaching history older than this event (set on the first event of each page). */
   before?: string;
   /** A local-only card (help, whois…); never sent. */
@@ -325,6 +327,7 @@ function fillContent(m: Msg, c: any, msgtype: string | undefined) {
   m.media = undefined;
   const st = c['xyz.structs.stamp'];
   m.stamp = typeof st === 'string' && /^[a-z]{2,12}$/.test(st) ? st : undefined;
+  m.guildWatch = c[GUILD_WATCH];
   switch (msgtype) {
     case 'm.text': m.kind = 'text'; break;
     case 'm.emote': m.kind = 'emote'; break;
@@ -343,6 +346,7 @@ function fillContent(m: Msg, c: any, msgtype: string | undefined) {
 
 function toRedacted(m: Msg): Msg {
   m.kind = 'redacted'; m.body = ''; m.html = undefined; m.pills = []; m.media = undefined; m.replyTo = undefined;
+  m.guildWatch=undefined;
   m.rev++;
   return m;
 }

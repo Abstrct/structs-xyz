@@ -1,3 +1,5 @@
+import { displayName, reportText } from '../../game/helionNames';
+import { affiliation, distinct } from './names';
 import '../../styles/watch-log.css';
 import { withBase } from '../../core/base';
 import { h, toast } from '../../core/dom';
@@ -342,7 +344,7 @@ export function bridge(host: HTMLElement, page: Page, log: boolean) {
       text(more, (readingShift ? 'Newer' : 'Older') + ' · ' + Math.min(size - end, pageSize));
       const actors = new Set(filtered.flatMap(e => e.playerId ? [e.playerId] : []));
       text(totals, span + size + (size === 1 ? ' event' : ' events') + ' · ' +
-        (selected ? selected.name + ' · ' + person : actors.size + (actors.size === 1 ? ' commander' : ' commanders')));
+        (selected ? selected.name : actors.size + (actors.size === 1 ? ' commander' : ' commanders')));
       windows.forEach(([value], i) => {
         const button = catchup.children[i + 1];
         text(button.firstElementChild!, String(counts[value]));
@@ -380,11 +382,10 @@ export function bridge(host: HTMLElement, page: Page, log: boolean) {
       }
       const path = withBase(log ? e.path || '/intel/activity' : '/watch/log');
       if (el.getAttribute('href') !== path) el.setAttribute('href', path);
-      // An eight-hour shift contains only unseen records. Make similar
-      // actions distinguishable by block in this dense, chronological view.
+      // An eight-hour shift contains only unseen records. Keep seconds
+      // visible in the log for quick exchanges between the same pilots.
       text(el.children[1].children[0], e.title + (readingShift || seen.has(e.token) ? '' : ' · Unseen'));
-      const identity = log && !person && e.playerName && e.playerId !== e.playerName ? ' · ' + e.playerId : '';
-      text(el.children[1].children[1], e.detail + identity + ((readingShift || (person && e.at)) && e.height ? ' · #' + e.height : ''));
+      text(el.children[1].children[1], e.detail);
       const time = el.lastElementChild as HTMLTimeElement;
       const date = sourceWindow(e.at, now);
       if (newDay || time.dataset.at !== String(e.at) || time.dataset.window !== date ||
@@ -399,11 +400,11 @@ export function bridge(host: HTMLElement, page: Page, log: boolean) {
         if (readingShift) time.setAttribute('aria-label', 'Unseen · ' + time.title);
         else time.removeAttribute('aria-label');
         if (!log) time.dataset.gwAt = date === 'unclear' ? '0' : String(e.at);
-        text(time, !e.at ? time.title + (e.height ? '\n#' + e.height : '')
+        text(time, !e.at ? time.title
           : date === 'unclear' ? 'Clock ahead\n' + time.title
-          : readingShift ? iso.slice(5, 10) + '\n' + iso.slice(11, 16) + ' UTC'
+          : readingShift ? iso.slice(5, 10) + '\n' + iso.slice(11, 19) + ' UTC'
           : log ? (date === 'earlier' ? 'Before chart\n' : '') +
-            eventDay(e.at, now) + '\n' + iso.slice(11, 16) + ' UTC' : age(e.at, now));
+            eventDay(e.at, now) + '\n' + iso.slice(11, 19) + ' UTC' : age(e.at, now));
       }
       if (el !== before) feed.insertBefore(el, before);
       before = el.nextElementSibling;
@@ -422,7 +423,7 @@ export function bridge(host: HTMLElement, page: Page, log: boolean) {
   function connect() {
     if (document.hidden) return;
     const { mine, guild, key } = scope();
-    text(flag, (mine ? '' : 'Public · ') + store.guildName(guild));
+    text(flag, (mine ? '' : 'Public · ') + affiliation(guild));
     if (current === key && off) return;
     off?.();
     if (current !== key) {
@@ -436,7 +437,18 @@ export function bridge(host: HTMLElement, page: Page, log: boolean) {
     seen = visits(key);
     off = listenPulse(guild, rows => {
       clearTimeout(settle);
-      events = rows.map(e => ({ ...e, at: eventTime(e.at), token: visitId(e.id) }));
+      // Keep roster choices distinct across stations and reports. Tokens
+      // and player keys alone still select the actual receipt.
+      const pilots = new Map(rows.flatMap(e => e.playerId
+        ? [[e.playerId, displayName(e.playerName, 'Unknown pilot')] as const] : []));
+      const ids = [...pilots.keys()].sort();
+      distinct(ids.map(id => pilots.get(id)!)).forEach((name, i) => pilots.set(ids[i], name));
+      events = rows.map(e => {
+        const playerName = e.playerId && pilots.get(e.playerId);
+        const subject = e.subject && reportText(e.subject);
+        const detail = [playerName || affiliation(guild), subject].filter(Boolean).join(' · ');
+        return { ...e, playerName, subject, detail, at: eventTime(e.at), token: visitId(e.id) };
+      });
       // Feed and local history can arrive in either order. Only restore
       // an observed player, and never take focus from a reader.
       const waiting = document.activeElement === document.body ||

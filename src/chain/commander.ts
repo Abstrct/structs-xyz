@@ -2,6 +2,8 @@
  * battery (charge), whether the grid has them online, and ore sitting in the
  * hold where a raid can take it. Read from the LCD every few blocks. */
 import { lcd, big, num, type PlayerFull } from './lcd';
+import { displayName, worldName, machineName } from '../game/helionNames';
+import { typeOf } from '../data/catalogue';
 import { safeEach } from '../core/util';
 import { live } from './live';
 import { toast } from '../core/dom';
@@ -60,11 +62,11 @@ class Commander {
         if (e.type === 'EventRaid') {
           const r = d.eventRaidDetail || d;
           if (st.planetId && r.planetId === st.planetId && !['attackerDefeated', 'attackerRetreated', '1', '5'].includes(String(r.status))) {
-            this.alert('raid', 'Raid activity', `${st.name}’s planet ${r.planetId}`);
+            this.alert('raid', 'Raid activity', `Raid at ${worldName(st.planetId,undefined,st.id)}`);
           }
         } else if (e.type === 'EventAttack') {
           const a = d.eventAttackDetail || d;
-          if ((a.eventAttackShotDetail || []).some((x: { targetPlayerId?: string }) => x.targetPlayerId === st.id)) this.alert('attack', 'Under fire', `${a.attackerStructType || 'A struct'} attacked ${st.name}’s structs`);
+          if ((a.eventAttackShotDetail || []).some((x: { targetPlayerId?: string }) => x.targetPlayerId === st.id)) this.alert('attack', 'Under fire', `${typeOf(a.attackerStructType)?.defaultCosmeticName || machineName(a.attackerStructId,undefined,'A raider')} attacked ${st.name}’s forces`);
         } else if (e.type === 'EventOreTheft') {
           const t = d.eventOreTheftDetail || d;
           if (t.victimPlayerId === st.id) this.alert('theft', 'Ore stolen', `${t.amount} ore taken from ${st.name}`);
@@ -105,7 +107,7 @@ class Commander {
       if (this.id !== id) return;          // pinned someone else mid-read
       const lastAction = num(g.lastAction);
       this.state = {
-        id, name: p.Player.name || id, pfp: p.Player.pfpClientRenderAttributes, planetId: p.Player.planetId,
+        id, name: displayName(p.Player.name,'Watched pilot'), pfp: p.Player.pfpClientRenderAttributes, planetId: p.Player.planetId,
         charge: height - lastAction, lastAction,
         online: big(g.load) + big(g.structsLoad) <= big(g.capacity) + big(sub?.gridAttributes?.connectionCapacity),
         storedOre: num(g.ore),

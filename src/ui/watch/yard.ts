@@ -13,6 +13,7 @@ import { testStars, watchFlightLog, watchTrialFor } from '../../sim/trials';
 import { encodeBattle } from '../../sim/fleets';
 import { action, buttons, label, link, note, stamp, symbol } from './kit';
 import { heading, save } from './reports';
+import { contact } from './names';
 import { portrait } from './portrait';
 import { powerTest } from './power';
 import { supplyDesk } from './supply';
@@ -92,14 +93,15 @@ function testPartner(s: Sighting, hull: number, layer: Ambit) {
   const saved = proposal(trip, book);
   if (!saved) return;
   const t = typeOf(saved.hull), from = watchTrialFor(hull, layer).units[1].ambit;
-  if (saved.matched) return { panel: note('Blueprint saved · ' + planet + ' · #' + saved.planBlock +
+  const world = contact(s.target).world;
+  if (saved.matched) return { panel: note('Blueprint saved · ' + world +
     '. Your saved counter is selected. Pick another ' + AMBIT_NAME[from] + ' escort to compare on a test flight.') };
   if (!ambitsOf(t.possibleAmbit).includes(from) || !canHit(t, from, layer)) {
     const bay = watchTrialFor(t.id, layer).units[1].ambit;
-    return { panel: note('Saved ' + t.type + ' fires from ' + AMBIT_NAME[bay] + ' slots. Test it separately.') };
+    return { panel: note('Saved ' + t.type + ' fires from ' + AMBIT_NAME[bay] + '. Test it separately.') };
   }
   const read = lookup(trip, saved.key);
-  const hint = note('Try your saved hull in one slot after the battle.');
+  const hint = note('Try your saved hull after the battle.');
   hint.setAttribute('role', 'status');
   const toggle = action('Bring ' + t.type, 'pack-plan', () => {
     if (!read()) return changed();
@@ -108,7 +110,7 @@ function testPartner(s: Sighting, hull: number, layer: Ambit) {
     toggle.setAttribute('aria-pressed', String(on));
     toggle.textContent = (on ? '✓ Bringing ' : 'Bring ') + t.type;
     hint.textContent = on ? 'After the fight, choose Try a refit. Only this tab carries the plan.' :
-      'Try your saved hull in one slot after the battle.';
+      'Try your saved hull after the battle.';
   });
   let selected = false;
   toggle.setAttribute('aria-pressed', 'false');
@@ -120,7 +122,7 @@ function testPartner(s: Sighting, hull: number, layer: Ambit) {
     hint.focus();
   }
   const panel = h('section', { class: 'gw-pack', 'aria-label': 'Saved counter' },
-    h('div', { class: 'gw-row' }, portrait(saved.hull), label('Saved · ' + planet + ' · #' + saved.planBlock)),
+    h('div', { class: 'gw-row' }, portrait(saved.hull), label('Saved · ' + world)),
     toggle, hint, note('Target scan · ' + stamp(s.at)));
   return { panel, hull: saved.hull, take: () => {
     if (!selected) return;
@@ -130,8 +132,9 @@ function testPartner(s: Sighting, hull: number, layer: Ambit) {
   } };
 }
 
-function rounds(original: number, result: FlightResult) {
-  const { hull, slot, before, after, lostBefore, lostAfter, countersBefore, countersAfter } = result.refit!;
+function rounds(original: number, layer: Ambit, result: FlightResult) {
+  const { hull, before, after, lostBefore, lostAfter, countersBefore, countersAfter } = result.refit!;
+  const from = watchTrialFor(original, layer).units[1].ambit;
   const round = (id: number, battle: Pick<FlightResult, 'winner' | 'turns'>, lost: boolean, shots: number, counters: number) =>
     h('section', null, label(id === hull ? 'Refit' : 'Original'), portrait(id), h('b', null, typeOf(id).type),
       h('span', null, ({ you: 'Win', cpu: 'Loss', draw: 'Draw' })[battle.winner] + ' · ' + battle.turns + ' turns'),
@@ -139,7 +142,7 @@ function rounds(original: number, result: FlightResult) {
       h('strong', { class: lost ? 'lost' : '' }, lost ? 'Lost' : 'Survived'));
   const watts = (typeOf(hull).buildDraw - typeOf(original).buildDraw) / 1000;
   return h('div', null,
-    note('Slot ' + (slot + 1) + ' · ' + (!watts ? 'Same build power' : Math.abs(watts) + (watts > 0 ? ' W more to build' : ' W saved'))),
+    note(AMBIT_NAME[from] + ' escort · ' + (!watts ? 'Same build power' : Math.abs(watts) + (watts > 0 ? ' W more to build' : ' W saved'))),
     h('div', { class: 'gw-rounds' }, round(original, result, lostBefore, before, countersBefore),
       round(hull, result.refit!, lostAfter, after, countersAfter)));
 }
@@ -164,7 +167,7 @@ export function flightNotes(s: Sighting) {
     const text = !fit ? 'No flagship layer in this scan.' : fit.length ?
       'Weapon reach against this scan · ' + fit.map(id => typeOf(id).type).join(' and ') :
       'Neither tested hull covers this scan. Choose another counter.';
-    content.replaceChildren(note(text, !fit || !fit.length), rounds(trip.hull, result),
+    content.replaceChildren(note(text, !fit || !fit.length), rounds(trip.hull, trip.layer, result),
       note('Private practice results. Check your deployed escorts separately.'));
   };
   return box;
@@ -263,7 +266,7 @@ export function blueprint(host: HTMLElement, sight: Sighting | undefined,
         buttons(visit('flight', 'Test flight', '/sim/' + encodeBattle(watchTrialFor(id, layer))),
           visit('depot', 'Fleet Depot', '/economy/depot/hull-' + id)),
         supply.select(id, layer, others, swap, depot => {
-          const market = visit('depot', 'View listing · ' + depot, '/economy/depot/' + depot + '-hull-' + id, depot);
+          const market = visit('depot', 'View listing', '/economy/depot/' + depot + '-hull-' + id, depot);
           market.dataset.k = 'gw-listing';
           return market;
         }),
@@ -296,7 +299,7 @@ export function blueprint(host: HTMLElement, sight: Sighting | undefined,
       if (refit) {
         const { hull } = refit;
         const name = typeOf(hull).type;
-        recap.append(label('Refit · Practice only'), rounds(draft.hull, draft.result));
+        recap.append(label('Refit · Practice only'), rounds(draft.hull, draft.layer, draft.result));
         if (matches.includes(hull)) {
           recap.append(action('Inspect ' + name, 'inspect-refit', () => swap(hull)));
         } else {

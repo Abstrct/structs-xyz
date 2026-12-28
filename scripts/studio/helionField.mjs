@@ -2,7 +2,7 @@
  * The fixture has no signing key, no proof workers, and captures every order. */
 import {strict as assert} from 'node:assert';
 import {mkdirSync,writeFileSync} from 'node:fs';
-import {openBrowser,serveSite,sleep} from './cdp.mjs';
+import {openBrowser,serveSite,sleep,PAD_STUB,padPress} from './cdp.mjs';
 import {offline,setup,types} from './landfall.mjs';
 import {installTactics} from './bridgeFixture.mjs';
 
@@ -11,16 +11,23 @@ if (shots) mkdirSync(shots,{recursive:true});
 
 // Find a point on the mesh near its projected label, outside all DOM controls.
 // This probes the actual view. Selection still goes through mouse/touch events.
-function meshPoint(id) {
+async function meshPoint(id) {
   const world=window.__structs.screens().live.world;
   if (!world.pins.some(pin=>pin.id===id)) return;
+  // Threat reads can redraw the pad and shift its projection by a few
+  // pixels. Test an interior touch on the rendered surface rather than
+  // the first edge pixel of an object that is still being placed.
+  const {x:px,y:py}=world.project(id);
+  await new Promise(requestAnimationFrame);
   const p=world.project(id);
+  if (!p.visible || Math.hypot(p.x-px,p.y-py)>2) return;
   const stage=document.querySelector('.voyage .hl-world');
   if (!stage) return;
-  for (const dy of [-19,-10,-29,-40,-56,-77,-4,-99,-125,0,15,45]) {
+  const test=(x,y)=>document.elementFromPoint(x,y)===stage && world.pick(x,y)===id;
+  for (const dy of [-40,-29,-56,-19,-10,-77,-4,-99,-125,0,15,45]) {
     for (const dx of [0,-10,10,-22,22,-35,35,-54,54]) {
       const x=Math.round(p.x+dx),y=Math.round(p.y+dy);
-      if (document.elementFromPoint(x,y)===stage && world.pick(x,y)===id) return {x,y};
+      if (test(x,y) && test(x-3,y) && test(x+3,y) && test(x,y-3) && test(x,y+3)) return {x,y};
     }
   }
 }
@@ -58,7 +65,10 @@ async function run(site,w,h,mobile) {
   const useMeshes=!mobile || w===390;
   const pick=async id=>{
     if (!useMeshes) return tap('pin-'+id);
-    await press(await wait(`(${meshPoint})('${id}')`));
+    const point=await wait(`(${meshPoint})('${id}')`);
+    await press(point);
+    const touch=await read("window.lastFieldTap");
+    assert.equal(touch?.id,id,'3D touch changed before contact '+JSON.stringify({id,point,touch}));
   };
   let sent=0;
   const check=async ()=>{
@@ -70,11 +80,22 @@ async function run(site,w,h,mobile) {
     await sleep(420);
     if (shots) writeFileSync(shots+'/field-'+id+'-'+w+'.jpg',await b.shot('jpeg',91));
     await check();
+    const visible=await read("[...document.querySelectorAll('.voyage :is(.hf-hud,.hl-pin)')].map(x=>x.innerText).join(' ')");
+    assert.doesNotMatch(visible,/\b(?:[012459]-\d+|slot\s*\d+)\b/i,id+' shows internal identifiers');
     const clipped=await read(`[...document.querySelectorAll('.voyage :is(.hl-pin,nav button,[data-k^=commit-],[data-k^=order-])')].filter(el=>{
       const r=el.getBoundingClientRect();
       return r.width && (r.right>innerWidth+1 || r.left< -1 || r.top< -1 || r.bottom>innerHeight+1);
     }).map(el=>el.dataset.k)`);
     assert.deepEqual(clipped,[],w+' '+id+' outside viewport: '+clipped.join(', '));
+    const split=await read(`[...document.querySelectorAll('.voyage[data-field=unit] .hf-bar .hf-key>span:last-child')].filter(el=>{
+      const t=el.firstChild;
+      if (t?.nodeType!==3) return false;
+      const r=document.createRange();
+      return [...t.data.matchAll(/[A-Za-z]+/g)].some(m=>{
+        r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);return r.getClientRects().length>1;
+      });
+    }).map(el=>el.textContent)`);
+    assert.deepEqual(split,[],w+' '+id+' broke action names mid-word');
   };
   const verify=async (kind,name,expected)=>{
     await check();
@@ -90,10 +111,13 @@ async function run(site,w,h,mobile) {
     assert.equal(job.msgs.length,1);
     assert.equal(job.msgs[0].typeUrl,'/structs.structs.Msg'+name);
     for (const [key,value] of Object.entries(expected)) assert.deepEqual(job.msgs[0].value[key],value,key);
-    if (kind==='build') {
+    if (kind==='build' && expected.structTypeId===14) {
       await wait(`$('[data-k="pin-2-80:land:0"]')?.title.includes('Lasersword · Starting')`);
       assert.equal(await read("!!$('[data-k=commit-build]')"),false,'pad no longer accepts a second order');
       await frame('starting');
+    } else if (kind==='build') {
+      await wait("!!$('[data-k=cover-orders]') && !$('[data-k=commit-build]')");
+      await frame('escort-starting');
     }
     await patch('f.clear()');
     await sleep(450);
@@ -104,6 +128,11 @@ async function run(site,w,h,mobile) {
     await wait("!$('#boot') && !!$('.lf-guest')");
     await b.evaluate(`(${setup})(${JSON.stringify(types)}); (${installTactics})(); window.__structs.navigate('/live')`);
     await wait("!!$('.voyage[data-mode=command] [data-k=tab-home]')");
+    await b.evaluate(`document.addEventListener('pointerdown',e=>{
+      const {world,field}=window.__structs.screens().live;
+      window.lastFieldTap={x:e.clientX,y:e.clientY,id:world.pick(e.clientX,e.clientY),
+        on:e.target.className,mode:field?.phase};
+    },true)`);
     if (!mobile) await b.evaluate("window.__structs.engine.setQuality('high')");
     await tap('tab-home');
     await wait(`!!$('[data-k="pin-2-80:land:0"]')`);
@@ -138,10 +167,22 @@ async function run(site,w,h,mobile) {
     await frame('guard');
     await pick('5-1');
     await frame('guarded');
+    if (w===1360) {
+      await patch("for(const i of [5,6,8]) f.unit(i,{ambit:i===8?'land':'air',slot:i===8?0:i-4,online:true,status:7})");
+      await wait("!!$('[data-k=field-next]') && !!$('[data-k=commit-defend]')");
+      await tap('field-next');
+      await wait("!$('[data-k=pin-5-1]') && !$('[data-k=commit-defend]')");
+      await tap('field-prev');
+      await wait("!!$('[data-k=pin-5-1]') && !$('[data-k=commit-defend]')");
+      await patch("for(const i of [5,6,8]) {const g=f.p.structs.get('5-'+i);f.p.fleet[g.ambit][g.slot]='';f.p.structs.delete(g.id)}");
+      await wait("!$('[data-k=field-next]')");
+      await pick('5-1');
+      await wait("!!$('[data-k=commit-defend]')");
+    }
     assert.match(await read("$('.hf-info').textContent"),/Can intercept in Space.*Counters Space, Air/);
     await verify('defend','StructDefenseSet',{defenderStructId:'5-4',protectedStructId:'5-1'});
 
-    await patch("f.p.structs.get('5-1').defenders=['5-4']");
+    await patch("f.p.structs.get('5-1').defenders=['5-4'];f.p.structs.get('5-4').protectedStructIndex=1");
     await wait("!!$('[data-k=pin-5-1]')");
     await pick('5-1');
     await tap('order-move');
@@ -149,7 +190,10 @@ async function run(site,w,h,mobile) {
     const air=id=>read("window.__structs.screens().live.world.pool.get('"+id+"')?.air");
     for (const layer of ['water','land']) {
       const id='9-123:'+layer+':command';
+      // Wait for the open pad to actually become a projected hull. A
+      // fixed delay could sample the empty layer before the next frame.
       await pick(id);
+      await wait(`!!$('[data-k=commit-move]') && window.__structs.screens().live.world.pool.has('${id}')`);
       await frame('move-'+layer);
       assert.equal(await air(id),false,'grounded preview must have no jets');
       assert.equal(await air('5-1'),true,'the real ship has not moved');
@@ -157,6 +201,7 @@ async function run(site,w,h,mobile) {
       assert.equal(await read("$('[data-k=pin-5-1]').dataset.ambit"),'space');
     }
     await pick('9-123:air:command');
+    await wait("window.__structs.screens().live.world.pool.has('9-123:air:command')");
     await frame('move');
     assert.equal(await air('9-123:air:command'),true);
     await verify('move','StructMove',{structId:'5-1',locationType:'fleet',ambit:'air',slot:0});
@@ -172,8 +217,36 @@ async function run(site,w,h,mobile) {
       await pick('5-90');
       await wait("!!$('[data-k=commit-fire]')");
     };
+    if (w===1360) {
+      // Four identical escorts and a flagship require two pages. No
+      // single shot may remain armed for a ship outside the camera.
+      await patch(`const lead=f.foes.get('5-90'), fleet=window.__structs.store.fleets.get(lead.locationId);
+        for (let i=0;i<4;i++) {
+          const id='5-'+(91+i);
+          fleet.space[i]=id;
+          f.foes.set(id,{...lead,id,typeId:4,slot:i,health:3});
+        }`);
+      await target();
+      await wait("!!$('[data-k=field-next]')");
+      assert.match(await read("$('[data-k=pin-5-91]').textContent"),/Skylight A/);
+      await tap('field-next');
+      await wait("!$('[data-k=pin-5-90]') && !$('[data-k=commit-fire]')");
+      assert.match(await read("$('[data-k=pin-5-94]').textContent"),/Skylight D/);
+      await tap('pin-5-94');
+      await wait("!!$('[data-k=commit-fire]') && $('.hf-info h2').textContent.includes('Skylight D')");
+      await tap('field-prev');
+      await wait("!!$('[data-k=pin-5-90]') && !$('[data-k=commit-fire]')");
+      await check();
+      await tap('tab-home');
+      await patch(`const lead=f.foes.get('5-90'), fleet=window.__structs.store.fleets.get(lead.locationId);
+        fleet.space.fill('');
+        for(let i=0;i<4;i++) f.foes.delete('5-'+(91+i))`);
+    }
     await target();
     await frame('attack');
+    assert.match(await read("$('.hf-info h2').textContent"),/Lyra’s Spearpoint/);
+    assert.match(await read("$('.hf-info p').textContent"),/No interceptors · 1 can counter/);
+    assert.match(await read("$('[data-k=pin-5-1]').textContent"),/Your ship/);
     await verify('fire','StructAttack',{operatingStructId:'5-1',targetStructId:['5-90'],weaponSystem:'primaryWeapon'});
 
     // Change the remote hull without telling the HUD. The fresh scan on Fire
@@ -192,8 +265,180 @@ async function run(site,w,h,mobile) {
     await wait("!$('[data-k=commit-build]:enabled')");
     await frame('occupied');
     assert.equal(sent,4);
+    // A new miner has no guard. Borrow the flagship's escort or build one
+    // on the right layer. The guard order must stay a separate decision.
+    await patch(`f.home(false);
+      f.unit(14,{ambit:'land',slot:1,status:3,materialized:true});
+      f.p.structs.get('5-4').protectedStructIndex=1;
+      f.day(14,0,{attempt:'1',online:false,solvedToday:false,underRaid:false,hasOre:true,job:null,activationBlocker:'',submissionBlocker:'inactive'});
+      f.p.day.day='8'`);
+    await wait("!!$('[data-k=pin-5-14]')");
+    await pick('5-14');
+    await frame('mine');
+    await tap('order-cover');
+    await wait("!!$('[data-k=cover-build]')");
+    assert.ok(await read("!!$('[data-k=cover-yard]')"),'An exposed mine can compare ready stock against building');
+    await pick('5-4');
+    await frame('borrow');
+    assert.match(await read("$('.hf-info').innerText"),/Cannot intercept.*Leaves Spearpoint exposed\. Last interceptor/);
+    assert.match(await read("$('[data-k=pin-5-1]').textContent"),/At risk/);
+    assert.match(await read("$('[data-k=pin-5-4]').textContent"),/Last guard/);
+    if (w===390 || w===1360) {
+      // A new guard changes the consequences of borrowing the old one.
+      // It must never be possible to commit the earlier selection.
+      await patch(`f.unit(3,{ambit:'space',slot:1,materialized:true,status:7,online:true,protectedStructIndex:1});
+        f.p.structs.get('5-1').defenders.push('5-3')`);
+      await wait("!$('[data-k=commit-defend]')");
+      await pick('5-4');
+      await wait("$('.hf-info')?.innerText.includes('Leaves Spearpoint with 1 interceptor')");
+      await frame('spare');
+      assert.doesNotMatch(await read("$('[data-k=pin-5-1]').textContent"),/At risk/);
+      await patch("Object.assign(f.p.structs.get('5-3'),{status:3,online:false})");
+      await wait("!$('[data-k=commit-defend]')");
+      await check();
+      await tap('tab-fleet');
+      await pick('5-4');
+      await tap('order-guard');
+      await wait("!!$('[data-k=commit-clear]') && $('.hf-info').innerText.includes('Last interceptor')");
+      await frame('stand-down');
+      assert.match(await read("$('[data-k=pin-5-4]').textContent"),/Last guard/);
+      await pick('5-14');
+      await wait("!!$('[data-k=commit-defend]') && $('.hf-info').innerText.includes('Last interceptor')");
+      await patch("Object.assign(f.p.structs.get('5-3'),{status:7,online:true})");
+      await wait("!$('[data-k=commit-defend]') && $('.hf-info').innerText.includes('1 interceptor')");
+      await check();
+      await tap('tab-home');
+      await pick('5-14');
+      await tap('order-cover');
+    } else await tap('field-back');
+    await tap('cover-build');
+    await wait("!!$('[data-k=pin-escort-8]')");
+    await pick('escort-8');
+    await frame('escort-build');
+    assert.match(await read("$('.hf-info p').textContent"),/No counterfire/);
+    await tap('cover-drill');
+    await wait("!!$('[data-k=pin-drill-10]')");
+    await frame('drill');
+    if (w===1360) {
+      const at=k=>wait(`document.activeElement.dataset.k==='${k}'`);
+      await at('drill-air');
+      await b.evaluate(PAD_STUB+';window.dispatchEvent(new Event("gamepadconnected"))');
+      await padPress(b,'LEFT');
+      await wait("$('.hf-info').textContent.includes('Longshot vs Rolling Thunder')");
+      await padPress(b,'R');
+      await padPress(b,'R');
+      await at('drill-water');
+      await padPress(b,'DOWN');
+      await at('drill-land');
+      await wait("$('.hf-info').textContent.includes('Longshot vs Breakaway')");
+      for (const key of ['ArrowRight','ArrowUp']) {
+        for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent',{type,key,code:key});
+      }
+      await at('drill-air');
+      await wait("$('.hf-info').textContent.includes('Archer vs Rolling Thunder')");
+      await padPress(b,'B');
+      await at('cover-drill');
+      await padPress(b,'A');
+      await at('drill-air');
+      await check();
+    }
+    await pick('drill-10');
+    await wait("$('.hf-info').textContent.includes('Longshot vs Rolling Thunder')");
+    assert.match(await read("$('.hf-info p').textContent"),/Can intercept and fire back/);
+    await frame('drill-counter');
+    for (const a of ['land','water','space','air']) {
+      await tap('drill-'+a);
+      await wait(`$('[data-k=drill-${a}]')?.getAttribute('aria-pressed')==='true'`);
+      assert.equal(await read("!!$('[data-k^=commit-]')"),false);
+      assert.equal(await read("$('.hf-info').textContent.includes('fire back')"),['space','air'].includes(a));
+      await check();
+    }
+    await tap('field-back');
+    await wait("!!$('[data-k=commit-build]:enabled')");
+    assert.match(await read("$('.hf-info').textContent"),/Archer/);
+    await verify('build','StructBuildInitiate',{playerId:'1-340',structTypeId:8,operatingAmbit:'land',slot:0});
+    await patch("f.unit(8,{ambit:'land',slot:0,status:1,materialized:true,built:false,blockStartBuild:995})");
+    await wait("!!$('[data-k=pin-5-8]')");
+    await pick('5-8');
+    await frame('escort-building');
+    assert.match(await read("$('.hf-info h2').textContent"),/under construction/);
+    if (!mobile) {
+      await patch("Object.assign(f.p.structs.get('5-8'),{built:true,status:3})");
+      await wait("!$('[data-k=cover-orders]')");
+      await pick('5-8');
+      await frame('escort-offline');
+      await verify('on','StructActivate',{structId:'5-8'});
+    }
+    await patch("Object.assign(f.p.structs.get('5-8'),{built:true,online:true,status:7})");
+    await wait("$('[data-k=pin-5-8]')?.textContent.includes('Intercept')");
+    await check();
+    assert.equal(await read("!!$('[data-k=commit-defend]')"),false,'a new hull cannot inherit a pending tap');
+    await pick('5-8');
+    await frame('assign');
+    assert.match(await read("$('.hf-info').textContent"),/Can intercept in Land/);
+    const aim=await read("(()=>{const {frames,intercept}=window.__structs.screens().live.world.board.link();return {intercept,frames:frames.map(({id,side})=>({id,side}))}})()");
+    assert.equal(aim.intercept,true);
+    assert.equal(aim.frames.find(s=>s.side==='ally').id,'5-14','shield appears on the mine');
+    await verify('defend','StructDefenseSet',{defenderStructId:'5-8',protectedStructId:'5-14'});
+    await patch("f.p.structs.get('5-14').defenders=['5-8'];f.p.structs.get('5-8').protectedStructIndex=14");
+    await wait("!!$('[data-k=cover-done]')");
+    await frame('covered');
+    assert.equal(await read("!!$('[data-k=cover-yard]')"),false,'A healthy posted guard needs no replacement prompt');
+    assert.match(await read("$('.hf-info').textContent"),/Archer can intercept in Land/);
+    if (w===1360) {
+      // Grid events can change owner readiness without changing either hull or readAt.
+      await read(`(()=>{const p=f.p; f.savedLoad=p.load;
+        f.patchLoad=value=>window.__structs.empire.applyGrass({kind:'grid',objectId:p.playerId,category:'load',
+          data:{value_p:String(value),value_old_p:String(p.load)}});
+        f.patchLoad(p.capacity+p.connectionCapacity-p.structsLoad+1n)})()`);
+      await wait("$('.hf-info h2')?.textContent==='Grid offline'");
+      assert.match(await read("$('[data-k=pin-5-8]').textContent"),/Assigned/);
+      assert.doesNotMatch(await read("$('[data-k=pin-5-14]').textContent"),/Covered/);
+      assert.equal(await read("window.__structs.screens().live.world.board.link().intercept"),false);
+      await tap('cover-done');
+      await wait("$('.hf-info p')?.textContent.includes('Grid offline')");
+      assert.doesNotMatch(await read("$('.hf-info p').textContent"),/1 interceptor/);
+      await tap('order-cover');
+      await wait("$('.hf-info h2')?.textContent==='Grid offline'");
+      await read("(()=>{f.p.readAt=Date.now()-70000;window.__structs.empire.emit()})()");
+      await wait("$('.hf-info h2')?.textContent==='Checking guards'");
+      assert.doesNotMatch(await read("$('.hf-info').textContent"),/Restore power|intercept/);
+      // Exact capacity is still powered. The existing post resumes without another order.
+      await patch("f.patchLoad(f.p.load-1n)");
+      await wait("$('.hf-info')?.textContent.includes('Archer can intercept in Land')");
+      await check();
+      await patch("f.patchLoad(f.savedLoad)");
+      await patch("f.p.structs.get('5-8').protectedStructIndex=1");
+      await wait("!!$('[data-k=cover-yard]') && !$('[data-k=pin-5-8]')");
+      assert.match(await read("$('[data-k=pin-5-14]').innerText"),/Exposed/i);
+      await patch("f.p.structs.get('5-8').protectedStructIndex=14");
+      await wait("!!$('[data-k=cover-done]') && !$('[data-k=cover-yard]')");
+    }
+    await tap('cover-done');
+    await wait("!!$('[data-k=order-cover]')");
+    assert.match(await read("$('.hf-info h2').textContent"),/Lasersword/);
+    assert.match(await read("$('.hf-info p').textContent"),/1 interceptor/);
+    await wait("!!$('[data-k=order-step]')");
+    await frame('back-to-mine');
+    await patch("Object.assign(f.p.structs.get('5-8'),{health:0,destroyed:true,status:39})");
+    await wait("$('.hf-info p').textContent.includes('No interceptors')");
+    await tap('order-cover');
+    await wait("!!$('[data-k=cover-build]') && !$('[data-k=pin-5-8]')");
+    await frame('lost-guard');
+    assert.ok(await read("!!$('[data-k=cover-yard]')"),'Losing the escort brings the comparison back');
+    assert.match(await read("$('[data-k=pin-5-14]').textContent"),/Exposed/);
+    await tap('cover-build');
+    await pick('escort-8');
+    await wait("!!$('[data-k=commit-build]:enabled')");
+    await tap('cover-drill');
+    await wait("!!$('[data-k=pin-drill-10]')");
+    await patch("f.unit(10,{ambit:'land',slot:1,status:3,materialized:true})");
+    await wait("!$('[data-k=pin-drill-10]') && !$('.confirm-back')");
+    await wait("!$('[data-k=commit-build]')");
+    await frame('berth-changed');
+    assert.equal(sent,mobile?6:7);
     assert.deepEqual(b.problems,[]);
-    console.log(w+' × '+h+' · '+(useMeshes?'3D picking':'pin picking')+', build, guard, move, attack, cancel and changed world passed');
+    console.log(w+' × '+h+' · '+(useMeshes?'3D picking':'pin picking')+', build, guard, move, attack, cover, loss and changed berth passed');
   } catch(error) {
     if (shots) writeFileSync(shots+'/field-error-'+w+'.jpg',await b.shot('jpeg',91));
     console.error(w+' × '+h,await read('document.body.innerText.slice(-800)'),b.problems);
@@ -204,5 +449,6 @@ async function run(site,w,h,mobile) {
 const site=await serveSite();
 try {
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(new URL(site.base).hostname));
-  for (const view of [[1360,820,false],[390,844,true],[844,390,true],[320,568,true]]) await run(site,...view);
+  const views=[[1360,820,false],[390,844,true],[844,390,true],[320,568,true]];
+  for (const view of process.argv.includes('--repeat-touch')?Array(3).fill(views[1]):views) await run(site,...view);
 } finally {await site.close();}

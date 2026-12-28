@@ -12,14 +12,15 @@ export interface FieldPiece {
   id:string; label:string; value:string; typeId?:number; health?:number; ambit?:string;
   built?:boolean; online?:boolean; hidden?:boolean;
   side?:'own'|'ally'|'target';
-  state?:'open'|'blocked'|'selected'|'ready'|'locked'|'preview';
-  intercept?:boolean; guards?:string[]; counters?:string[];
+  state?:'open'|'blocked'|'selected'|'ready'|'locked'|'preview'|'critical'|'risk';
+  intercept?:boolean; guards?:string[]; counters?:string[]; exposed?:boolean; forecast?:string; cannon?:boolean;
 }
 export interface FieldView {
   kind:'planet'|'fleet'|'guard'|'attack'|'raid';
   planet:string;
   lead?:FieldPiece;
   pieces:FieldPiece[];
+  destination?:string;
 }
 
 const {min,max,cos,sin} = Math;
@@ -32,6 +33,7 @@ function signal() {
     uniforms:{
       tint:{value:new THREE.Color()}, time:{value:0}, intensity:{value:0},
       mode:{value:0}, focus:{value:0}, layer:{value:0},
+      reach:{value:0}, cover:{value:0},
     },
     vertexShader:`
       varying vec2 p;
@@ -42,7 +44,7 @@ function signal() {
     fragmentShader:`
       varying vec2 p;
       uniform vec3 tint;
-      uniform float time, intensity, mode, focus, layer;
+      uniform float time, intensity, mode, focus, layer, reach, cover;
       void main(){
         float r = length(p);
         float w = max(.007,fwidth(r));
@@ -93,12 +95,39 @@ function signal() {
           fill = .9*(1.-smoothstep(.56,.84,d));
         } else {
           float arc = smoothstep(.32,.45,cos(4.*a+3.14));
-          light = arc*(1.-smoothstep(.018,.018+w,abs(r-.9)));
+          light = reach==0. ? arc*(1.-smoothstep(.018,.018+w,abs(r-.9))) : 0.;
           fill = 0.;
         }
         float k = light * intensity;
         vec3 col = mix(vec3(.009,.045,.097),tint*(1.5+focus*.8),min(1.,k));
         gl_FragColor = vec4(col,clamp(fill+k,0.,1.));
+        // Square sights when exposed, a broken halo beyond range.
+        if (reach>1.5) {
+          // The open sight stays lighter than a committed lock.
+          vec2 q=abs(p);
+          float d=max(q.x-.76,q.y-.55);
+          if (min(q.x-.21,q.y)>.365 && d<=0. && d> -max(.019,1.6*w))
+            gl_FragColor=vec4(1.7,.21,.05,.78+.22*focus);
+        } else if (reach>0.) {
+          vec2 q=abs(p);
+          float d=max(q.x-.77,q.y-.62);
+          if (min(q.x-.1,q.y)>.32 && d<=0. && d>(mode==1.?-.105:-.065))
+            gl_FragColor=vec4(1.35,.025,.04,1.);
+        } else if (reach<0. && abs(r-.88)<.045 && cos(12.*a)>.1) {
+          gl_FragColor=vec4(.25,.94,1.,1.);
+        }
+        // A split amber shield previews a friendly loss of cover.
+        // Reserve the square sights above for weapon reach.
+        if (cover!=0.) {
+          vec2 q=vec2(abs(p.x),p.y-.69);
+          if (cover>1.5) q=vec2(abs(p.x),p.y-.51)*1.84;
+          float d=max(max(q.x-.23,q.y-.22),.62*q.x-.26-q.y);
+          if (d<0.) {
+            float split=abs(p.x-.24*q.y+.04*sign(q.y));
+            gl_FragColor=cover<0. ? (d>-.046 || split<.026 ? vec4(1.5,.58,.1,1.) : vec4(.18,.046,.0,1.))
+              : (d<-.06 ? vec4(.0,.1,.15,1.) : vec4(.15,1.3,1.7,1.));
+          }
+        }
       }`,
   });
 }
@@ -120,11 +149,16 @@ export class Pad {
     this.lit=0;
     const {state,side}=piece;
     const enemy=side==='target';
-    const color=state==='blocked'?0x73859d : state==='preview'||state==='selected'?0xffbd6a : enemy?ember:ice;
+    const color=state==='blocked'?0x73859d : state==='preview'||state==='selected'||state==='risk'?0xffbd6a : enemy||state==='critical'?ember:ice;
     for (const m of [this.lamp,this.icon]) m.material.uniforms.tint.value.set(color);
     this.frame=hull && {id:piece.id,side:side || 'own',typeId:piece.typeId!,health:piece.health ?? 0,
       root:hull.root,height:0,center:0,selected:state==='locked'};
     this.icon.material.uniforms.mode.value=hull || state==='blocked'?2:1;
+    this.icon.material.depthTest=!piece.forecast;
+    this.icon.renderOrder=piece.forecast?4:0;
+    this.icon.material.uniforms.reach.value=piece.forecast && state==='ready'?2:piece.exposed==null?0:piece.exposed?1:-1;
+    this.icon.material.uniforms.cover.value=state==='risk'?-1:piece.forecast && piece.guards?.length?2:
+      piece.intercept && (state==='open' || piece.typeId===1 && side!=='ally')?1:0;
     this.lamp.material.uniforms.layer.value=1+AMBITS.findIndex(a=>a===piece.ambit);
     this.lamp.rotation.x=floor ? -Math.PI/2 : piece.ambit==='space' ? -.69 : piece.ambit==='water' ? -1.36 : -1.12;
   }
@@ -133,7 +167,7 @@ export class Pad {
     const hot=hover===piece.id;
     const blocked=piece.state==='blocked';
     const selected=['selected','preview','locked'].includes(piece.state || '');
-    const aim=hot || selected ? 1 : 0;
+    const aim=hot || selected || piece.state==='risk' ? 1 : 0;
     this.lit=still?aim:this.lit+(aim-this.lit)*(1-Math.exp(-dt*16));
     const pulse=.5+.5*cos(2.8*t);
     const idle=blocked ? .24 : !hull ? .82 : piece.state==='ready' ? .56 : this.floor ? .34 : .47;
@@ -302,7 +336,7 @@ export class VoyageField {
     const kind=this.view?.kind, lead=this.slots[0]?.frame;
     if ((kind!=='attack' && kind!=='guard') || !this.view?.lead || !lead) return;
     const cards=this.slots.slice(1,this.active).filter(s=>s.frame && s.piece.state!=='blocked');
-    const over=cards.find(s=>s.piece.id===this.hover);
+    const over=cards.find(s=>s.piece.id===this.hover && (kind!=='guard' || s.piece.side!=='target'));
     const active=cards.filter(s=>s.piece.state==='locked'||s.piece.state==='selected');
     if (over && !active.includes(over)) active.unshift(over);
     const targets=active.map(s=>{ s.frame!.selected=true; return s.frame!; });
@@ -313,7 +347,7 @@ export class VoyageField {
     };
   }
   update(camera:THREE.Camera,t:number,dt:number,still:boolean) {
-    this.raid?.draw(t,still);
+    this.raid?.draw(t,still,camera);
     for (let i=0;i<this.active;i++) this.slots[i].update(camera,this.hover,t,dt,still);
   }
 }

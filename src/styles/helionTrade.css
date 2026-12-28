@@ -1,0 +1,68 @@
+/* A compact station over the world. The desktop trade shell stays unloaded. */
+.trade-station { --line:#8abddd4a; overflow-wrap:anywhere }
+.trade-station :is(.trade-power,.trade-balance,.eco-item,.offer,.eco-form,.eco-labeled) {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px
+}
+.trade-station :is(.trade-balance,.eco-item,.offer) {
+  background:linear-gradient(140deg,#162d42dd,#081729); border:1px solid var(--line); border-radius:12px; padding:14px
+}
+.trade-station .trade-balance { border-left:3px solid #85f3d8 }
+.trade-station :is(.trade-balance strong,.eco-big) { font:900 25px var(--font-chrome); color:#9ef3df }
+.helion .hl-drawer .trade-station :is(.hl-tag,p,.input) { margin:0 }
+.trade-station :is(.trade-tabs,.trade-tools,.eco-form-grid) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.trade-station .trade-tools { margin-top:18px }
+.helion .trade-station .btn {
+  display:block; min-height:44px; padding:7px 10px; border:1px solid var(--line); border-radius:8px;
+  background:#101e32; color:#cce9ff; text-align:center; font:800 14px/1.2 var(--font-chrome); white-space:normal
+}
+.helion .trade-station .btn.solid:not(.dct-x) { background:#ffbc72; color:#091728 }
+.helion .trade-station .btn.danger { color:#ffc9bf; border-color:#d47d7866 }
+.helion .trade-station .btn:is(:hover,:focus-visible) { border-color:#fff }
+.helion .trade-station .btn:disabled { opacity:.5 }
+.trade-station :is(.eco-item,.offer) .btn { width:100% }
+.trade-station :is(.spread,.dct-stats,.eco-field,.eco-big) { display:flex; align-items:center; gap:8px }
+.trade-station .spread { justify-content:space-between }
+.trade-station .dct-stats { flex-wrap:wrap }
+.trade-station :is(.t-tiny,.eco-unit,.dct-stats) { font-size:14px; line-height:1.35; color:#c1d7eb }
+.trade-station :is(.dct-stats,.eco-big) svg { vertical-align:middle; margin-right:4px }
+.trade-station .eco-preview { color:#9ef3df; font-size:16px }
+.trade-station :is(.warn,.enemy) { color:#ffbc72 }
+.trade-station .eco-disclose:not(.on) { display:none }
+.trade-station .fd :is(.fd-cards,.fd-detail,.fd-head) { grid-template-columns:minmax(0,1fr) }
+.trade-station .fd .fd-head { min-height:96px; padding:12px }
+.trade-station .fd .fd-yard { width:100% }
+.trade-station .fd-arrival {
+  display:grid; grid-template-columns:25% minmax(0,1fr); align-items:center; gap:5px 12px;
+  width:100%; margin-bottom:12px; border:1px solid #85f3d86b; border-radius:12px;
+  padding:12px; background:linear-gradient(120deg,#133946,#102134); text-align:left; color:#effaff;
+}
+.fd-arrival .fd-art { grid-row:1/4; height:74px; overflow:hidden }
+.fd-arrival img { width:100%; height:100%; object-fit:contain; transform:scale(1.5) }
+.fd-arrival .hl-tag { color:#85f3d8 }
+.fd-arrival b { font:800 19px var(--font-chrome) }
+.fd-arrival small { font-size:14px; color:#c1d7eb }
+.fd-arrival:is(:hover,:focus-visible) { border-color:#fff }
+.trade-station .fd .fd-group { font-size:13px; gap:3px }
+.trade-station .fd :is(.fd-card,.fd-plan) { display:grid; grid-template-columns:32% minmax(0,1fr); align-items:center; text-align:left; gap:6px; padding:10px }
+.trade-station .fd .fd-art { grid-column:1; grid-row:1/4; height:88px; mask-image:none }
+.trade-station .fd .fd-card strong { margin:0 }
+.trade-station .fd .fd-bid { color:var(--aqua); font-size:14px }
+.trade-station .fd .fd-card:has(.fd-bid,.hl-tag) .fd-art { grid-row:1/5 }
+.trade-station .fd .fd-plan .fd-note { grid-column:2 }
+.trade-station .fd :is(.fd-watch,.fd-buyers) { display:grid; gap:8px; min-width:0 }
+.trade-station .fd .fd-watch { padding:12px; background:#162d42; border-left:3px solid var(--aqua) }
+.trade-station .fd .fd-buyers .btn { text-align:left }
+.trade-station .trade-balance[data-short=true] { border-color:#ffa95f99 }
+.trade-station .trade-balance[data-short=true] strong { color:#ffbc72 }
+.trade-station .eco-field .input { min-width:0 }
+.trade-station .eco-unit { flex:none; white-space:nowrap }
+.trade-station .trade-tabs:has(>:nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.helion .trade-station .trade-tabs .btn { padding:6px; letter-spacing:.02em }
+.trade-station .supply-pool { display:flex; height:9px; border-radius:6px; overflow:hidden; background:#92ebd7 }
+.trade-station .supply-pool i { background:#f9b46c }
+.trade-station .supply-pool i+i { background:#81a7c7 }
+.trade-station .supply-test { display:grid; gap:6px; padding:12px; background:#233c5559; border-left:3px solid #8ae0de }
+.trade-station .supplier .eco-item { gap:5px }
+.trade-station .supplier [data-affected=true] { border-color:#ffbf7999 }
+.trade-station .supplier [data-affected=true] .spread b:last-child { color:#ffbc72 }
+.helion .hl-drawer .trade-station p.warn { color:#ffcd94 }

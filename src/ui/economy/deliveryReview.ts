@@ -1,17 +1,20 @@
 import { lcd, type Grid, type RawAllocation, type RawProvider, type RawSubstation } from '../../chain/lcd';
 import type { Msg } from '../../wallet/encode';
 import { txq } from '../../wallet/queue';
-import { agreementProblems, decOf, termsOf } from '../../game/economy';
-import { eco, getJson, stationRow, type Mine, type ProviderRow, type SubRow } from './data';
+import { agreementProblems, big0, decOf, termsOf } from '../../game/economy';
+import { agreementRow, eco, getJson, providerRow, stationRow, type AgreementRow, type AllocRow, type Mine,
+  type ProviderRow, type RawAgreement, type RawProviderFull, type SubRow } from './data';
+import { earlyReturn, exitRoute } from './rentalExit';
 import type { EcoCtx } from './kit';
 
 // The signing key is a hard ceiling. Object standing can come from ownership,
 // a direct grant, or the player's current rank. No destination grant is needed.
 async function authority(me: Pick<Mine, 'address'|'playerId'>, id: string, owner: string, bit: number) {
   const key = await lcd.address(me.address);
-  const mask = bit === 2048 ? bit : bit | 16;
+  const mask = bit === 2048 || bit === 4 ? bit : bit | 16;
   if (key.address !== me.address || key.playerId !== me.playerId || (BigInt(key.permissions) & BigInt(mask)) !== BigInt(mask))
-    throw Error(bit === 2048 ? 'Choose a key that can connect this allocation.' : 'Choose a key that can pay for this offer.');
+    throw Error(bit === 4 ? 'You need permission to end this rental.' :
+      bit === 2048 ? 'Choose a key that can connect this allocation.' : 'Choose a key that can pay for this offer.');
   if (!bit || owner === me.playerId || (owner.startsWith('0-') && (await lcd.guild(owner)).owner === me.playerId)) return;
   const grant = id + '@' + me.playerId;
   const { permissionRecord: r } = await lcd.entity<{ permissionRecord?: { permissionId: string; value: string } }>('permission', grant);
@@ -40,7 +43,9 @@ const messages = (msgs:Msg[], address:string) => JSON.stringify(msgs.map(m=>({
 })));
 export interface DeliveryReview {
   kind:'delivery'; player:string; address:string; home:string; msgs:string;
-  target:Station; receiving?:Station; terms:string;
+  target:Station; receiving?:Station; terms:string; grid?:string;
+  exit?:{provider:string; feed:string; height:number; at:number; grid?:string};
+  call?:string;
 }
 async function checkStation(s: Station) {
   const { Substation: sub, gridAttributes } = await lcd.entity<{ Substation: RawSubstation; gridAttributes?: Grid }>('substation', s.id);
@@ -50,27 +55,109 @@ async function checkStation(s: Station) {
   return fresh;
 }
 
-function checkPending(me: Mine) {
+function checkPending(me: Pilot) {
   if (txq.active.some(job => job.playerId === me.playerId && job.msgs.some(m => /Msg(Agreement|SubstationAllocation|Allocation)/.test(m.typeUrl))))
     throw Error('Another power order is in progress.');
+}
+
+// The allocation directory can lag its individual record. A rejected
+// route stays unavailable across drawers until an explicit read matches.
+type Pilot=Pick<Mine,'address'|'playerId'>;
+// Only this signed-in tab can vouch for a live guild call. Persist neither
+// its room nor its messages. A reload or a change of signer fails closed.
+const calls=new Map<string,(order:DeliveryReview)=>Promise<boolean>>();
+const held=new Map<string,symbol>();
+const routeKey=(me:Pilot,id:string)=>[me.playerId,me.address,id].join('/');
+const connect='/structs.structs.MsgSubstationAllocationConnect';
+export const routeTerms=(f:AllocRow)=>[f.controller,f.sourceObjectId,f.power].join('/');
+export function routeHeld(me:Pilot,f:AllocRow) {
+  return !f.destinationId && (held.has(routeKey(me,f.id)) || txq.active.some(j=>j.playerId===me.playerId &&
+    j.msgs.some(m=>m.typeUrl===connect && m.value.allocationId===f.id)));
+}
+function hold(me:Pilot,id:string) {
+  held.set(routeKey(me,id),Symbol());
+}
+txq.onSettled(job=>{
+  const r=job.review;
+  if (r?.kind==='delivery' && r.call) calls.delete(r.call);
+  if (r?.kind==='delivery' && job.status!=='cancelled') {
+    for (const m of job.msgs) if (m.typeUrl===connect)
+      hold({address:r.address,playerId:r.player},String(m.value.allocationId));
+  }
+});
+async function checkIdle(me:Pilot,id:string,terms:string,destination?:string) {
+  const { Allocation: f, gridAttributes }=await lcd.entity<{ Allocation: RawAllocation; gridAttributes: Grid }>('allocation',id);
+  if (f?.id!==id || f.destinationId || f.sourceObjectId===destination ||
+      [f.controller,f.sourceObjectId,gridAttributes?.power].join('/')!==terms)
+    throw Error('Feed changed. Check its route again.');
+  await authority(me,id,f.controller,2048);
+}
+export async function recheckRoutes(me:Pilot,feeds:AllocRow[]) {
+  for (const f of feeds) {
+    const key=routeKey(me,f.id),marker=held.get(key);
+    if (!marker || f.destinationId || f.controller!==me.playerId) continue;
+    try {
+      await checkIdle(me,f.id,routeTerms(f));
+      if (held.get(key)===marker) held.delete(key);
+    } catch { /* A failed read does not prove availability. */ }
+  }
+}
+
+const end='/structs.structs.MsgAgreementClose';
+const gridTerms=(g:Mine['grid'])=>[g.capacity,g.load,g.structsLoad].join('/');
+
+// A power forecast goes stale if machinery comes online, even when the
+// station and its supplier have not changed at all.
+async function checkDraw(player:string,grid:Grid|undefined,expected:string|undefined) {
+  const diversity=grid?.capacity!=='0' ? await lcd.diversity(player) : null;
+  const usable=grid?.capacity==='0' ? '0' :
+    diversity?.infusionInventoryComplete && diversity.stored?.ownerId===player && diversity.storedCapacity===grid?.capacity
+      ? diversity.usablePrimaryCapacity : undefined;
+  if (!usable || expected!==[usable,grid?.load,grid?.structsLoad].join('/'))
+    throw Error('Your power changed. Check the new share before sending the order.');
+}
+
+// MsgAgreementClose has no minimum refund field. Authorize the displayed
+// service terms briefly, with the amount explicitly estimated at settlement.
+async function exitReady(r:DeliveryReview,id:string,source:SubRow,receiver:SubRow|null,grid?:Grid) {
+  const x=r.exit;
+  if (!x || !r.terms || !Number.isSafeInteger(x.height) || x.height<=0 || !Number.isSafeInteger(x.at) || x.at>Date.now()) return false;
+  const home=receiver?.id===r.home;
+  const [{Agreement},{Provider,gridAttributes},{Allocation,gridAttributes:power},tip]=await Promise.all([
+    lcd.entity<{Agreement:RawAgreement}>('agreement',id),
+    lcd.entity<{Provider:RawProviderFull; gridAttributes:Grid}>('provider',x.provider),
+    lcd.entity<{Allocation:RawAllocation; gridAttributes:Grid}>('allocation',x.feed),
+    lcd.latestHeight(),
+    home && checkDraw(r.player,grid,x.grid),
+    authority({address:r.address,playerId:r.player},id,r.player,4),
+  ]);
+  if (!Agreement || !Provider || !Allocation || !gridAttributes || !power?.power) return false;
+  const a=agreementRow(Agreement),p=providerRow(Provider,gridAttributes);
+  const feed={...Allocation,creator:'',power:big0(power.power)};
+  if (a.id!==id || p.id!==x.provider || feed.id!==x.feed ||
+      exitRoute(r.player,a,p,feed,source,receiver || undefined)!==r.terms)
+    throw Error('Rental or route changed. Refresh before ending delivery.');
+  if (!Number.isSafeInteger(tip.height) || tip.height<x.height || tip.height-x.height>20 ||
+      Date.now()-x.at>45_000 || BigInt(tip.height+1)>=a.endBlock || !earlyReturn(p,a,BigInt(tip.height)))
+    throw Error('Return estimate expired. Check the rental again.');
+  return true;
 }
 
 export async function deliveryReady(r:DeliveryReview, msgs:Msg[]) {
   if (!msgs.length || r.msgs!==messages(msgs,r.address)) return false;
   const me={address:r.address,playerId:r.player};
   const last=msgs[msgs.length-1];
-  const [dest,{Player}] = await Promise.all([checkStation(r.target),lcd.player(r.player),
+  const [dest,{Player,gridAttributes},receiving] = await Promise.all([checkStation(r.target),lcd.player(r.player),
     r.receiving ? checkStation(r.receiving) : null]);
   if (Player.id!==r.player || (Player.substationId || '')!==r.home) throw Error('Station changed. Review delivery again.');
-  if (last.typeUrl==='/structs.structs.MsgSubstationAllocationConnect') {
+  if (last.typeUrl===end || r.exit)
+    return msgs.length===1 && last.typeUrl===end && exitReady(r,String(last.value.agreementId),dest,receiving,gridAttributes);
+  if (r.grid) await checkDraw(r.player,gridAttributes,r.grid);
+  if (last.typeUrl===connect) {
     const id=String(last.value.allocationId);
     if (msgs.length!==1 || dest.id!==last.value.destinationId) return false;
-    const { Allocation: f, gridAttributes }=await lcd.entity<{ Allocation: RawAllocation; gridAttributes: Grid }>('allocation',id);
-    if (f?.id!==id || f.destinationId || f.sourceObjectId===dest.id ||
-        [f.controller,f.sourceObjectId,gridAttributes?.power].join('/')!==r.terms)
-      throw Error('Feed changed. Check its route again.');
-    await authority(me,id,f.controller,2048);
-    return true;
+    await checkIdle(me,id,r.terms,dest.id);
+    return r.call===undefined || !!await calls.get(r.call)?.(r);
   }
   if (last.typeUrl!=='/structs.structs.MsgAgreementOpen' || msgs.slice(0,-1).some(m=>m.typeUrl!=='/structs.structs.MsgPlayerSend')) return false;
   type Offer = RawProvider & { consumerCancellationPenalty: string; providerCancellationPenalty: string };
@@ -85,12 +172,53 @@ export async function deliveryReady(r:DeliveryReview, msgs:Msg[]) {
   await authority(me,f.id,f.owner,f.accessPolicy==='guildMarket'?262144:0);
   return true;
 }
-export async function review(me:Mine, msgs:Msg[], target:SubRow, terms:string, receiving?:SubRow) {
+/** Use the same station, idle-feed and signer checks as the market. Scope
+ * this order to one recipient and the exact lobby reading under review. */
+export async function reviewCall(me:Pilot,home:string,feed:AllocRow,dest:SubRow,open:()=>Promise<boolean>) {
+  checkPending(me);
+  if (feed.controller!==me.playerId || feed.destinationId || routeHeld(me,feed)) throw Error('Feed unavailable');
+  const msgs=[{typeUrl:connect,value:{allocationId:feed.id,destinationId:dest.id}}];
+  const call=crypto.randomUUID();
+  const r:DeliveryReview={kind:'delivery',player:me.playerId,address:me.address,home,call,
+    msgs:messages(msgs,me.address),target:station(dest),terms:routeTerms(feed)};
+  calls.set(call,async order=>order.player===r.player && order.address===r.address &&
+    order.msgs===r.msgs && order.terms===r.terms && order.target.terms===r.target.terms && open());
+  try {
+    if (!await deliveryReady(r,msgs)) throw Error('Call changed');
+    checkPending(me);
+    if (typeof window!=='undefined') window.setTimeout(()=>calls.delete(call),45_000);
+    return {msgs,review:{...r,operator:me.address}};
+  } catch (e) {
+    calls.delete(call);
+    hold(me,feed.id);
+    throw e;
+  }
+}
+export async function review(me:Mine, msgs:Msg[], target:SubRow, terms:string, receiving?:SubRow,exit?:DeliveryReview['exit']) {
   const r:DeliveryReview={kind:'delivery',player:me.playerId,address:me.address,home:me.player.substationId || '',
-    msgs:messages(msgs,me.address),target:station(target),receiving:receiving && station(receiving),terms};
+    msgs:messages(msgs,me.address),target:station(target),receiving:receiving && station(receiving),terms,exit};
+  if (!exit && me.powerVerified && (target.id===r.home || receiving?.id===r.home)) r.grid=gridTerms(me.grid);
   if (!await deliveryReady(r,msgs)) throw Error('Review the offer again.');
   checkPending(me);
   return r;
+}
+
+export function reviewEnd(me:Mine,msgs:Msg[],a:AgreementRow,source:SubRow,receiver:SubRow|undefined,
+  terms:string,height:number,at:number) {
+  return review(me,msgs,source,terms,receiver,{provider:a.providerId,feed:a.allocationId,height,at,
+    grid:receiver?.id===me.player.substationId ? gridTerms(me.grid) : undefined});
+}
+
+export async function reviewRoute(ctx:EcoCtx,feed:AllocRow,msgs:Msg[],dest:SubRow) {
+  try { return await review(ctx.me!,msgs,dest,routeTerms(feed)); }
+  catch (error) {
+    if (ctx.bridge) {
+      hold(ctx.me!,feed.id);
+      ctx.drafts.delete('open:cn:'+feed.id);
+      ctx.repaint();
+    }
+    throw error;
+  }
 }
 
 export async function checkRent(ctx: EcoCtx, p: ProviderRow, msgs:Msg[]) {

@@ -46,6 +46,7 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   p.ore=0;
   assert.equal(voyage(p,[],now)[0].id,'mine');
   assert.equal(find(p,'mine').choices[0].path,'/command/mine');
+  assert.equal(find(p,'mine').choices[1].path,'/command/home','a quiet first colony opens its pads');
   p.planet!.Planet.land[0]='5-999';
   assert.equal(find(p,'mine').title,'Checking the sites','an unread occupant could be the missing rig');
   p.planet!.Planet.owner='1-77';
@@ -55,6 +56,24 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   p.planetId='';
   assert.equal(voyage(p,[],now)[0].id,'landing');
   assert.equal(voyage(p,[order('PlanetExplore')],now)[0].choices[0].path,'/ops/queue');
+  const guest=voyage({...p,name:p.playerId,account:-1},[],now)[0];
+  assert.equal(guest.choices[0].path,'/pilots');
+  assert.doesNotMatch(JSON.stringify(guest.facts),/\b\d+-\d+\b/);
+}
+{
+  const p=read();
+  p.ore=0;
+  p.fleet!.commandStruct='';
+  p.structs.clear();
+  visitor(p);
+  const front=voyage(p,[],now)[0];
+  assert.equal(front.id,'orbit','a present fleet precedes the missing flagship even with no ore at stake');
+  assert.doesNotMatch(front.title+' '+front.line,/attack|hostile|destroy|stole/i);
+  assert.deepEqual(front.choices.map(c=>c.path),['/planet/'+home,'/command/'+p.playerId]);
+  p.planet!.Planet.locationListStart='';
+  const quiet=voyage(p,[],now)[0];
+  assert.equal(quiet.id,'fleet');
+  assert.equal(quiet.choices[1].path,'/command/home');
 }
 {
   const p=read(), step=refine(p,{underRaid:true});
@@ -102,12 +121,12 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   assert.equal(voyage(p,[],now)[0].id,'orbit');
   assert.match(find(p,'orbit').line,/without fleet cover/);
   ship.destroyed=true;
-  assert.match(find(p,'fleet').line,/no surviving flagship/);
+  assert.match(find(p,'fleet').line,/No flagship is guarding/);
   p.structs.delete(ship.id);
   assert.match(find(p,'orbit').line,/unconfirmed/);
   assert.doesNotMatch(find(p,'fleet').line,/lost|no surviving/);
   p.fleet!.commandStruct='';
-  assert.match(find(p,'fleet').line,/no surviving flagship/);
+  assert.match(find(p,'fleet').line,/No flagship is guarding/);
 }
 {
   const p=read();
@@ -150,6 +169,10 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   assert.match(find(p,'departure').line,/stored ore.*ends every build/);
   assert.ok(!find(p,'mine'));
   assert.ok(find(p,'departure').choices.some(c=>c.path==='/command/refine'));
+  refine(p,{progress:5});
+  const wait=find(p,'departure').choices[0];
+  assert.match(wait.label,/Stay with Greybox/);
+  assert.equal(wait.path,'/command/refine');
   sail(p);
   assert.match(find(p,'departure').line,/return/);
 }
@@ -182,8 +205,8 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
   assert.deepEqual(observeVoyage({...p,planet:null}),[]);
   assert.deepEqual(observeVoyage(read(3)),[],'one commander cannot inherit another’s changes');
   const changes=observeVoyage(p);
-  assert.deepEqual(changes.slice(0,5),['Visitors 0 → 1','Flagship HP 2 → 1','Stored ore 6 → 4','Alpha +0.000001 g','Refining steps 5 → 0']);
-  assert.match(changes[5],/built · 5-6/);
+  assert.deepEqual(changes.slice(0,5),['A fleet entered orbit','Flagship HP 2 → 1','Stored ore 6 → 4','Alpha +0.000001 g','Refining steps 5 → 0']);
+  assert.match(changes[5],/ complete$/);
   assert.deepEqual(observeVoyage(p),[],'a repeated report does not replay a change');
   p.planet!.Planet.locationListStart='9-78';
   assert.deepEqual(observeVoyage(p),['New fleet at the front']);
@@ -192,19 +215,20 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
   p.structs.get('5-1')!.online=true;
   assert.deepEqual(observeVoyage(p),['Home cover · Guarded']);
   sail(p);
-  assert.deepEqual(observeVoyage(p),['Fleet now at '+target]);
+  assert.deepEqual(observeVoyage(p),['Fleet in orbit over an uncharted world']);
   p.fleet!.status='onStation';
   p.fleet!.locationId=p.planetId=p.planet!.Planet.id='2-90';
   p.planet!.Planet.locationListStart='';
   let land:VoyageChange|undefined;
   const news=observeVoyage(p,t=>land=t);
-  assert.deepEqual(news,['Home moved to 2-90 from 2-80 · Hold 4 ore']);
+  assert.deepEqual(news,['Settled a new world · 4 ore in the hold']);
   for (const ore of [0,2]) {
     p.ore=ore;
     observeVoyage(p);
     const choices=voyage(p,[],now,news,land,landingSource(p));
     assert.equal(choices.filter(s=>s.id==='arrival').length,1);
     assert.equal(choices[0].choices[0].path,ore?'/command/refine':'/command/mine');
+    assert.equal(choices[0].choices[2].path,'/command/home');
   }
   p.planet!.Planet.land[0]='5-312';
   observeVoyage(p);

@@ -142,7 +142,7 @@ assert.notEqual(fireKey(p,field,{...fire,targets:['5-21']}),key);
 missing='5-21';
 const partial=await readArena(world.id);
 assert.ok(partial.structs.has('5-20'));
-assert.match(why(partial),/5-21/,'a missing guard is not an opening');
+assert.match(why(partial),/radar contact/,'a missing guard is not an opening');
 missing='';
 const abort = new AbortController();
 const available = lcd.struct;
@@ -258,13 +258,13 @@ const answer=(data:unknown)=>({type:'EventAttack',data});
 const after=volleys({...receipt,events:[answer(answered)]},'1-2');
 assert.equal(after.length,3,'two projectiles, one counter, no invented cannon shot');
 assert.equal(after.filter(r=>r.line.includes('recoil')).length,1);
-assert.match(after[2].line,/countered 5-20.*5-20 took 1 recoil \+ 2 cannon damage · Destroyed/);
+assert.match(after[2].line,/countered the attacker.*the attacker took 1 recoil \+ 2 cannon damage · Destroyed/);
 const fatal={...answered,recoilDamageDestroyedAttacker:true,planetaryDefenseCannonDamageToAttacker:false};
 const recoil=volleys({...receipt,events:[answer(fatal)]},'1-1');
-assert.match(recoil.at(-1)!.line,/5-20 took 1 recoil damage · Destroyed$/);
+assert.match(recoil.at(-1)!.line,/the attacker took 1 recoil damage · Destroyed$/);
 const cannon=volleys({...receipt,events:[answer({...answered,recoilDamageToAttacker:false,
   planetaryDefenseCannonDamageDestroyedAttacker:false})]},'1-1');
-assert.match(cannon.at(-1)!.line,/5-20 took 2 cannon damage$/);
+assert.match(cannon.at(-1)!.line,/the attacker took 2 cannon damage$/);
 const other={...answered,attackerPlayerId:'1-3',eventAttackShotDetail:[{targetPlayerId:'1-4',targetStructId:'5-40'}]};
 assert.deepEqual(volleys({...receipt,events:[...receipt.events,answer(other)]},p.playerId),rows,
   'a separate engagement in the same transaction cannot change an earlier report');

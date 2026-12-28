@@ -3,7 +3,7 @@ import { audio } from '../core/audio';
 import { h, ui } from '../core/dom';
 import { PFP_PARTS, layerUrl } from '../data/portrait';
 import { icon } from '../ui/icons';
-import { helionBeat, type HelionBeat, type HelionState } from '../game/helion';
+import { fitName, helionBeat, type HelionBeat, type HelionState } from '../game/helion';
 import type { Rehearsal } from '../game/riptide';
 import { FlightLog, latest, type Voyage } from '../game/helionLog';
 import { HelionWorld, type Anchor, type View } from '../gfx/helion';
@@ -48,7 +48,7 @@ function advice(s:HelionState, who:Speaker) {
     return s.elapsed >= 36 ? 'Vesper has no free berth. Every second counts over Helion.' : 'One eye on Helion, one on their home. There’s still a way into Vesper.';
   }
   if (s.pilot === who && s.crewReport) return s.crewReport;
-  if (s.pilot === who && s.launched) return 'I took the ' + s.fit + ' to Vesper. ' + (s.trialLayer === 'Land' ? 'I’ve got your dive warning.' : 'I’ll watch for their return.');
+  if (s.pilot === who && s.launched) return 'I took ' + fitName(s.fit) + ' to Vesper. ' + (s.trialLayer === 'Land' ? 'I’ve got your dive warning.' : 'I’ll watch for their return.');
   if (who === 'Ana') return s.pilot === 'Sol' ? 'I’ll watch Sol’s home. There’s one ore in his hold.' : 'My hold is empty. I can leave home without putting any ore at risk.';
   return s.guard ? 'Gambit guards Spearpoint in Space. Dive and you leave your escort behind.' : 'I’m closer to Vesper. Sending me means leaving an ore unguarded back home.';
 }
@@ -273,7 +273,7 @@ export class HelionScreen implements Screen {
   private title() {
     const next = this.log.current.ids.length && !this.state.ending;
     const live=this.hasCommander();
-    const drill=button('hl-galaxy hl-drill','Practice',async()=>{
+    const drill=button('hl-drill '+(live||next?'hl-galaxy':'hl-start'),'Practice',async()=>{
       drill.disabled=true;
       try {
         const {Rehearsal}=await import('../game/riptide');
@@ -286,6 +286,10 @@ export class HelionScreen implements Screen {
         drill.querySelector('span:last-child')!.textContent='Retry practice';
       }
     },'target');
+    const story=button('hl-story-start '+(next&&!live?'hl-start':'hl-galaxy'),
+      next?'Continue':this.state.ending?'Fly again':'Begin story',()=>this.start(),'play');
+    const bridge=button('hl-live '+(live?'hl-start':'hl-galaxy'),live?'My bridge':'Watch live',
+      ()=>this.navigate('/live'),live?'ship':'eye');
     return h('div',{class:'hl-cover'},
       h('header',{class:'hl-top'},h('img',{src:'/img/structs-xyz.svg',alt:'Structs XYZ'}),
         h('div',{class:'hl-tools'},...this.utilities())),
@@ -295,13 +299,10 @@ export class HelionScreen implements Screen {
         h('div',{class:'hl-sub'},'The Last Hour'),
         h('div',{class:'hl-synopsis'}, next ? helionBeat(this.state).chapter+' · '+helionBeat(this.state).title :
           'One hour to break the blockade. Six ore in the hold. Two hull lights left.'),
-        h('div',{class:'hl-actions'},
-          button('hl-start hl-live',live?'My bridge':'Watch live',()=>this.navigate('/live'),live?'ship':'eye'),
-          button('hl-galaxy hl-story-start',next ? 'Continue' : this.state.ending ? 'Fly again' : 'Begin story',()=>this.start(),'play'),
-        ),
-        h('div',{class:'hl-onboarding'},drill,h('span',null,'Save Spearpoint · 30 s'),
-          !live && button('hl-link','Enlist',()=>this.navigate('/lobby'),'join'))),
-      h('footer',{class:'hl-foot'},button('hl-link hl-galaxy','Main menu',()=>this.navigate('/galaxy'),'explore'), button('hl-link','Live console',()=>this.navigate('/ops/health'),'terminal'),
+        h('div',{class:'hl-actions'},...(live?[bridge,story]:next?[story,drill]:[drill,story])),
+        h('div',{class:'hl-onboarding'},live?drill:bridge,
+          live?h('span',null,'Save Spearpoint'):button('hl-link','Enlist',()=>this.navigate('/lobby'),'join'))),
+      h('footer',{class:'hl-foot'},button('hl-link hl-galaxy','Main menu',()=>this.navigate('/galaxy'),'explore'),
         !!this.log.current.ids.length && button('hl-link','Flight log',()=>this.open('log'),'book'),
         h('span',null,this.log.saved ? 'Local story  /  Autosave' : 'Session only')));
   }
@@ -339,11 +340,13 @@ export class HelionScreen implements Screen {
     if ((this.station && this.station !== 'here') || this.clean) return [];
     if (this.practice) {
       if (view==='berth') {
-        const step=this.practice.step;
-        return [step==='pad'||step==='plan'?this.label('fleet','Flagship',step==='pad'?'+ Build':'Here',
-          step==='pad'?()=>this.order('pad'):undefined):this.label('fleet','Spearpoint',step==='finish'?'Built':'Preview')];
+        const {step,blueprint}=this.practice;
+        const mine=blueprint.id===14;
+        const id=mine?'mine':'fleet';
+        return [step==='pad'||step==='plan'?this.label(id,mine?'Land':'Flagship',step==='pad'?'+ Build':'Here',
+          step==='pad'?()=>this.order('pad'):undefined):this.label(id,blueprint.defaultCosmeticName,step==='finish'?'Built':'Preview')];
       }
-      return [this.label('fleet',s.layer,s.hp?'Spearpoint':'Lost'),this.label('fit','Land','SAM',undefined,true),
+      return [this.label('fleet',s.layer,s.hp?'Spearpoint':'Lost'),this.label('fit','Land','Longshot',undefined,true),
         ...this.practice.twin?[this.label('sub','Water','Leviathan',undefined,true)]:[]];
     }
     const pins:HTMLElement[] = [];
@@ -360,7 +363,7 @@ export class HelionScreen implements Screen {
     } else if (view === 'chart') {
       pin('here','Helion',s.ore+' ore'); pin('there','Vesper','4 ore',true);
     } else if (view === 'yard') {
-      pins.push(this.label('fit',s.fit,'Land'),this.label('orbit','Target',s.trialLayer,undefined,true));
+      pins.push(this.label('fit',fitName(s.fit),'Land'),this.label('orbit','Target',s.trialLayer,undefined,true));
     }
     return pins;
   }
@@ -369,7 +372,7 @@ export class HelionScreen implements Screen {
     const highlight = (on:boolean) => {
       this.world.preview = on ? preview : undefined;
       const gun = this.root.querySelector('[data-anchor="fit"] span');
-      if (gun) gun.textContent = this.world.preview ?? this.state.fit;
+      if (gun && !this.practice) gun.textContent = fitName(on && (preview==='SAM' || preview==='Tank') ? preview : this.state.fit);
     };
     return h('button',{ class:'hl-choice','data-order':id, onclick:go,
       onpointerenter:()=>highlight(true),onpointerleave:()=>highlight(false),onfocus:()=>highlight(true),onblur:()=>highlight(false) },
@@ -405,7 +408,8 @@ export class HelionScreen implements Screen {
     } else if (s.ending) {
       choices.push(this.choice(0,'Review the flight','Replay or change a decision',()=>this.open('log'),'log'),
         this.choice(1,'Fly again','Begin a new watch',()=>this.start(true),'again'),
-        this.choice(2,'Play live','Open your bridge',()=>this.navigate('/live'),'live'));
+        this.hasCommander()?this.choice(2,'My bridge','Return to your fleet',()=>this.navigate('/live'),'live'):
+          this.choice(2,'Enlist','Start your own fleet',()=>this.navigate('/lobby'),'live'));
     } else {
       beat.choices.forEach(({label,hint,id},i)=>choices.push(this.choice(i,label,hint,()=>this.order(id),id)));
     }
@@ -461,8 +465,8 @@ export class HelionScreen implements Screen {
       link('Overlook the bay','base',()=>{ this.panel=undefined; this.look('here'); });
       link('Flight log','book',()=>this.open('log'));
       link('Restart story','refresh',()=>this.open('restart'));
-      link('Live bridge','ship',()=>this.navigate('/live'));
-      link('Live console','terminal',()=>this.navigate('/ops/health'));
+      link(this.hasCommander()?'My bridge':'Watch live','ship',()=>this.navigate('/live'));
+      if (!this.hasCommander()) link('Enlist','join',()=>this.navigate('/lobby'));
       link('Main menu','explore',()=>this.navigate('/galaxy'));
       link('Title screen','back',()=>{ this.cover=true; this.playback=this.panel=this.station=undefined; this.paint(); });
       contents.push(h('div',{class:'hl-tools'},...this.utilities()),

@@ -1,0 +1,17 @@
+.voyage .vy-stations,.voyage .vy-tactics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 15px }
+.voyage .vy-tactics { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.voyage .hl-drawer :is(.vy-stations,.vy-tactics) .hl-row {
+  gap:10px; padding:14px 10px; border:1px solid #6fa3c85e; border-radius:10px; background:linear-gradient(130deg,#224e71b0,#0c2648a1) }
+.voyage .hl-drawer :is(.vy-stations,.vy-tactics) .hl-row:is(:hover,:focus-visible) { border-color:var(--ice); background-color:#205682 }
+.voyage .hl-drawer :is(.vy-stations,.vy-tactics) .hl-row .hl-glyph:last-child { display:none }
+.voyage .hl-drawer .vy-stations small { margin:4px 0 0; font-size:13px; line-height:1.2 }
+.voyage .vy-more { border-top:1px solid var(--edge) }
+.voyage .vy-more summary { padding:14px 2px; cursor:pointer; font-weight:700 }
+@media(max-width:400px) {
+  .voyage .hl-drawer :is(.vy-stations,.vy-tactics) .hl-row { padding:10px 6px; font-size:14px; gap:6px }
+  .voyage .hl-drawer .vy-stations .hl-row { flex-direction:column; align-items:flex-start; padding-left:12px }
+}
+.voyage .hl-drawer .vy-contact { border-left:3px solid var(--ice); padding:2px 14px 10px; margin-top:12px; background:#2056824d; overflow-wrap:anywhere }
+.voyage .hl-drawer .vy-contact h2 { text-transform:none; line-height:1.15 }
+.voyage .hl-drawer .vy-notes { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; margin:0 }
+.voyage .vy-notes small { color:#b1cce2; flex:1; min-width:120px; line-height:1.35 }

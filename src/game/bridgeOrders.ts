@@ -2,87 +2,47 @@
  * Only the existing game verbs construct protocol messages. */
 import { lcd } from '../chain/lcd';
 import { confirmBox } from '../core/dom';
-import { AMBITS, rigKind, typeOf, weaponField } from '../data/catalogue';
+import { AMBITS, rigKind, typeOf } from '../data/catalogue';
 import type { TacticalReview } from '../wallet/orderReview';
 import { wallet } from '../wallet/wallet';
 import { txq, type TxJob } from '../wallet/queue';
 import { act } from './actions';
-import { controls, currentReading } from './bridge';
-import { fireBlock, fireKey, readArena, type Arena, type Salvo } from './bridgeFight';
-import { checkYard, yardBlock, yardKey, type YardOrder } from './bridgeYard';
+import { controls } from './bridge';
+import { fireKey, readArena, type Arena } from './bridgeFight';
+import { checkYard, yardKey } from './bridgeYard';
 import { empire, type PlayerState } from './empire';
-import { enlisting } from './enlist';
-import { homePosition } from './homeworld';
-import { ordersFor } from './landfall';
-import { checkFleet, friendlyRoster, raidBlock, sameRaid, scout, type Scout } from './targets';
-
-export type Operation = YardOrder | (Salvo & {planet:string}) | {kind:'launch';target:Scout} | {kind:'explore'};
-export interface Review { order:Operation; label:string; arena?:Arena }
-
-export function cost(p:PlayerState,o:Operation) {
-  if (o.kind==='build') return typeOf(o.typeId).buildCharge;
-  if (o.kind==='launch' || o.kind==='explore') return 0;
-  const t=p.structs.get(o.id)?.type;
-  if (!t) return 0;
-  switch (o.kind) {
-    case 'fire': return Number(weaponField(t,o.weapon,'Charge'));
-    case 'on': return t.activateCharge;
-    case 'unstealth': case 'stealth': return t.stealthActivateCharge;
-    case 'defend': case 'clear': return t.defendChangeCharge;
-    case 'move': return t.moveCharge;
-    default:return 0;
-  }
-}
-
-export function operationBlock(p:PlayerState,o:Operation,arena?:Arena,jobs=txq.jobs):string {
-  if (!controls(p)) return 'Watching a public world. Choose your commander to give orders.';
-  if (!currentReading(p)) return 'Waiting for a current colony reading.';
-  const pending=ordersFor(p,jobs);
-  const travelling=pending.some(j=>j.msgs.some(m=>/\.(MsgFleetMove|MsgPlanetExplore|MsgPlanetRaidComplete)$/.test(m.typeUrl)));
-  if (o.kind==='explore') {
-    if (travelling || enlisting.running && enlisting.current?.index===p.account) return 'A landing or fleet order is already underway.';
-    if (!p.planetId) return '';
-    if (!homePosition(p) || p.fleet?.status!=='onStation') return 'Bring the fleet home before exploring.';
-    if (!p.online) return 'Restore power before exploring.';
-    if (pending.length) return 'Wait for the orders on this world to settle.';
-    if (AMBITS.some(a=>p.planet?.Planet[a]?.some(id=>id && !p.structs.has(id)))) return 'Waiting for a count of the machines on this planet.';
-    if (p.planet?.Planet.status!=='complete' && p.planet?.gridAttributes?.ore!=='0') return 'The current vein is not confirmed empty.';
-    return '';
-  }
-  if (!homePosition(p)) return 'Waiting for the planet and fleet to agree.';
-  if (o.kind==='launch') {
-    if (friendlyRoster()(o.target.playerId,o.target.guildId) || p.guildId && p.guildId===o.target.guildId) return 'This world belongs to your crew.';
-    if (o.target.defence==='unknown') return 'Confirm the flagship status with another scan.';
-    if (pending.length) return 'Let the current orders settle before departure.';
-    return raidBlock(p,o.target,travelling);
-  }
-  if (travelling) return 'Wait for the fleet order to settle.';
-  const why=o.kind==='fire' ?
-    (!arena || arena.planet.id!==o.planet?'Scan this orbit first.':fireBlock(p,arena,o,jobs)) : yardBlock(p,o,jobs);
-  if (why) return why;
-  const c=cost(p,o);
-  if (!Number.isSafeInteger(c) || c<0) return 'This charge cost is unknown.';
-  if (c>empire.charge(p)) return 'Charging · '+empire.charge(p)+' / '+c;
-  return '';
-}
+import { displayName, machineName, worldName } from './helionNames';
+import { checkFleet, sameRaid, scout } from './targets';
+import { operationBlock, type Operation, type Review } from './bridgeReadiness';
+export { operationBlock, cost, type Operation, type Review } from './bridgeReadiness';
 
 function evidence(p:PlayerState,o:Operation,arena?:Arena) {
   const actor=[p.playerId,p.account,p.address,p.guildId,p.planetId,p.fleetId,p.fleet?.locationId,p.fleet?.commandStruct];
   const data=o.kind==='launch' || o.kind==='explore' ?
     [p.ore,p.online,p.planet?.Planet.locationListStart,p.planet?.Planet.locationListCount,
       ...[...p.structs.values()].filter(s=>!s.destroyed).map(s=>[s.id,s.health,s.online,s.hidden,s.ambit,s.defenders,s.built,s.locationId,s.typeId]).sort(),
-      o.kind==='explore'?departureCost(p):null] :
+      o.kind==='explore'?departureSummary(p,true):null] :
     o.kind==='fire' ? fireKey(p,arena!,o) : yardKey(p,o);
   return JSON.stringify([actor,o,data]);
 }
 
-const changed='Conditions changed. Check your orders and try again.';
+function changed(o:Operation) {
+  switch (o.kind) {
+    case 'fire': return 'Battle changed. Choose a target again.';
+    case 'build': return 'Site changed. Choose where to build again.';
+    case 'move': return 'Position changed. Choose another position.';
+    case 'defend': return 'Cover changed. Choose who to guard again.';
+    case 'launch': return 'Orbit changed. Scout again before launch.';
+    case 'explore': return 'Home changed. Check your fleet before leaving.';
+    default: return 'Machine changed. Check its status again.';
+  }
+}
 function validate(r:TacticalReview,arena?:Arena,skip?:string) {
   const p=empire.commander;
   if (!p || !wallet.unlocked || !controls(p) || p.playerId!==r.player) throw Error('Unlock the same commander and try again.');
   const why=operationBlock(p,r.order,arena,skip?txq.jobs.filter(j=>j.id!==skip):txq.jobs);
   if (why) throw Error(why);
-  if (evidence(p,r.order,arena)!==r.key) throw Error(changed);
+  if (evidence(p,r.order,arena)!==r.key) throw Error(changed(r.order));
   return p;
 }
 
@@ -98,14 +58,14 @@ async function verify(r:TacticalReview,skip?:string) {
     if (ore!==p.ore || !sameRaid(target,o.target)) throw Error('The target or your home changed. Scan again before launch.');
   } else if (o.kind==='explore') {
     const {Player,gridAttributes:load}=await lcd.player(p.playerId);
-    if (Player.id!==p.playerId || (Player.planetId || '')!==(p.planetId || '')) throw Error(changed);
+    if (Player.id!==p.playerId || (Player.planetId || '')!==(p.planetId || '')) throw Error(changed(o));
     if (p.planetId) {
       const [{Planet:w,gridAttributes:g},f]=await Promise.all([lcd.planet(p.planetId),lcd.fleet(p.fleetId)]);
       if (w.id!==p.planetId || w.owner!==p.playerId || (w.status!=='complete' && g?.ore!=='0') ||
           Player.fleetId!==p.fleetId || !load || (load.ore || '0')!==String(p.ore) ||
           AMBITS.some(a=>!Array.isArray(w[a]) || JSON.stringify(w[a])!==JSON.stringify(p.planet?.Planet[a])) ||
           (w.locationListStart || '')!==(p.planet?.Planet.locationListStart || '') || f.commandStruct!==p.fleet?.commandStruct ||
-          f.owner!==p.playerId || f.id!==p.fleetId || f.status!=='onStation' || f.locationId!==p.planetId) throw Error(changed);
+          f.owner!==p.playerId || f.id!==p.fleetId || f.status!=='onStation' || f.locationId!==p.planetId) throw Error(changed(o));
     }
   } else await checkYard(p,o);
   return validate(r,undefined,skip);
@@ -160,26 +120,32 @@ function dispatch(p:PlayerState,r:TacticalReview) {
   }
 }
 
-export function departureCost(p:PlayerState) {
+// Old approvals contain the raw labels. Keep their evidence stable and
+// independent of any new display names learned by the local scout roster.
+function departureSummary(p:PlayerState,evidenceOnly:boolean) {
   const sites=[...p.structs.values()].filter(s=>!s.destroyed && s.locationId===p.planetId);
   const names=sites.map(s=>{
     const step=p.steps.get(s.id);
     const detail=!s.built?' (unfinished)':step && step.structId===s.id && step.planetId===p.planetId &&
       step.playerId===p.playerId && !p.retainedSteps?.has(s.id) && step.progress?' ('+step.progress+'/'+step.required+')':'';
-    return (s.type?.defaultCosmeticName || s.id)+detail;
+    return (evidenceOnly ? s.type?.defaultCosmeticName || s.id : machineName(s.id,p,'Unidentified site'))+detail;
   }).sort();
   const which=names.length?' '+names.slice(0,6).join(', ')+(names.length>6?' and '+(names.length-6)+' more':'')+'.':'';
-  return 'Leave '+(p.planet?.Planet.name || p.planetId)+' for good? '+names.length+' site'+(names.length===1?'':'s')+' lost.'+
+  const home=evidenceOnly ? p.planet?.Planet.name || p.planetId : worldName(p.planetId,p);
+  return 'Leave '+home+' for good? '+names.length+' site'+(names.length===1?'':'s')+' lost.'+
     which+' All work here ends. Your fleet, '+p.ore+' stored ore and Alpha travel with you.';
 }
+export const departureCost=(p:PlayerState)=>departureSummary(p,false);
 
 // The named action is the player's decision. Ask again only when it
 // abandons existing work, a visit or the colony itself.
 function loss(p:PlayerState,o:Operation) {
   if (o.kind==='explore' && p.planetId)
     return departureCost(p);
-  if (o.kind==='launch' && p.fleet?.status==='away')
-    return 'Leave this raid and give up your place to attack '+o.target.name+'?';
+  if (o.kind==='launch' && p.fleet?.status==='away') {
+    const target=displayName(o.target.worldName,displayName(o.target.name,'another world'));
+    return 'Give up your place in this raid to attack '+target+'?';
+  }
   if (o.kind==='cancel') return 'Scrap the unfinished '+p.structs.get(o.id)!.type!.defaultCosmeticName+' and lose all build progress?';
   if (o.kind==='off' && rigKind(p.structs.get(o.id)?.type)) return 'Switching off now loses the work on this step.';
 }
@@ -190,11 +156,15 @@ export async function issue(p:PlayerState,{order:o,arena,label}:Review,active:()
   if (blocked) throw Error(blocked);
   const r:TacticalReview={kind:'operation',player:p.playerId,order:structuredClone(o),key:evidence(p,o,arena)};
   const warning=loss(p,o);
-  if (warning && !await confirmBox(label+'?',warning,label)) return;
+  if (warning) {
+    const ids=o.kind==='launch' ? [p.fleetId,p.fleet?.locationId,o.target.playerId,o.target.planetId] :
+      'id' in o ? [o.id] : [p.planetId];
+    if (!await confirmBox(label+'?',warning,label,'enemy',[p.playerId,...ids].join(' · '))) return;
+  }
   if (!active() || document.hidden) return;
   validate(r,arena);
   const latest=await verify(r);
   if (!active() || document.hidden) return;
-  if (validate(r,arena)!==latest) throw Error(changed);
+  if (validate(r,arena)!==latest) throw Error(changed(o));
   return dispatch(latest,r);
 }

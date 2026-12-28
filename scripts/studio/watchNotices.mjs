@@ -57,6 +57,7 @@ try {
     await b.send('Network.setBlockedURLs', { urls: ['https://*', 'wss://*'] });
     await b.send('Page.navigate', { url: site.base + '/watch/scout/2-42' });
     await wait("!$('#boot') && !!$('.gw-lookup input')", 30000);
+    await read("$('.gw-lookup details').open=true");
     for (let i = 0; i < 16 && !await read("e.matches('.gw-lookup input')"); i++) {
       for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     }

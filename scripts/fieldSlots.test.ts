@@ -85,8 +85,18 @@ const build=(structTypeId:number,operatingAmbit:Ambit,slot:number)=>job('StructB
   assert.ok(!layerPads(p,'planet','water',[])[0].types.includes(14),'unfinished rigs count toward the cap');
   add(p,18,'land');
   assert.equal(defaultLayer(p,'planet',[]),'water','a refinery can be placed on water when land is full');
+  assert.equal(defaultLayer({...p,account:-1},'planet',[]),'land','visitors see the mining rig instead of an empty layer');
   p.fleet!.space=['5-123','5-124'];
   assert.equal(defaultLayer(p,'fleet',[]),'air');
+}
+{
+  const p=reading();
+  add(p,16,'space');
+  add(p,15,'water');
+  add(p,5,'air');
+  const guest={...p,account:-1};
+  assert.equal(defaultLayer(guest,'planet',[]),'water','the refinery takes priority over other occupied layers');
+  assert.equal(defaultLayer(guest,'fleet',[]),'air','the bridge opens on the escort wing');
 }
 {
   const p=reading();

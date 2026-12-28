@@ -2,18 +2,54 @@
  * No browser, wallet or live account. Every HTTP read is an in-memory fixture. */
 import assert from 'node:assert/strict';
 import { matchesReview } from '../src/wallet/orderReview';
-import type { TxJob } from '../src/wallet/queue';
+import { txq, type TxJob } from '../src/wallet/queue';
 import { eco, stationRow, type Galaxy, type ProviderRow } from '../src/ui/economy/data';
-import { checkRent } from '../src/ui/economy/deliveryReview';
+import { checkRent, recheckRoutes, reviewRoute, routeHeld } from '../src/ui/economy/deliveryReview';
+import { reviewedActors } from '../src/ui/economy/actors';
 import type { EcoCtx } from '../src/ui/economy/kit';
 import type { RawSubstation } from '../src/chain/lcd';
 import { decOf } from '../src/game/economy';
+import { nextPilot, rentalSize } from '../src/ui/economy/crewShare';
+
+// A wallet change during group review invalidates every move. The player
+// can deliberately select an alternate account without making it primary.
+{
+  const first={account:0,address:'home',playerId:'1-1'};
+  const other={account:3,address:'spare',playerId:'1-4'};
+  const keys=[{...first,index:0},{...other,index:3}];
+  const group=reviewedActors([{as:first},{as:other}]);
+  assert.ok(group.matches(keys));
+  assert.ok(reviewedActors([{as:other}]).matches(keys));
+  for (const change of [{address:'new'},{index:4},{playerId:'1-5'}])
+    assert.equal(group.matches([keys[0],{...keys[1],...change}]),false);
+  other.address='new';
+  assert.equal(group.jobs[1].as.address,'spare');
+  assert.equal(group.matches(keys.slice(0,1)),false);
+}
+
+// A station loses 10% before sharing. A fifth pilot changes a comfortable
+// margin into a shortfall, even though the original feed is still live.
+{
+  const base={raw:0n,connections:4n,max:0n,load:0n,share:0n};
+  const quote=(joining:boolean)=>rentalSize(base,-200_000n,250_000n,250_000n,joining);
+  assert.equal(quote(false),1_000_000n);
+  assert.equal(quote(true),1_250_000n);
+  assert.deepEqual(nextPilot(base,-200_000n,quote(false)!),{share:180_000n,margin:-20_000n});
+  assert.deepEqual(nextPilot(base,-200_000n,quote(true)!),{share:225_000n,margin:25_000n});
+  const shared={...base,raw:1_000_000n,share:225_000n};
+  assert.equal(rentalSize(shared,25_000n,250_000n,250_000n,true),250_000n);
+  assert.equal(rentalSize(shared,25_000n,250_000n,250_000n),null);
+  assert.equal(rentalSize({...base,max:199_999n},-200_000n,1n,1n,true),null);
+  assert.equal(nextPilot({...shared,incomplete:true},25_000n),undefined);
+  assert.equal(nextPilot({...shared,share:224_999n},25_000n),undefined);
+}
 
 const address='fixture', playerId='1-11';
 const source={id:'4-7',owner:'1-4',name:'Supply'} as RawSubstation;
 const home={id:'4-1',owner:playerId,name:'Home'} as RawSubstation;
 const grid={capacity:'10000000',load:'0',connectionCapacity:'9000000',connectionCount:'1',connectionCapacityMaximum:'0'};
 const player={id:playerId,substationId:home.id};
+const meter={capacity:'0',load:'0',structsLoad:'625000'};
 const provider={id:'10-1',owner:source.owner,substationId:source.id,rate:{amount:'2',denom:'ualpha'},rateCapacity:'250000',
   accessPolicy:'openMarket',capacityMinimum:'250000',capacityMaximum:'5000000',durationMinimum:'10',durationMaximum:'500000',
   consumerCancellationPenalty:'0.1', providerCancellationPenalty:'0'};
@@ -21,12 +57,15 @@ const offer={...provider,consumerPenalty:decOf('0.1'),providerPenalty:0n,shut:''
 const ctx={me:{address,playerId,player}} as EcoCtx;
 eco.galaxy={subs:new Map([source,home].map(s=>[s.id,stationRow(s,grid)]))} as Galaxy;
 let rights='16';
+const feed={id:'6-1',controller:playerId,sourceObjectId:source.id,destinationId:'',power:1000000n,type:'providerAgreement',creator:playerId};
+let to=home.id, power=String(feed.power);
 globalThis.fetch=async(url,opts)=>{
   assert.equal(opts?.method || 'GET','GET');
   const path=new URL(String(url)).pathname;
   if (path.endsWith('/provider/10-1')) return Response.json({Provider:provider});
-  if (path.endsWith('/player/'+playerId)) return Response.json({Player:player});
+  if (path.endsWith('/player/'+playerId)) return Response.json({Player:player,gridAttributes:meter});
   if (path.endsWith('/address/'+address)) return Response.json({address,playerId,permissions:rights});
+  if (path.endsWith('/allocation/'+feed.id)) return Response.json({Allocation:{...feed,power,destinationId:to},gridAttributes:{power}});
   const sub=[source,home].find(s=>path.endsWith('/substation/'+s.id));
   if (sub) return Response.json({Substation:sub,gridAttributes:grid});
   throw Error('Unexpected read '+path);
@@ -37,6 +76,13 @@ const review=await checkRent(ctx,offer,msgs);
 const job:TxJob=JSON.parse(JSON.stringify({msgs:msgs.map(m=>({...m,value:{...m.value,creator:address}})),
   signer:address,playerId,source:'you',account:0,review:{...review,operator:address}}));
 assert.ok(await matchesReview(job));
+const powered=Object.assign({},ctx,{me:{...ctx.me!,powerVerified:true,
+  grid:{capacity:0n,connectionCapacity:9000000n,structsLoad:625000n,load:0n}}});
+const priced=await checkRent(powered,offer,msgs);
+assert.ok(priced.grid);
+meter.structsLoad='675000';
+await assert.rejects(matchesReview({...job,review:{...priced,operator:address}}),/power changed/);
+meter.structsLoad='625000';
 const altered=structuredClone(job);
 altered.msgs[0].value.to_address='unapproved';
 assert.equal(await matchesReview(altered),false);
@@ -49,4 +95,168 @@ await assert.rejects(matchesReview(job),/Offer changed/);
 provider.rate.amount='2';
 grid.connectionCount='5';
 await assert.rejects(matchesReview(job),/grid changed/);
+// A directory that still lists a free feed must not revive a rejected
+// connection. A verified route AND the right key are required.
+grid.connectionCount='1';
+const connect=[{typeUrl:'/structs.structs.MsgSubstationAllocationConnect',value:{allocationId:feed.id,destinationId:home.id}}];
+const draft='open:cn:'+feed.id;
+let repaints=0;
+Object.assign(ctx,{bridge:{},drafts:new Map([[draft,'1']]),repaint:()=>{repaints++;}});
+const me=ctx.me!;
+assert.equal(routeHeld(me,feed),false);
+await assert.rejects(reviewRoute(ctx,feed,connect,stationRow(home,grid)),/Feed changed/);
+assert.equal(ctx.drafts.has(draft),false);
+assert.equal(repaints,1);
+assert.ok(routeHeld(me,feed));
+assert.equal(routeHeld({...me,playerId:'1-9'},feed),false);
+await recheckRoutes(me,[feed]);
+assert.ok(routeHeld(me,feed));
+to='';
+await recheckRoutes(me,[feed]);
+assert.ok(routeHeld(me,feed));
+rights='2064';
+power='999999';
+await recheckRoutes(me,[feed]);
+assert.ok(routeHeld(me,feed));
+power=String(feed.power);
+// Reject a second review while the first recheck is still reading
+// authority. The older successful read cannot clear a newer refusal.
+const realRead=globalThis.fetch;
+let proceed!:()=>void;
+const gate=new Promise<void>(r=>{proceed=r;});
+let started!:()=>void;
+const waiting=new Promise<void>(r=>{started=r;});
+globalThis.fetch=async(url,opts)=>{
+  if (new URL(String(url)).pathname.endsWith('/address/'+address)) {
+    started(); await gate;
+  }
+  return realRead(url,opts);
+};
+const earlier=recheckRoutes(me,[feed]);
+await waiting;
+to=source.id;
+await assert.rejects(reviewRoute(ctx,feed,connect,stationRow(home,grid)),/Feed changed/);
+proceed();
+await earlier;
+assert.ok(routeHeld(me,feed));
+globalThis.fetch=realRead;
+to='';
+await recheckRoutes(me,[feed]);
+assert.equal(routeHeld(me,feed),false);
+const connection=await reviewRoute(ctx,feed,connect,stationRow(home,grid));
+txq.paused=true;
+txq.jobs=[{...job,review:{...connection,operator:address},msgs:connect,status:'pending'}];
+assert.ok(routeHeld(me,feed));
+txq.jobs=[];
 console.log('Helion market · queued funding, signer, price, permissions and delivery checks passed');
+
+// A power request can name another guildmate's world in chat. Neither the
+// destination nor the load ever comes from the chat message. Simulate an
+// actual remote station, a paused signer and the caller's changing rig.
+{
+  const {supplyCheck,chooseFeed}=await import('../src/ui/economy/crewPower');
+  const now=Date.now(),guild='0-30',owner='1-9',world='2-6',rig='5-22';
+  const call={id:'$crew',sender:'@1-9:crew.invalid',body:'Power needed',world,rig,day:'22',
+    need:'Power needed' as const,until:now+120000,closed:false,thanked:false,replies:[]};
+  const scope={call,owner,guild,playerId,address,home:home.id,account:0};
+  const station={id:'4-8',owner:'1-5',name:'Harbor',deletion_pending:false};
+  const destination={capacity:'2000000',load:'0',connectionCount:'4',connectionCapacity:'450000',connectionCapacityMaximum:'0'};
+  const colony={id:owner,name:'Nova',planetId:world,guildId:guild,substationId:station.id};
+  const day={height:'111',day:'22',deadline:String(Math.floor(now/1000)+1800)};
+  const step={playerId:owner,structId:rig,planetId:world,kind:1,progress:0,required:3,attempt:'1',job:null,
+    solvedToday:false,underRaid:false,online:false,activationBlocker:'',hasOre:true};
+  const rigGrid={capacity:'200000',load:'0',structsLoad:'300000'};
+  const portfolio={infusionInventoryComplete:true,stored:{ownerId:owner},storedCapacity:'200000',usablePrimaryCapacity:'150000'};
+  const powerKey={address,playerId,permissions:'2048'};
+  const existing={id:'11-8',providerId:provider.id,owner,capacity:'1000000',startBlock:'100',endBlock:'10000',
+    allocationId:feed.id};
+  const service={...provider,closing:false};
+  const idle={...feed,power:undefined};
+  const sourceMeter={...grid,connectionCapacity:'8000000',load:'1000000'};
+  const readings:Record<string,unknown>={
+    ['player/'+owner]:{Player:colony,gridAttributes:rigGrid},
+    ['player/'+playerId]:{Player:{...player,guildId:guild}},
+    ['planet/'+world]:{Planet:{id:world,owner,status:'active'}},
+    ['production/struct/'+rig]:{window:day,production:step},
+    ['production/player/'+owner]:{window:day,mine:step},
+    ['owner/'+owner+'/reactor-diversity']:portfolio,
+    ['address/'+address]:powerKey,
+    ['substation/'+station.id]:{Substation:station,gridAttributes:destination},
+    ['substation/'+source.id]:{Substation:source,gridAttributes:sourceMeter},
+    allocation:{Allocation:[idle,{...idle,id:'6-3',controller:owner},{...idle,id:'6-9',destinationId:source.id}]},
+    ['allocation/'+idle.id]:{Allocation:idle,gridAttributes:{power:'1000000'}},
+    agreement:{Agreement:[existing]},['agreement/'+existing.id]:{Agreement:existing},
+    ['provider/'+service.id]:{Provider:service,gridAttributes:{load:'1000000'}},
+  };
+  let open=true;
+  globalThis.fetch=async(url,opts)=>{
+    assert.equal(opts?.method || 'GET','GET');
+    const path=new URL(String(url)).pathname;
+    if (path.endsWith('/blocks/latest')) return Response.json({block:{header:{height:'111',time:new Date().toISOString()}}});
+    const body=readings[path.slice('/structs/'.length)];
+    if (!body) throw Error('Unknown fixture '+path);
+    return Response.json(body);
+  };
+  const read=()=>supplyCheck(scope);
+  const initial=await read();
+  assert.equal(initial.n.margin,-200000n,'Use primary capacity after diversity, plus one share less current load and off rig');
+  assert.equal(initial.n.needed,888889n);
+  assert.equal(initial.routes?.choices.length,0,'A rental belongs to its consumer');
+  existing.owner=playerId;
+  service.closing=true;
+  assert.equal((await read()).routes?.choices.length,0,'Supplier retiring');
+  service.closing=false;
+  powerKey.permissions='16';
+  assert.equal((await read()).routes?.choices.length,0,'Spend permission cannot route');
+  powerKey.permissions='2048';
+  destination.connectionCapacityMaximum='450000';
+  const capped=await read();
+  assert.equal(capped.n.needed,null);
+  assert.equal(capped.routes?.choices.length,0,'Cap prevents any improvement');
+  destination.connectionCapacityMaximum='0';
+  const checked=await read();
+  const opt=checked.routes!.choices[0];
+  assert.equal(checked.routes!.choices.length,1);
+  assert.deepEqual(opt.forecast,{share:675000n,margin:25000n});
+  const decision=()=>chooseFeed(scope,checked,opt,()=>open);
+  await assert.rejects(chooseFeed(scope,{...checked,at:now-50000},opt,()=>true));
+  const prepared=await decision();
+  const ticket:TxJob=JSON.parse(JSON.stringify({...job,...prepared,msgs:prepared.msgs.map(m=>({...m,value:{...m.value,creator:address}}))}));
+  assert.equal(ticket.msgs.length,1);
+  assert.deepEqual(ticket.msgs[0].value,{creator:address,allocationId:idle.id,destinationId:station.id});
+  assert.doesNotMatch(JSON.stringify(ticket),/crew.invalid|\$crew/);
+  const allowed=()=>matchesReview(ticket).catch(()=>false);
+  assert.equal(await allowed(),true);
+  open=false;
+  assert.equal(await allowed(),false,'Room, session or selected call changed');
+  open=true;
+  for (const [object,key,value] of [
+    [colony,'planetId','2-88'],[colony,'guildId','0-9'],[colony,'substationId',home.id],[call,'closed',true],
+    [day,'day','23'],[step,'online',true],[step,'playerId','1-8'],[rigGrid,'structsLoad','301000'],
+    [portfolio,'infusionInventoryComplete',false],[portfolio,'usablePrimaryCapacity','199000'],
+    [powerKey,'permissions','16'],[station,'deletion_pending',true],[destination,'connectionCount','5'],
+    [idle,'destinationId',home.id],[idle,'controller','1-9'],[existing,'endBlock','112'],
+    [service.rate,'amount','7'],[service,'closing',true],
+  ] as [object,string,unknown][]) {
+    const previous=Reflect.get(object,key);
+    Reflect.set(object,key,value);
+    assert.equal(await allowed(),false,key+' changed while waiting for the signer');
+    Reflect.set(object,key,previous);
+  }
+  assert.equal(await allowed(),true);
+  idle.destinationId=station.id;
+  destination.capacity='3000000';
+  destination.connectionCapacity='675000';
+  const arrived=await read();
+  assert.equal(arrived.routes?.connected.length,1);
+  assert.equal(arrived.routes?.choices.length,0);
+  assert.equal(arrived.n.margin,25000n);
+  assert.match(arrived.n.rig!.text,/No credit yet/);
+  step.online=true;rigGrid.structsLoad='800000';
+  const online=await read();
+  assert.equal(online.n.margin,25000n,'Do not book the running rig a second time');
+  assert.match(online.n.rig!.text,/Working · awaiting credit/);
+  step.solvedToday=true;step.online=false;step.progress=1;rigGrid.structsLoad='300000';
+  assert.match((await read()).n.rig!.text,/1\/3 · Step credited/);
+  console.log('Helion power call · remote demand, scoped feed, stale signer, connection, rig and credit passed');
+}

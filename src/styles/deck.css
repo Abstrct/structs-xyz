@@ -131,3 +131,8 @@
   .wallet-chip.empty .nm { display: none !important; }
   .grass-pill { display: none; }
 }
+.vault .vault-identity summary { cursor:pointer; min-height:40px; padding:11px 0; color:var(--text-body) }
+.vault .vault-identity .addr { display:block; white-space:normal; overflow-wrap:anywhere; min-height:42px; width:100%;
+  text-align:left; font-size:12px; color:inherit; cursor:copy }
+.vault .acct .grow,.vault .vault-who .grow { min-width:0; overflow-wrap:anywhere }
+.vault .acct .grow>.row { flex-wrap:wrap }

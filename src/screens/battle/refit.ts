@@ -2,6 +2,7 @@ import { audio } from '../../core/audio';
 import { copyText, h } from '../../core/dom';
 import { routeUrl } from '../../core/nav';
 import { AMBIT_NAME, COMMAND_SHIP_ID, typeOf, type Ambit } from '../../data/catalogue';
+import { worldName } from '../../game/helionNames';
 import { carriedPlan, type FlightResult } from '../../game/watch/return';
 import { structPortrait } from '../../gfx/hull/portrait';
 import type { Difficulty } from '../../sim/ai';
@@ -26,13 +27,21 @@ export interface Rematch { original: Original; pick: Refit }
 
 export const refitTitle = (pick: Refit) => 'Refit · ' + typeOf(pick.to).type;
 
+// Name the original escort by its place among identical hulls. A change
+// of design or the loss of a wingmate must not rename it in the debrief.
+function escort(units: Unit[], pick: Refit) {
+  const peers = units.filter(u => u.side === 'player' && u.type === pick.from);
+  const suffix = peers.length > 1 ? ' ' + String.fromCharCode(65 + peers.indexOf(units[pick.index])) : '';
+  return AMBIT_NAME[pick.layer] + ' · ' + typeOf(pick.from).defaultCosmeticName + suffix;
+}
+
 export function comparison({ original, pick }: Rematch, score: Score) {
   const line = (id: number, result: Score) =>
     h('div', null, h('b', null, typeOf(id).type + (result.lost[pick.index] ? ' · Lost' : '')),
       h('span', null, { you: 'Win', cpu: 'Loss', draw: 'Draw' }[result.winner] + ' · ' +
         result.turns + ' turns · ' + result.dealt[pick.index] + ' shot damage · ' + result.returned[pick.index] + ' counter damage'));
   return h('section', { class: 'rf-result', 'aria-label': 'Original and refit battle results' },
-    h('strong', null, 'Original → Refit · ' + AMBIT_NAME[pick.layer] + ' slot ' + (pick.slot + 1)),
+    h('strong', null, 'Original → Refit · ' + escort(original.units, pick)),
     line(pick.from, original.score), line(pick.to, score));
 }
 
@@ -77,9 +86,9 @@ export function refitPanel(original: Original, choices: Refit[], current: Refit 
     paint();
   });
   if (plan && fits?.length) {
-    proposal.append(h('strong', null, 'Saved · ' + plan.planet + ' · #' + plan.planBlock), load);
+    proposal.append(h('strong', null, 'Saved · ' + worldName(plan.planet)), load);
   }
-  const slot = control('slot', 'Change slot', () => {
+  const slot = control('slot', 'Next escort', () => {
     const index = slots[(slots.indexOf(pick.index) + 1) % slots.length];
     if (manual && !valid()) return;
     const next = manual && fits?.find(r => r.index === index);
@@ -114,7 +123,7 @@ export function refitPanel(original: Original, choices: Refit[], current: Refit 
     h('footer', null, close, copy, launchButton));
 
   function paint() {
-    const { from, to, layer, slot: bay, reachBefore, reachAfter, watts, shotBefore, shotAfter } = pick;
+    const { from, to, reachBefore, reachAfter, watts, shotBefore, shotAfter } = pick;
     const members = choices.filter(r => r.index === pick.index);
     slot.disabled = slots.length < 2;
     hull.disabled = members.length < 2;
@@ -136,7 +145,7 @@ export function refitPanel(original: Original, choices: Refit[], current: Refit 
     };
     const power = !watts ? 'Same build power' : Math.abs(watts) + (watts > 0 ? ' W more' : ' W saved');
     card.replaceChildren(
-      h('div', { class: 'rf-line' }, h('b', null, AMBIT_NAME[layer] + ' · slot ' + (bay + 1) +
+      h('div', { class: 'rf-line' }, h('b', null, escort(units, pick) +
         (units[pick.index].protects ? ' · Guard' : '')), h('span', null, difficulty + ' · ' + pace / 1000 + 's turns')),
       h('div', { class: 'rf-pair' }, craft(from, shotBefore), craft(to, shotAfter)),
       h('div', { class: 'rf-diff' + (reachAfter < reachBefore ? ' warn' : '') },

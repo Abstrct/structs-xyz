@@ -27,7 +27,7 @@
 .gw-decisions { align-items: end; }
 .gw-decisions .gw-save { margin: 0; }
 .gw-contacts .gw-btn { width: 100%; margin: 7px 0; }
-.gw-contacts .gw-readings .gw-btn { display: grid; grid-template-columns: 1fr 1fr auto; text-align: left; }
+.gw-contacts .gw-readings .gw-btn { display: grid; grid-template-columns: minmax(0,1fr) auto; text-align: left; overflow-wrap: anywhere; }
 .gw-readings b { color: var(--ice); }
 .gw-readings .gw-btn > :not(b) { font-size: 14px; color: var(--mist); }
 .gw-pair select { min-width: 0; min-height: 44px; flex: auto; }

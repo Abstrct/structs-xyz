@@ -47,6 +47,7 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
   font-size:13px; font-weight:800; color:#d6f6ff }
 .voyage .vy-location>span { display:flex; gap:6px; align-items:center }
 .voyage .vy-location .hl-tool { min-height:33px; min-width:0; background:#0d294497; border-color:#a0ddff42; font-size:13px; gap:6px; padding:0 10px }
+.voyage .vy-location [data-k="world-name"] { max-width:min(52vw,25ch); overflow:hidden; white-space:nowrap; justify-content:safe center }
 .voyage .vy-location .hl-tool svg { width:15px }
 /* Acknowledge the tap during the last position check without covering the action. */
 .voyage .hl-dock[aria-busy=true] :is(.hf-key.prime,.ho-review button,.hl-choice) {
@@ -54,6 +55,7 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
 .voyage .hl-pin { max-width:144px; gap:5px; padding:0 7px }
 .voyage .hl-pin i { flex-shrink:0 }
 .voyage .hl-pin b { font-size:12px }
+.voyage .hl-pin[data-state=risk] { color:#ffd491; border-color:#ffb05e; background:#381e12ed }
 .voyage .hl-pin[data-state=critical] { --signal:#ff987b; border-color:var(--signal); background:#371925ed }
 .helion.voyage .hl-dock :is(.hl-story,.hl-choices) { animation:none }
 @media(hover:hover) {
@@ -146,8 +148,14 @@ body.voyage-mode > .toasts { top:var(--bridge-top); bottom:auto; margin:0 }
   .voyage .hl-pin { flex-direction:column; justify-content:center; font-size:12px; gap:1px; line-height:1.1; max-width:98px; min-width:66px; padding:3px 7px }
   .voyage .hl-pin b { font-size:11px }
   .voyage .hl-meter b { max-width:13vw }
-  .voyage .hl-meter:last-child { display:none }
-  .voyage .hl-meter:nth-child(2) b { max-width:22vw }
+  /* A tactical order spends charge. Keep its balance beside the hold,
+     including while a commander inspects a build or a firing line. */
+  .voyage:not([data-field]) .hl-meter.hl-charge { display:none }
+  .voyage:not([data-field]) .hl-meter:nth-child(2) b { max-width:22vw }
+  .voyage[data-field] .hl-charge .hl-glyph { color:var(--fire) }
+}
+@media (max-width:430px) {
+  .voyage[data-field] .hl-meter.hl-alpha { display:none }
 }
 @media (max-width:370px) {
   .voyage .vy-name { max-width:28vw }
@@ -198,6 +206,19 @@ body.voyage-mode > .toasts { top:var(--bridge-top); bottom:auto; margin:0 }
 }
 
 @media(max-width:360px) {
+  .voyage .vy-location:has(.vy-up)>span { display:none }
+  .voyage .vy-location .hl-tool { padding-inline:6px; white-space:nowrap }
+  .voyage .vy-location .vy-list .hl-glyph { display:none }
   .voyage:not([data-field]) .hl-pin { max-width:86px; padding-inline:4px; overflow-wrap:anywhere }
   .voyage:not([data-field]) .hl-pin>span { max-width:100%; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+}
+.voyage .hl-drawer>header h2 { flex:1; min-width:0; overflow-wrap:anywhere }
+.voyage .hl-drawer .vy-close { margin-left:auto; flex:none; justify-content:center; width:40px; font-size:26px; padding:0 }
+/* Short decisions leave room above the card for the real colony. */
+@media(max-width:600px) {
+  .voyage .hl-drawer:is([data-place=world],[data-place=guilds][data-preview]) {
+    align-self:flex-end; max-height:86%; border:1px solid var(--edge); border-radius:18px 18px 0 0;
+  }
+  .voyage .hl-curtain:has([data-place=world],[data-place=guilds][data-preview]) { background:linear-gradient(transparent,#04122a77) }
+  .voyage:has(.hl-drawer:is([data-place=world],[data-place=guilds][data-preview])) .hl-display { visibility:hidden }
 }

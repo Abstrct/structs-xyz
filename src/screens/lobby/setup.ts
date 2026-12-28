@@ -8,10 +8,11 @@ import { openVault, randomName } from '../../ui/vault';
 import { icon } from '../../ui/icons';
 import { enlist, enlisting, retryEnlist, type Enlistment } from '../../game/enlist';
 import { NAME_RULE, validCommanderName } from '../../game/commanderName';
+import { displayName, guildName, orderProblem } from '../../game/helionNames';
 import { guilds, guildsNow, type GuildEntry } from '../../guild/directory';
 import { canReach, reachableNow } from '../../guild/transport';
 import { store } from '../../chain/store';
-import { AURA_COLOR, familyLabel, droidSpec, pfpAttrs, rollAttrs, type PfpAttrs } from '../../data/droidParts';
+import { AURA_COLOR, HOVERS, familyLabel, droidSpec, pfpAttrs, rollAttrs, type PfpAttrs } from '../../data/droidParts';
 import { partRows } from './menus';
 
 export type SetupStep = 'droid' | 'name' | 'guild' | 'review' | 'arrival' | 'locked';
@@ -44,7 +45,6 @@ const stepNumber: Record<SetupStep, number> = { droid: 0, name: 1, guild: 2, rev
 const glyph = (name: string, size = 18) => h('span', { class: 'su-icon', html: icon(name, size) });
 const hint = (text: string) => h('p', { class: 'su-cap' }, text);
 const errorBox = () => h('div', { class: 'su-err', role: 'alert' });
-const guildName = (g: GuildEntry) => g.meta?.name || g.chain.name || g.id;
 const button = (name: string, label: string, click: () => void) => h('button', { type: 'button', class: 'cw-btn', onclick: click }, glyph(name), label);
 const proceed = (text: string, click: () => void) => h('button', { type: 'button', class: 'cw-btn primary', 'data-act': 'next', onclick: click },
   h('span', { class: 'dc-face start' }, 'START'), text, glyph('ship'));
@@ -104,6 +104,7 @@ export class Setup {
         }
         this.step = 'arrival';
         this.paint();
+        if (this.el.isConnected) enlisting.presented(e);
       } else if (next && (this.step === 'arrival' || this.step === 'locked' || next === 'locked')) this.go(next);
     };
     this.stop.push(enlisting.onChange(sync), wallet.onChange(sync));
@@ -125,7 +126,7 @@ export class Setup {
         if (this.step === 'review') {
           e.preventDefault();
           this.el.querySelector<HTMLButtonElement>('[data-act="launch"]')?.focus();
-        } else act('next');
+        } else act(this.el.querySelector('[data-act="bridge"]')?'bridge':'next');
         return;
       }
       if (t?.matches?.('input, textarea') && e.isTrusted) return;
@@ -193,7 +194,7 @@ export class Setup {
     this.el.style.setProperty('--aura', AURA_COLOR[s.aura]);
     this.stage.querySelector('.su-feature')?.replaceChildren(
       h('span', { class: 'su-design' }, familyLabel(s.head), ' ', familyLabel(s.body)),
-      h('span', { class: 'su-spec' }, h('i'), familyLabel(s.aura), '  /  ', s.key));
+      h('span', { class: 'su-spec' }, h('i'), familyLabel(s.aura), ' glow · ', HOVERS(s.gait)?'Hover':'Walker'));
   }
 
   private droid() {
@@ -311,7 +312,8 @@ export class Setup {
         }, h('span', { class: 'su-crest', style: { color: '#' + store.guildColor(g.id).toString(16).padStart(6, '0') } }, glyph('flag', 22)),
         h('span', { class: 'su-guild-copy' },
           h('strong', null, guildName(g)),
-          h('span', { class: 'su-data' }, g.meta?.tag ? g.meta.tag + ' · ' : '', g.id, store.coreLoaded ? ` · ${members.toLocaleString()} member${members === 1 ? '' : 's'}` : '', g.services?.matrix ? ' · Chat' : ''),
+          h('span', { class: 'su-data' }, [g.meta?.tag, store.coreLoaded && `${members.toLocaleString()} member${members === 1 ? '' : 's'}`,
+            g.services?.matrix && 'Chat'].filter(Boolean).join(' · ')),
           g.meta?.description ? h('span', { class: 'su-summary' }, g.meta.description) : null),
         h('span', { class: 'su-check' }, glyph('check', 15)));
         return opt;
@@ -391,7 +393,7 @@ export class Setup {
         audio.play('confirm');
         if (this.step !== 'arrival') this.go('arrival');
       } catch (e) {
-        err.textContent = (e as Error).message;
+        err.textContent = orderProblem(e,'Couldn’t save this commander. Check browser storage and try again.');
         cancel.disabled = launch.disabled = false;
         launch.textContent = 'Join & launch';
         audio.play('deny');
@@ -400,8 +402,8 @@ export class Setup {
     };
     const item = (ico: string, title: string, text: string) => h('div', { class: 'su-line' }, glyph(ico), title, h('strong', null, text));
     return ['Ready to launch?', h('div', { class: 'su-body' },
-      h('div', { class: 'su-ticket' }, item('robot', 'Commander', this.draft.name), item('team', 'Guild', `${guildName(g)} · ${g.id}`), item('alpha', 'Alpha sent', '0 g')),
-      hint('Launch signs a guild request with your public name and portrait. The game requests your first planet if you have none.'),
+      h('div', { class: 'su-ticket' }, item('robot', 'Commander', this.draft.name), item('team', 'Guild', guildName(g)), item('alpha', 'Alpha sent', '0 g')),
+      hint('Join & launch signs a guild request with your public name and portrait. We’ll look for your first planet.'),
       h('strong', { class: 'su-warning' }, address ? 'This uses your active vault account.' : 'Your key stays in this browser. Save your recovery phrase after launch.'), err),
       actions(cancel, launch)] as const;
   }
@@ -413,18 +415,19 @@ export class Setup {
     const seen = e?.steps ?? [];
     const steps = ['Checking the game', 'Asking your guild to let you in', 'Your guild is creating your commander'];
     const progress = Math.max(0, ...steps.map((s, i) => seen.includes(s) ? i : 0), wallet.active?.playerId ? 3 : 0);
-    const labels = ['Check account', 'Send request', 'Create commander', 'Check for a planet'];
-    const manifest = h('div', { class: 'su-manifest' }, h('strong', null, e?.name || this.draft.name), h('span', null, e?.guildName || this.pick?.meta?.name || '', e?.playerId ? ' · ' + e.playerId : ''));
+    const labels = ['Check account', 'Hail the guild', 'Join the crew', 'Locate home'];
+    const manifest = h('div', { class: 'su-manifest' }, h('strong', null, e?.name || this.draft.name), h('span', null, displayName(e?.guildName,this.pick?guildName(this.pick):'')));
     if (landed) {
-      const enter = proceed('Go to base', () => this.hooks.rise('/command'));
-      enter.dataset.first = '';
+      const enter = button('base','Go to base',()=>{ if (e===mySignup()) this.hooks.rise('/command'); });
+      enter.dataset.act='next';
       const backup = button('key', 'Save recovery phrase', () => openVault());
-      const bridge=button('ship','Open live bridge',()=>{ if (e===mySignup()) this.hooks.rise('/live'); });
+      const bridge=proceed('Take command',()=>{ if (e===mySignup()) this.hooks.rise('/live'); });
       bridge.dataset.act='bridge';
+      bridge.dataset.first='';
       return ['Welcome aboard', h('div', { class: 'su-body' }, manifest,
-        hint('Your flagship is ready. Once you land, choose Build and tap an empty planet pad to preview a mine. Build Lasersword starts construction.'),bridge,
+        hint('Spearpoint is yours. After landing, choose Build and pick an open pad. Choose Build Lasersword to start your mine.'),enter,
         wallet.backedUp ? null : h('div', { class: 'su-backup' }, hint('Save your recovery phrase before you switch devices or clear browser data.'), backup)),
-        actions(button('team', 'Concourse', () => this.hooks.rise()), enter)] as const;
+        actions(button('team', 'Concourse', () => this.hooks.rise()), bridge)] as const;
     }
     const items = labels.map((label, i) => {
       const done = i < progress;
@@ -442,9 +445,9 @@ export class Setup {
     lesson.dataset.act = 'lesson';
     const another = button('team', 'Another guild', () => this.go(validCommanderName(this.draft.name) ? 'guild' : 'name'));
     (failed ? another : lesson).dataset.first = '';
-    return [failed ? 'Launch stalled' : 'Signing in', h('div', { class: 'su-body', role: 'status' },
+    return [failed ? 'Launch stalled' : 'Joining the fleet', h('div', { class: 'su-body', role: 'status' },
       manifest, elsewhere ? hint('Another tab is finishing your signup.') : h('ol', { class: 'su-steps' }, ...items),
-      failed ? error : hint('This can take a few blocks. Try a lesson or a practice battle, then return to the lobby.')),
+      failed ? error : hint('Waiting for the guild. You can practice while you wait and return here to take command.')),
       failed ? actions(another, retry) : actions(lesson, practice)] as const;
   }
 

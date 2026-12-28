@@ -48,7 +48,7 @@ export async function checkCrew({ b, wait, tap, go, read, shot }) {
   await wait("!!$('.gw-friendly:not([hidden])')");
   await tap('assess');
   await wait("$('.gw-body').textContent.includes('7 ore exposed') && $('.gw-body').textContent.includes('Visitors at home')");
-  assert.ok(await read("$('.gw-body').textContent.includes('1 escort can hit air')"));
+  assert.ok(await read("$('.gw-body').textContent.includes('1 escort can hit Air')"));
   await shot('commander');
   // Override only the queue's read view. No fake job is ever enqueued, saved
   // or made available to the transaction worker.
@@ -179,13 +179,13 @@ export async function checkCrew({ b, wait, tap, go, read, shot }) {
   await wait("!$('.gw-summary') && !$('.gw-last')");
   await read("(() => { homeFixture.enrolled=false; __structs.wallet.emit() })()");
   await wait("!!$('.gw-body.captain .gw-summary') && !$('.gw-save [data-k=gw-copy]')");
-  assert.ok(await read("$('.gw-summary').textContent.includes('Slots full')"),'guest watch lost its own observation');
+  assert.ok(await read("$('.gw-summary').textContent.includes('Orbit full')"),'guest watch lost its own observation');
   await go('/watch/scout');
   await wait("!!$('.gw-body.scout .gw-summary')");
   await read('scoutWorld.height=200');
   await tap('scan');
-  await wait("$('.gw-feedback').textContent.includes('behind the saved block')");
-  assert.ok(await read("$('.gw-summary').textContent.includes('Slots full')"), 'outdated network overwrote a newer scan');
+  await wait("$('.gw-feedback').textContent.includes('predates your last scan')");
+  assert.ok(await read("$('.gw-summary').textContent.includes('Orbit full')"), 'outdated network overwrote a newer scan');
   await read(`(() => {
     Object.assign(scoutWorld, { height: 500, name: '星'.repeat(94) });
     window.keepSet = Storage.prototype.setItem;

@@ -22,7 +22,7 @@ import { buildReason, focusTrack, ordersFor, powerReason, rigRun, sites, tracks,
 import { firstShipment, type Shipment } from '../game/depot';
 import { validId } from '../game/depotId';
 import { AMBITS, AMBIT_FLAG, AMBIT_NAME, STRUCT_TYPES, reachLabel, typeOf, weaponLabel } from '../data/catalogue';
-import { fmtRate } from '../ui/opsDock';
+import { fmtRate } from '../ui/orderFormat';
 import { openTargets } from '../ui/targets';
 import { openVault } from '../ui/vault';
 import { icon } from '../ui/icons';

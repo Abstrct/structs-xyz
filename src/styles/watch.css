@@ -96,6 +96,9 @@
 .gw-buttons, .gw-pins, .gw-lookup { flex-wrap: wrap; margin: 12px 0; }
 .gw-pins:empty, .gw-buttons:empty { display: none; }
 .gw-lookup { margin-top: 0; }
+.gw-choice { flex: 1 1 140px; overflow-wrap: anywhere; }
+.gw-lookup details[open] { flex-basis: 100%; }
+.gw-lookup summary, .gw-verify summary { color: var(--mist); line-height: 44px; cursor: pointer; }
 .gw-lookup input.input { flex: 1 1 115px; min-width: 0; width: 100%; font-size: 17px; height: 44px; }
 .gw-results > .gw-btn { margin: 10px 0; }
 .gw-summary, .gw-design { border-block: 1px solid var(--edge); padding: 16px 0; margin: 12px 0; }
@@ -274,7 +277,7 @@
 .gw-guest .gw-note { font-size: 14px; }
 .gw-guest a.gw-btn { background: transparent; color: var(--mist); border-color: var(--edge); }
 .gw-buttons > .gw-save { margin: 0; }
-.gw-lookup:has(input:placeholder-shown) .gw-btn[type=button] { border-color: var(--tint); }
+.gw-lookup:has(button:disabled) .gw-btn[type=button] { border-color: var(--tint); }
 .gw-stats > div { min-width: 0; }
 @media (max-width: 480px) {
   .gw-guest { gap: 0; }

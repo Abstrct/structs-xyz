@@ -1,0 +1,113 @@
+/* A new pilot builds a cannon and a refinery through /live. On this
+ * disposable chain the guild officer can cap the pilot's real supply.
+ * No changes to the player's balances, machines or production reports. */
+import assert from 'node:assert/strict';
+import {mkdirSync,writeFileSync} from 'node:fs';
+import {joinPilot,privateWorld} from './privateWorld.mjs';
+
+const shots=process.env.LOOKOUT_SHOTS;
+if (shots) mkdirSync(shots,{recursive:true});
+await privateWorld(async world=>{
+  const {browser,query}=world;
+  const {read,until,press,click,committed,pilot}=await joinPilot(world,'Reef');
+  const snap=async name=>{
+    assert.equal(await read('location.pathname'),'/live');
+    assert.doesNotMatch(await read("$('.voyage').innerText"),/\b\d+-\d+\b|\bslot\s*\d+\b/i);
+    if (shots) writeFileSync(shots+'/lookout-'+name+'.jpg',await browser.shot('jpeg',92));
+  };
+  const planet=await until('p.fleet?.commandStruct && p.planet && p.planetId');
+  async function measure() {
+    const {Player,gridAttributes:g}=await query('player/'+pilot);
+    assert.equal(Player.planetId,planet);
+    const {gridAttributes:sub}=await query('substation/'+Player.substationId);
+    const {planetAttributes:orbit}=await query('planet/'+planet);
+    const supply=BigInt(g.capacity || 0)+BigInt(sub.connectionCapacity || 0);
+    const load=BigInt(g.load || 0)+BigInt(g.structsLoad || 0);
+    return {free:supply-load,load,shield:Number(orbit?.planetaryShield || 0),guns:Number(orbit?.defensiveCannonQuantity || 0)};
+  }
+  const start=await measure();
+  console.log('Arrived',start);
+  await press('play-build');
+  await press('layer-land');
+  const startBuild=async type=>{
+    await click('[data-k^="pin-'+planet+':land:"][data-state="open"]');
+    await press('plan-'+type);
+    await snap('plan-'+type);
+    await press('commit-build');
+    await committed('MsgStructBuildInitiate');
+    const unit='[...p.structs.values()].find(s=>s.typeId==='+type+' && s.locationId===p.planetId)';
+    return until("a.screens().live.field?.phase==='browse' && "+unit+'?.id');
+  };
+  const id=await startBuild(19);
+  const rig=await startBuild(15);
+  console.log('Lookout and Greybox are under construction.');
+  const unit='p.structs.get('+JSON.stringify(id)+')';
+  await until(unit+'.built && p.structs.get('+JSON.stringify(rig)+').built && !a.txq.active.length',900000);
+  const refinery=(await query('struct/'+rig)).structAttributes;
+  assert.ok(refinery.isBuilt && !refinery.isOnline);
+  assert.equal(await read(unit+'.online'),true);
+  const {Player,gridAttributes}=await query('player/'+pilot);
+  const cap=(await measure()).load+300000n-BigInt(gridAttributes.capacity || 0);
+  assert.ok(cap>0n);
+  await world.seed('alice','structs','substation-update-connection-capacity-maximum',Player.substationId,String(cap));
+  const limited=await measure();
+  console.log('Capped connection',limited);
+  assert.equal(limited.free,300000n);
+  await until('p.connectionCapacity==='+cap+'n');
+  const state=async online=>{
+    await until(unit+'.online==='+online+' && !a.txq.active.length');
+    const {Struct:hull,structAttributes:attributes}=await query('struct/'+id);
+    assert.equal(hull.owner,pilot);
+    assert.equal(hull.locationId,planet);
+    assert.equal(Number(hull.type),19);
+    assert.ok(attributes.isBuilt);
+    assert.equal(!!attributes.isOnline,online);
+    const current=await measure();
+    console.log(online?'On station':'Switched off',current);
+    await until('p.capacity+p.connectionCapacity-p.load-p.structsLoad==='+current.free+'n');
+    const watts=(Number(current.free)/1000).toLocaleString('en-US',{maximumFractionDigits:3});
+    const label='Shield '+current.shield+' · Guns '+current.guns+' · '+watts+' W free';
+    await until("$('.hf-info')?.textContent.includes("+JSON.stringify(label)+")");
+    await until("!!$('[data-k=commit-"+(online?'off':'on')+"]:enabled')");
+    return current;
+  };
+  await press('pin-'+id);
+  const protectedHome=await state(true);
+  await snap('on');
+  await press('field-back');
+  await press('pin-'+rig);
+  await press('rig-support');
+  await until("$('.supply-view')?.textContent.includes('200 W short')");
+  const row=`$('[data-k="load-${id}"]')`;
+  await until('!!'+row);
+  assert.match(await read(row+'.textContent'),/Lookout.*600 W.*400 W left.*13 shield/);
+  await snap('choice');
+  await press('load-'+id);
+  await until("!!$('[data-k=commit-off]')");
+  assert.match(await read("$('[data-k=commit-off]').textContent"),/13 shield/);
+  assert.deepEqual(await measure(),protectedHome,'inspecting a load must not turn it off');
+  await press('commit-off');
+  await committed('MsgStructDeactivate');
+  const dark=await state(false);
+  await snap('off');
+  assert.match(await read("$('[data-k=commit-on]').textContent"),/\+13 shield/);
+  assert.equal(dark.free-protectedHome.free,600000n);
+  assert.equal(protectedHome.shield-dark.shield,13);
+  assert.equal(protectedHome.guns-dark.guns,1);
+  assert.deepEqual(dark,{...start,free:900000n});
+  await press('Greybox');
+  await until('a.screens().live.focus==='+JSON.stringify(rig));
+  await click('[data-k=support],[data-k="/support"]');
+  await until("$('.supply-view')?.textContent.includes('400 W left after startup')");
+  await snap('available');
+  await press('Close');
+  await press('play-build');
+  await press('layer-land');
+  await press('pin-'+id);
+  await press('commit-on');
+  await committed('MsgStructActivate');
+  assert.deepEqual(await state(true),protectedHome);
+  await snap('restored');
+  assert.deepEqual(browser.problems,[]);
+  console.log('Lookout restored. Power, shield and cannon coverage match the original readings.');
+},{blockTime:'125ms'});

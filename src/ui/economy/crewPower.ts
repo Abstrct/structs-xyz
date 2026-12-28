@@ -1,0 +1,145 @@
+/** A guild call carries a world and (sometimes) today's rig. It never
+ * specifies a station, a feed, a price or the pilot to sign for. */
+import { lcd, type Grid, type RawAllocation, type RawSubstation } from '../../chain/lcd';
+import { live } from '../../chain/live';
+import { typeOf } from '../../data/catalogue';
+import { validId } from '../../game/depotId';
+import { feedNeeded, stationFlow } from '../../game/economy';
+import { displayName } from '../../game/helionNames';
+import type { Call } from '../../game/helionCrew';
+import { readCrewStep } from '../../game/helionCrewReport';
+import { stationRow, type AllocRow, type RawAgreement, type RawProviderFull } from './data';
+import { recheckRoutes, reviewCall, routeHeld } from './deliveryReview';
+
+export interface Rescue {
+  call:Call; owner:string; guild:string; playerId:string; address:string; account:number; home:string;
+}
+
+const units=(n?:string)=>typeof n==='string' && /^(0|[1-9]\d{0,19})$/.test(n) && BigInt(n)<18446744073709551615n;
+const number=(n?:string)=>{
+  if (!units(n)) throw Error('Missing power reading');
+  return BigInt(n!);
+};
+
+async function station(id:string) {
+  if (!validId(id,'4-')) throw Error('No station');
+  const {Substation,gridAttributes:g}=await lcd.entity<{Substation:RawSubstation;gridAttributes:Grid}>('substation',id);
+  const row=stationRow(Substation,g);
+  if (row.id!==id || row.closing || !row.owner || !stationFlow(row,0n) ||
+      ![g.capacity,g.load,g.connectionCount,g.connectionCapacity,g.connectionCapacityMaximum].every(units))
+    throw Error('Station changed');
+  return row;
+}
+
+async function demand(r:Rescue) {
+  const {owner,guild,call:c}=r;
+  if (c.need!=='Power needed' || c.closed || c.until<=Date.now() || owner===r.playerId || !c.sender.startsWith('@'+owner+':') ||
+      !validId(owner,'1-') || !validId(guild,'0-') || !validId(c.world,'2-')) throw Error('Invalid request');
+  const ownerRead=lcd.player(owner);
+  const [{Player:p,gridAttributes:g},{Planet:w},rig]=await Promise.all([
+    ownerRead,lcd.planet(c.world),c.rig ? readCrewStep(c,owner,guild,()=>live.now(),ownerRead) : undefined
+  ]);
+  if (p.id!==owner || p.planetId!==c.world || p.guildId!==guild || w.id!==c.world || w.owner!==owner ||
+      !['active','0'].includes(w.status) || !!c.rig!==!!rig) throw Error('Home changed');
+  const [target,d]=await Promise.all([station(p.substationId),number(g?.capacity) ? lcd.diversity(owner) : null]);
+  if (!target.connections || d && (d.infusionInventoryComplete!==true || d.stored?.ownerId!==owner ||
+      d.storedCapacity!==g?.capacity)) throw Error('Supply unavailable');
+  const local=number(d ? d.usablePrimaryCapacity : g?.capacity);
+  const load=number(g?.load)+number(g?.structsLoad);
+  const s=rig?.step;
+  const extra=s && !s.online && !s.solvedToday ? BigInt(typeOf(s.kind+13)!.passiveDraw) : 0n;
+  const margin=local+target.share-load-extra;
+  const needed=feedNeeded(target,-margin);
+  const facts=JSON.stringify([p.id,p.name,p.planetId,w.name,p.guildId,p.substationId,g?.capacity,g?.load,g?.structsLoad,
+    String(local),target.name,target.owner,[target.raw,target.load,target.share,target.connections,target.max].map(String),
+    rig?.deadline,s?.attempt,s?.kind,s?.progress,s?.required,s?.solvedToday,s?.online,
+    s?.activationBlocker,s?.underRaid,s?.hasOre]);
+  return {target,local,load,extra,margin,needed,rig,facts,name:displayName(p.name,'Your guildmate')};
+}
+
+async function feed(r:Rescue,id:string) {
+  const {Allocation:f,gridAttributes}=await lcd.entity<{Allocation:RawAllocation & {creator:string};gridAttributes:Grid}>('allocation',id);
+  if (f.id!==id || f.controller!==r.playerId || ![1,3,4,5].some(n=>validId(f.sourceObjectId,n+'-'))) throw Error('Feed changed');
+  return {...f,power:number(gridAttributes.power)};
+}
+
+// Routing an existing rental purchases nothing. Check that its service
+// still belongs to this pilot and the supplier hasn't begun to close.
+async function rental(f:AllocRow,a:RawAgreement|undefined,height:number) {
+  if (!a || a.allocationId!==f.id || a.owner!==f.controller || a.capacity!==String(f.power) ||
+      !validId(a.id,'11-') || !validId(a.providerId,'10-') || !validId(f.sourceObjectId,'4-') ||
+      number(a.startBlock)>BigInt(height) || number(a.endBlock)<=BigInt(height+1)) return;
+  const [{Provider:p,gridAttributes},source]=await Promise.all([
+    lcd.entity<{Provider:RawProviderFull;gridAttributes:Grid}>('provider',a.providerId),station(f.sourceObjectId)
+  ]);
+  if (p.id!==a.providerId || p.substationId!==source.id || p.closing || p.reserveSetAside ||
+      number(gridAttributes.load)<f.power || source.load<f.power || !p.rate?.denom || !units(p.rate.amount)) return;
+  const facts=JSON.stringify([a.id,a.startBlock,a.endBlock,p.id,p.owner,p.rate.amount,p.rate.denom,p.rateCapacity,source.owner,source.name]);
+  return {facts,end:Number(a.endBlock),name:displayName(source.name,'Rental')};
+}
+
+async function helper(r:Rescue) {
+  const [{Player:p},key,tip]=await Promise.all([lcd.player(r.playerId),lcd.address(r.address),lcd.latestHeight()]);
+  if (p.id!==r.playerId || p.guildId!==r.guild || (p.substationId || '')!==r.home ||
+      key.address!==r.address || key.playerId!==p.id || !/^\d+$/.test(key.permissions) ||
+      !Number.isSafeInteger(tip.height) || tip.height<=0 || !(Math.abs(Date.parse(tip.time)-live.now())<45000))
+    throw Error('Pilot changed');
+  return {canRoute:!!(BigInt(key.permissions)&2048n),height:tip.height};
+}
+
+export type NeedReport=Awaited<ReturnType<typeof demand>>;
+export function improvement(n:NeedReport,f:AllocRow) {
+  if (!f.power || f.destinationId!=='' || f.sourceObjectId===n.target.id ||
+     !['static','dynamic','providerAgreement'].includes(f.type) || n.margin>=0n ||
+     n.rig?.step.solvedToday || n.rig?.step.activationBlocker==='no_ore') return;
+  const flow=stationFlow(n.target,f.power);
+  if (flow && flow.change>0n) return {share:flow.share,margin:n.margin+flow.change};
+}
+
+async function options(r:Rescue,n:NeedReport) {
+  const [pilot,list]=await Promise.all([helper(r),lcd.list<RawAllocation>('allocation','Allocation')]);
+  const ids=list.filter(a=>a.controller===r.playerId && validId(a.id,'6-') &&
+    (!a.destinationId || a.destinationId===n.target.id)).map(f=>f.id);
+  const feeds:AllocRow[]=[];
+  for (let i=0;i<ids.length;i+=5)
+    feeds.push(...await Promise.all(ids.slice(i,i+5).map(id=>feed(r,id))));
+  await recheckRoutes(r,feeds);
+  const connected=feeds.filter(f=>f.destinationId===n.target.id && f.power>0n);
+  const idle=feeds.filter(f=>pilot.canRoute && improvement(n,f) && !routeHeld(r,f));
+  const rentals=idle.some(f=>f.type==='providerAgreement')?await lcd.list<RawAgreement>('agreement','Agreement'):[];
+  const choices=[];
+  for (const f of idle) {
+    const forecast=improvement(n,f)!;
+    const paid=f.type==='providerAgreement';
+    const lease=paid ? await rental(f,rentals.find(a=>a.allocationId===f.id),pilot.height) : undefined;
+    if (!paid || lease) choices.push({f,forecast,lease,agreement:rentals.find(a=>a.allocationId===f.id)?.id});
+  }
+  return {connected,choices,canRoute:pilot.canRoute,height:pilot.height};
+}
+
+export async function supplyCheck(r:Rescue) {
+  const at=Date.now();
+  const n=await demand(r);
+  const routes=await options(r,n).catch(()=>null);
+  return {n,routes,at};
+}
+export type SupplyCheck=Awaited<ReturnType<typeof supplyCheck>>;
+type Choice=NonNullable<SupplyCheck['routes']>['choices'][number];
+
+export async function chooseFeed(r:Rescue,check:SupplyCheck,choice:Choice,active:()=>boolean) {
+  const {n,routes,at}=check;
+  const fresh=()=>active() && !r.call.closed && at<=Date.now() && Date.now()<Math.min(r.call.until,at+45000) &&
+    (!n.rig || live.now()<n.rig.deadline);
+  if (!routes?.choices.includes(choice) || !fresh()) throw Error('Call changed');
+  const {f,lease,agreement}=choice;
+  return reviewCall(r,r.home,f,n.target,async()=>{
+    if (!fresh()) return false;
+    const [next,pilot,now,terms]=await Promise.all([
+      demand(r),helper(r),feed(r,f.id),agreement && lcd.entity<{Agreement:RawAgreement}>('agreement',agreement)
+    ]);
+    if (!pilot.canRoute || pilot.height<routes.height || n.facts!==next.facts || now.type!==f.type ||
+        now.sourceObjectId!==f.sourceObjectId || now.power!==f.power || !improvement(next,now)) return false;
+    if (lease && (!terms || (await rental(now,terms.Agreement,pilot.height))?.facts!==lease.facts)) return false;
+    return fresh();
+  });
+}

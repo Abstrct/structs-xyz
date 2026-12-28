@@ -1,12 +1,13 @@
 /** Choices made on the live bridge. A preference only breaks ties below
  * emergencies. Previous observations, feed items and orders stay separate. */
-import { inactiveStep, stepStillReady } from '../wallet/orderReview';
+import { inactiveStep, stepStillReady } from '../wallet/productionReview';
 import { LCD_URL } from '../chain/lcd';
 import { live } from '../chain/live';
 import type { FeedItem } from '../chain/store';
 import { toast } from '../core/dom';
+import { orderLabel } from './orderLabel';
+export { orderLabel } from './orderLabel';
 import { cap } from '../core/util';
-import { COMMAND_SHIP_ID, typeOf } from '../data/catalogue';
 import { txq, type TxJob } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
 import { act } from './actions';
@@ -23,6 +24,8 @@ export function leadStory(beats: VoyageBeat[], net: VoyageNetwork, goal: Priorit
   if (first.priority >= 90 || ['landing','sync','orders'].includes(first.id)) return first;
   const hit=net.nearby.find(s=>s.urgent && (s.id.startsWith('shot:') || s.id.startsWith('theft:')));
   if (hit) return hit;
+  const outcome=net.nearby.find(s=>s.settled);
+  if (outcome) return outcome;
   if (goal === 'fleet') return beats.find(b=>b.id==='fleet') || first;
   if (goal === 'colony') return beats.find(b=>['rig','mine','departure'].includes(b.id)) || first;
   if (goal === 'guild' && net.crew.length) return net.crew[0];
@@ -33,37 +36,6 @@ export function leadStory(beats: VoyageBeat[], net: VoyageNetwork, goal: Priorit
   return first;
 }
 
-/** Use the same names as the playfield, even when the queue's diagnostic
- * label contains addresses or a unit that is no longer in the colony. */
-export function orderLabel(p:PlayerState,j:TxJob) {
-  if (j.msgs?.length!==1) return j.label;
-  const {typeUrl,value:v}=j.msgs[0];
-  const name=(id:unknown)=>p.structs.get(String(id))?.type?.defaultCosmeticName;
-  const unit=name(v.structId) || 'unit';
-  const site=(a:unknown,command:boolean)=>a?' · '+cap(String(a))+(command || v.slot==null?'':' '+(Number(v.slot)+1)):'';
-  switch (typeUrl.split('.').pop()) {
-    case 'MsgStructBuildInitiate': {
-      const type=typeOf(Number(v.structTypeId));
-      return 'Build '+(type?.defaultCosmeticName || 'unit')+site(v.operatingAmbit,type?.id===COMMAND_SHIP_ID);
-    }
-    case 'MsgStructBuildComplete': return 'Finish '+(name(v.structId) || 'construction');
-    case 'MsgStructBuildCancel': return 'Cancel '+(name(v.structId) || 'construction');
-    case 'MsgStructOreMinerComplete': return 'Finish mining step';
-    case 'MsgStructOreRefineryComplete': return 'Finish refining step';
-    case 'MsgPlanetRaidComplete': return 'Finish raid';
-    case 'MsgFleetMove': return j.review?.kind==='return' || v.destinationLocationId===p.planetId?'Recall fleet':'Launch raid';
-    case 'MsgStructAttack': return 'Fire from '+(name(v.operatingStructId) || 'fleet');
-    case 'MsgStructDefenseSet': return (name(v.defenderStructId) || 'Guard')+' protects '+(name(v.protectedStructId) || 'ally');
-    case 'MsgStructDefenseClear': return 'Stand down '+(name(v.defenderStructId) || 'guard');
-    case 'MsgStructMove': return 'Move '+unit+site(v.ambit,v.structId===p.fleet?.commandStruct);
-    case 'MsgStructActivate': return j.review?.kind==='mine'?'Start mining':j.review?.kind==='refine'?'Start refining':'Power up '+unit;
-    case 'MsgStructDeactivate': return 'Power down '+unit;
-    case 'MsgStructStealthActivate': return 'Hide '+unit;
-    case 'MsgStructStealthDeactivate': return 'Reveal '+unit;
-    default: return j.label;
-  }
-}
-
 export function orderStatus(j:TxJob) {
   if (j.unknown) return 'Outcome unknown · Check before retrying';
   if (j.status==='success' && (j.msgs?.[0]?.typeUrl.endsWith('.MsgStructBuildInitiate') ||
@@ -71,7 +43,10 @@ export function orderStatus(j:TxJob) {
   if (j.status==='waiting') {
     const why=j.waitReason || '';
     if (/^charging \d+\/\d+$/.test(why)) return cap(why);
+    if (/account not in/.test(why)) return 'Select the original commander';
     if (/wallet/.test(why)) return 'Unlock your commander';
+    if (/previous action|behind another|signing/.test(why)) return 'Waiting for the previous order';
+    if (why==='next block') return 'Sending shortly';
     if (/unreadable/.test(why)) return 'Paused · Check device storage';
     return 'Waiting';
   }
@@ -81,7 +56,7 @@ export function orderStatus(j:TxJob) {
     if (/charge/i.test(why)) return 'Failed · Let charge recover';
     if (/expired|situation changed/i.test(why)) return 'Order expired · Check the situation';
     if (/raider/i.test(why)) return 'Failed · Clear orbit first';
-    return 'Failed · Refresh before retrying';
+    return 'Failed · Check the latest report';
   }
   return {queued:'Queued',signing:'Sending',pending:'Sent',success:'Complete',cancelled:'Cancelled'}[j.status];
 }

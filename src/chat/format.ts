@@ -121,30 +121,42 @@ export function stripReplyFallback(body: string): string {
 }
 export const stripReplyHtml = (html: string) => html.replace(/^\s*<mx-reply>[\s\S]*?<\/mx-reply>/i, '');
 
-export interface ReplyParent { roomId: string; eventId: string; sender: string; body: string; html?: string | null }
+export interface ReplyParent {
+  roomId:string; eventId:string; sender:string; body:string; html?:string|null;
+  /** Named fallback for game-generated replies. Mentions still use the MXID. */
+  displaySender?:string;
+}
 
 /** Body and formatted body of a reply, fallback quote included (older clients still show context). */
 export function replyContent(parent: ReplyParent, body: string, html: string | null): { body: string; formatted_body: string } {
   const pBody = stripReplyFallback(parent.body);
   const lines = pBody.split('\n');
-  const quote = [`> <${parent.sender}> ${lines[0]}`, ...lines.slice(1).map((l) => `> ${l}`)].join('\n');
+  const who=parent.displaySender?parent.displaySender+' ·':`<${parent.sender}>`;
+  const quote = [`> ${who} ${lines[0]}`, ...lines.slice(1).map((l) => `> ${l}`)].join('\n');
   const pHtml = parent.html ? stripReplyHtml(parent.html) : escapeHtml(pBody).replace(/\n/g, '<br>');
+  const author=parent.displaySender?escapeHtml(parent.displaySender):
+    `<a href="https://matrix.to/#/${escapeHtml(parent.sender)}">${escapeHtml(parent.sender)}</a>`;
   const head = `<mx-reply><blockquote><a href="https://matrix.to/#/${escapeHtml(parent.roomId)}/${escapeHtml(parent.eventId)}">In reply to</a> ` +
-    `<a href="https://matrix.to/#/${escapeHtml(parent.sender)}">${escapeHtml(parent.sender)}</a><br>${pHtml}</blockquote></mx-reply>`;
+    author+'<br>'+pHtml+'</blockquote></mx-reply>';
   return { body: `${quote}\n\n${body}`, formatted_body: head + (html ?? escapeHtml(body).replace(/\n/g, '<br>')) };
 }
 
 /* ── Outgoing content ────────────────────────────────────────────────────── */
 
 export type MsgType = 'm.text' | 'm.emote' | 'm.notice';
+export const GUILD_WATCH='xyz.structs.guild_watch';
+export interface GuildWatch {
+  v:1; guild:string; world:string; need:string; until:number; subject:string; rig?:string; day?:string;
+}
 /** `stamp`: a lobby stamp (wave, thanks…). The body stays readable text for every other client. */
-export interface Outgoing { msgtype: MsgType; body: string; mentions?: Pill[]; replyTo?: ReplyParent | null; stamp?: string }
+export interface Outgoing { msgtype: MsgType; body: string; mentions?: Pill[]; replyTo?: ReplyParent | null; stamp?: string; guildWatch?:GuildWatch }
 
 export function messageContent(o: Outgoing): Record<string, unknown> {
   const mentions = o.mentions ?? [];
   const html = formatWithPills(o.body, mentions);
   const c: Record<string, unknown> = { msgtype: o.msgtype, body: o.body };
   if (o.stamp) c['xyz.structs.stamp'] = o.stamp;
+  if (o.guildWatch) c[GUILD_WATCH] = o.guildWatch;
   const ids = [...new Set(mentions.map((m) => m.userId))];
   if (o.replyTo) ids.push(o.replyTo.sender);
   // m.mentions is always present: an empty one tells servers not to guess from the body.

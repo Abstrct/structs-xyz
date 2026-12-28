@@ -13,13 +13,13 @@
 
 import { audio } from './audio';
 import { goTo } from './nav';
+import { stepFocus, stops, topModal } from '../ui/keepFocus';
 
 type Btn = { key: string; shift?: boolean };
 const MAP: Record<number, Btn> = {
   1: { key: 'Escape' }, 2: { key: 'g' }, 3: { key: 'd' }, 4: { key: 'Tab', shift: true }, 5: { key: 'Tab' },
   9: { key: ' ' }, 12: { key: 'ArrowUp' }, 13: { key: 'ArrowDown' }, 14: { key: 'ArrowLeft' }, 15: { key: 'ArrowRight' },
 };
-const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const REPEAT_DELAY = 320, REPEAT_EVERY = 110, STICK = 0.55;
 
 let polling = 0;
@@ -37,20 +37,21 @@ export function capturePad(fn: Capture): () => void {
   return () => { if (capture === fn) capture = null; };
 }
 
+// A control can remain 'active' for one poll after a panel hides it.
+// Sending A to that stale node would click straight through the cover.
+function cursor() {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && el !== document.body && !el.closest(':disabled,[hidden],[inert]') &&
+    el.getClientRects().length && getComputedStyle(el).visibility === 'visible' ? el : null;
+}
+
 /** Send a key as if typed, to whatever has focus. Returns false when a handler took it (preventDefault). */
 function press(key: string, shift = false): boolean {
-  const target = (document.activeElement && document.activeElement !== document.body ? document.activeElement : window) as EventTarget;
+  const target = cursor() || document.body;
   const init: KeyboardEventInit = { key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, shiftKey: shift, bubbles: true, cancelable: true };
   const free = target.dispatchEvent(new KeyboardEvent('keydown', init));
   target.dispatchEvent(new KeyboardEvent('keyup', init));
   return free;
-}
-
-function visible(el: HTMLElement, scroll: boolean) {
-  const r = el.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2 || r.right < 0 || r.left > innerWidth || (!scroll && (r.bottom < 0 || r.top > innerHeight))) return false;
-  const cs = getComputedStyle(el);
-  return cs.visibility !== 'hidden' && cs.display !== 'none' && el.closest('[inert]') === null;
 }
 
 /** A vertically scrolling page can opt into revealing controls beyond its
@@ -60,15 +61,9 @@ function scrollPanel() {
   return cur && cur !== document.body ? cur.closest<HTMLElement>('[data-pad-scroll]') : document.querySelector<HTMLElement>('[data-pad-scroll]');
 }
 
-function stops(scope: HTMLElement) {
-  const scroll = scope.hasAttribute('data-pad-scroll');
-  return [...scope.querySelectorAll<HTMLElement>(scroll ? FOCUSABLE + ', summary' : FOCUSABLE)].filter(el => visible(el, scroll));
-}
-
 /** Move focus to the nearest control in a direction, preferring the open window on top. */
 export function moveFocus(dir: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight') {
-  const backs = document.querySelectorAll<HTMLElement>('.modal-back');
-  const all = stops(backs[backs.length - 1] || scrollPanel() || document.body);
+  const all = stops(topModal() || scrollPanel() || document.body);
   if (!all.length) return;
   const cur = document.activeElement as HTMLElement | null;
   const from = cur && all.includes(cur) ? cur.getBoundingClientRect() : null;
@@ -144,8 +139,10 @@ function poll() {
         return;
       }
       if (name === 'A') {
-        const el = document.activeElement as HTMLElement | null;
-        if (el && el !== document.body && el.matches('button, a[href], [role="button"], summary, input[type="checkbox"], input[type="radio"]')) el.click();
+        const el = cursor();
+        const modal = topModal() || document.querySelector<HTMLElement>('.helion .hl-drawer');
+        if (modal && !modal.contains(el)) { stepFocus(modal, false, focus); return; }
+        if (el?.matches('button, a[href], [role="button"], summary, input[type="checkbox"], input[type="radio"]')) el.click();
         else press('Enter');
         return;
       }
@@ -154,14 +151,9 @@ function poll() {
       if (free && key.startsWith('Arrow')) moveFocus(key as 'ArrowUp');
       // A synthetic Tab does not move the browser's focus. L/R step through
       // the panel in document order, including awkward diagonal layouts.
-      if (free && key === 'Tab' && !document.querySelector('.modal-back')) {
-        const panel = scrollPanel();
-        if (!panel) return;
-        const all = stops(panel);
-        if (!all.length) return;
-        const at = all.indexOf(document.activeElement as HTMLElement);
-        const next = shift ? Math.max(0, at) - 1 : at + 1;
-        focus(all[(next + all.length) % all.length]);
+      if (free && key === 'Tab') {
+        const panel = topModal() || scrollPanel() || document.querySelector<HTMLElement>('.helion .hl-display:not([hidden],[inert])');
+        if (panel) stepFocus(panel, !!shift, focus);
       }
     });
   }

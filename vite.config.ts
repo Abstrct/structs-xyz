@@ -24,24 +24,37 @@ function siteEnvPlugin(): Plugin {
  * Keep directives on their own lines and skip complex JS interpolations. */
 function gameShaders(): Plugin {
   const shader = /((?:\/\* glsl \*\/|(?:vertex|fragment)Shader\s*:)\s*`)((?:[^`\\]|\\.)+)`/g;
+  const compact = (body: string) => body.split('\n').map(line => {
+      if (/^\s*for\s*\(/.test(line) || line.includes('${') || line.trimStart().startsWith('#')) return line;
+      // Never join two operators. In particular, preserve x - -y.
+      return line.replace(/\/\/.*/, '').trim().replace(/[ \t]+/g, ' ')
+        .replace(/ ?([,;(){}?:]) ?/g, '$1')
+        .replace(/(?<=[\w.]) (?=[+*/=<>-])|(?<=[+*/=<>-]) (?=[\w.])/g, '');
+    }).join('\n');
   return {
     name: 'structs-game-shaders',
     apply: 'build',
     enforce: 'pre',
     transform(code, id) {
+      // Three exports its shader registry as named string literals. Only
+      // compact known GLSL entries, leaving directives and loop headers
+      // intact for the renderer's include expansion and loop unrolling.
+      if (id.endsWith('/three/build/three.module.js')) {
+        const registry = /const ShaderChunk = \{([^}]+)\}/.exec(code)?.[1];
+        if (!registry) return;
+        const names = new Set([...registry.matchAll(/:\s*([\w$]+)/g)].map(m => m[1]));
+        return code.replace(/^(var|const) ([\w$]+) = ("(?:[^"\\\r\n]|\\[tn])+");$/gm, (source, kind: string, name: string, quoted: string) => {
+          if (!names.has(name)) return source;
+          const body: string = JSON.parse(quoted);
+          return body.includes('/*') ? source : kind + ' ' + name + ' = ' + JSON.stringify(compact(body)) + ';';
+        });
+      }
       if (!/\/src\/(core|screens|gfx)\/.+\.ts$/.test(id) || id.includes('/node_modules/')) return;
       return code.replace(shader, (source, prefix: string, body: string) => {
         // Allow simple, single-line expressions such as ${radius.toFixed(1)}.
         // Leave their entire lines as authored, including the expressions.
         if (/\\[^`]|\/\*/.test(body) || body.replace(/\$\{[\w.()[\] +*\-]+\}/g, '').includes('${')) return source;
-        const lines = body.split('\n').map(line => {
-          if (line.includes('${') || line.trimStart().startsWith('#')) return line;
-          // Never join two operators. In particular, preserve x - -y.
-          return line.replace(/\/\/.*/, '').trim().replace(/[ \t]+/g, ' ')
-            .replace(/ ?([,;(){}?:]) ?/g, '$1')
-            .replace(/(?<=[\w.]) (?=[+*/=<>-])|(?<=[+*/=<>-]) (?=[\w.])/g, '');
-        });
-        return prefix + lines.join('\n') + '`';
+        return prefix + compact(body) + '`';
       });
     },
   };
@@ -90,6 +103,7 @@ export default defineConfig({
           // Field controls share the bridge's slot rules. The pilot log
           // also reads the same reports used by Guild Watch.
           { name: 'bridge', test: /\/src\/game\/(bridge|bridgeYard|voyage|fieldSlots)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'feeds', test: /\/src\/ui\/economy\/(crewShare|deliveryReview)\.ts$/, includeDependenciesRecursively: false },
           { name: 'reports', test: /\/src\/game\/watch\/(scout|brief|store)\.ts$/, includeDependenciesRecursively: false },
           { name: 'client', test: /\/src\/(game\/(empire|economy|record|actions|depotId)|chain\/(commander|vault)|chat\/matrix|guild\/session|ui\/(icons|vault|keepFocus)|core\/(nav|touch)|pow\/pow)\.ts$/, priority: 1 },
         ] },

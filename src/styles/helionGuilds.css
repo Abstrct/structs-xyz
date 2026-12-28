@@ -1,0 +1,6 @@
+.helion [data-place=guilds] .hc-applicant .hl-tag { margin:0 0 3px }
+.helion .hg-flag { color:var(--ice); display:grid; place-items:center; width:42px; height:42px; flex:none;
+  border-radius:50%; background:#14577960; border:1px solid #6eb9da66 }
+.helion .hc-card .hg-risk { color:var(--fire) }
+.helion .hc-card .hg-clear { color:var(--ice) }
+.helion [data-k=guild-confirm] { color:var(--ink); background:var(--ice) }

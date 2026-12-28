@@ -1,5 +1,5 @@
-/** Capture the actual field with the same flagship and a legal local escort
- * on each layer. Run with node --import tsx scripts/studio/layerRead.mjs. */
+/** Cross every flagship layer with every escort layer, so knowing the
+ * escort alone can't reveal Spearpoint's layer or whether it has cover. Run with node --import tsx scripts/studio/layerRead.mjs. */
 import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -12,11 +12,12 @@ import {AMBITS,AMBIT_NAME,canTargetAmbit,typeOf} from '../../src/data/catalogue.
 const dir=resolve('studio/reports/layers');
 mkdirSync(dir,{recursive:true});
 const escort={space:4,air:7,land:9,water:11};
-const targets=AMBITS.map(a=>({
-  id:a,name:AMBIT_NAME[a],guard:typeOf(escort[a]).defaultCosmeticName,
+const targets=AMBITS.flatMap(a=>AMBITS.map(g=>({
+  id:a===g?a:a+'-'+g,layer:a,from:g,name:AMBIT_NAME[a],guardLayer:AMBIT_NAME[g],
+  guard:typeOf(escort[g]).defaultCosmeticName,block:a===g,
   sam:canTargetAmbit(typeOf(10),'primaryWeapon','land',a),
   sub:canTargetAmbit(typeOf(13),'primaryWeapon','water',a),
-}));
+})));
 if (process.env.STUDIO_URL) throw Error('Use an isolated local build for this test.');
 const site=await serveSite();
 async function capture(w,h,mobile) {
@@ -39,19 +40,19 @@ async function capture(w,h,mobile) {
     await wait("!$('#boot') && !!$('.lf-guest')");
     await b.evaluate(`(${setup})(${JSON.stringify(types)});(${installTactics})();window.__structs.navigate('/live')`);
     await wait("!!$('.voyage[data-mode=command]')");
-    for (const {id:a,name} of targets) {
-      const id=escort[a];
+    for (const {id:file,layer:a,from:g,name,block} of targets) {
+      const id=escort[g];
       await read(`(()=>{
         const {p,unit,touch}=f;
         for (const s of p.structs.values()) if (s.typeId!==1) p.structs.delete(s.id);
         for (const layer of ['space','air','land','water']) p.fleet[layer].fill('');
         p.structs.get('5-1').ambit='${a}';
-        unit(${id},{online:true,ambit:'${a}',slot:0,materialized:true,status:7,protectedStructIndex:0});
+        unit(${id},{online:true,ambit:'${g}',slot:0,materialized:true,status:7,protectedStructIndex:0});
         touch();
       })()`);
       await tap('tab-fleet');
-      await tap('layer-'+a);
-      await wait("$('[data-k=layer-"+a+"]')?.getAttribute('aria-pressed')==='true'");
+      await tap('layer-'+g);
+      await wait("$('[data-k=layer-"+g+"]')?.getAttribute('aria-pressed')==='true'");
       await tap('pin-5-'+id);
       await tap('order-guard');
       // Both modes have a clickable Spearpoint. Wait for the guard preview
@@ -60,16 +61,18 @@ async function capture(w,h,mobile) {
       await tap('pin-5-1');
       await wait("!!$('[data-k=commit-defend]') && !$('#boot')");
       await sleep(560);
-      assert.equal(await read("x.screens().live.world.horizon || 'space'"),a,'formation horizon');
-      for (const n of [1,id]) assert.equal(await read("$('[data-k=pin-5-"+n+"]').dataset.ambit"),a);
-      assert.ok(await read("$('.hf-info').textContent.includes('Can intercept in "+name+"')"));
+      assert.equal(await read("x.screens().live.world.horizon || 'space'"),block?a:'space','formation horizon');
+      for (const [n,layer] of [[1,a],[id,g]]) assert.equal(await read("$('[data-k=pin-5-"+n+"]').dataset.ambit"),layer);
+      const outcome=block?'Can intercept in '+name:'Different layers. Cannot intercept';
+      assert.ok(await read("$('.hf-info').textContent.includes('"+outcome+"')"));
+      assert.equal(await read("$('[data-k=pin-5-1]').textContent.includes('No block')"),!block);
       assert.equal(await read('f.orders.length'),0);
-      writeFileSync(resolve(dir,a+'-'+w+'.jpg'),await b.shot('jpeg',91));
+      writeFileSync(resolve(dir,file+'-'+w+'.jpg'),await b.shot('jpeg',91));
       await tap('tab-now');
       await wait("!x.screens().live.field && !!$('.hl-dock')");
     }
     assert.deepEqual(b.problems,[]);
-    console.log(w+' · four layers, same-layer interception, no orders');
+    console.log(w+' · 16 formations, four intercepts and twelve cross-layer assignments, no orders');
   } finally {await b.close();}
 }
 try {

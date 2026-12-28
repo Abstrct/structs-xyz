@@ -40,7 +40,7 @@ async function play(base, view) {
     await sleep(label.endsWith('-station') ? 430 : 120);
     writeFileSync(join(shots, label + '-' + w + '.jpg'), await b.shot('jpeg',91));
   };
-  const tap = async (key, x=240, y=270) => {
+  const tap = async (key, x=240, y=270, whileHeld) => {
     const selector = key === 'field' ? '.sm-glass' : key.startsWith('trigger') ?
       '[data-trigger="' + key.at(-1) + '"]' : '[data-m="' + key + '"]';
     const target = '$(' + JSON.stringify(selector) + ')';
@@ -50,14 +50,12 @@ async function play(base, view) {
       const el=${target}, r=el.getBoundingClientRect(), x=r.x+r.width*${x}/480, y=r.y+r.height*${y}/540;
       return el.contains(document.elementFromPoint(x,y)) && {x,y};
     })()`);
-    if (mobile) {
-      await b.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
-      await b.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-    } else {
-      for (const type of ['mousePressed','mouseReleased']) {
-        await b.send('Input.dispatchMouseEvent',{type, ...point, button:'left', clickCount:1});
-      }
-    }
+    const pointer = down => mobile
+      ? b.send('Input.dispatchTouchEvent',{type:down?'touchStart':'touchEnd',touchPoints:down?[point]:[]})
+      : b.send('Input.dispatchMouseEvent',{type:down?'mousePressed':'mouseReleased', ...point, button:'left', clickCount:1});
+    await pointer(true);
+    try { if (whileHeld) await whileHeld(); }
+    finally { await pointer(false); }
   };
   // Advance only the active screen. Its own accumulator still consumes every
   // 60 Hz tick, records the inputs, produces the result and writes the log.
@@ -129,8 +127,13 @@ async function play(base, view) {
         await elapse(1.7);
         assert.equal(await read('f.state.score'),1);
       } else if (s.id==='bunker-clean-up') {
-        await tap('field',190,255);
-        await elapse(1.1);
+        // A slow press can become a drag. Drive while the pointer is down
+        // so release timing cannot cancel the destination before the sweep.
+        await tap('field',190,255,async () => {
+          await wait('Array.from(f.tape.events.values()).some(c=>c.tap && c.down)');
+          await elapse(1.1);
+        });
+        await wait('Array.from(f.tape.events.values()).at(-1)?.down===false');
         assert(await read('f.state.score>0'));
         await tap('trigger0');
       } else if (s.id==='mine-blaster') {

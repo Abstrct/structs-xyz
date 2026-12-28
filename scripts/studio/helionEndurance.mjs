@@ -1,0 +1,209 @@
+/**
+ * A sustained Helion session in a disposable browser. Compare like-for-like
+ * checkpoints in one tab. The phone viewport runs on this desktop's GPU.
+ *
+ * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone] [--quick] [--control]
+ */
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { openBrowser,serveSite,sleep,GL } from './cdp.mjs';
+import { offline,setup,types } from './landfall.mjs';
+import { installLife } from './lifeFixture.mjs';
+import { installTactics } from './bridgeFixture.mjs';
+import { installRaid } from './raidFixture.mjs';
+
+const phone=process.argv.includes('--phone'),quick=process.argv.includes('--quick');
+const control=process.argv.includes('--control');
+const width=phone?390:1360,height=phone?844:820, seconds=quick?35:600;
+const view=phone?'phone':'desktop';
+const out='studio/reports/endurance';
+mkdirSync(out,{recursive:true});
+if (process.env.STUDIO_URL) throw Error('Use an isolated build, without STUDIO_URL.');
+const site=await serveSite();
+
+// Collect only timing, scene names and rendering counts. No identity, route
+// parameters, orders, chat or other game content enter the report.
+function measure(empty=false) {
+  const started=performance.now();
+  const meter=window.endurance={phase:empty?'blank':'harbor',frames:[],taps:[],limits:{},lost:0,started,
+    gaps:[],sizes:{},tasks:null,visibilityChanges:0};
+  let last=started,previous=meter.phase;
+  // Compare frame gaps to actual long tasks. An overlap is useful for
+  // profiling, but doesn't by itself identify a cause or measure GPU time.
+  if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+    meter.tasks=[];
+    const observer=new PerformanceObserver(list=>{
+      for (const t of list.getEntries()) meter.tasks.push([t.startTime,t.startTime+t.duration]);
+    });
+    observer.observe({type:'longtask'});
+  }
+  document.addEventListener('visibilitychange',()=>meter.visibilityChanges++);
+  if (!empty) window.__structs.engine.canvas.addEventListener('webglcontextlost',()=>meter.lost++);
+  document.addEventListener('click',()=>{
+    const at=performance.now(),phase=meter.phase;
+    // A double animation frame estimates time to the next painted response.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>meter.taps.push([phase,performance.now()-at])));
+  },true);
+  const frame=now=>{
+    const s=empty?null:window.__structs.engine.stats;
+    const dt=now-last;
+    if (dt>0) {
+      meter.frames.push([meter.phase,dt]);
+      const size=empty?'blank':s.width+'×'+s.height;
+      meter.sizes[size]=(meter.sizes[size] || 0)+1;
+      if (dt>50 && (meter.gaps.length<8 || dt>meter.gaps.at(-1).dt)) {
+        meter.gaps.push({begin:last,dt,previous,phase:meter.phase,size,calls:s?.calls,triangles:s?.triangles,hidden:document.hidden});
+        meter.gaps.sort((a,b)=>b.dt-a.dt);
+        meter.gaps.length=Math.min(meter.gaps.length,8);
+      }
+    }
+    last=now;previous=meter.phase;
+    if (s) for(const k of ['triangles','calls','textures','geometries'])
+      meter.limits[k]=Math.max(meter.limits[k] || 0,s[k] || 0);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+function summary() {
+  const {frames,taps,limits,lost,started,tasks,gaps,sizes,visibilityChanges}=window.endurance;
+  function sample(values) {
+    if (!values.length) return {samples:0};
+    const ordered=values.slice().sort((a,b)=>a-b);
+    const round=n=>Math.round(n*10)/10;
+    return {samples:values.length,meanMs:round(values.reduce((a,b)=>a+b,0)/values.length),
+      p95Ms:round(ordered[Math.floor(.95*values.length)]),worstMs:round(ordered.at(-1))};
+  }
+  function cadence(values) {
+    const s=sample(values);
+    return {...s,fps:Math.round(10000*values.length/values.reduce((a,b)=>a+b,0))/10,
+      over50ms:values.filter(ms=>ms>50).length};
+  }
+  const phase={};
+  for (const [key,ms] of frames) (phase[key]??=[]).push(ms);
+  const stalls=gaps.map(({begin,dt,...snapshot})=>({
+    ...snapshot,atMs:Math.round(begin-started),gapMs:Math.round(dt),
+    longTaskOverlapMs:tasks && Math.round(tasks.reduce((ms,[a,b])=>
+      ms+Math.max(0,Math.min(b,begin+dt)-Math.max(a,begin)),0)),
+  }));
+  return {frames:cadence(frames.map(row=>row[1])),stalls,visibilityChanges,renderSizes:sizes,
+    scenes:Object.fromEntries(Object.entries(phase).map(([k,ds])=>[k,{
+      ...cadence(ds),clickToSecondFrame:sample(taps.filter(([p])=>p===k).map(([,ms])=>ms)),
+    }])),
+    clickToSecondFrame:sample(taps.map(([,ms])=>ms)),peak:limits,contextLosses:lost};
+}
+let b;
+try {
+  b=await openBrowser({w:width,h:height,dpr:1,mobile:phone},{
+    siteBase:site.base,reducedMotion:false,init:'if(location.protocol==="http:"){('+offline+')();localStorage.setItem("structs.muted","1");}',
+    flags:['--mute-audio','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']});
+  const external=[];
+  b.on(({method,params})=>{
+    if (method!=='Network.requestWillBeSent') return;
+    const req=params.request;
+    if (/^https?:/.test(req.url) && (!(req.url.startsWith(site.base+'/')) || req.method!=='GET')) external.push(req.method);
+  });
+  const read=expr=>b.evaluate(`(()=>{const $=s=>document.querySelector(s),x=window.__structs,
+    v=x?.screens().live,field=v?.field,f=window.fixture,l=window.sceneLife,m=window.endurance;
+    return (${expr});})()`);
+  const wait=async expr=>{
+    for(let n=0;n<160;n++) {
+      assert.deepEqual(b.problems,[]);
+      const value=await read(expr);
+      if (value) return value;
+      await sleep(80);
+    }
+    throw Error('Scene did not settle · '+expr);
+  };
+  const hit=async key=>{
+    const pt=await wait(`(()=>{const a=$('[data-k="${key}"]');
+      if(!a || a.disabled) return;
+      const r=a.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      if (a.contains(document.elementFromPoint(x,y))) return {x,y};
+    })()`);
+    for(const type of ['mousePressed','mouseReleased'])
+      await b.send('Input.dispatchMouseEvent',{...pt,type,button:'left',clickCount:1});
+    await sleep(300);
+  };
+  await b.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
+  // Bracket play in the same tab with a blank page. Match the browser,
+  // viewport and scheduling priority without loading any game code.
+  const baseline=async()=>{
+    await wait('location.href==="about:blank" && !x');
+    await b.evaluate('('+measure+')(true)');
+    await sleep(15000);
+    const {frames,stalls,visibilityChanges}=await b.evaluate('('+summary+')()');
+    assert.ok(frames.samples>0 && stalls.every(s=>s.phase==='blank'));
+    return {frames,stalls,visibilityChanges};
+  };
+  const controls=control?{before:await baseline()}:undefined;
+  await b.send('Page.navigate',{url:site.base+'/command'});
+  await wait("!$('#boot') && !!$('.lf-guest')");
+  await b.evaluate(`(${setup})(${JSON.stringify(types)}); (${installTactics})(); (${installLife})(); (${installRaid})();`);
+  await wait("v?.active && !!$('[data-k=play-raid]')");
+  await sleep(1200);
+  await b.evaluate('('+measure+')()');
+  const began=Date.now(), checkpoints=[];
+  const state=async (phase,update='f.touch()')=>{
+    await read(`m.phase='${phase}',${update}`);
+    await sleep(quick?420:1300);
+  };
+  do {
+    const lap=checkpoints.length+1;
+    await state('harbor','l.clear()');
+    await hit('tab-home');
+    await hit('layer-land');
+    await hit('pin-5-14');
+    await wait("field?.inspectedId==='5-14'");
+    await state('blockade','l.arrive()');
+    await wait("!!$('[data-k=tab-now]')");
+    await hit('tab-now');
+    await state('orbit','l.clear(),f.away()');
+    await hit('tab-fleet');
+    await wait("field?.phase==='raid' && !!$('.hr-strip')");
+    await hit('pin-5-4');
+    await hit('pin-5-89');
+    await wait("!!$('[data-k=commit-fire]:enabled')");
+    await state('choice','f.away(true)');
+    await hit('home-alarm');
+    await wait("!$('[data-k=commit-fire]')");
+    await hit('raid-home');
+    await wait("field?.inspectedId==='5-14'");
+    await hit('tab-fleet');
+    await wait("field?.phase==='raid' && !!$('.hr-strip') && !field.source");
+    await hit('raid-surface');
+    await hit('pin-5-2');
+    await hit('pin-5-99');
+    await wait("!!$('[data-k=commit-fire]:enabled')");
+    await state('defenses');
+    await hit('tab-now');
+    await state('return','l.clear()');
+    await wait("!field && v.tab==='now'");
+    assert.ok(await read("x.txq.paused && !x.pow.settings.enabled && !f.orders.length"));
+    assert.deepEqual(external,[]);
+    const row=await read(`({lap:${lap},seconds:${Math.round((Date.now()-began)/1000)},textures:x.engine.stats.textures,
+      geometries:x.engine.stats.geometries,nodes:document.getElementsByTagName('*').length,
+      heapMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576):null})`);
+    checkpoints.push(row);
+    if (lap===1 || lap%5===0) console.log(view,JSON.stringify(row));
+  } while(Date.now()-began<seconds*1000);
+  const data=await b.evaluate('('+summary+')()');
+  if (control) {
+    await b.send('Page.navigate',{url:'about:blank'});
+    controls.after=await baseline();
+  }
+  const report={at:new Date().toISOString(),viewport:[width,height],dpr:1,gl:GL,quick,
+    note:'Scripted Chrome on the host. Phone is viewport emulation. Frames are browser callbacks. Click timing starts at DOM dispatch. No hardware or player certification.',
+    controls,checkpoints,...data};
+  writeFileSync(out+'/'+view+(quick?'-quick':'')+'.json',JSON.stringify(report,null,2)+'\n');
+  assert.equal(data.contextLosses,0);
+  assert.equal(Object.values(data.renderSizes).reduce((a,b)=>a+b),data.frames.samples);
+  assert.equal(Object.values(data.scenes).reduce((sum,s)=>sum+s.clickToSecondFrame.samples,0),data.clickToSecondFrame.samples);
+  assert.ok(data.stalls.length<=8 && data.stalls.every((s,i)=>!i || s.gapMs<=data.stalls[i-1].gapMs));
+  assert.ok(data.frames.samples>seconds*5 && data.clickToSecondFrame.samples>=checkpoints.length*10);
+  assert.deepEqual(b.problems,[]);
+  console.log(view,'laps',checkpoints.length,JSON.stringify(data.frames),'input',JSON.stringify(data.clickToSecondFrame),'peak',JSON.stringify(data.peak));
+} finally {
+  await b?.close();
+  await site.close();
+}

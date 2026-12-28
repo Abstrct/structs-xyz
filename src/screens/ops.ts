@@ -16,7 +16,7 @@ import { pow } from '../pow/pow';
 import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
 import { replicants, LOADOUTS, sameAccount, type HelperResult, type Role } from '../game/replicants';
-import { job, loadout, operator, recurring, review, reviewBirth, reviewRole, reviewRules } from '../ui/replicantReview';
+import { helperName, helperText, job, loadout, operator, review, reviewBirth, reviewRole, reviewRules, reviewPause } from '../ui/replicantReview';
 import { powerChoice, preview } from '../game/replicantPlan';
 import { currentReading } from '../game/bridge';
 import { formatDecimal, parseAlpha } from '../game/economy';
@@ -25,7 +25,8 @@ import { record, RANKS, xpFor } from '../game/record';
 import { MISSIONS } from '../game/missions';
 import { academy } from '../game/academy';
 import { live } from '../chain/live';
-import { jobRow, taskRow, kids, fmtRate } from '../ui/opsDock';
+import { jobRow, taskRow } from '../ui/opsDock';
+import { kids, fmtRate } from '../ui/orderFormat';
 import { openVault } from '../ui/vault';
 import { formatAlpha, formatInt } from '../core/util';
 import { typeOf } from '../data/catalogue';
@@ -226,7 +227,7 @@ export class OpsScreen extends PanelScreen {
 
   private async reviewHelper(run: () => Promise<unknown>) {
     try { await run(); }
-    catch (e) { toast((e as Error).message, 'enemy', 6000); audio.play('deny'); }
+    catch (e) { toast(helperText((e as Error).message), 'enemy', 6000); audio.play('deny'); }
     finally { this.paint(true); }
   }
 
@@ -258,15 +259,15 @@ export class OpsScreen extends PanelScreen {
     const picked = shown.filter(r => this.selected.has(r.a.address)).map(r => r.a);
     const pause = async (on: boolean) => {
       if (!owner || !picked.length) return;
-      if (!on && !await review(owner, 'Resume selected helpers?',
-        `${picked.map(a => a.playerId || a.label).join(', ')} · shared orders ${d.enabled ? 'ON' : 'OFF'}. When on, helpers can build, power up and leave spent worlds. ${recurring(d, me)}`, 'Resume')) return;
-      this.results = replicants.setPaused(owner, picked, on);
+      const results=await reviewPause(owner,picked,on);
+      if (!results) return;
+      this.results = results;
       this.selected.clear();
       this.helperFilter = 'all';
     };
     const rows = shown.map(({ a, p, role, gate, decision, jobs, last }) => {
       const key = 'rep:' + a.address + ':';
-      const name = p?.name || a.label, chosen = this.selected.has(a.address);
+      const name = helperName(a), chosen = this.selected.has(a.address);
       const sel = h('select', { class: 'input mini-select', 'aria-label': 'Job for ' + name, 'data-k': key + 'role', disabled: !primary || !wallet.unlocked }, ...roles(role));
       sel.onchange = () => { if (owner) void this.reviewHelper(() => reviewRole(owner, a, sel.value as Role)); };
       const selected = h('button', { class: 'btn mini ' + (chosen ? 'active' : 'ghost'), 'aria-pressed': String(chosen),
@@ -277,16 +278,16 @@ export class OpsScreen extends PanelScreen {
       return h('div', { class: 'rep rep-helper' },
         h('div', { class: 'row wrap' }, selected, portrait(p?.pfp, 'sm ' + (role === 'raider' ? 'enemy' : 'player'), a.address),
           h('div', { class: 'col' }, h('span', { class: 't-label-lg c-player' }, name),
-            a.playerId ? h('a', { class: 'lnk', href: '/command/' + a.playerId }, a.playerId + (p?.planetId ? ' · ' + p.planetId : '')) : 'Unregistered')),
+            a.playerId ? h('a', { class: 'lnk', href: '/live/' + a.playerId }, 'Visit colony') : 'Unregistered')),
         h('div', { class: 'col' }, h('span', { class: 't-tiny c-hint' }, role + ' · ' + loadout(role)),
           p ? h('div', { class: 'row wrap dc-nums' }, num('alpha', formatAlpha(p.alpha.toString()), 'Alpha', 'c-player'), num('ore', p.ore, 'Ore'),
             num('charge', empire.charge(p), 'Charge'), num('build', p.structs.size, 'Structs')) : null),
         h('div', { class: 'col' },
           h('strong', { class: gate || decision.kind === 'blocked' ? 'c-warn' : 'c-player' }, gate || 'Next decision'),
-          h('span', null, gate && !jobs.length ? 'Preview · ' : '', decision.text),
-          ...jobs.map(j => h('a', { class: 'lnk', href: '/ops/queue' }, `${j.status === 'pending' ? 'In flight' : j.status} · ${j.label}`)),
+          h('span', null, gate && !jobs.length ? 'Preview · ' : '', helperText(decision.text)),
+          ...jobs.map(j => h('a', { class: 'lnk', href: '/ops/queue' }, `${j.status === 'pending' ? 'In flight' : j.status} · ${helperText(j.label)}`)),
           last && !jobs.includes(last) ? h('span', { class: last.status === 'failed' ? 'c-enemy' : 'c-hint' },
-            `${last.label} · ${last.unknown ? 'unknown' : last.status}${last.error ? ' · ' + last.error : ''}`) : null),
+            helperText(`${last.label} · ${last.unknown ? 'unknown' : last.status}${last.error ? ' · ' + last.error : ''}`)) : null),
         h('div', { class: 'row wrap' }, sel, h('button', { class: 'btn ghost mini', disabled: !primary || !wallet.unlocked, 'data-k': key + 'forget',
           onclick: () => this.reviewHelper(async () => {
             if (owner && await review(owner, 'Forget replicant', `Remove ${a.label} from this vault? Its player and grants remain. Recover with your phrase at index ${a.index}.`, 'Forget')
@@ -305,7 +306,7 @@ export class OpsScreen extends PanelScreen {
       h('button', { class: 'btn mini', 'data-k': 'rep:group:resume', disabled: !primary || !wallet.unlocked || !picked.length,
         onclick: () => this.reviewHelper(() => pause(false)) }, 'Resume ' + picked.length));
     this.body.replaceChildren(...kids(
-      h('div', { class: 'ops-bar' }, h('span', { class: 't-label-lg c-player' }, 'Replicants · ' + me),
+      h('div', { class: 'ops-bar' }, h('span', { class: 't-label-lg c-player' }, 'Replicants · ' + helperText(me)),
         h('span', { class: 'chip' }, d.enabled ? 'Orders on' : 'Orders off'),
         h('span', { class: 'chip' }, d.commanderAutopilot ? 'Commander auto' : 'Commander manual'),
         h('div', { class: 'grow' }), h('a', { class: 'btn ghost mini', href: '/live' }, 'Bridge')),
@@ -314,7 +315,7 @@ export class OpsScreen extends PanelScreen {
       reports.length ? filter : null,
       reports.length ? h('div', { class: 't-tiny c-hint' }, 'Pause stops future helper decisions in this browser. Commander, proofs, grants and manual actions stay independent. ',
         h('a', { class: 'lnk', href: '/ops/queue' }, 'Queued and in-flight moves continue.')) : null,
-      this.results.length ? h('div', { role: 'status', class: 'row wrap' }, ...this.results.map(r => h('span', { class: r.ok ? 'c-player' : 'c-enemy' }, r.name + ' · ' + r.text))) : null,
+      this.results.length ? h('div', { role: 'status', class: 'row wrap' }, ...this.results.map(r => h('span', { class: r.ok ? 'c-player' : 'c-enemy' }, helperText(r.name + ' · ' + r.text)))) : null,
       ...rows,
       reports.length && !shown.length ? h('div', { class: 't-label' }, 'No matching helpers') : null,
       h('div', { class: 'foundry panel' },
@@ -322,11 +323,11 @@ export class OpsScreen extends PanelScreen {
         h('div', { class: 'col grow' },
           h('div', { class: 't-display c-player' }, 'Foundry'),
           h('div', null, loadout(this.newRole)),
-          h('div', null, d.delegate ? 'Full grant to ' + me + '.' : 'No delegation.', ' With orders on, this helper builds, powers up and leaves spent worlds. ', job(this.newRole, d, me)),
+          h('div', null, d.delegate ? 'Full grant to ' + helperText(me) + '.' : 'No delegation.', ' With orders on, this helper builds, powers up and leaves spent worlds. ', helperText(job(this.newRole, d, me))),
           h('a', { class: 'lnk', href: '/ops/orders' }, 'Review shared rules')),
         h('div', { class: 'col' }, role, go)),
       ...replicants.births.filter(b => !b.done || Date.now() - b.startedAt < 120_000).map(b => h('div', { class: 'birth ' + (b.error ? 'bad' : b.done ? 'ok' : '') },
-        h('div', { class: 't-label-lg' }, b.name + ' · ' + b.role), ...b.steps.map(s => h('div', { class: 't-tiny c-player-hi' }, '▸ ' + s)), b.error ? h('div', { class: 't-tiny c-enemy' }, b.error) : null)),
+        h('div', { class: 't-label-lg' }, helperText(b.name) + ' · ' + b.role), ...b.steps.map(s => h('div', { class: 't-tiny c-player-hi' }, '▸ ' + helperText(s))), b.error ? h('div', { class: 't-tiny c-enemy' }, helperText(b.error)) : null)),
       reports.length ? h('div', { class: 'ops-bar' }, h('span', { class: 't-label' }, 'Manual · all helpers, including paused'),
         ...(['sweep','home','power'] as const).map(what => h('button', { class: 'btn mini ghost', disabled: !primary || !wallet.unlocked, 'data-k': 'rep:manual:' + what,
           onclick: () => this.reviewHelper(() => this.mass(what)) }, { sweep:'Sweep',home:'Recall',power:'Power' }[what])) ) : null));

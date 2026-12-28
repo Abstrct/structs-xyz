@@ -5,6 +5,7 @@ import { blocksToDuration } from '../core/util';
 import { AMBITS } from '../data/catalogue';
 import type { TxJob } from '../wallet/queue';
 import type { PlayerState } from './empire';
+import { displayName, pilotName, worldName, machineName } from './helionNames';
 import { formatDecimal } from './economy';
 import type { Lens } from './helion';
 import { ordersFor, rigRun, type Run } from './landfall';
@@ -30,7 +31,7 @@ const reading = (s?:string) => s && /^\d+$/.test(s) && count(Number(s)) ? Number
 const grams = (n:bigint) => formatDecimal(n,6)+' g';
 const watts = (n:bigint) => formatDecimal(n,3)+' W';
 const choice = (path:string,label:string,hint:string): VoyageChoice => ({path,label,hint});
-const connection = choice('/ops/health','Check signal','View live connections');
+const connection = choice('/refresh','Scan again','Get the latest colony report');
 const queue = choice('/ops/queue','Track orders','See what’s underway');
 const work = choice('/ops/proofs','Check progress','See what’s ready to finish');
 
@@ -62,10 +63,11 @@ export function voyagePosition(p:PlayerState) {
 export function stepMatches(p:PlayerState, id:string|undefined, typeId:number, step?:ProductionView) {
   return !!step && (typeId===14 || typeId===15) && step.kind===typeId-13 && id===step.structId && step.playerId===p.playerId &&
     step.planetId===p.planetId && !!p.day && (!step.job || step.job.day===p.day.day) &&
+    !['destroyed','building','unbound','invalid_location'].includes(step.activationBlocker) &&
     positive(step.required) && count(step.progress) && step.progress<step.required;
 }
 
-function deadline(ms:number) {
+export function deadline(ms:number) {
   if (ms>0 && ms<60_000) return Math.ceil(ms/1000)+' sec';
   const minutes = Math.ceil(ms/60_000);
   if (minutes < 1) return 'Due now';
@@ -92,23 +94,24 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   }
   const point = voyagePosition(p);
   if (!point) {
+    const commander=displayName(p.name,pilotName(p.playerId,'Commander'));
+    const browse=choice('/pilots','Watch a pilot','Find a settled world');
     if (!p.planetId && positive(p.readHeight) && positive(p.readAt)) {
       add('landing','chart',70,'First landing',moving?'Claim in progress':'A place to land',
-        moving?'A planet order is pending. Wait for the home address to appear.'
-          : 'No home planet is listed. A first claim gives the fleet a place to return to and the colony a vein to mine.',
-        [['Commander',p.playerId],['Vault',grams(p.alpha)]],
-        mine ? [moving ? queue : choice('/command','Claim home','Settle your first planet'),connection] : [deck(),connection]);
+        moving?'Your fleet is searching for a homeworld.'
+          : mine?'Claim a world to give your fleet a home and your miners their first vein.':commander+' hasn’t settled a world yet.',
+        [['Commander',commander],['Vault',grams(p.alpha)]],
+        mine ? [moving ? queue : choice('/command','Claim home','Settle your first planet'),connection] : [browse,connection]);
     } else {
       add('sync','home',40,'Colony signal','Waiting for the colony',
         'The planet and fleet reports do not line up yet. Check the connection before acting.',
-        [['Commander',p.playerId]],[connection,deck()]);
+        [['Commander',commander]],[connection,browse]);
     }
     return scenes;
   }
 
   const {planet,fleet,away,ship,visitors,cover,buried} = point;
   const units = [...p.structs.values()].filter(s=>!s.destroyed);
-  const map = choice('/planet/'+planet.id,'Inspect home','See the planet and its visitors');
   const trade = mine ? choice('/economy/power','Review power','Compare supply and demand') :
     choice('/grid','View grid','Trace power connections');
   const sortie = mine ? moving ? queue : choice('/command/raid',away?'Review return':'Plan a sortie',
@@ -121,6 +124,8 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   const rigs = [rigRun(p,'refine',pending,nowMs),rigRun(p,'mine',pending,nowMs)];
   const known = (run:Run) => reset>0 && run.rig?.built && stepMatches(p,run.rig.id,run.typeId,run.step);
   const visitor = visitors>0 || rigs.some(r=>known(r) && (r.step!.underRaid || r.phase==='held'));
+  const map = mine && !visitor ? choice('/command/home','Inspect home','See the pads and machines') :
+    choice('/planet/'+planet.id,'Inspect home','See the planet and its visitors');
   const unread = AMBITS.some(a=>planet[a]?.some(id=>id && !p.structs.has(id)));
   const guarded = cover==='Guarded', exposed = !guarded && cover!=='Unknown';
   const flagship = ship?.type?.defaultCosmeticName || 'The flagship';
@@ -147,15 +152,16 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     const machine = run?.rig?.type?.defaultCosmeticName || (run?.kind==='mine' ? 'Extractor' : 'Refinery');
     const need=run?.phase==='power'?load+BigInt(run.rig?.type?.passiveDraw || 0)-supply:0n;
     const delay = run ? run.progress+'/'+run.required+' steps. '+(need>0n?watts(need)+' short. ':'')+'Clear orbit to finish. '+deadline(reset)+' to reset.'
-      : 'Clear orbit to finish daily work and trade with the depot. Inspect the first fleet before engaging.';
+      : 'Clear orbit to finish a shift or trade at the depot.';
     const actions = [map];
     if (away) actions.push(sortie);
     else if (!p.online) actions.push(trade);
     else actions.push(deck(command));
     if (run) actions.push(need>0n && mine?trade:ground(run.kind,run.rig?.id));
-    add('orbit','orbit',exposed && p.ore ? 100 : run ? 96 : 91,'Home orbit',
-      run ? machine+' on hold' : visitors<2?'A visitor in orbit':visitors+' visiting fleets',
-      hold+' '+delay,[cargo,defence,['Visitors',String(visitors || 'Reported')]],actions,undefined,run?.rig?.id);
+    // Even an empty hold needs a visitor check before a rebuild (92).
+    add('orbit','orbit',exposed && p.ore ? 100 : run ? 96 : 93,'Home orbit',
+      run ? machine+' on hold' : visitors<2?'Fleet over '+worldName(planet.id,p):visitors+' fleets in orbit',
+      hold+' '+delay,[cargo,defence,hull],actions,undefined,run?.rig?.id);
   }
   if (away) {
     const at = fleet.locationId;
@@ -166,10 +172,10 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
       : raid?.status==='waiting' ? 'The raid clock is running. Hold orbit.'
       : raid?.status==='queued' ? 'Another fleet is ahead. Returning gives up this place in the queue.'
       : 'Check the defending flagship and the visitor queue before committing to a fight.';
-    const actions = [choice('/planet/'+at,'Follow the fleet','Inspect '+at+' and its defenders')];
+    const actions = [choice('/planet/'+at,'Follow the fleet','Inspect '+worldName(at,p)+' and its defenders')];
     if (mine && active) actions.push(work);
     actions.push(sortie);
-    add('fleet','battle',active?88:77,'Away fleet',raid?.status==='queued'?'Waiting at '+at:'Fleet at '+at,
+    add('fleet','battle',active?88:77,'Away fleet',(raid?.status==='queued'?'Waiting at ':'Orbiting ')+worldName(at,p),
       line+' '+hold,[hull,cargo,wait ? ['Min. hold',wait] :
         ['Raid',raid?.status==='eligible'?'Open':raid?.status==='queued'?'In line':raid?.status==='waiting'?'Holding':'Unconfirmed']],actions,command);
   } else if (!guarded) {
@@ -177,7 +183,7 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     const line = unknown ? 'No current hull report. Check the flagship before trusting the hold or planning a flight.'
       : cover==='Offline' ? 'The flagship is off. Review its power draw before restarting it. '+hold
       : cover==='Building' ? 'The flagship is still under construction. '+hold
-      : 'The fleet has no surviving flagship on station. Review the fleet slots and any remaining escorts. '+hold;
+      : 'No flagship is guarding the hold. Check the surviving escorts before you rebuild. '+hold;
     add('fleet','fleet',unknown?75:92,'Fleet',unknown?'Check the flagship':'Home without cover',
       line,[hull,defence,cargo],[deck(command),map],command);
   } else {
@@ -195,7 +201,7 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
       !pending.length && rigs.every(r=>r.phase==='missing')) {
     const first=ground(p.ore?'refine':'mine'), other=ground(p.ore?'mine':'refine');
     add('arrival','home',79,'Landfall',p.ore?'Refine the cargo first?':'First cut on a new world',
-      'You left '+arrivedFrom+' behind. '+(p.ore?
+      'You left '+displayName(arrivedFrom,'your old colony')+' behind. '+(p.ore?
         'You have ore to refine now. An extractor can wait.':'The hold is empty. Build an extractor to get ore for your refinery.'),
       [cargo,defence,['Buried',buried===undefined?'Unknown':buried+' ore']],[first,other,map]);
   }
@@ -206,9 +212,13 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
       : !p.online ? 'Restore power to explore. Leaving this planet will end every build and production run here.'
       : 'Your fleet, stored ore and Alpha travel. Departure ends every build here.'+
         (last?' '+(last.rig?.type?.defaultCosmeticName || 'Refinery')+' at '+last.progress+'/'+last.required+' · '+deadline(reset)+' to reset.':'');
+    const stay=last?.rig && mine
+      ? choice('/command/refine','Stay with '+machineName(last.rig.id,p,'the refinery'),
+        last.progress+'/'+last.required+' complete · Check the next step')
+      : p.ore ? ground('refine') : deck(command);
     add('departure','departure',away ? 62 : 81,'Last vein',p.ore?'Refine here or leave?':'The vein is empty',line,
       [cargo,['Vault',grams(p.alpha)],['Left behind',unread?'Checking sites':left+(left===1?' machine':' machines')]],
-      [away ? sortie : !p.online ? trade : deck(),...(p.ore?[ground('refine')]:[]),map]);
+      [away ? sortie : !p.online ? trade : stay,map]);
   }
   for (const run of rigs) {
     const mining = run.kind==='mine';
@@ -269,7 +279,7 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   const building = units.find(s=>s.locationId===fleet.id && !s.built && s.materialized && s.id!==command);
   if (building) add('yard','yard',51,'Shipyard','A hull in the yard',
     'Construction is underway. Give the crew time to finish before you sail.',
-    [['Ship',building.type?.defaultCosmeticName || building.id],['Layer',building.ambit]],[deck(building.id),mine?work:map],building.id);
+    [['Ship',machineName(building.id,p,'Ship')],['Layer',building.ambit]],[deck(building.id),mine?work:map],building.id);
   if (changes.length && !scenes.some(s=>s.id==='arrival')) {
     // The consequence uses the latest state. A stale refinery report must not
     // announce that submission is safe just because a fleet has left.
@@ -372,7 +382,7 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
   data.building.sort();
   if (old && !AMBITS.some(a=>planet[a]?.some(Boolean)) &&
       ![...p.structs.values()].some(s=>!s.destroyed && s.locationId===planet.id)) {
-    const origin=old.planet===planet.id ? old.arrivedFrom : old.name || old.planet;
+    const origin=old.planet===planet.id ? old.arrivedFrom : displayName(old.name,'your old colony');
     if (typeof origin==='string') data.arrivedFrom=origin.slice(0,38);
   }
   const next = {height:p.readHeight,at:p.readAt,data};
@@ -385,11 +395,13 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
   const delta = (label:string,a?:number,b?:number) => {
     if (a!=null && b!=null && count(a) && count(b) && a!==b) lines.push(label+' '+a+' → '+b);
   };
-  if (!same) lines.push('Home moved to '+data.planet+' from '+old.planet+' · Hold '+data.ore+' ore');
+  if (!same) lines.push('Settled '+displayName(data.name,'a new world')+' · '+data.ore+' ore in the hold');
   if (old.fleet===data.fleet && old.location!==data.location && (same || data.location!==data.planet))
-    lines.push(data.location===data.planet ? 'Fleet back home' : 'Fleet now at '+data.location);
+    lines.push(data.location===data.planet ? 'Fleet back home' : 'Fleet in orbit over '+worldName(data.location,p));
   if (same) {
-    delta('Visitors',old.visitors,data.visitors);
+    if (old.visitors===0 && data.visitors>0) lines.push(data.visitors===1?'A fleet entered orbit':data.visitors+' fleets entered orbit');
+    else if (old.visitors>0 && data.visitors===0 && reading(planet.locationListCount)===0) lines.push('Orbit clear');
+    else delta('Visitors',old.visitors,data.visitors);
     if (old.front && data.front && old.front!==data.front) lines.push('New fleet at the front');
   }
   if (data.command && data.command===old.command) delta('Flagship HP',old.hull,data.hull);
@@ -405,7 +417,7 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
     if (data.refineId===old.refineId) delta('Refining steps',old.refine,data.refine);
     for (const id of old.building.slice(0,64)) {
       const unit = p.structs.get(id);
-      if (unit?.built && !unit.destroyed && machineId.test(id)) lines.push((unit.type?.type || 'Struct')+' built · '+id);
+      if (unit?.built && !unit.destroyed && machineId.test(id)) lines.push(machineName(id,p,'Construction')+' complete');
     }
   }
   if (lines.length) changed?.({

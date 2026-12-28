@@ -1,6 +1,6 @@
 /* The live feed as event cards: who (their portrait and name), what (the unit's sprite and type name,
  * an icon and a word for what happened), how long ago, and how many times in a row. The raw ids
- * stay in the card's hover (and Expert mode); fights and raids stand out. Runs of the same thing
+ * stay in routing and Expert mode; fights and raids stand out. Runs of the same thing
  * (four guards set in a row) fold into one card with a count.
  *
  * A struct's type is not in the GRASS payload: it is read from the LCD once a card scrolls into
@@ -17,6 +17,7 @@ import { amountText, describe, statusChange, hrefFor, type Described, type Names
 import type { GrassEvent } from '../../grass/grass';
 import type { FeedItem } from '../../chain/store';
 import type { CombatRecord } from '../../chain/combat';
+import { displayName, pilotName, reportText, worldName } from '../../game/helionNames';
 import { guildLabel } from '../../guild/directory';
 import { icon } from '../icons';
 import type { IntelCtx } from './common';
@@ -72,14 +73,15 @@ function fill(el: HTMLElement) {
     el.querySelector('.acard-sprite')?.replaceChildren(img);
     const name = el.querySelector('.acard-type');
     if (name) name.textContent = type.type;
-    el.title = `${type.type} · struct ${id}`;
+    el.title = type.defaultCosmeticName || type.type;
+    if (!name) el.setAttribute('aria-label', el.title);
   });
 }
 
 /** A struct as its sprite and type name (a plain chip until the type is known). `named`: the name
  * shows beside the sprite (the second unit in a card is its sprite alone; its name is the hover). */
 function unit(id: string, named = true): HTMLElement {
-  const el = h('span', { class: 'acard-unit', 'data-sid': id, title: `struct ${id}` },
+  const el = h('span', { class: 'acard-unit', 'data-sid': id, title: 'Machine', ...(!named && { role: 'img', 'aria-label': 'Machine' }) },
     h('span', { class: 'acard-sprite', html: icon('build', 14) }), named ? h('span', { class: 'acard-type' }) : null);
   const t = typeOf.get(id);
   if (t !== undefined) fill(el); else watch(el);
@@ -144,7 +146,7 @@ function bodyOf(e: GrassEvent): Body | null {
     const tone: Tone = action === 'seized' ? 'enemy' : action === 'forfeited' ? 'warn' : action === 'refined' || action === 'received' ? 'player' : 'neutral';
     return { units: [], act: { ico: denom === 'ore' ? 'ore' : 'alpha', word: INV_WORD[action] || humanize(action).toLowerCase(), tone, hot: action === 'seized', num: amountText(data.amount_p ?? data.amount, denom),
       sum: Number(data.amount_p ?? data.amount ?? 0) || 0, show: (x) => amountText(String(x), denom) }, key: action + ':' + denom,
-      tail: cp ? [{ text: action === 'received' ? ' from ' : action === 'sent' ? ' to ' : ' · ' }, { text: store.playerName(cp), id: cp }] : undefined, cp: cp || undefined };
+      tail: cp ? [{ text: action === 'received' ? ' from ' : action === 'sent' ? ' to ' : ' · ' }, { text: pilotName(cp), id: cp }] : undefined, cp: cp || undefined };
   }
   const sid = (k: string) => String(d[k] ?? '?');
   switch (e.category) {
@@ -253,6 +255,8 @@ function pidOf(e: GrassEvent, names: Names): string {
 /** How long ago, for a card: "now" for the first ten seconds, then 12s, 3m, 2h. */
 const when = (ms: number) => (ms < 10_000 ? 'now' : ago(ms));
 
+const spoken = (title: string) => ({ title, 'aria-label': title });
+
 /** describe()'s sentence with its ids as names and pictures: players by name, guilds by name,
  * planets and fleets as icons, structs as their sprite; any other id only in Expert mode. */
 function sentence(ctx: Pick<IntelCtx, 'navigate'>, parts: Part[]): Node[] {
@@ -260,15 +264,14 @@ function sentence(ctx: Pick<IntelCtx, 'navigate'>, parts: Part[]): Node[] {
   const go = (href: string) => (ev: Event) => { ev.preventDefault(); audio.play('select'); ctx.navigate(href); };
   for (const p of parts) {
     if (!p.text) continue;
-    if (!p.id) { out.push(document.createTextNode(p.text)); continue; }
+    if (!p.id) { out.push(document.createTextNode(reportText(p.text))); continue; }
     const href = hrefFor(p.id);
-    if (href && /^1-\d+$/.test(p.id)) out.push(h('a', { class: 'id-link who', href, title: p.id, onclick: go(href) }, p.text));
-    else if (href && /^0-\d+$/.test(p.id)) out.push(h('a', { class: 'id-link', href, title: p.id, onclick: go(href) }, guildLabel(p.id).name));
+    if (href && /^1-\d+$/.test(p.id)) out.push(h('a', { class: 'id-link who', href, onclick: go(href) }, displayName(p.text, pilotName(p.id))));
+    else if (href && /^0-\d+$/.test(p.id)) out.push(h('a', { class: 'id-link', href, onclick: go(href) }, displayName(guildLabel(p.id).name, 'Unknown guild')));
     else if (href && /^2-\d+$/.test(p.id)) {
-      const owner = store.homeOf.get(p.id);
-      out.push(h('a', { class: 'acard-place', href, title: `Planet ${p.id}${owner ? ' · ' + store.playerName(owner) + '’s world' : ''}`, 'aria-label': `planet ${p.id}`, onclick: go(href), html: icon('planet', 14) }));
+      out.push(h('a', { class: 'acard-place', href, ...spoken(worldName(p.id)), onclick: go(href), html: icon('planet', 14) }));
     } else if (/^5-\d+$/.test(p.id)) out.push(unit(p.id, false));
-    else if (/^9-\d+$/.test(p.id)) out.push(h('span', { class: 'acard-place', title: `Fleet ${p.id}`, role: 'img', 'aria-label': `fleet ${p.id}`, html: icon('ship', 14) }));
+    else if (/^9-\d+$/.test(p.id)) out.push(h('span', { class: 'acard-place', role: 'img', ...spoken(reportText(p.id)), html: icon('ship', 14) }));
     else out.push(h('span', { class: 'x-only mono' }, p.text));
   }
   return out;
@@ -402,21 +405,20 @@ export function foldNear(ctx: Pick<IntelCtx, 'navigate'>, cards: WeakMap<HTMLEle
 }
 
 function paint(ctx: Pick<IntelCtx, 'navigate'>, card: Card, e: GrassEvent, d: Described, b: Body | null) {
-  card.lines.unshift(plain(d) + (e.subject ? ` (${e.subject})` : ''));
+  card.lines.unshift(reportText(plain(d)));
   if (card.lines.length > 6) card.lines.length = 6;
   const pid = card.players[0] || '';
-  const p = pid ? store.players.get(pid) : undefined;
   // Up to three faces, the newest in front; an event with no player shows its kind's picture.
   const faces = h('span', { class: 'acard-faces' + (card.players.length > 1 ? ' many' : ''), 'aria-hidden': 'true' },
     ...(card.players.length ? card.players.slice(0, 3).map((id) => portrait(store.players.get(id)?.pfpClientRenderAttributes, 'xs', id))
       : [h('span', { class: 'acard-glyph', html: icon(e.kind === 'inventory' ? 'alpha' : e.kind === 'grid' ? 'planet' : d.group === 'people' ? 'team' : d.group === 'market' ? 'market' : 'news', 16) })]));
   // No player behind it (a mint, the galaxy's own bookkeeping): it is the galaxy's doing.
-  const who = pid ? h('a', { class: 'id-link who acard-who', href: '/player/' + pid, title: pid, onclick: (ev: Event) => { ev.preventDefault(); audio.play('select'); ctx.navigate('/player/' + pid); } },
-    p?.name || store.playerName(pid)) : e.kind === 'inventory' || e.kind === 'grid' ? h('span', { class: 'acard-who galaxy', title: 'No player: the galaxy itself' }, 'The galaxy') : null;
+  const who = pid ? h('a', { class: 'id-link who acard-who', href: '/player/' + pid, onclick: (ev: Event) => { ev.preventDefault(); audio.play('select'); ctx.navigate('/player/' + pid); } },
+    pilotName(pid)) : e.kind === 'inventory' || e.kind === 'grid' ? h('span', { class: 'acard-who galaxy', title: 'No player: the galaxy itself' }, 'The galaxy') : null;
   // A batch of many players' routine goings-on: how many commanders (their names are the hover).
   const batch = (card.key.startsWith('r:') || card.key.startsWith('fam:')) && card.players.length > 1;
-  const crowd = batch ? h('span', { class: 'acard-who', title: card.players.slice(0, 20).map((x) => store.playerName(x)).join(', ') + (card.players.length > 20 ? ` and ${card.players.length - 20} more` : '') }, `${card.players.length} commanders`) : null;
-  const others = !batch && card.players.length > 1 ? h('span', { class: 'acard-more', title: card.players.slice(1).map((x) => store.playerName(x)).join(', ') }, `+${card.players.length - 1}`) : null;
+  const crowd = batch ? h('span', { class: 'acard-who', title: card.players.slice(0, 20).map((x) => pilotName(x)).join(', ') + (card.players.length > 20 ? ` and ${card.players.length - 20} more` : '') }, `${card.players.length} commanders`) : null;
+  const others = !batch && card.players.length > 1 ? h('span', { class: 'acard-more', title: card.players.slice(1).map((x) => pilotName(x)).join(', ') }, `+${card.players.length - 1}`) : null;
   // A player's card: their latest struct (and how many more), then what happened, newest first.
   const pills = card.acts ? [...card.acts.values()].reverse().slice(0, 3) : [];
   // A run of the same blow: its structs' sprites stacked, newest in front.
@@ -445,7 +447,7 @@ function paint(ctx: Pick<IntelCtx, 'navigate'>, card: Card, e: GrassEvent, d: De
       // The place, unless it is the card's own player's home (mining on your own world says nothing new).
       // Sends to several players add up, so they are named together ("to 3 players", the names the hover).
       ...(b.tail && card.cps && card.cps.size > 1
-        ? [h('span', { class: 'acard-text', title: [...card.cps].slice(0, 20).map((x) => store.playerName(x)).join(', ') }, `${b.tail[0].text.trim()} ${card.cps.size} players`)]
+        ? [h('span', { class: 'acard-text', title: [...card.cps].slice(0, 20).map((x) => pilotName(x)).join(', ') }, `${b.tail[0].text.trim()} ${card.cps.size} players`)]
         : b.tail ? sentence(ctx, b.tail) : []), ...(b.place && store.homeOf.get(b.place) !== pid ? sentence(ctx, [{ text: b.place, id: b.place }]) : [])]
     // Kinds that read best as a sentence: describe()'s words with the ids as names and pictures.
     // A sentence that starts with the card's own player drops the name (it is already there).
@@ -504,21 +506,15 @@ export const FEED_HOT = new Set(['attack', 'raid', 'theft']);
 const MAX_EARLIER = 30;
 
 /** One card for a run of chain-history items (one item, or a player's mining in a row). */
-/** A world in words: its owner's (“Wendy’s world”) with its id, or the id alone. */
-function worldName(id?: string): HTMLElement | null {
-  if (!id || !/^2-\d+$/.test(id)) return null;
-  const owner = store.homeOf.get(id);
-  return h('span', { class: 'acard-text', title: `Planet ${id}` }, owner ? `${store.playerName(owner)}’s world ` : 'world ', h('span', { class: 'mono' }, id));
-}
-
 export function feedCard(ctx: Pick<IntelCtx, 'navigate'>, items: FeedItem[], lead = false): HTMLElement {
   const it = items[0];
   const pid = it.playerId && /^1-\d+$/.test(it.playerId) ? it.playerId : '';
   const p = pid ? store.players.get(pid) : undefined;
-  const name = pid ? p?.name || store.playerName(pid) : '';
+  const name = pid ? pilotName(pid) : '';
   const hot = FEED_HOT.has(it.kind);
-  // The sentence without its leading name (the card's name is already there) and without raw ids.
-  const rest = (t: string) => (name && t.startsWith(name) ? t.slice(name.length) : t).replace(/^['’]s\b/, '’s').replace(/\b(planet )?2-\d+\b/g, '').replace(/\s{2,}/g, ' ').trim();
+  // Actors in older saved activity may be recorded under the raw key.
+  const rest = (t: string) => reportText((name && t.startsWith(name) ? t.slice(name.length)
+    : pid && t.startsWith(pid + ' ') ? t.slice(pid.length) : t).replace(/^['’]s\b/, '’s').trim());
   const mined = it.kind === 'mine' ? items.reduce((a, x) => a + (Number(/mined (\d+)/.exec(x.text)?.[1]) || 1), 0) : 0;
   // "began building a Tank (land)" → building · Tank; "completed a Tank" → built · Tank.
   const building = it.kind === 'build' && /began building/.test(it.text);
@@ -536,17 +532,17 @@ export function feedCard(ctx: Pick<IntelCtx, 'navigate'>, items: FeedItem[], lea
     : it.kind === 'mine' || it.kind === 'refine'
     ? [h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon(FEED_ICO[it.kind], 14) }), FEED_WORD[it.kind]), ...(it.kind === 'mine' ? [h('b', { class: 'acard-num' }, `${formatInt(mined)} ore`)] : [])]
     // A world mined out: the planet and two words, no sentence.
-    : spent ? [h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('planet', 14) }), 'world used up'), ...[worldName(it.planetId)].filter((x): x is HTMLElement => !!x)]
+    : spent ? [h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('planet', 14) }), 'world used up'), ...(it.planetId ? [h('span', { class: 'acard-text' }, worldName(it.planetId))] : [])]
     : [h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon(FEED_ICO[it.kind] || 'news', 14) }), building ? 'building' : FEED_WORD[it.kind] || 'news'), h('span', { class: 'acard-text' }, what)];
   const go = (href: string) => (ev: Event) => { ev.preventDefault(); audio.play('select'); ctx.navigate(href); };
-  const place = spent && it.planetId ? h('a', { class: 'btn ghost mini acard-visit', href: '/planet/' + it.planetId, title: `Visit planet ${it.planetId}`, onclick: go('/planet/' + it.planetId) }, h('span', { html: icon('planet', 12) }), 'Visit')
+  const place = spent && it.planetId ? h('a', { class: 'btn ghost mini acard-visit', href: '/planet/' + it.planetId, ...spoken('Visit ' + worldName(it.planetId)), onclick: go('/planet/' + it.planetId) }, h('span', { html: icon('planet', 12) }), 'Visit')
     : it.planetId && /^2-\d+$/.test(it.planetId) && store.homeOf.get(it.planetId) !== pid
-    ? h('a', { class: 'acard-place', href: '/planet/' + it.planetId, title: `Planet ${it.planetId}`, 'aria-label': `planet ${it.planetId}`, onclick: go('/planet/' + it.planetId), html: icon('planet', 14) }) : null;
+    ? h('a', { class: 'acard-place', href: '/planet/' + it.planetId, ...spoken(worldName(it.planetId)), onclick: go('/planet/' + it.planetId), html: icon('planet', 14) }) : null;
   const watch = it.kind === 'attack' && it.hash ? h('a', { class: 'acard-place', href: '/combat/' + it.hash, title: 'Watch this fight', 'aria-label': 'Watch this fight', onclick: go('/combat/' + it.hash), html: icon('play', 14) }) : null;
   const at = Math.max(...items.map((x) => x.at));
-  return h('div', { class: `acard hist chain tone-${it.tone}${hot ? ' hot' : ''}${lead ? ' lead' : ''}`, title: items.map((x) => x.text).slice(0, 6).join('\n') + '\n(read from the chain: before you opened News)' },
+  return h('div', { class: `acard hist chain tone-${it.tone}${hot ? ' hot' : ''}${lead ? ' lead' : ''}`, title: items.slice(0, 6).map((x) => reportText(x.text)).join('\n') + '\nEarlier activity' },
     h('span', { class: 'acard-faces', 'aria-hidden': 'true' }, pid ? portrait(p?.pfpClientRenderAttributes, 'xs', pid) : h('span', { class: 'acard-glyph', html: icon(FEED_ICO[it.kind] || 'news', 16) })),
-    h('span', { class: 'acard-main' }, ...[pid ? h('a', { class: 'id-link who acard-who', href: '/player/' + pid, title: pid, onclick: go('/player/' + pid) }, name) : null, ...body, place, watch].filter((x): x is HTMLElement => !!x)),
+    h('span', { class: 'acard-main' }, ...[pid ? h('a', { class: 'id-link who acard-who', href: '/player/' + pid, onclick: go('/player/' + pid) }, name) : null, ...body, place, watch].filter((x): x is HTMLElement => !!x)),
     items.length > 1 && it.kind !== 'build' ? h('span', { class: 'acard-n', title: `${items.length} in a row` }, `×${items.length}`) : null,
     h('span', { class: 'acard-when', 'data-at': String(at) }, when(Date.now() - at)));
 }
@@ -560,8 +556,8 @@ function workCard(items: FeedItem[]): HTMLElement {
   const ore = mine.reduce((a, x) => a + (Number(/mined (\d+)/.exec(x.text)?.[1]) || 1), 0);
   const who = [...new Set([...miners, ...refiners])];
   const at = Math.max(...items.map((x) => x.at));
-  const names = (ids: string[]) => ids.slice(0, 12).map((id) => store.playerName(id)).join(', ') + (ids.length > 12 ? ` and ${ids.length - 12} more` : '');
-  return h('div', { class: 'acard hist chain tone-neutral summary', title: [miners.length ? `Mining: ${names(miners)}` : '', refiners.length ? `Refining: ${names(refiners)}` : '', '(read from the chain: before you opened News)'].filter(Boolean).join('\n') },
+  const names = (ids: string[]) => ids.slice(0, 12).map((id) => pilotName(id)).join(', ') + (ids.length > 12 ? ` and ${ids.length - 12} more` : '');
+  return h('div', { class: 'acard hist chain tone-neutral summary', title: [miners.length ? `Mining: ${names(miners)}` : '', refiners.length ? `Refining: ${names(refiners)}` : '', 'Earlier activity'].filter(Boolean).join('\n') },
     h('span', { class: 'acard-faces' + (who.length > 1 ? ' many' : ''), 'aria-hidden': 'true' }, ...who.slice(0, 3).map((id) => portrait(store.players.get(id)?.pfpClientRenderAttributes, 'xs', id))),
     h('span', { class: 'acard-main' }, ...[
       miners.length ? h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('mine', 14) }), `${miners.length} ${miners.length === 1 ? 'miner' : 'miners'}`) : null,
@@ -580,7 +576,7 @@ function buildCard(items: FeedItem[]): HTMLElement {
   for (const x of items) { const k = /(?:completed|began building)\s+(?:an?\s+)?([^(]+?)(?:\s*\(|$)/.exec(x.text)?.[1]; if (k) kinds.set(k, (kinds.get(k) || 0) + 1); }
   const top = [...kinds].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
   const at = Math.max(...items.map((x) => x.at));
-  return h('div', { class: 'acard hist chain tone-player summary', title: `Building: ${who.slice(0, 12).map((id) => store.playerName(id)).join(', ')}${who.length > 12 ? ` and ${who.length - 12} more` : ''}\n(read from the chain: before you opened News)` },
+  return h('div', { class: 'acard hist chain tone-player summary', title: `Building: ${who.slice(0, 12).map((id) => pilotName(id)).join(', ')}${who.length > 12 ? ` and ${who.length - 12} more` : ''}\nEarlier activity` },
     h('span', { class: 'acard-faces' + (who.length > 1 ? ' many' : ''), 'aria-hidden': 'true' }, ...who.slice(0, 3).map((id) => portrait(store.players.get(id)?.pfpClientRenderAttributes, 'xs', id))),
     h('span', { class: 'acard-main' }, ...[
       h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('build', 14) }), `${who.length} ${who.length === 1 ? 'builder' : 'builders'}`),
@@ -596,12 +592,12 @@ function spentCard(ctx: Pick<IntelCtx, 'navigate'>, items: FeedItem[]): HTMLElem
   const go = (href: string) => (ev: Event) => { ev.preventDefault(); audio.play('select'); ctx.navigate(href); };
   const ids = [...new Set(items.map((x) => x.planetId).filter((x): x is string => !!x && /^2-\d+$/.test(x)))];
   const at = Math.max(...items.map((x) => x.at));
-  const name = (id: string) => { const o = store.homeOf.get(id); return o ? `${store.playerName(o)}’s world` : id; };
-  return h('div', { class: 'acard hist chain tone-warn summary', title: ids.map((id) => `${name(id)} (${id})`).join('\n') + '\n(read from the chain: before you opened News)' },
+  const name = (id: string) => worldName(id);
+  return h('div', { class: 'acard hist chain tone-warn summary', title: ids.map(name).join('\n') + '\nEarlier activity' },
     h('span', { class: 'acard-faces', 'aria-hidden': 'true' }, h('span', { class: 'acard-glyph', html: icon('planet', 16) })),
     h('span', { class: 'acard-main' },
       h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('planet', 14) }), `${ids.length || items.length} worlds used up`),
-      ...ids.slice(0, 3).map((id) => h('a', { class: 'id-link', href: '/planet/' + id, title: `Visit planet ${id}`, onclick: go('/planet/' + id) }, name(id))),
+      ...ids.slice(0, 3).map((id) => h('a', { class: 'id-link', href: '/planet/' + id, ...spoken('Visit ' + name(id)), onclick: go('/planet/' + id) }, name(id))),
       ids.length > 3 ? h('span', { class: 'acard-more', title: ids.slice(3).map(name).join(', ') }, `+${ids.length - 3}`) : null),
     h('span', { class: 'acard-when', 'data-at': String(at) }, when(Date.now() - at)));
 }
@@ -662,14 +658,14 @@ export function attackCard(ctx: Pick<IntelCtx, 'navigate'>, r: CombatRecord): HT
   const go = (href: string) => (ev: Event) => { ev.preventDefault(); audio.play('select'); ctx.navigate(href); };
   const at = Date.parse(r.time) || Date.now();
   const place = /^2-\d+$/.test(a.attackerStructLocationId || '') ? a.attackerStructLocationId : '';
-  return h('div', { class: 'acard hist chain hot lead pinned tone-enemy', title: `The newest real attack on the testnet, read from the chain (not live).\n${a.attackerStructType || 'A struct'} fired ${shots.length} shot${shots.length === 1 ? '' : 's'}${kills ? `, ${kills} destroyed` : ''}.` },
+  return h('div', { class: 'acard hist chain hot lead pinned tone-enemy', title: `Latest recorded attack · replay\n${a.attackerStructType || 'A struct'} fired ${shots.length} shot${shots.length === 1 ? '' : 's'}${kills ? `, ${kills} destroyed` : ''}.` },
     h('span', { class: 'acard-faces', 'aria-hidden': 'true' }, pid ? portrait(store.players.get(pid)?.pfpClientRenderAttributes, 'xs', pid) : h('span', { class: 'acard-glyph', html: icon('battle', 16) })),
     h('span', { class: 'acard-main' }, ...[
-      pid ? h('a', { class: 'id-link who acard-who', href: '/player/' + pid, title: pid, onclick: go('/player/' + pid) }, store.playerName(pid)) : null,
+      pid ? h('a', { class: 'id-link who acard-who', href: '/player/' + pid, onclick: go('/player/' + pid) }, pilotName(pid)) : null,
       h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('battle', 14) }), 'attacked'),
-      target ? h('a', { class: 'id-link who', href: '/player/' + target, title: target, onclick: go('/player/' + target) }, store.playerName(target)) : null,
+      target ? h('a', { class: 'id-link who', href: '/player/' + target, onclick: go('/player/' + target) }, pilotName(target)) : null,
       kills ? h('b', { class: 'acard-num' }, `${kills} destroyed`) : null,
-      place ? h('a', { class: 'acard-place', href: '/planet/' + place, title: `Planet ${place}`, 'aria-label': `planet ${place}`, onclick: go('/planet/' + place), html: icon('planet', 14) }) : null,
+      place ? h('a', { class: 'acard-place', href: '/planet/' + place, ...spoken(worldName(place)), onclick: go('/planet/' + place), html: icon('planet', 14) }) : null,
       h('a', { class: 'acard-place', href: '/combat/' + r.hash, title: 'Watch this fight', 'aria-label': 'Watch this fight', onclick: go('/combat/' + r.hash), html: icon('play', 14) }),
     ].filter((x): x is HTMLElement => !!x)),
     h('span', { class: 'acard-when plain', 'data-at': String(at), 'data-plain': '1' }, plainAgo(Date.now() - at)));
@@ -697,7 +693,7 @@ export function nowCards(ctx: Pick<IntelCtx, 'navigate'>, show: { combat: boolea
     const owner = store.homeOf.get(f.locationId);
     return !!owner && owner !== f.owner;
   }).map((f) => f.owner).filter((x) => /^1-\d+$/.test(x));
-  if (show.combat && raiders.length) out.push(h('div', { class: 'acard chain now hot tone-enemy', title: `Fleets away from home, at other players’ worlds: ${raiders.slice(0, 12).map((x) => store.playerName(x)).join(', ')}` },
+  if (show.combat && raiders.length) out.push(h('div', { class: 'acard chain now hot tone-enemy', title: `Fleets away from home, at other players’ worlds: ${raiders.slice(0, 12).map((x) => pilotName(x)).join(', ')}` },
     h('span', { class: 'acard-faces' + (raiders.length > 1 ? ' many' : ''), 'aria-hidden': 'true' }, ...raiders.slice(0, 3).map((id) => portrait(store.players.get(id)?.pfpClientRenderAttributes, 'xs', id))),
     h('span', { class: 'acard-main' },
       h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('ship', 14) }), `${raiders.length} ${raiders.length === 1 ? 'fleet' : 'fleets'} raiding`),
@@ -707,7 +703,7 @@ export function nowCards(ctx: Pick<IntelCtx, 'navigate'>, show: { combat: boolea
     h('span', { class: 'acard-faces many', 'aria-hidden': 'true' }, ...newest.map((p) => portrait(p.pfpClientRenderAttributes, 'xs', p.id))),
     h('span', { class: 'acard-main' },
       h('span', { class: 'acard-act' }, h('span', { class: 'acard-act-ico', html: icon('team', 14) }), 'newest'),
-      ...newest.map((p) => h('a', { class: 'id-link who', href: '/player/' + p.id, title: p.id, onclick: go('/player/' + p.id) }, p.name)))));
+      ...newest.map((p) => h('a', { class: 'id-link who', href: '/player/' + p.id, onclick: go('/player/' + p.id) }, pilotName(p.id))))));
   // Counted whether or not their chip is on, as the chain's own events are.
   return { cards: out, combat: raiders.length, people: newest.length };
 }

@@ -93,6 +93,7 @@ function go(s: HelionState, stage: Stage, effect: Effect, event: string, minutes
 
 const ambit = (layer: Layer) => layer.toLowerCase() as Ambit;
 const fitType = (fit: HelionState['fit']) => typeOf(fit === 'SAM' ? 10 : 9);
+export const fitName = (fit: HelionState['fit']) => fitType(fit).defaultCosmeticName;
 function test(fit: HelionState['fit'], layer: Layer) {
   const hull = fitType(fit);
   return canTargetAmbit(hull, 'primaryWeapon', 'land', ambit(layer))
@@ -150,32 +151,32 @@ function story(s: HelionState): Scene {
           go(d, 'yard', 'scan', 'Sol volunteers. Ana watches his home.', 2);
         }));
     case 'yard':
-      return scene('V · The proving ground', 'yard', 'One slot on Land', pilot === 'Sol' ? 'Sol' : 'Ana',
+      return scene('V · The proving ground', 'yard', 'One open pad on Land', pilot === 'Sol' ? 'Sol' : 'Ana',
         'I can run one gun. Their flagship’s in Space now. Show me a firing line before I commit.',
         [['Free', '80 W'], ['Longshot', 'SAM · 75 W'], ['Breakaway', 'Tank · 75 W']],
         ...(['SAM', 'Tank'] as const).map(gun =>
-          order('test-' + gun.toLowerCase(), 'Test the ' + gun, 'Land → Space · 6 min', d => {
+          order('test-' + gun.toLowerCase(), 'Test ' + fitName(gun), 'Land → Space · 6 min', d => {
             d.fit = gun;
-            go(d, 'trial', gun === 'SAM' ? 'shot' : 'scan', gun + ' from Land into Space · ' + test(gun, 'Space') + '.', 6);
+            go(d, 'trial', gun === 'SAM' ? 'shot' : 'scan', fitName(gun) + ' from Land into Space · ' + test(gun, 'Space') + '.', 6);
           })));
     case 'trial': {
       const dive = trialLayer === 'Land';
       const canFire = canTargetAmbit(fitType(fit), 'primaryWeapon', 'land', ambit(trialLayer));
       const alternate = fit === 'SAM' ? 'Tank' : 'SAM';
       const warning = dive
-        ? 'Their ship dives before Longshot reloads. The Tank gets a shot down here. A surviving flagship can fire straight back.'
-        : 'I can dive to Land on three charge. Your SAM needs five to reload. Want to see my next move?';
-      return scene('V · The proving ground', 'yard', canFire ? fit + ' has a shot' : fit + ' loses the lock', 'Astrid',
-        warning, [['Target', trialLayer], ['SAM', test('SAM', trialLayer)], ['Tank', test('Tank', trialLayer)]],
-        order('report', 'Send ' + fit + ' report', 'Include the ' + trialLayer + ' trial · 3 min', d =>
-          go(d, 'dispatch', 'scan', pilot + ' received the ' + fit + ' trial. ' + trialLayer + ' · ' + test(fit, trialLayer) + '.', 3)),
-        order('switch', 'Send ' + alternate + ' instead', 'Attach both range checks · 3 min', d => {
+        ? 'Their ship dives before Longshot reloads. Breakaway gets a shot down here. A surviving flagship can fire straight back.'
+        : 'I can dive to Land on three charge. Longshot needs five to reload. Want to see my next move?';
+      return scene('V · The proving ground', 'yard', fitName(fit) + (canFire ? ' has a shot' : ' loses the lock'), 'Astrid',
+        warning, [['Target', trialLayer], ['Longshot', test('SAM', trialLayer)], ['Breakaway', test('Tank', trialLayer)]],
+        order('report', 'Send ' + fitName(fit) + ' report', 'Include the ' + trialLayer + ' trial · 3 min', d =>
+          go(d, 'dispatch', 'scan', pilot + ' received the ' + fitName(fit) + ' trial. ' + trialLayer + ' · ' + test(fit, trialLayer) + '.', 3)),
+        order('switch', 'Send ' + fitName(alternate) + ' instead', 'Attach both range checks · 3 min', d => {
           d.fit = alternate;
-          go(d, 'dispatch', 'scan', pilot + ' received both readings. ' + alternate + ' · ' + test(alternate, trialLayer) + '.', 3);
+          go(d, 'dispatch', 'scan', pilot + ' received both readings. ' + fitName(alternate) + ' · ' + test(alternate, trialLayer) + '.', 3);
         }),
         ...(!dive ? [order('dive', 'Test their dive', 'Risk the last berth · 8 min', d => {
           d.trialLayer = 'Land';
-          go(d, 'trial', 'move', 'Three charge. The flagship dives to Land before a second SAM shot.', 8);
+          go(d, 'trial', 'move', 'Three charge. The flagship dives to Land before Longshot can fire again.', 8);
         })] : []));
     }
     case 'dispatch': {
@@ -189,7 +190,7 @@ function story(s: HelionState): Scene {
         line, [['Berths', late ? 'Full' : '1 free'], ['Vesper', '4 stored'], ['Dive warning', trialLayer === 'Land' ? 'Sent' : 'None']],
         ...(!late ? [order('sail', 'Signal ' + pilot, armed ? 'Draw them home · 5 min' : 'Risk a raid for four · 5 min', d => {
           d.launched = true;
-          go(d, 'fight', 'launch', pilot + ' sailed with the ' + fit + '. ' + (pilot === 'Sol' ? 'One ore exposed at home.' : 'No ore left behind.'), 5);
+          go(d, 'fight', 'launch', pilot + ' sailed with ' + fitName(fit) + '. ' + (pilot === 'Sol' ? 'One ore exposed at home.' : 'No ore left behind.'), 5);
         })] : []),
         order('stand', late ? 'Take the helm' : 'Ask them to hold', 'Fight with both allies safe · 2 min', d => {
           d.crewReport = late ? 'Vesper filled. Launch cancelled.' : pilot + ' held at home.';
@@ -453,7 +454,7 @@ function breach(s: HelionState): Scene {
       rebuild(d, 'Gambit finished the visitor. New Spearpoint online.', 'kill');
     })] : []),
     ...(rescue ? [order('press', 'Call ' + s.pilot, 'Risk their gun to buy a rebuild', d => {
-      d.crewReport = d.pilot + ' lost the ' + d.fit + ' at Vesper. Zero ore.' + (d.pilot === 'Sol' ? ' Sol lost one.' : '');
+      d.crewReport = d.pilot + ' lost ' + fitName(d.fit) + ' at Vesper. Zero ore.' + (d.pilot === 'Sol' ? ' Sol lost one.' : '');
       rebuild(d, 'The diversion worked. Spearpoint is back over the hold.', 'build');
     })] : []),
     ...(s.buried === 0 ? [order('escape', 'Prepare to leave', 'Expel the visitor by abandoning Helion', d => go(d, 'leave', 'scan', 'One course out.'))] : []),
@@ -483,7 +484,7 @@ function settleCrew(s: HelionState, won: boolean) {
   } else if (s.fit === 'SAM' && s.trialLayer === 'Land') {
     s.crewReport = s.pilot + ' saw the dive and got away. Zero ore.';
   } else {
-    s.crewReport = s.pilot + ' came home without the ' + s.fit + '. Zero ore.';
+    s.crewReport = s.pilot + ' came home without ' + fitName(s.fit) + '. Zero ore.';
   }
   if (s.pilot === 'Sol') s.crewReport += ' Sol lost one.';
 }

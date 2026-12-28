@@ -141,7 +141,7 @@ colony.readHeight++;
 step.progress++;
 const arrived = arrival(colony)!;
 assert.deepEqual(arrived.commissioned, ['5-21']);
-assert.deepEqual(arrived.lines, ['Grid offline', typeOf(14)!.type + ' built', 'Refinery · 4 → 5 steps']);
+assert.deepEqual(arrived.lines, ['Grid offline', 'Lasersword built', 'Greybox · 4 → 5 steps']);
 const leads = (now = 5000, queue:TxJob[] = []) => colonyLeads(colony, arrived, queue, now);
 assert.equal(leads()[0].focus, 'power');
 colony.online = true;

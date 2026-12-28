@@ -3,13 +3,20 @@
   inset:0 0 auto; z-index:65; padding-top:env(safe-area-inset-top); height:var(--trial);
   color:#b0fff6; font:700 14px 'DC Text',system-ui,sans-serif; background:#02162a }
 #shift-preview :is(button,select) { border:1px solid #49b7d48c; border-radius:6px; font:inherit;
-  min-height:36px; padding:0 10px; background:#113052; color:#fff; cursor:pointer }
-#shift-preview button { color:#061b36; background:#ffce6c }
+  min-height:38px; padding:0 10px; background:#113052; color:#fff; cursor:pointer }
+#shift-preview button { min-width:52px; flex-shrink:0; color:#061b36; background:#ffce6c }
+#shift-preview #flyby {background:#8df9da}
+#shift-preview #flyby:disabled {background:#ffa177}
+#shift-preview :is(button,select):focus-visible {outline:2px solid white;outline-offset:1px}
 body .screen.voyage .vy-head {padding-top:calc(var(--trial) + 4px)}
 body .voyage .hl-curtain { top:var(--trial) }
 body:has(.confirm-back,.modal-back) #shift-preview {pointer-events:none;z-index:0}
 body:not(:has(.voyage)) #shift-preview { top:auto; bottom:0 }
 @media(max-width:440px) {
   #shift-preview {font-size:12px;gap:6px}
+  #shift-preview select {min-width:0}
+  #shift-preview:has(#flyby:not([hidden])) strong {max-width:64px;white-space:normal}
+  #shift-preview:has(#flyby:not([hidden])) {gap:4px; padding-inline:4px}
+  #shift-preview strong {white-space:nowrap}
   #shift-preview :is(button,select) {padding:0 5px}
 }

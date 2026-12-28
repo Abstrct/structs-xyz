@@ -10,6 +10,9 @@ export interface Shift {
 }
 const key='structs.shift:'+LCD_URL;
 let memory:Shift|undefined;
+/** Session storage can also be restored by the browser after a restart.
+ * Only a bookmark created by this page belongs to an in-app round trip. */
+export const inAppShift=(data?:Shift)=>!!data && data===memory;
 export function rememberShift(p:PlayerState,s:OwnedStruct|undefined,view:Bearing) {
   if (p.account<0 || !p.planetId || !p.address) return;
   const rig=s && !s.destroyed && s.locationId===p.planetId && p.structs.get(s.id)===s?s:undefined;

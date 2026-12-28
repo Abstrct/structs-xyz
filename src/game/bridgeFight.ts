@@ -10,6 +10,7 @@ import { controls, currentReading } from './bridge';
 import { validId } from './depotId';
 import { empire, type PlayerState } from './empire';
 import { ordersFor } from './landfall';
+import { machineName, pilotName } from './helionNames';
 import { friendlyRoster } from './targets';
 
 export interface Arena extends Field {
@@ -42,22 +43,22 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
   const field:Arena = { planet:w, pilots:new Map(), lastActions:new Map(), attributes:planetAttributes || {}, readAt,
     fleets:[], structs:new Map(), issue:active(w) ? '' : 'This planet is no longer active.' };
   const partial = (reason:string) => { field.issue ||= reason; };
-  async function read<T>(task:Promise<T>, id:string) {
+  async function read<T>(task:Promise<T>) {
     try {
       const result = await task;
       signal?.throwIfAborted();
       return result;
     } catch {
       signal?.throwIfAborted();
-      partial('Could not verify '+id+'. Refresh the battlefield.');
+      partial('A radar contact is unclear. Scan again.');
     }
   }
   async function commander(id:string, fleetId?:string) {
-    const report = await read(lcd.player(id,signal),id);
+    const report = await read(lcd.player(id,signal));
     const p = report?.Player;
     if (!p || p.id !== id || typeof p.fleetId !== 'string' || (fleetId && p.fleetId !== fleetId) ||
         (!fleetId && p.planetId !== planetId) || (p.guildId !== '' && !validId(p.guildId,'0-'))) {
-      partial('Could not verify the pilot of '+(fleetId || planetId)+'.');
+      partial('Could not identify the pilot.');
       return;
     }
     field.pilots.set(id,p);
@@ -69,7 +70,7 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
   async function home() {
     const owner = await commander(w.owner);
     if (!owner?.fleetId) return;
-    const f = fleet(owner.fleetId) ? await read(lcd.fleet(owner.fleetId,signal),owner.fleetId) : undefined;
+    const f = fleet(owner.fleetId) ? await read(lcd.fleet(owner.fleetId,signal)) : undefined;
     if (!f || f.id !== owner.fleetId || f.owner !== owner.id || f.locationType !== 'planet' ||
         !planet(f.locationId) || f.status !== (f.locationId === planetId ? 'onStation' : 'away')) {
       partial('The home fleet changed during the scan.');
@@ -89,7 +90,7 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
         break;
       }
       seen.add(next);
-      const f = await read(lcd.fleet(next,signal),next);
+      const f = await read(lcd.fleet(next,signal));
       if (!f || f.id !== next || !pilot(f.owner) || owners.has(f.owner) || f.status !== 'away' ||
           f.locationType !== 'planet' || f.locationId !== planetId ||
           (f.locationListForward || '') !== (queue.at(-1)?.id || '')) {
@@ -110,14 +111,14 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
   const slots = new Map<string,{where:RawFleet | RawPlanet; ambit?:string; slot?:number}>();
   function add(id:string, where:RawFleet | RawPlanet, ambit?:string, slot?:number) {
     if (!id) return;
-    if (!ship(id) || slots.has(id)) partial('The slot map changed during the scan.');
+    if (!ship(id) || slots.has(id)) partial('The formation changed. Scan again.');
     else slots.set(id,{where,ambit,slot});
   }
   for (const c of [w,...field.fleets]) {
     if ('commandStruct' in c) add(c.commandStruct,c);
     for (const ambit of AMBITS) {
       const list = c[ambit];
-      if (!Array.isArray(list)) { partial('Missing slots on '+c.id+'.'); continue; }
+      if (!Array.isArray(list)) { partial('The formation is incomplete.'); continue; }
       list.forEach((id,i)=>add(id,c,ambit,i));
     }
   }
@@ -126,22 +127,22 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
   const work = [
     ...queue.map(f=>async()=>{await commander(f.owner,f.id);}),
     ...[...slots].map(([id,{where,ambit,slot}])=>async()=>{
-      const record = await read(lcd.struct(id,signal),id);
+      const record = await read(lcd.struct(id,signal));
       const s = record?.Struct, flags = record?.structAttributes;
       if (!record || !s || s.id !== id || !flags || s.owner !== where.owner || s.locationId !== where.id ||
           s.locationType !== (where === w ? 'planet' : 'fleet') || !AMBITS.some(a=>a === s.operatingAmbit) ||
           (ambit ? s.operatingAmbit !== ambit || Number(s.slot) !== slot : Number(s.type) !== COMMAND_SHIP_ID) ||
           typeOf(s.type)?.category !== s.locationType || (record.structDefenders && !Array.isArray(record.structDefenders))) {
-        partial('Could not verify '+id+' in its slot.');
+        partial('A unit moved during the scan.');
         return;
       }
       // Older replies omit derived booleans. The raw status also carries
       // stealth, which affects cross-layer visibility while picking.
       if (flags.status != null) {
         const status = Number(flags.status);
-        if (!Number.isSafeInteger(status) || status < 0) partial('Missing status for '+id+'.');
+        if (!Number.isSafeInteger(status) || status < 0) partial('A unit’s status is unknown.');
         else for (const [key,mask] of [['isBuilt',2],['isOnline',4],['isHidden',16],['isDestroyed',32]] as const) {
-          if (flags[key] != null && flags[key] !== !!(status & mask)) partial('Status changed on '+id+'.');
+          if (flags[key] != null && flags[key] !== !!(status & mask)) partial('A unit changed during the scan.');
           flags[key] = !!(status & mask);
         }
       }
@@ -167,14 +168,14 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
   async function elsewhere(id:string,owner:string) {
     if (homeFleet?.id===id) return homeFleet;
     if (field.pilots.has(owner) || field.fleets.some(f=>f.id===id)) return;
-    const [f,report] = await Promise.all([read(lcd.fleet(id,signal),id),read(lcd.player(owner,signal),owner)]);
+    const [f,report] = await Promise.all([read(lcd.fleet(id,signal)),read(lcd.player(owner,signal))]);
     const pilot=report?.Player;
     if (!f || !pilot || pilot.id!==owner || pilot.fleetId!==id || !planet(pilot.planetId) ||
         f.status!==(f.locationId===pilot.planetId?'onStation':'away')) return;
     return f;
   }
   async function departed(id:string,ward:string) {
-    const guard=await read(lcd.struct(id,signal),id);
+    const guard=await read(lcd.struct(id,signal));
     const s=guard?.Struct, a=guard?.structAttributes;
     const status=Number(a?.status);
     if (!s || s.id!==id || !a || a.protectedStructIndex!==ward.slice(2) || !pilot(s.owner) ||
@@ -198,7 +199,7 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
     }
     absent.add(guard);
     extra.push(async()=>{
-      if (!await departed(guard,id)) partial('Could not verify guard '+guard+'. Refresh the battlefield.');
+      if (!await departed(guard,id)) partial('We lost sight of an escort. Scan again.');
     });
   }
   if (!field.issue && extra.length) await scan(extra);
@@ -312,8 +313,9 @@ export type Volley = { id:string; from:string; to:string; fromLayer?:string; toL
 
 /** EventAttack rows are receipts, including misses, guard interceptions
  * and counters. No shot, impact or damage is inferred from a queued order. */
-export function volleys(tx:LiveTx, playerId:string, onlyEvent?:number):Volley[] {
+export function volleys(tx:LiveTx, playerId:string, onlyEvent?:number, unitType?:(id:string)=>number|undefined):Volley[] {
   const rows:Volley[] = [];
+  const unit=(id:string,type:string,fallback:string)=>typeOf(type || unitType?.(id) || 0)?.defaultCosmeticName || machineName(id,undefined,fallback);
   if (!pilot(playerId) || !/^[\da-f]{64}$/i.test(tx.hash) || !Array.isArray(tx.events)) return rows;
   let index = 0;
   for (const event of tx.events) {
@@ -324,6 +326,9 @@ export function volleys(tx:LiveTx, playerId:string, onlyEvent?:number):Volley[] 
     const a = (event.data?.eventAttackDetail ?? event.data) as RawAttack | null;
     if (!a || !pilot(a.attackerPlayerId) || !ship(a.attackerStructId) || !Array.isArray(a.eventAttackShotDetail)) continue;
     const from = a.attackerStructId, start = rows.length;
+    const gun=unit(from,a.attackerStructTypeId,'');
+    const attacker=gun ? (a.attackerPlayerId===playerId && empire.commander?.playerId===playerId?'Your ':
+      pilotName(a.attackerPlayerId,'') ? pilotName(a.attackerPlayerId)+'’s ' : 'Attacking ')+gun : 'the attacker';
     const fromLayer=AMBITS.find(x=>x===a.attackerStructOperatingAmbit);
     a.eventAttackShotDetail.forEach((shot:RawShot,i)=>{
       if (!pilot(shot?.targetPlayerId) || !ship(shot.targetStructId) ||
@@ -337,7 +342,7 @@ export function volleys(tx:LiveTx, playerId:string, onlyEvent?:number):Volley[] 
           if (!ship(c?.counterByStructId)) return;
           stopped ||= c.counterDestroyedAttacker === true;
           rows.push({id:id+':guard:'+j,from:c.counterByStructId,to:from,fromLayer:AMBITS.find(x=>x===c.counterByStructOperatingAmbit),toLayer:fromLayer,
-            line:c.counterByStructId+' countered '+from+outcome(c.counterDamage,c.counterDestroyedAttacker)});
+            line:unit(c.counterByStructId,c.counterByStructTypeId,'The guard')+' countered '+attacker+outcome(c.counterDamage,c.counterDestroyedAttacker)});
         });
       }
       if (stopped) return;
@@ -346,16 +351,18 @@ export function volleys(tx:LiveTx, playerId:string, onlyEvent?:number):Volley[] 
       const wardLayer=AMBITS.find(x=>x===shot.targetStructOperatingAmbit);
       const toLayer=blocked?AMBITS.find(x=>x===shot.blockedByStructOperatingAmbit):wardLayer;
       if (!ship(to)) return;
+      const target=unit(shot.targetStructId,shot.targetStructTypeId,'the target');
+      const hit=blocked?unit(to,shot.blockedByStructTypeId,'the guard'):target;
       const miss = shot.evadedByPlanetaryDefenses === true || shot.evaded === true;
-      const line = shot.evadedByPlanetaryDefenses === true ? 'Planetary defenses stopped fire from '+from :
-        miss ? to+' evaded fire from '+from : (blocked ? to+' intercepted fire from '+from : from+' fired on '+to)
+      const line = shot.evadedByPlanetaryDefenses === true ? 'Planetary defenses stopped fire from '+attacker :
+        miss ? hit+' evaded fire from '+attacker : (blocked ? hit+' intercepted fire from '+attacker : attacker+' fired on '+hit)
         +outcome(shot.damage,blocked ? shot.blockerDestroyed : shot.targetDestroyed);
-      rows.push({id,from,to,fromLayer,toLayer,blocked,miss,line});
+      rows.push({id,from,to,fromLayer,toLayer,blocked,miss,line:line[0].toUpperCase()+line.slice(1)});
       if (shot.targetCountered === true) rows.push({id:id+':counter',from:shot.targetStructId,to:from,
         fromLayer:wardLayer,toLayer:fromLayer,
-        line:shot.targetStructId+' countered '+from+outcome(shot.targetCounteredDamage,shot.targetCounterDestroyedAttacker)});
+        line:target[0].toUpperCase()+target.slice(1)+' countered '+attacker+outcome(shot.targetCounteredDamage,shot.targetCounterDestroyedAttacker)});
       if (shot.postDestructionDamageToAttacker === true) rows.push({id:id+':blast',from:to,to:from,fromLayer:toLayer,toLayer:fromLayer,
-        line:'Destruction of '+to+' damaged '+from+outcome(shot.postDestructionDamage,false)});
+        line:'Destruction of '+hit+' damaged '+attacker+outcome(shot.postDestructionDamage,false)});
     });
     // Recoil and planetary fire resolve once per attack, after all projectiles.
     // The receipt doesn't name a cannon. Annotate the last relevant row
@@ -369,7 +376,7 @@ export function volleys(tx:LiveTx, playerId:string, onlyEvent?:number):Volley[] 
     if (after.length) {
       const destroyed=(recoil && a.recoilDamageDestroyedAttacker===true) ||
         (cannon && a.planetaryDefenseCannonDamageDestroyedAttacker===true);
-      rows[rows.length-1].line+=' · '+from+' took '+after.join(' + ')+' damage'+(destroyed?' · Destroyed':'');
+      rows[rows.length-1].line+=' · '+attacker+' took '+after.join(' + ')+' damage'+(destroyed?' · Destroyed':'');
     }
   }
   return rows;

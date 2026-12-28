@@ -1,3 +1,5 @@
+import { worldName } from '../../game/helionNames';
+import { contact, distinct } from './names';
 import { replaceRoute } from '../../core/nav';
 import { h } from '../../core/dom';
 import { type Ambit } from '../../data/catalogue';
@@ -38,15 +40,18 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
   let refreshNotes: (() => void) | undefined;
   const refreshHome = () => { if (!document.hidden) refresh?.(); };
   page.dispose(() => { clearTimeout(expires); pending?.abort(); monitor?.stop(); closePlanner?.(); supply?.cancel(); });
-  const input = h('input', { class: 'input', 'aria-label': 'Planet ID', placeholder: 'Planet ID', maxlength: 22, autocomplete: 'off', spellcheck: false });
-  input.value = /^2-\d+$/.test(active) ? active : '';
+  const input = h('input', { class: 'input', 'aria-label': 'Exact planet key', placeholder: 'Planet key', maxlength: 22, autocomplete: 'off', spellcheck: false });
+  const manual = h('details', null, h('summary', null, 'Exact lookup'), input);
+  const selection = h('b', { class: 'gw-choice', role: 'status' });
+  let choice = active;
   const status = h('div', { class: 'gw-feedback', role: 'status' });
   const results = h('div', { class: 'gw-results' });
   const pinsBar = h('div', { class: 'gw-pins' });
   const scan = h('button', { class: 'gw-btn primary', 'data-k': 'gw-scan', type: 'submit' });
   const select = (planet: string) => {
-    active = planet;
-    input.value = planet;
+    active = choice = planet;
+    input.value = '';
+    if (planet) manual.open = false;
     if (!incoming) replaceRoute('/watch/' + role + (planet ? '/' + planet : ''));
   };
   function current() {
@@ -84,7 +89,7 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
     const key = watchKey(), id = ++request;
     pending?.abort();
     pending = new AbortController();
-    const planet = input.value.trim();
+    const planet = choice;
     const base = pins().find(s => s.target.planetId === planet);
     clearTimeout(expires);
     monitor?.stop();
@@ -104,14 +109,14 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
         if (!incoming && active === planet) draw();
         throw new Error('Pin changed during the check. Scan again.');
       }
-      if (before && before.height > next.height) throw new Error('Network behind the saved block. Try again shortly.');
+      if (before && before.height > next.height) throw new Error('This report predates your last scan. Try again shortly.');
       if (before && before.at >= next.at) throw new Error('Saved scan is newer. Check your clock and try again.');
       saveScout(next);
       select(next.target.planetId);
       checked = next;
       if (role === 'captain') earn('captain', 0);
       draw();
-      status.replaceChildren(label('Observed · ' + active + ' · ' + new Date(next.at).toISOString().slice(11, 19) + ' UTC'));
+      status.replaceChildren(label('Observed · ' + contact(next.target).world + ' · ' + new Date(next.at).toISOString().slice(11, 19) + ' UTC'));
       if (report && report.target.playerId !== next.target.playerId) {
         status.append(note('Owner changed. Review the new commander before using this plan.', true));
       }
@@ -130,23 +135,33 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
     }
   };
   const lookup = h('form', { class: 'gw-lookup', onsubmit: (e: Event) => { e.preventDefault(); if (!scan.disabled) void read(); } },
-    input, scan, !incoming && action('Raid planner', 'targets', () => void planner()));
-  input.oninput = () => {
+    selection, !incoming && manual, scan, !incoming && action('Raid planner', 'targets', () => void planner()));
+  function choose(planet: string, name: string) {
+    choice = planet;
+    selection.textContent = name;
     supply?.cancel();
     request++;
     pending?.abort();
+    pending = undefined;
     clearTimeout(expires);
     monitor?.stop();
     checked = undefined;
     status.replaceChildren();
-    scan.disabled = false;
+    scan.disabled = !planet;
     results.inert = false;
     scan.textContent = 'Scan';
     results.replaceChildren();
     refresh = refreshNotes = undefined;
-    if (!input.value && !incoming) {
+    if (!planet && !incoming) {
       select('');
       draw();
+    }
+  }
+  input.oninput = () => choose(input.value.trim(), 'Exact lookup');
+  manual.ontoggle = () => {
+    if (!manual.open && input.value) {
+      input.value = '';
+      choose('', '');
     }
   };
   const reply = incoming && replyTo(incoming, page, job => {
@@ -162,7 +177,13 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
   }
   if (!incoming && role === 'maker') host.append(status, pinsBar);
   else if (!incoming || report) host.append(lookup, status, pinsBar);
-  if (role === 'scout' && !incoming) host.append(contacts(page, input));
+  if (!incoming && role !== 'maker') host.append(contacts(page, (planet, name) => {
+    input.value = '';
+    manual.open = false;
+    choose(planet, name);
+    scan.focus();
+    lookup.scrollIntoView({ block: 'nearest' });
+  }));
   host.append(results);
   function draw() {
     supply?.cancel();
@@ -176,6 +197,11 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
     const s = checked ?? (incoming ? undefined : saved);
     const id = s?.target.planetId;
     reply?.update(role, checked);
+    const names = distinct(rows.map(r => contact(r.current.target).world));
+    const index = rows.findIndex(r => r.current.target.planetId === choice);
+    selection.textContent = report && !checked ? contact(report.target).world : names[index] ||
+      (choice ? worldName(choice) : 'Choose a world in Find a planet');
+    if (!pending) scan.disabled = !choice;
     scan.textContent = report && !checked
       ? 'Scan as ' + ({ scout: 'scout', maker: 'manufacturer', captain: 'commander' })[role]
       : s ? 'Check again' : 'Scan';
@@ -184,13 +210,13 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
     if (rows.length && !incoming) {
       if (role === 'maker') pinsBar.append(link('Free design', '/watch/maker/free', view === 'free'));
       const list = h('div', { class: 'gw-pin-list' });
-      for (const { current: target, hint, priority } of rows) {
+      for (const [i, { current: target, hint, priority }] of rows.entries()) {
         const pid = target.target.planetId;
-        const pin = link(pid, '/watch/' + role + '/' + pid);
+        const pin = link(names[i], '/watch/' + role + '/' + pid);
         if (pid === id) pin.setAttribute('aria-current', 'page');
         if (priority) pin.classList.add(priority === 2 ? 'risk' : 'change');
         pin.append(h('time', { title: stamp(target.at), 'data-gw-at': target.at }, age(target.at)),
-          h('span', null, hint));
+          h('span', null, contact(target.target).crew + ' · ' + hint));
         list.append(pin);
       }
       const summary = h('summary', null, symbol('eye'), 'Watch list · ' + rows.length,
@@ -228,12 +254,12 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
         const practice = flightNotes(s);
         if (practice) results.append(practice);
       }
-      if (role === 'maker' && !report) results.append(note('Reference · ' + id + ' · ' + new Date(s.at).toISOString().slice(0,16).replace('T', ' ') + ' UTC'));
+      if (role === 'maker' && !report) results.append(note('Reference · ' + contact(s.target).world + ' · ' + new Date(s.at).toISOString().slice(0,16).replace('T', ' ') + ' UTC'));
       if (role === 'maker') results.append(buttons(link('Brief fleet', '/watch/captain/' + id), link('Back to scout', '/watch/scout/' + id)));
       if (role === 'scout') {
         if (!incoming) {
           const others = rows.map(r => r.current).filter(row => row.target.planetId !== id);
-          if (others.length) results.append(comparePlanets(s, others));
+          if (others.length) results.append(comparePlanets(s, others, [names[index], ...names.filter((_, i) => i !== index)]));
           monitor = sentry(s, (next, changed) => {
             if (!visible()) return;
             const latest = pins().find(row => row.target.planetId === next.target.planetId);
@@ -245,7 +271,7 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
             checked = next;
             const hadFocus = results.contains(document.activeElement);
             draw();
-            status.replaceChildren(changed ? note('Conditions changed on ' + active + '. Watch stopped.', true)
+            status.replaceChildren(changed ? note('Conditions changed on ' + contact(next.target).world + '. Watch stopped.', true)
               : note('Last check pinned · ' + stamp(next.at) + '. Save a report to hand it off.'));
             if (hadFocus) {
               if (changed) scan.focus();
@@ -362,7 +388,7 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
       const scout = role === 'scout';
       results.append(h('div', { class: 'gw-intro' }, symbol(scout ? 'eye' : 'ship', 34),
         h('div', null, label('First assignment'), h('h2', null, scout ? 'Catch a flagship leaving' : 'Should we sail?'),
-          note(scout ? 'Use Find a planet or enter an ID like 2-42. Scan twice to spot a change.'
+          note(scout ? 'Choose a world in Find a planet. Scan twice to spot a change.'
             : 'Check a planet, weigh your home defenses and log a hold or a review. Your fleet stays put.'),
           buttons(link('Try a drill', '/watch/' + role + '/drill'), link('Daily patrol', '/watch/' + role + '/patrol')))));
     }
@@ -391,7 +417,7 @@ export function field(host: HTMLElement, page: Page, role: Role, view: string, i
   function resume() {
     if (!visible()) return supply?.pause();
     if (checked && role === 'captain') current();
-    else if ((!incoming || checked) && !scan.disabled && active && input.value === active) {
+    else if ((!incoming || checked) && !scan.disabled && active && choice === active) {
       const latest = pins().find(p => p.target.planetId === active);
       const expected = checked || displayed;
       if (expected ? !sameScan(latest, expected) : latest) {

@@ -7,4 +7,39 @@
 .helion .hc-card .hc-actions:last-child { margin-bottom:0 }
 .helion .hc-card > .hl-tool { margin-top:9px }
 .helion .hc-card strong { font:800 18px/1.24 var(--face) }
+.helion .hc-applicant {display:flex;align-items:center;gap:12px}
+.helion .hc-applicant .pfp {flex:none;width:48px;height:48px}
+.helion .hc-applicant p {margin:2px 0}
+.helion .hc-identity summary { padding:11px 0;cursor:pointer;color:var(--ice);font-size:14px }
 .helion .hc-status { color:var(--fire); font-size:14px; font-weight:800; margin-top:4px }
+.helion .hc-summary { display:flex;align-items:center;justify-content:space-between;gap:10px }
+.helion .hc-summary strong { color:var(--fire) }
+.helion .hc-summary .hl-tool { flex:none }
+.helion .hc-crew .hc-call { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 7px;width:100%;
+  text-align:left;border:1px solid var(--edge);border-left:3px solid var(--ice);border-radius:7px;
+  background:#051931b5;color:white;padding:10px;margin:10px 0 0;cursor:pointer }
+.helion .hc-call strong { font-size:16px;font-family:inherit }
+.helion .hc-crew .hl-tool:is([data-k$="-I can help"],[data-k$="-Thanks, crew · Call closed"]) { color:var(--ink);background:var(--fire) }
+.helion .hc-call span { grid-column:1/-1;color:#c5d7eb;font-size:14px }
+.helion .hc-call time { font-size:14px;font-weight:800;color:var(--ice) }
+.helion .hc-call[data-unfilled=true] { border-left-color:var(--fire) }
+.helion .hc-call[data-unfilled=true] time { color:var(--fire) }
+.helion .hc-call:is(:focus-visible,:hover) { background:#185982;border-color:var(--ice) }
+.helion .hc-crew :is(.hc-rig,.hc-scout) { padding:10px 12px;border-radius:7px;background:#081931;margin:10px 0 }
+.helion .hc-crew :is(.hc-rig,.hc-scout) .hl-tag { margin:0 }
+.helion .hc-crew :is(.hc-rig,.hc-scout) p { margin:6px 0 }
+.helion .hc-scout small { display:block; color:#a9c6e6;font-size:13px }
+.hc-power .hc-balance { color:var(--ice); font-size:14px; font-weight:800 }
+.hc-power .hc-balance[data-short=true] { color:var(--fire) }
+.hc-power .hc-balance div { margin:5px 0 8px; border-radius:6px; background:#28405b; overflow:hidden }
+.hc-power .hc-balance i { display:block; height:6px; background:currentColor }
+.helion .hc-power .hl-tool[data-k^=supply-route] { background:var(--ice); color:var(--ink) }
+@media (max-width:540px) {
+  .voyage[data-mode=watch] .vy-location:has([data-k="Return to request"])>span { display:none }
+}
+@media (max-width:380px) {
+  .helion .hc-crew .hc-actions { gap:5px;margin:8px 0 }
+  .helion .hl-drawer .hc-crew .hl-tag { margin:10px 0 6px }
+  .helion .hc-crew .hc-actions .hl-tool { padding:4px 7px;font-size:13px }
+  .helion .hc-crew .hc-card { padding:10px }
+}

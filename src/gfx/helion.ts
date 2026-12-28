@@ -167,6 +167,10 @@ export class HelionWorld {
 
   pick(x:number,y:number,ids:Anchor[]) {
     this.pickRay.setFromCamera(new THREE.Vector2(2*x/this.width-1,1-2*y/this.height),this.camera);
+    if (this.practice?.step==='pad') {
+      const hit=this.pickRay.ray.intersectPlane(new THREE.Plane(this.up,-this.charge.position.y),this.temp);
+      if (hit && hit.distanceTo(this.charge.position)<1.48) return this.practice.blueprint.id===14?'mine':'fleet';
+    }
     if (ids.includes('fleet')) ids.push('escort');
     let distance = Infinity, result:Anchor|undefined;
     for (const id of ids) {
@@ -194,6 +198,8 @@ export class HelionWorld {
     }
     if (this.sub) this.sub.root.visible=view==='riptide' && !!practice?.twin;
     this.tank.root.position.x=view==='riptide'?4:-4;
+    if (view==='berth' && practice?.blueprint.id===14) this.mine.root.position.set(0,.01,1.1);
+    else this.mine.root.position.set(-4,.01,.3);
     this.preview = undefined;
     this.state = state;
     this.effect = animate ? state.effect : 'none';
@@ -311,7 +317,7 @@ export class HelionWorld {
     } else if (this.practice) {
       b.visible=c.visible=false;
       if (view==='berth') {
-        a.visible=['blueprint','finish'].includes(this.practice.step);
+        a.visible=this.practice.blueprint.id===1 && ['blueprint','finish'].includes(this.practice.step);
         a.position.set(0,1.26+bob,1.1);
       } else {
         const water=s.layer==='Water', land=s.layer==='Land';
@@ -399,9 +405,15 @@ export class HelionWorld {
       }
       this.sam.root.visible = this.current==='riptide' || this.current==='yard' && (this.preview ?? s.fit) === 'SAM';
       this.tank.root.visible = this.current==='riptide' || this.current==='yard' && !this.sam.root.visible;
-      if (this.practice) this.charge.visible=this.current==='berth';
+      if (this.practice) {
+        this.charge.visible=this.current==='berth';
+        if (this.current==='berth' && this.practice.blueprint.id===14) {
+          this.mine.root.visible=['blueprint','finish'].includes(this.practice.step);
+          this.mine.fx.uHolo.value=this.practice.step==='blueprint'?.82:0;
+        }
+      }
       this.mine.fx.uShade.value = this.rig.fx.uShade.value = .55 + energy*.4;
-      this.beam.material.opacity = s.buried || intro ? energy*(.75+.2*Math.sin(t*8)) : 0;
+      this.beam.material.opacity = !this.practice && (s.buried || intro) ? energy*(.75+.2*Math.sin(t*8)) : 0;
       this.charge.material.opacity = energy*(.6+.3*Math.cos(t*3));
       this.furnace.material.opacity = energy*(.5+.2*Math.sin(t*6));
       this.plume.forEach((cloud,i) => {

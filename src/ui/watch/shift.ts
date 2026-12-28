@@ -1,4 +1,5 @@
 import '../../styles/watch-shift.css';
+import { changeLine, contact } from './names';
 import { withBase } from '../../core/base';
 import { h } from '../../core/dom';
 import { typeOf } from '../../data/catalogue';
@@ -50,16 +51,16 @@ export function shift(host: HTMLElement) {
     if (plan) reports.push(plan);
     if (decision) reports.push(decision);
     const delta = prior && changes(prior, current)[0];
-    record.replaceChildren(note('Last scan and local plans for ' + current.target.playerId + '. Open a record to check it again.'));
+    record.replaceChildren(note('Last scan and local plans for ' + contact(current.target).world + '. Open a record to check it again.'));
     record.style.setProperty('--steps', String(reports.length));
     for (const b of reports.sort((a, b) => b.at - a.at)) {
       const text = b.role === 'captain' ? callReason(b) || (b.call === 'hold' ? 'Hold position' : 'Review requested')
         : b.role === 'maker' ? typeOf(b.hull).type + (fits ? ' proposed' : ' · check fit')
-        : delta ? delta.label + ' · ' + delta.before + ' → ' + delta.after : sightingStatus(current);
+        : delta ? changeLine(delta) : sightingStatus(current);
       const row = h('a', { href: '/watch/report' + pack(b), class: b.role, 'data-role': b.role,
         title: 'Open ' + station[b.role].name + ' record' },
         symbol(station[b.role].glyph), h('div', null, h('b', null, text),
-          h('time', null, stamp(b.at) + ' · ' + (b.sight?.height ? 'near block ' + b.sight.height : 'block unknown'))), symbol('link'));
+          h('time', null, stamp(b.at, true))), symbol('link'));
       record.append(row);
     }
     if (focus) (record.querySelector<HTMLElement>('.' + focus) || history.querySelector('summary'))?.focus({ preventScroll: true });
@@ -70,13 +71,14 @@ export function shift(host: HTMLElement) {
     const lead = leads[index];
     const id = lead?.current.target.planetId;
     const path = (role: string) => withBase('/watch/' + role + (id ? '/' + id : ''));
-    const goals = { scout: 'Rescan ' + id, maker: 'Choose an escort', captain: 'Check readiness' };
+    const world = lead && contact(lead.current.target).world;
+    const goals = { scout: 'Rescan ' + world, maker: 'Choose an escort', captain: 'Check readiness' };
     bar.hidden = !lead;
     if (!lead) history.open = false;
     if (lead) {
       const { current, title: text, role, plan, decision, fits } = lead;
       bar.className = 'gw-lead ' + role;
-      source.textContent = 'Pinned · ' + id;
+      source.textContent = 'Pinned · ' + world;
       title.textContent = text;
       scan.dataset.gwAt = String(current.at);
       scan.title = 'Last scan · ' + stamp(current.at);

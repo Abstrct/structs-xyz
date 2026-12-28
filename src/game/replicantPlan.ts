@@ -3,7 +3,8 @@
 import { lcd, num } from '../chain/lcd';
 import { live } from '../chain/live';
 import { rigKind, typeOf, type StructType } from '../data/catalogue';
-import { inactiveStep, type StepReview } from '../wallet/orderReview';
+import { inactiveStep } from '../wallet/productionReview';
+import type { StepReview } from '../wallet/orderReview';
 import { txq, type TxJob } from '../wallet/queue';
 import type { VaultAccount } from '../wallet/vault';
 import { wallet } from '../wallet/wallet';
@@ -13,16 +14,20 @@ import { formatDecimal } from './economy';
 import { empire, type OwnedStruct, type PlayerState } from './empire';
 import { LOADOUTS, sameAccount, type Doctrine, type Replicants, type Role } from './replicants';
 
+type Blocker='power'|'fleet'|'raid'|'report'|'placement';
 export type Decision = { text: string } & (
-  { kind: 'blocked' | 'hold' | 'explore' } |
+  { kind: 'blocked';reason:Blocker;buildShortfall?:bigint } |
+  { kind: 'hold' | 'explore' } |
   { kind: 'power'; unit: OwnedStruct; review?: StepReview } |
   { kind: 'build'; type: StructType; layer: string; slot: number } |
   { kind: 'sail'; target: string } |
   { kind: 'sweep'; target: string; amount: bigint }
 );
-const blocked = (text: string): Decision => ({ kind: 'blocked', text });
+const blocked = (text: string,reason:Blocker='report'): Decision => ({ kind: 'blocked', text, reason });
 const hold = (text: string): Decision => ({ kind: 'hold', text });
 export const roleOf = (a: VaultAccount): Role => a.role === 'raider' || a.role === 'bait' ? a.role : 'productive';
+const readings=(p:PlayerState)=>[...p.steps.values()].filter(s=>s.playerId===p.playerId &&
+  s.planetId===p.planetId && !p.retainedSteps?.has(s.structId));
 
 function spent(world: PlayerState['planet']) {
   // A failed or incomplete read must never look like an empty planet.
@@ -64,8 +69,9 @@ export function nextDecision(p: PlayerState, role: Role, d: Doctrine, primary: s
     for (const [id, layers] of LOADOUTS[role]) {
       const type = typeOf(id);
       if (!type || units.filter(s => s.typeId === id).length >= (type.buildLimit || 1)) continue;
-      if (p.load + p.structsLoad + BigInt(type.buildDraw) > p.capacity + p.connectionCapacity)
-        return blocked(`Needs ${formatDraw(type.buildDraw)} free to build ${type.type}`);
+      const short = p.load + p.structsLoad + BigInt(type.buildDraw) - p.capacity - p.connectionCapacity;
+      if (short > 0n) return { kind:'blocked', reason:'power', buildShortfall:short,
+        text:`${type.defaultCosmeticName || type.type} needs ${formatDraw(Number(short))} more · ${formatDraw(type.buildDraw)} to build` };
       const holder = (type.category === 'planet' ? home : p.fleet) as unknown as Record<string, string[] | string>;
       for (const layer of layers) {
         const slots = holder[layer] || [];
@@ -82,42 +88,69 @@ export function nextDecision(p: PlayerState, role: Role, d: Doctrine, primary: s
     if (fleet.locationId === target) return hold(d.rally ? 'On station at ' + target : 'Holding at home');
     if (fleet.status === (d.rally ? 'onStation' : 'away'))
       return { kind: 'sail', target, text: (d.rally ? 'Rally at ' : 'Return home to ') + target };
-    return blocked('Away at ' + fleet.locationId + ' · recall before rally');
+    return blocked('Away at ' + fleet.locationId + ' · recall before rally','fleet');
   }
   if (role === 'productive' && primary !== p.playerId && /^1-[1-9]\d*$/.test(primary)) {
     const amount = p.alpha - BigInt(Math.round(d.sweepAbove * 1e6));
     if (amount > 100_000n) return { kind: 'sweep', target: primary, amount, text: `Send ${formatDecimal(amount, 6)} alpha to ${primary}` };
   }
   if (underway) return hold('Building ' + (underway.type?.type || underway.id));
-  const steps = [...p.steps.values()];
-  if (steps.some(v => v.underRaid)) return blocked('Visitor holds production');
+  const steps = readings(p);
+  if (steps.some(v => v.underRaid)) return blocked('Visitor holds production','raid');
+  if (steps.length!==p.steps.size) return blocked('Waiting for production readings');
   if (steps.some(v => v.online)) return hold(role === 'bait' ? 'Mining · accumulating bait' : 'Working on today’s steps');
   if (steps.length && steps.every(v => v.solvedToday || v.activationBlocker === 'no_ore')) return hold('No further steps today');
-  return blocked(why || 'Waiting for power, room or a fresh step');
+  if (!p.fleet) return blocked('Waiting for the fleet report');
+  return blocked(why || 'Check space and daily production',!p.online?'power':why?'fleet':'placement');
 }
+
+// The review list prioritises evidence over ordinary waits. These ranks
+// change presentation only, never whether dispatchNext can send an order.
+export const triage={
+  unknown:'Unconfirmed orders', account:'Check account', interrupted:'Orders interrupted',
+  failed:'Orders refused', raid:'Under raid', power:'Power needed', fleet:'Fleet needs orders',
+  placement:'Check production', report:'Waiting for readings', working:'Open orders',
+  paused:'Paused', routine:'On watch',
+} as const;
+export type Triage=keyof typeof triage;
 
 export function preview(engine: Replicants, a: VaultAccount, role = roleOf(a)) {
   const p = a.playerId ? empire.players.get(a.playerId) : undefined;
   const d = engine.doctrine;
   const paused = engine.paused(a);
   const enabled = a.index === 0 ? d.commanderAutopilot : d.enabled;
-  const jobs = txq.active.filter(j => j.account === a.index && (!j.signer || j.signer === a.address));
-  const last = [...txq.jobs].reverse().find(j => j.signer === a.address && j.playerId === a.playerId &&
-    ['replicant', 'autopilot', 'armada'].includes(j.source));
+  const pending = txq.active.filter(j => j.account === a.index && (!j.signer || j.signer === a.address));
+  // Other work at the same signing index blocks the helper. Never display
+  // another player's order as this colony's work, even after a role swap.
+  const jobs = pending.filter(j => !!a.playerId && j.playerId===a.playerId && j.signer===a.address);
+  const history = txq.jobs.filter(j => j.account===a.index && !!a.playerId && j.playerId===a.playerId &&
+    j.signer===a.address).reverse();
+  const last = history.find(j => ['replicant', 'autopilot', 'armada'].includes(j.source));
+  // A completion goes to the front of the queue for signing. Show it first
+  // once confirmed, without replacing the helper decision checked below.
+  history.sort((a,b)=>b.updatedAt-a.updatedAt);
+  const error=engine.interruptions.get(a.address);
+  const interrupted=error && error.owner===wallet.primary?.address && sameAccount(error.actor,a)?error.at:undefined;
   const until = engine.benched.get(a.address) || 0;
+  const mismatch=a.role==='key' || !sameAccount(wallet.account(a.index),a) ||
+    !!p && (p.account!==a.index || p.address!==a.address || p.playerId!==a.playerId);
   const stop = !a.playerId ? 'Awaiting registration'
-    : a.role === 'key' || !sameAccount(wallet.account(a.index), a) || !p || p.account !== a.index || p.address !== a.address || p.playerId !== a.playerId ? 'Check account'
-    : !currentReading(p) ? 'Waiting for a fresh reading'
+    : mismatch ? 'Check account'
+    : !p || !currentReading(p) ? 'Waiting for a fresh reading'
     : engine.births.some(b => b.index === a.index && !b.done && !b.error) ? 'Signup in progress'
-    : jobs.length ? 'Wait for Moves to settle'
+    : pending.length ? 'Wait for Moves to settle'
     : last?.unknown ? 'Unknown outcome · check Moves'
     : last?.status === 'success' && last.updatedAt > p.readAt ? 'Waiting for the colony to refresh'
     : until > live.height ? 'Refused move · retry after block ' + until : '';
   const decision = p && !stop ? nextDecision(p, role, d, wallet.primary?.playerId || '', jobs, live.now()) : blocked(stop);
   const gate = paused ? 'Paused' : !enabled ? 'Orders off' : !wallet.unlocked ? 'Vault locked'
     : !txq.signerHere ? 'Another tab signs' : txq.paused ? 'Queue paused' : '';
-  const exception = paused || !!stop || decision.kind === 'blocked' || last?.status === 'failed' || (!!enabled && !!gate);
-  return { a, p, role, paused, jobs, last, decision, gate, exception };
+  const raid=p && !mismatch && currentReading(p) && readings(p).some(s=>s.underRaid);
+  const state:Triage=last?.unknown?'unknown':mismatch?'account':interrupted?'interrupted':
+    last?.status==='failed'?'failed':raid?'raid':jobs.length?'working':paused?'paused':
+      decision.kind==='blocked'?decision.reason:'routine';
+  const exception=!['working','paused','report','routine'].includes(state);
+  return { a, p, role, paused, jobs, last, decision, gate, exception, state, history, interrupted, until };
 }
 
 export async function dispatchNext(engine: Replicants, a: VaultAccount) {
@@ -125,6 +158,7 @@ export async function dispatchNext(engine: Replicants, a: VaultAccount) {
   if (!p || gate) return;
   const source = a.index === 0 ? 'autopilot' : 'replicant';
   switch (move.kind) {
+    case 'blocked': case 'hold': return;
     case 'explore': {
       const home = p.planetId;
       if (home) {

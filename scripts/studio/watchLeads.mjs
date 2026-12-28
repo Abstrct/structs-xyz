@@ -37,7 +37,7 @@ export async function checkLeads({ wait, tap, go, read, shot }) {
   const scan = async (planetId, owner, height, visitors = 0) => {
     const world = { planetId, owner, height, name: 'Delta', visitors, ore: 8, away: false, layer: 'air' };
     await go('/watch/scout/' + planetId);
-    await wait("$('.gw-lookup input')?.value === '" + planetId + "'");
+    await wait("!$('.gw-lookup input')?.value && !!$('.gw-lookup button:not(:disabled)')");
     await read('Object.assign(scoutWorld,' + JSON.stringify(world) + ')');
     await tap('scan');
     await wait("$('.gw-summary')?.textContent.includes('block " + height + "')");
@@ -46,7 +46,10 @@ export async function checkLeads({ wait, tap, go, read, shot }) {
   await scan('2-52', '1-52', 503);
   const reads = await read('scoutWorld.reads');
   await tap('!.gw-pair summary');
-  await wait("$('.gw-pair table')?.textContent.includes('2-51')");
+  await wait("$('.gw-pair table')?.textContent.includes('Contact 2')");
+  assert.equal(new Set(await read("Array.from($('.gw-pair table').tHead.rows[0].cells, c => c.innerText)")).size, 3);
+  assert.equal(await read("$('.gw-pair a').pathname"), '/watch/scout/2-51');
+  assert.doesNotMatch(await read("$('.gw-pair').innerText"), /\b[01259]-\d+\b/);
   assert.equal(await read("$('.gw-pair tbody tr:nth-child(4)').textContent"), 'Free slots1 / 10 / 1');
   assert.equal(await read('scoutWorld.reads'), reads);
   await shot('two-planets');
@@ -105,7 +108,7 @@ export async function checkLeads({ wait, tap, go, read, shot }) {
   await wait("$('.gw-lead h2')?.textContent === 'Verify the new owner'");
   assert.equal(await read("$('.gw-post.maker').textContent.includes(" + JSON.stringify(hull) + ")"), false);
   await tap('!.gw-trail summary');
-  await wait("$('.gw-trail .scout')?.textContent.includes('1-53')");
+  await wait("$('.gw-trail .scout')?.textContent.includes('Owner')");
   assert.equal(await read("!!$('.gw-trail .maker')"), false);
   await tap('!.gw-post.maker');
   await wait("!!$('.gw-hulls button')");
@@ -116,6 +119,10 @@ export async function checkLeads({ wait, tap, go, read, shot }) {
     const {players,planets,feed}=__structs.store;
     for (const n of [51,52,60,61,62,63,64,65])
       players.set('1-'+n,{id:'1-'+n,planetId:'2-'+n,guildId:'0-8'});
+    for (const n of [64,65]) {
+      players.get('1-'+n).name = 'Mira';
+      planets.set('2-'+n,{active:true,owner:'1-'+n,name:'Solace'});
+    }
     planets.set('2-60',{active:false});
     planets.set('2-61',{active:true,owner:'1-68'});
     for (const n of [65,60,61,52,51])
@@ -125,16 +132,24 @@ export async function checkLeads({ wait, tap, go, read, shot }) {
     return scoutWorld.reads;
   })()`);
   await tap('!.gw-contacts summary');
-  await wait("$('.gw-readings button b')?.textContent==='2-65'");
+  await wait("$('.gw-readings button b')?.textContent.includes('Solace · Mira')");
+  assert.equal(await read("$('.gw-readings button').dataset.k"), 'gw-pick-2-65');
+  assert.equal(new Set(await read("Array.from(document.querySelectorAll('.gw-readings b'), b=>b.textContent)")).size, 3);
+  assert.doesNotMatch(await read("$('.gw-readings').innerText"), /\b[01259]-\d+\b/);
   assert.equal(await read("!!$('.gw-readings button time')"),true);
   await shot('contacts');
   await tap('more-planets');
-  const picked = await read("$('.gw-readings button b').textContent");
+  const picked = await read("$('.gw-readings button').dataset.k.slice(8)");
+  const label = await read("$('.gw-readings button b').textContent");
   assert.ok(!['2-51','2-52','2-60','2-61','2-65'].includes(picked));
   await tap('!.gw-readings button');
   await wait("!$('.gw-contacts').open && document.activeElement === $('[data-k=gw-scan]')");
-  assert.equal(await read("$('.gw-lookup input').value"),picked);
+  assert.equal(await read("$('.gw-lookup input').value"),'');
+  assert.equal(await read("$('.gw-choice').textContent"),label);
   assert.equal(await read('scoutWorld.reads'),baseline,'browsing the roster triggered a network scan');
+  await read("Object.assign(scoutWorld,{planetId:'"+picked+"',owner:'"+picked.replace(/^2-/,'1-')+"',height:506})");
+  await tap('scan');
+  await wait("location.pathname==='/watch/scout/"+picked+"' && $('.gw-summary')?.textContent.includes('506')");
   await go('/watch/scout/2-51');
   await wait("!!$('[data-k=gw-sentry]')");
   await tap('sentry');
@@ -145,6 +160,6 @@ export async function checkLeads({ wait, tap, go, read, shot }) {
     dispatchEvent(new StorageEvent('storage',{key}));
   })()`);
   await wait("!$('.gw-sentry') && $('.gw-feedback').textContent.includes('Pin removed')");
-  assert.equal(await read('scoutWorld.reads'),baseline,'a removed planet was checked');
+  assert.equal(await read('scoutWorld.reads'),baseline+2,'a removed planet was checked');
   console.log('Watch · resumable leads, design, signal priority, owner boundaries and no automatic decision');
 }

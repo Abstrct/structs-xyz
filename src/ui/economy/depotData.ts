@@ -162,6 +162,10 @@ export function saleReady(work: SaleWork, order: Extract<Order, { kind: 'sell' }
   must(uint(work.referenceHeight) <= uint(work.height) && uint(work.height) < uint(work.expiresAt), 'This proof has expired. Prepare a new one.');
 }
 
+export function roomForSale(d: Depot, row: Listing) {
+  return row.stock < row.maximum && d.draw + 4n * BigInt(typeOf(row.typeId).passiveDraw) <= d.supply;
+}
+
 export function terms(d: Depot, row: Listing, order: Order) {
   const n = order.kind === 'import' ? uint(order.quantity) : 1n;
   const sale = order.kind === 'sell';
@@ -177,20 +181,20 @@ export function terms(d: Depot, row: Listing, order: Order) {
   } else if (order.kind === 'buy') {
     must(Number.isInteger(order.slot) && order.slot >= 0 && order.slot <= 3, 'Choose a free fleet slot.');
   } else {
-    must(row.stock < row.maximum && d.draw + 4n * BigInt(typeOf(row.typeId).passiveDraw) <= d.supply,
-      'The depot needs room and power for this ship.');
+    must(roomForSale(d, row), 'The depot needs room and power for this ship.');
     must(/^5-\d+$/.test(order.structId) && /^[a-f0-9]{64}$/.test(order.proof) && /^\d{1,20}$/.test(order.nonce)
       && uint(order.referenceHeight) > 0n, 'Provide the reference block, proof and decimal nonce from the sale work.');
   }
   return { n, total, price };
 }
 
+export class QuoteChanged extends Error {}
 export function prepareOrder(d: Depot, r: Listing, order: Order, quote: Quote): { msg: Msg; total: bigint; power: bigint; height: bigint } {
   checkBlock(quote.blockedReason);
   const { total, price, n } = terms(d, r, order);
   const height = uint(quote.height);
-  must(height >= d.height && height > 0n && quote.denom === d.denom && uint(quote.total) === total && uint(quote.unitPrice) === price,
-    'The quote changed. Refresh the listing before ordering.');
+  if (height<d.height || height<=0n || quote.denom!==d.denom || uint(quote.total)!==total || uint(quote.unitPrice)!==price)
+    throw new QuoteChanged('The quote changed. Refresh the listing before ordering.');
   const shared = { depotId: d.id, denom: d.denom };
   const msg = order.kind === 'sell'
     ? { typeUrl: '/structs.structs.MsgFleetDepotSell', value: { ...shared, structId: order.structId, minimumTotal: String(total),

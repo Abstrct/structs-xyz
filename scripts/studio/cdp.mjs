@@ -52,9 +52,13 @@ export async function serveSite() {
  * the network's business, not the build's).
  */
 export async function openBrowser(view, opts = {}) {
+  return start(view,opts);
+}
+
+async function start(view,opts,prior) {
   // A loaded machine sometimes fails a Chrome's DevTools socket on start: try again before giving up.
   for (let attempt = 1; ; attempt++) {
-    try { return await launch(view, opts); } catch (e) {
+    try { return await launch(view, opts, prior); } catch (e) {
       if (attempt >= 3) throw e;
       console.warn(`studio: browser start failed (${e?.message || e}); retrying`);
       await sleep(1500 * attempt);
@@ -62,16 +66,18 @@ export async function openBrowser(view, opts = {}) {
   }
 }
 
-async function launch(view, opts) {
+async function launch(view, opts, prior) {
   if (!chromePath) throw new Error('no Chrome or Chromium found (set CHROME=/path/to/the/binary)');
-  const problems = [];
-  const profile = mkdtempSync(join(tmpdir(), 'structs-studio-'));
+  const problems = prior?.browser.problems || [];
+  const profile = prior?.profile || mkdtempSync(join(tmpdir(), 'structs-studio-'));
+  if (prior) rmSync(join(profile,'DevToolsActivePort'),{force:true});
   // opts.gl: one browser on another GPU path (a persona on an old laptop draws in software).
   const gl = (opts.gl || GL) === 'metal'
     ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
     : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  const silent=process.env.STUDIO_SILENT==='1';
   const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-    ...gl, '--hide-scrollbars', '--window-size=1600,1000', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', ...(opts.flags || [])];
+    ...gl, ...(silent?['--disable-audio-output','--mute-audio']:[]), '--hide-scrollbars', '--window-size=1600,1000', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', ...(opts.flags || [])];
   if (process.getuid?.() === 0) args.push('--no-sandbox');
   args.push('about:blank');
   const chrome = spawn(chromePath, args, { stdio: 'ignore' });
@@ -80,14 +86,15 @@ async function launch(view, opts) {
   chrome.once('error', (e) => problems.push('could not start Chrome: ' + e.message));
   let ws, dead = '', id = 0;
   const pending = new Map();
-  const listeners = new Set();
+  const listeners = prior?.listeners || new Set();
+  let blocked=prior?.blocked;
   const failAll = (why) => { dead ||= why; for (const p of pending.values()) p.reject(new Error(why)); pending.clear(); };
 
   const fail = async (e) => {
     try { chrome.kill('SIGKILL'); } catch { /* gone */ }
     children.delete(chrome);
     await Promise.race([exited, sleep(2000)]);
-    try { rmSync(profile, { recursive: true, force: true }); } catch { /* the OS cleans up */ }
+    if (!prior) try { rmSync(profile, { recursive: true, force: true }); } catch { /* the OS cleans up */ }
     throw e;
   };
   let port = 0;
@@ -124,6 +131,7 @@ async function launch(view, opts) {
   });
   const send = (method, params = {}, ms = 30000) => new Promise((resolve, reject) => {
     if (dead) { reject(new Error(dead)); return; }
+    if (method==='Network.setBlockedURLs') blocked=params;
     const i = ++id;
     const t = setTimeout(() => { pending.delete(i); reject(new Error(`${method} timed out`)); }, ms);
     pending.set(i, { resolve: (m) => { clearTimeout(t); resolve(m); }, reject: (e) => { clearTimeout(t); reject(e); } });
@@ -135,6 +143,7 @@ async function launch(view, opts) {
     await send('Runtime.enable');
     await send('Log.enable');
     await send('Network.enable');
+    if (blocked) await send('Network.setBlockedURLs',blocked);
     await send('Emulation.setDeviceMetricsOverride', { width: view.w, height: view.h, deviceScaleFactor: view.dpr ?? (view.mobile ? 2 : 1), mobile: !!view.mobile });
     if (view.mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     // A headless page never holds window focus, so :focus and the cursor ring would never show: act focused.
@@ -142,6 +151,10 @@ async function launch(view, opts) {
     // STUDIO_CPU_THROTTLE=12 slows the page's CPU (CDP), to reproduce CI's software-GPU frame rates here.
     if (Number(process.env.STUDIO_CPU_THROTTLE) > 1) await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.STUDIO_CPU_THROTTLE) });
     if (opts.reducedMotion !== false) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    // A no-audio fixture runs the game's existing no-Web-Audio fallback.
+    // It must never open a device, even briefly on the first keypress.
+    if (silent) await send('Page.addScriptToEvaluateOnNewDocument',{source:
+      'Object.defineProperties(window,{AudioContext:{value:undefined},webkitAudioContext:{value:undefined}});'});
     // Prompts and alerts would block every later evaluate: the studio never answers them.
     await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.alert = () => {}; window.prompt = () => null; window.confirm = () => false;' + (opts.init || '') });
   } catch (e) { return fail(e); }
@@ -156,18 +169,37 @@ async function launch(view, opts) {
     const r = await send('Page.captureScreenshot', { format, ...(quality ? { quality } : {}) }, 45000);
     return r.result?.data ? Buffer.from(r.result.data, 'base64') : null;
   };
-  const close = async () => {
+  const stop = async () => {
+    // Let Chrome close its renderer and audio services cleanly. The socket
+    // may go away before the Browser.close reply reaches the page session.
+    if (!dead) await send('Browser.close',{},2500).catch(()=>{});
     failAll('closed');
     try { ws?.close(); } catch { /* closing anyway */ }
-    chrome.kill();
-    await Promise.race([exited, sleep(5000)]);
+    if (chrome.exitCode===null && chrome.signalCode===null) await Promise.race([exited, sleep(1800)]);
+    if (chrome.exitCode===null && chrome.signalCode===null) {chrome.kill();await Promise.race([exited,sleep(3000)]);}
     if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); await Promise.race([exited, sleep(2000)]); }
     children.delete(chrome);
+  };
+  const close = async () => {
+    if (children.has(chrome)) await stop();
     try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* left for the OS */ }
+  };
+  // A second session keeps the disposable browser's disk state and test
+  // errors. No caller-supplied profile path, copied keys or restored tab.
+  const browser=prior?.browser || {};
+  const restart=async whileClosed=>{
+    if (!children.has(chrome) || dead) throw Error('Chrome is already closed');
+    await send('Browser.close',{},5000).catch(()=>{ /* Chrome can close the socket first. */ });
+    await Promise.race([exited,sleep(5000)]);
+    if (chrome.exitCode===null && chrome.signalCode===null) throw Error('Chrome did not quit cleanly');
+    children.delete(chrome);
+    await whileClosed?.();
+    return start(view,opts,{profile,browser,listeners,blocked});
   };
   const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json()).then((v) => String(v.Browser || '').split('/')[1] || '').catch(() => '');
   // engine, version, pid and unsupported match firefox.mjs, so the persona lab can run either and compare.
-  return { engine: 'chrome', version, pid: chrome.pid, unsupported: new Set(), send, evaluate, shot, problems, close, on: (fn) => listeners.add(fn), get dead() { return dead; } };
+  return Object.defineProperties(browser,Object.getOwnPropertyDescriptors({ engine: 'chrome', version, pid: chrome.pid,
+    unsupported: new Set(), send, evaluate, shot, problems, close, restart, on: (fn) => listeners.add(fn), get dead() { return dead; } }));
 }
 
 /** Run jobs with at most n in flight; results in order. */

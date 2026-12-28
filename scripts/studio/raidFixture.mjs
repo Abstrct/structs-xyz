@@ -62,13 +62,13 @@ export function installRaid(catalogue) {
     live.handle(packet);
     // Only acknowledge the corresponding captured job. An opponent's shot
     // must never complete our outstanding attack or move.
-    const job=f.orders.find(j=>j.status==='waiting' && j.msgs[0].typeUrl===action && match?.(j.msgs[0].value));
+    const job=f.orders.find(j=>j.status==='waiting' && j.msgs[0].typeUrl===action && match?.(j.msgs[0].value,j));
     if (job) Object.assign(job,{status:'success',height,hash,updatedAt:Date.now(),
       events:rows.map(([type,,data])=>({type,data:structuredClone(data)}))});
     return packet;
   }
 
-  let transit, pending, packet;
+  let transit, pending, packet, firstHomeOrder=Infinity;
   const fleetEvent=(locationId,commandStruct=p.fleet.commandStruct)=>['EventFleet','fleet',
     {...p.fleet,commandStruct,locationId,status:locationId===rill.id?'away':'onStation'}];
   const raidEvent=status=>['EventRaid','eventRaidDetail',{fleetId:p.fleetId,planetId:rill.id,status}];
@@ -94,6 +94,7 @@ export function installRaid(catalogue) {
     if (transit==null) move(away);
     if (transit!==away) throw Error('Unexpected destination');
     transit=undefined;
+    firstHomeOrder=away?Infinity:f.orders.length;
     attrs.blockRaiderArrived=away?String(p.readHeight):'0';
     attrs.blockStartRaid='0';
     p.raid=away?{category:'raid',objectId:p.fleetId,planetId:rill.id,displayedShield:attrs.planetaryShield,
@@ -121,6 +122,45 @@ export function installRaid(catalogue) {
   function fire(name) {
     if (name==='repeat' && packet) return live.handle(packet);
     if (transit!=null || pending || p.target!==target) throw Error('Wait for the current snapshot');
+    exchange(name);
+  }
+  // Only rehearse the reviewed shot at the head of Helion's visitor queue.
+  // Reject stale raid orders and copies, even if the two pilots fly the same hull.
+  const intruder=foes.get('5-90'), visitor=store.fleets.get('9-506');
+  function defend(value) {
+    const job=f.orders.find((j,i)=>i>=firstHomeOrder && j.status==='waiting' && j.playerId===p.playerId && j.account===p.account &&
+      j.msgs.length===1 && j.msgs[0].typeUrl==='/structs.structs.MsgStructAttack' && j.msgs[0].value===value);
+    const home=p.planet.Planet, fleet=p.fleet, pilot=store.players.get('1-509');
+    if (!job || !txq.paused || p.address!=='fixture' || empire.commander!==p || !p.online ||
+        transit!=null || pending || p.raid || p.target || home.id!==p.planetId ||
+        home.owner!==p.playerId || fleet.owner!==p.playerId || fleet.id!==p.fleetId ||
+        fleet.status!=='onStation' || fleet.locationId!==home.id || !visitor || !intruder ||
+        home.locationListStart!==visitor.id || visitor.locationId!==home.id || visitor.status!=='away' ||
+        visitor.locationListForward || store.fleets.get(visitor.id)!==visitor || pilot?.id!=='1-509' ||
+        pilot.fleetId!==visitor.id || pilot.id!==visitor.owner ||
+        pilot.guildId===p.guildId || visitor.commandStruct!==intruder.id || intruder.owner!==pilot.id ||
+        foes.get(intruder.id)!==intruder || intruder.typeId!==1 || intruder.defenders.length)
+      throw Error('Wait for Lyra in orbit over Helion.');
+    const {operatingStructId:id,targetStructId:targets,weaponSystem:weapon}=value;
+    const from=p.structs.get(id), order=job.review?.order;
+    const ready=(s,location)=>s?.locationType==='fleet' && s.locationId===location &&
+      s.ambit==='space' && s.built && s.online && !s.destroyed && s.health>0 && s.health<=model(s).maxHealth;
+    if (!Array.isArray(targets) || targets.length!==1 || targets[0]!==intruder.id ||
+        (order && (order.kind!=='fire' || order.id!==id || order.weapon!==weapon ||
+          order.targets?.length!==1 || order.targets[0]!==intruder.id)) ||
+        !ready(intruder,visitor.id) || !ready(from,fleet.id) || ![flag,ship,frigate].includes(from) ||
+        from.id!==id || (from.owner && from.owner!==p.playerId) || from.typeId!==from.type.id ||
+        (from===flag ? fleet.commandStruct : fleet.space[from.slot])!==id ||
+        weapon!==(from===ship?'secondaryWeapon':'primaryWeapon'))
+      throw Error('Choose a ready ship and a weapon that reaches Lyra in Space.');
+    const gun=model(from);
+    // Space (16) or local (32) reaches the other ship in this same layer.
+    if (!(gun[weapon+'Ambits'] & (16|32)) || gun[weapon+'Shots']!==1 || gun[weapon+'Targets']!==1 ||
+        gun[weapon+'RecoilDamage'] || empire.charge(p)<gun[weapon+'Charge'])
+      throw Error('That weapon is unavailable in this rehearsal.');
+    exchange(value,job);
+  }
+  function exchange(name,homeJob) {
     const attacks={
       counter:[frigate,rival,guard],block:[frigate,rival,guard],hit:[frigate,rival],finish:[flag,rival],
       planet:[ship,rig],incoming:[rival,flag],loss:[rival,frigate],
@@ -131,14 +171,18 @@ export function installRaid(catalogue) {
     const [from,to,blocker]=selected ?
       [p.structs.get(selected.operatingStructId),foes.get(selected.targetStructId[0]),
         selected.targetStructId[0]===rival.id && guard.online?guard:undefined] : attacks[name] || [];
-    if (!from || !to) throw Error('Unknown raid exchange '+name);
+    if (!from || !to || (to===intruder && !homeJob)) throw Error('Unknown raid exchange '+name);
     const victim=blocker || to;
     if (!from.online || !to.online || !victim.online || (blocker && !to.defenders.includes(blocker.id)))
       throw Error('Unavailable combatant in '+name);
     const gun=model(from), weapon=selected?selected.weaponSystem:'primaryWeapon',damage=gun[weapon+'Damage'];
     const counter=selected?!!blocker && from.health>1:name==='counter';
     const cannon=selected?to.locationId===rill.id && foes.get('5-99').online:to===rig;
-    const reply=Number(counter || cannon);
+    // A surviving Spearpoint answers once after impact. A killing hit
+    // silences it before that return shot, even against a wounded attacker.
+    const answer=homeJob && to.health>damage && gun.attackCounterable && gun[weapon+'Counterable']
+      ? model(to).counterAttackSameAmbit : 0;
+    const reply=answer || Number(counter || cannon);
     if (counter && reply>=from.health) throw Error('This guard would destroy the attacker before impact');
     const shot={
       ...identity('targetStruct',to),targetPlayerId:to.owner || p.playerId,
@@ -150,7 +194,9 @@ export function installRaid(catalogue) {
       eventAttackDefenderCounterDetail:counter?[{...identity('counterByStruct',guard),
         counterByStructWeaponControl:'guided',counterByStructWeaponSystem:'primaryWeapon',
         counterByStructActiveWeaponry:'guidedWeaponry',counterDamage:'1',counterDestroyedAttacker:false}]:[],
-      targetCountered:false,targetCounteredDamage:'0',targetCounterDestroyedAttacker:false,
+      targetCountered:!!answer,targetCounteredDamage:String(answer),targetCounterDestroyedAttacker:!!answer && answer>=from.health,
+      ...(answer && {targetCounterPassiveWeaponry:model(to).passiveWeaponry,targetCounterWeaponSystem:'primaryWeapon',
+        targetCounterWeaponControl:model(to).primaryWeaponControl,targetCounterActiveWeaponry:model(to).primaryWeapon}),
       postDestructionDamageToAttacker:false,postDestructionDamage:'0',
     };
     const attack={
@@ -167,16 +213,17 @@ export function installRaid(catalogue) {
       events.push(raidEvent('attackerDefeated'),fleetEvent(p.planetId,''));
       transit=false;
     }
-    packet=receipt('StructAttack',events,
+    if (homeJob) receipt('StructAttack',events,(v,j)=>j===homeJob && v===name);
+    else packet=receipt('StructAttack',events,
       v=>v.operatingStructId===from.id && v.targetStructId?.[0]===to.id && v.weaponSystem===attack.weaponSystem);
   }
-  function settle() {
-    if (!pending) throw Error('No attack awaiting a snapshot');
+  function settle(home=false) {
+    if (!pending || (pending[1][0]===intruder)!==home) throw Error('No attack awaiting a snapshot');
     for (const [s,after] of pending) {
       s.health=Number(after);
       if (s.health) continue;
       Object.assign(s,{online:false,destroyed:true,status:35,protectedStructIndex:0});
-      const here=s.locationId===p.fleetId?p.fleet:s.locationId===rill.id?rill:defending;
+      const here=s.locationId===p.fleetId?p.fleet:s.locationId===rill.id?rill:s===intruder?visitor:defending;
       if (here.commandStruct===s.id) here.commandStruct='';
       else here[s.ambit][s.slot]='';
       if (s===guard) rival.defenders=[];
@@ -199,9 +246,15 @@ export function installRaid(catalogue) {
       }
     }
     pending=undefined;
+    if (home) {
+      if (intruder.health) touch();
+      else window.sceneLife.clear();
+      return intruder.health;
+    }
     p.raid.height=String(p.readHeight+1);
     touch();
   }
-  window.raidTrial={sail:()=>move(true),arrive:()=>dock(true),fire,settle,win,recall:()=>move(false),home:()=>dock(false)};
+  window.raidTrial={sail:()=>move(true),arrive:()=>dock(true),fire,settle:()=>settle(),win,recall:()=>move(false),home:()=>dock(false)};
+  if (catalogue) Object.assign(window.raidTrial,{defend,settleDefense:()=>settle(true)});
   touch();
 }

@@ -101,8 +101,10 @@ Run `npm run build` and `npm run preview:helion-raid`. Open [the practice raid](
 
 | What you select | What changes | What to check before committing | Game message |
 | --- | --- | --- | --- |
-| **Planet** or **Fleet** → a cyan **+** | Compatible blueprints appear. A hologram occupies the chosen pad while you compare them. | The layer, slot, construction draw, operating load and available power. The flagship has a dedicated command position. | `MsgStructBuildInitiate` |
-| A ship → **Defend** → an ally | A line connects them. A shield previews same-layer interception. | A guard on another layer can only counter within range. Moving the fleet can separate it from its assignment. | `MsgStructDefenseSet` or `MsgStructDefenseClear` |
+| **Planet** or **Fleet** → a cyan **+** | Compatible blueprints appear. A hologram occupies the chosen pad while you compare them. | The layer, construction draw, operating load and available power. The flagship has a dedicated command position. | `MsgStructBuildInitiate` |
+| An exposed rig → **Find cover** → **Build escort** → a hull | **Test cover** projects a threat and three escort designs. Switch the attacking layer and compare which escorts could return fire. | An escort plan belongs to the chosen berth. A build still needs power and an assignment. | The drill sends nothing. **Build** uses `MsgStructBuildInitiate`. |
+| An exposed rig → **Find cover** → **Find escort** | The depot shows ships that can use an open berth in the right layer. When the delivery lands, **Arrived** marks the purchased ship. | The quote, online draw and which object the ship should protect. Purchase and assignment are separate decisions. | `MsgFleetDepotBuy`, then `MsgStructDefenseSet` |
+| A ship → **Guard ally** → an ally | A line connects them. A shield previews same-layer interception. | A guard on another layer can only counter within range. Moving the fleet can separate it from its assignment. | `MsgStructDefenseSet` or `MsgStructDefenseClear` |
 | A movable flagship → **Move** → a layer | Open destinations surround the ship. | Which ships can reach the new layer and which allies would lose interception. | `MsgStructMove` |
 | **Fleet** → **Raid** → a world | A scan shows its defenders, ore and visitor queue. The camera follows the confirmed move into orbit. | Whether there is room in orbit and what you leave exposed at home. | `MsgFleetMove` |
 | A ship → **Attack** → weapon → opposing hulls | A red lock and a sight line show the aim. Select a dimmed contact to learn why you cannot fire at it. | Layer, guards, charge, number of targets, recoil and whether firing will reveal you. | `MsgStructAttack` |
@@ -114,6 +116,14 @@ Run `npm run build` and `npm run preview:helion-raid`. Open [the practice raid](
 **Preview freely.** Choosing a pad, blueprint, ship or target only changes the preview. Tap **Build**, **Assign guard**, **Move ship** or **Fire** to act immediately. Helion checks the selected units and positions in the background. A change can stop the order. A confirmed exchange shows what happened, including misses and interceptions.
 
 ![A locked shot against Lyra’s flagship before firing](helion-field-attack.jpg)
+
+## Which ship do I send?
+
+If two Breakaways are flying together, look for **Breakaway A** and **Breakaway B**. These letters distinguish matching ships in the current formation. They can change as ships leave it. Moving a guard can expose another ship. Look for the split gold shield and read who would lose their last interceptor.
+
+Use **Test cover** from a proposed build or a crew suggestion. Pick another escort in the sky or use left and right. Change the incoming layer with up and down. Back restores the original design. The crew’s suggestion leaves the assignment to you. [Try the same approach twice over Greybox](HELION-STUDIO.md#try-an-escort) in offline practice.
+
+Turning the page to another group of allies clears an unfinished assignment. Turning away from the target of a single shot releases the lock. A weapon that needs several targets can keep its earlier picks across pages. Check the number locked before firing.
 
 ## Making the choice easy to see
 

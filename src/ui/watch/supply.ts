@@ -1,15 +1,21 @@
 import { h } from '../../core/dom';
 import { formatPower } from '../../core/util';
+import { store } from '../../chain/store';
 import { typeOf, type Ambit } from '../../data/catalogue';
 import { validDepot } from '../../game/depotId';
+import { formatDecimal } from '../../game/economy';
 import { empire } from '../../game/empire';
+import { displayName } from '../../game/helionNames';
 import { DEFAULT_GUILD } from '../../guild/directory';
 import type { Depot, Listing } from '../economy/depotData';
 import { action, buttons, label, note, symbol } from './kit';
+import { distinct } from './names';
 import { portrait } from './portrait';
 import { share } from './reports';
 
 interface Check { yard: Depot; before?: Depot; at: number; stale?: boolean }
+
+const tokens = (n: bigint) => formatDecimal(n, 6, { group: true }) + ' guild tokens';
 
 // A block has only one answer per yard. The adapter normalizes both
 // representations and rejects duplicate types before comparison.
@@ -24,16 +30,33 @@ function agrees(a: Depot, b: Depot) {
  * report, reserve a ship or treat a depot fill as an account quote. */
 export function supplyDesk(current: () => boolean, depot?: string) {
   const recent = new Map<string, Check>();
-  const input = h('input', { class: 'input', autocomplete: 'off', spellcheck: false,
-    'aria-label': 'Depot ID', 'data-k': 'gw-depot-id', placeholder: 'Depot ID' });
-  input.value = depot || '12-' + (empire.commander?.guildId || DEFAULT_GUILD).slice(2);
+  const yardOf = (guild: string) => '12-' + guild.slice(2);
+  const home = yardOf(empire.commander?.guildId || DEFAULT_GUILD);
+  const picker = h('select', { class: 'input', 'aria-label': 'Shipyard', 'data-k': 'gw-depot-id', style: { appearance: 'auto' } });
+  const input = h('input', { class: 'input', autocomplete: 'off', spellcheck: false, hidden: true,
+    'aria-label': 'Shipyard code', 'data-k': 'gw-yard-code', placeholder: 'Shipyard code' });
+  input.value = depot || home;
+  const id = () => picker.value || input.value.trim();
+  // The roster gives us destinations without requesting every yard's stock.
+  // Retain a shared destination even if the roster hasn't arrived yet.
+  const names = new Map<string, string>();
+  function choices(key: string) {
+    const keys = [...new Set([depot, home, ...Array.from(store.guilds.keys(), yardOf), ...recent.keys()].filter(validDepot))];
+    const labels = distinct(keys.map(k => displayName(store.guildName('0-' + k.slice(3)),
+      k === depot ? 'Shared shipyard' : k === home ? 'Local shipyard' : 'Unnamed shipyard')));
+    picker.replaceChildren(...keys.map((value, i) => {
+      names.set(value, labels[i]);
+      return h('option', { value }, labels[i]);
+    }), h('option', { value: '' }, 'Enter shipyard code…'));
+    picker.value = key;
+  }
+  choices(input.value);
   const result = h('div', { class: 'gw-supply-result', role: 'status' });
   const check = h('button', { type: 'submit', class: 'gw-btn', 'data-k': 'gw-supply' }, 'Check supply');
-  const form = h('form', { class: 'gw-lookup' }, input, check);
+  const form = h('form', { class: 'gw-lookup gw-respond' }, picker, input, check);
   const otherYards = buttons();
   const panel = h('details', { class: 'gw-entry gw-supply', open: !!depot },
-    h('summary', { 'data-k': 'gw-supply-open' }, symbol('market'), h('span', null, 'Depot supply')), form, otherYards, result);
-  const id = () => input.value.trim();
+    h('summary', { 'data-k': 'gw-supply-open' }, symbol('market'), h('span', null, 'Shipyard supply')), form, otherYards, result);
   let pending: AbortController | undefined;
   let timer = 0, reason = '';
   let render = () => {};
@@ -60,15 +83,25 @@ export function supplyDesk(current: () => boolean, depot?: string) {
     cancel();
     reason = '';
     otherYards.replaceChildren(...[...recent.keys()].filter(key => key !== id()).map(key =>
-      action('Recall ' + key, 'recent-' + key, () => {
-        input.value = key;
+      action('Recall ' + names.get(key), 'recent-' + key, () => {
+        picker.value = input.value = key;
+        input.hidden = true;
         edit();
         check.focus();
       })));
     render();
   }
+  picker.oninput = () => {
+    input.value = picker.value;
+    input.hidden = !!picker.value;
+    edit();
+    if (!input.hidden) input.focus();
+  };
   input.oninput = edit;
-  panel.ontoggle = () => { if (!panel.open && pending) pause(); };
+  panel.ontoggle = () => {
+    if (panel.open) choices(picker.value);
+    else if (pending) pause();
+  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (pending || !panel.open || !current()) return;
@@ -81,21 +114,23 @@ export function supplyDesk(current: () => boolean, depot?: string) {
     if (seen) seen.stale = true;
     render();
     try {
-      if (!validDepot(key)) { reason = 'Enter a depot ID like 12-5.'; return; }
+      if (!validDepot(key)) { reason = 'Choose a shipyard or check its code.'; return; }
       const { supplyAt } = await import('../economy/depotData');
       if (!panel.isConnected || !panel.open || !current() || pending !== job) return;
       const yard = await supplyAt(key, job.signal);
       if (pending !== job || !current() || !panel.isConnected || !panel.open || key !== id()) return;
-      if (seen && yard.height < seen.yard.height) { reason = 'Older block ignored.'; return; }
+      if (seen && yard.height < seen.yard.height) { reason = 'Older report ignored.'; return; }
       if (seen && yard.height === seen.yard.height && !agrees(yard, seen.yard)) {
-        reason = 'Conflicting reports for one block. Recheck shortly.';
+        reason = 'Conflicting reports. Recheck shortly.';
         return;
       }
       recent.delete(key);
       if (recent.size === 3) recent.delete(recent.keys().next().value!);
       recent.set(key, { yard, before: seen?.yard.height === yard.height ? seen.before : seen?.yard, at: Date.now() });
+      choices(key);
+      input.hidden = true;
     } catch {
-      if (pending === job) reason = 'Cannot verify this depot. Check its ID and try again.';
+      if (pending === job) reason = 'No reliable report. Try again or choose another shipyard.';
     } finally {
       if (pending === job) {
         if (reason) { cancel(); render(); }
@@ -109,18 +144,20 @@ export function supplyDesk(current: () => boolean, depot?: string) {
     render = () => {
       const seen = recent.get(id());
       result.replaceChildren(pending ? note('Checking supply…') : reason ? note(reason, true) :
-        note(seen ? 'Snapshot only. Get a fresh quote at the depot.' : 'Enter a depot ID to check both sides of the market.'));
+        note(seen ? 'Get a fresh quote before trading.' : 'Choose a shipyard to see stock and open bids.'));
       check.textContent = seen ? 'Recheck' : 'Check supply';
-      if (!seen) { delete result.dataset.stale; return; }
+      if (!seen) { delete result.dataset.stale; delete result.dataset.height; return; }
       const { yard, before, at } = seen;
+      result.dataset.height = String(yard.height);
       const age = Date.now() - at, stale = seen.stale || age < 0 || age >= 30000;
       result.dataset.stale = String(stale);
       if (!stale) timer = window.setTimeout(pause, 30000 - age);
       const find = (d: Depot) => d.rows.find(r => r.typeId === hull);
       const row = find(yard), last = before && find(before);
       const state = yard.closing ? 'Closing' : yard.powered ? 'Powered' : 'Offline';
-      result.append(label((stale ? 'Past check · ' : '') + state + ' · Guild ' + yard.guildId),
-        note('#' + yard.height + ' · ' + new Date(at).toISOString().slice(11, 19) + ' UTC · ' + yard.denom),
+      const name = names.get(yard.id);
+      result.append(label((stale ? 'Past check · ' : '') + name + ' · ' + state),
+        note('Checked at ' + new Date(at).toISOString().slice(11, 19) + ' UTC'),
         h('div', { class: 'gw-row' }, h('strong', null, typeOf(hull).type, row ? ' · Stock ' + row.stock + ' / ' + row.maximum : ' · No listing'),
           row && h('progress', { max: Number(row.maximum || 1n), value: Number(row.stock), 'aria-label': 'Stock vs intake limit',
             'aria-valuetext': row.stock + ' of ' + row.maximum })));
@@ -129,16 +166,16 @@ export function supplyDesk(current: () => boolean, depot?: string) {
         else if (!stale && yard.powered && !row.take) result.append(note(row.stock === row.maximum && row.maximum
           ? 'Depot full. No room for deliveries.' : 'No open bid. Check again before building.', true));
         const side = (offer: string, fill: bigint, price: bigint, empty: string) =>
-          h('section', null, h('b', null, offer + ' · ' + fill), price ? price + ' each' : empty);
+          h('section', null, h('b', null, offer + ' · ' + fill), price ? tokens(price) + ' each' : empty);
         result.append(h('div', { class: 'gw-rounds' }, side('For sale', row.sell, row.ask, 'No ask'), side('Wanted', row.take, row.bid, 'No bid')));
         if (last && before) {
           const change = (key: keyof Omit<Listing, 'typeId'>, text: string) => {
             const n = row[key] - last[key];
-            return n && text + ' ' + (n > 0n ? '+' : '') + n;
+            return n && text + ' ' + (n > 0n ? '+' : '') + (key === 'ask' || key === 'bid' ? tokens(n) : n);
           };
           const changes = [change('stock', 'Stock'), change('maximum', 'Limit'), change('sell', 'For sale'), change('take', 'Wanted'),
             change('ask', 'Ask'), change('bid', 'Bid')].filter(Boolean);
-          result.append(note('Since #' + before.height + ' · ' + (changes.join(' · ') || 'Unchanged')));
+          result.append(note('Since last check · ' + (changes.join(' · ') || 'Unchanged')));
         }
       }
       const fresh = () => {
@@ -162,8 +199,8 @@ export function supplyDesk(current: () => boolean, depot?: string) {
         // pilot started with a live sighting or someone else's briefing.
         const send = share({ role: 'maker', hull, layer, depot: yard.id, at: Date.now() });
         request.remove();
-        result.append(note('Request ' + typeOf(hull).type + ' at ' + yard.id +
-          '. Shares hull, layer, depot and time. No planet, price or reservation.'), send);
+        result.append(note('Request ' + typeOf(hull).type + ' at ' + name +
+          '. Shares the design, layer, shipyard and time. No planet, price or reservation.'), send);
         send.querySelector('button')?.focus();
       });
       result.append(buttons(!!row && listing(yard.id), request, ...alternatives));

@@ -206,11 +206,23 @@ async function run(base, view) {
     await station('mine');
     await wait("$('.lf h1').textContent === 'Step secured'");
     const production=await read('JSON.stringify([...f.p.steps])');
+    const returnFromDrill=async (id,station,expected=production)=>{
+      const link=await read('api.live.state');
+      await read('(api.live.state="live",api.live.lastBlockAt=f.p.readAt=Date.now())');
+      await tap('.mastery [data-m=home]');
+      await wait(`location.pathname.endsWith('/live/1-340/5-${id}') && api.screens().live?.focus==='5-${id}'`);
+      assert.equal(await read('JSON.stringify([...f.p.steps])'), expected);
+      assert.equal(await read('f.orders.length'), 0);
+      // Continue the legacy controller checks from the original station.
+      await read(`(api.live.state=${JSON.stringify(link)},api.navigate('/command/${station}'))`);
+      await wait(`location.pathname.endsWith('/command/${station}') && get('mastery')?.offsetWidth`);
+    };
     for (const [k,id,slug] of [['mine',14,'mine-blaster'],['refine',15,'machine-chemical-romance']]) {
       if(k==='refine') await station(k);
       await tap('mastery');
       await wait(`location.pathname.endsWith('/mastery/${slug}/5-${id}') && $('.mastery [data-m=daily]')?.offsetWidth`);
-      assert.match(await read("$('.sm-id').innerText"), /Helion/i);
+      assert.match(await read("$('.sm-id').innerText"), k==='mine'?/Water · Helion · Nova/i:/Land · Helion · Nova/i);
+      assert.doesNotMatch(await read("$('.sm-id').innerText"), /\b\d+-\d+\b/);
       if(shots){
         await sleep(k==='mine'?3800:650);
         writeFileSync(shots+'/owned-'+k+'-'+view.w+'.jpg',await b.shot('jpeg',91));
@@ -232,10 +244,7 @@ async function run(base, view) {
         await tap('.mastery [data-m=pause]');
         await tap('.mastery [data-m=leave]');
       }
-      await tap('.mastery [data-m=home]');
-      await wait(`location.pathname.endsWith('/command/${k}') && get('mastery')?.offsetWidth`);
-      assert.equal(await read('JSON.stringify([...f.p.steps])'), production);
-      assert.equal(await read('f.orders.length'), 0);
+      await returnFromDrill(id,k);
     }
     // A quiet day offers a drill on this exact rig. A step that changes
     // while the sheet is open must be reconsidered before following it.
@@ -247,7 +256,7 @@ async function run(base, view) {
     assert.match(await read("$('.hw-sheet [role=status]').textContent"), /colony changed/);
     await tap('hw-lead-mine');
     await wait("location.pathname.endsWith('/mastery/mine-blaster/5-14') && $('.mastery [data-m=home]')?.offsetWidth");
-    await tap('.mastery [data-m=home]');
+    await returnFromDrill(14,'mine',await read('JSON.stringify([...f.p.steps])'));
     await wait("get('track:mine')?.offsetWidth");
     assert.equal(await read('f.orders.length'), 0);
     await patch("p.ore = 7; day(15,5)");

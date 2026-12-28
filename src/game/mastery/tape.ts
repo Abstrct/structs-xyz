@@ -14,18 +14,10 @@ const silent = () => {};
 export const quiet = (c: Controls) => { c.press = 0; c.tap = false; };
 
 export async function load(id: string): Promise<Factory | null> {
-  switch (id) {
-    case 'mine-blaster': return null;
-    case 'machine-chemical-romance': return (await import('./refinery')).create;
-    case 'last-line-of-defense': return (await import('./defense')).create;
-    case 'we-be-jammin': return (await import('./jam')).create;
-    case 'dont-hack-the-planet': return (await import('./wave')).create;
-    case 'containment': return (await import('./containment')).create;
-    case 'bunker-clean-up': return (await import('./cleanup')).create;
-    case 'running-the-gauntlet': return (await import('./convoy')).create;
-    case 'reconnect': return (await import('./reconnect')).create;
-    default: throw new Error('Unknown station');
-  }
+  if (id === 'mine-blaster') return null;
+  const factory = (await import('./drills')).drills.get(id);
+  if (!factory) throw new Error('Unknown station');
+  return factory;
 }
 
 function write(station: Station, tape: Tape) {

@@ -18,10 +18,11 @@
  *        pnpm studio --smoke        include the smoke test
  * Writes studio/reports/index.html (and the stage reports beside it); exits 1 if any gate fails. */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const REPORTS = join(ROOT, 'studio/reports');
@@ -43,7 +44,16 @@ function sh(cmd, argv, env = {}) {
   });
 }
 
+// The six-role run takes many minutes. Capture its fixtures alongside the
+// build so editing a later scenario cannot test tomorrow’s screen today.
+// A sibling of studio keeps the existing project-relative imports intact.
+let playable;
 async function bundle() {
+  if (!playable && (only.includes('helion') || (!only.length && !quick))) {
+    playable = mkdtempSync(join(ROOT,'scripts/.helion-studio-'));
+    process.once('exit',()=>rmSync(playable,{recursive:true,force:true}));
+    cpSync(join(ROOT,'scripts/studio'),playable,{recursive:true});
+  }
   const r = await sh('npx', ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--manifest', '--logLevel', 'warn']);
   if (r.code) return r;
   // Count each shared asset once per path. Include the chosen screen, excluding later dynamic imports.
@@ -78,20 +88,37 @@ async function bundle() {
   const watchArt = ['watch', 'watch-landfall', 'watch-shipyard', 'watch-sortie'].reduce(
     (sum, f) => sum + statSync(join(dist, 'img', f + '.webp')).size, 0);
   const b = BUDGETS.bundle;
-  const drills = ['cleanup','containment','convoy','defense','jam','reconnect','refinery','wave']
-    .map(n => 'src/game/mastery/' + n + '.ts').concat('src/ui/mastery/rig.ts');
+  const drills = ['src/game/mastery/drills.ts', 'src/ui/mastery/rig.ts'];
   const stationArt = Array.from({length:9},(_, i) => statSync(join(dist,'img/mastery/',(i+1)+'.webp')).size);
   const measures = [
     ['largest drill', Math.max(...drills.map(path => routeBytes('mastery', path))), b.masteryGzKB],
     ['station art', Math.max(...stationArt), b.sceneKB],
     ['entry', entryGz, b.entryGzKB], ['galaxy', routeBytes('galaxy'), b.galaxyGzKB],
     ['helion route', routeBytes('helion'), b.helionGzKB], ['live bridge', routeBytes('voyage'), b.liveGzKB],
+    ['bridge with return', routeBytes('voyage','src/game/helionReturn.ts'), b.liveGzKB],
+    ['homeworld naming', routeBytes('voyage','src/screens/homeName.ts'), b.liveGzKB],
+    ['pilot reports', routeBytes('voyage','src/screens/helionDirectory.ts'), b.directoryGzKB],
     ['support drawer', routeBytes('voyage','src/screens/helionSupply.ts'), b.supportGzKB],
+    ['guild invitations', routeBytes('voyage','src/screens/helionGuilds.ts'), b.crewGzKB],
     ['crew drawer', routeBytes('voyage','src/screens/helionCrew.ts'), b.crewGzKB],
+    ['escort response', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionCrewEscort.ts'), b.crewGzKB],
+    ['membership decision', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionAdmissions.ts'), b.admissionsGzKB],
+    ['scout response', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionCrewScout.ts'), b.crewScoutGzKB],
+    ['power response', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionCrewPower.ts'), b.crewPowerGzKB],
+    ['helper drawer', routeBytes('voyage','src/screens/helionHelpers.ts'), b.helpersGzKB],
+    ['bridge market', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/market.ts'), b.liveMarketGzKB],
+    ['provider', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/market.ts',
+      'src/ui/economy/bridgeProvider.ts'), b.liveMarketGzKB],
+    ['bridge depot', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/depot.ts'), b.liveDepotGzKB],
     ['replicants', routeBytes('ops'), b.replicantsGzKB],
     ['live operations', routeBytes('voyage','src/screens/helionOrders.ts'), b.operationsGzKB],
     ['interactive field', routeBytes('voyage','src/screens/helionField.ts',
       'src/gfx/voyageTactics.ts','src/gfx/helionWatch.ts'), b.fieldGzKB],
+    ['guard preview', routeBytes('voyage','src/screens/helionField.ts','src/screens/helionCover.ts',
+      'src/gfx/voyageTactics.ts','src/gfx/helionWatch.ts'), b.fieldGzKB],
+    ['guard depot', routeBytes('voyage','src/screens/helionField.ts','src/screens/helionCover.ts',
+      'src/gfx/voyageTactics.ts','src/gfx/helionWatch.ts','src/screens/helionTrade.ts','src/ui/economy/depot.ts'), b.guardDepotGzKB],
+    ['scout chart', routeBytes('voyage','src/screens/helionOrders.ts','src/screens/helionScout.ts'), b.operationsGzKB],
     ['raid in orbit', routeBytes('voyage','src/screens/helionRaid.ts','src/gfx/voyageTactics.ts',
       'src/gfx/helionWatch.ts','src/gfx/harborBattle.ts'), b.raidGzKB],
     ['harbor combat', routeBytes('voyage','src/gfx/helionWatch.ts','src/gfx/harborBattle.ts'), b.fieldGzKB],
@@ -113,14 +140,19 @@ async function bundle() {
  * may substitute for this build and its full set of viewports. */
 async function helionGate() {
   const profiles = {
-    'New commander': ['helion', 'hangar', 'landfall'],
-    'Returning pilot': ['voyage', 'helionShift', 'helionField', 'harborBattle', 'helionRaid'],
-    'Guild leader': ['helionShift', 'helionOperators'],
-    'Replicant builder': ['helionOperators'],
-    'Energy trader': ['helionShift', 'delivery'],
-    'Shipbuilder': ['helionField', 'shipment'],
+    'New commander': ['helion', 'hangar', 'landfall', 'helionIdentity'],
+    'Returning pilot': ['voyage', 'helionShift', 'helionField', 'harborBattle', 'helionRaid', 'helionLife', 'helionOrders', 'helionMove', 'helionReviewPad', 'helionCrossing', 'helionInterrupt', 'helionAftermath', 'helionWatchRaid', 'rememberRig'],
+    'Guild leader': ['helionShift', 'helionOperators', 'helionReviewPad', 'helionRelay', 'helionGuilds', 'helionWatchRaid'],
+    'Replicant builder': ['helionOperators', 'helionHelpers'],
+    'Energy trader': ['helionShift', 'delivery', 'helionRelay'],
+    'Shipbuilder': ['helionField', 'helionAftermath', 'shipment', 'helionRelay'],
   };
   const suites = [...new Set(Object.values(profiles).flat())];
+  // Only these five local fixture families supply the observer sheet. Use
+  // an empty capture folder inside the frozen run, never yesterday's shots.
+  const frames = args.includes('--moments') && mkdtempSync(join(process.env.STUDIO_MOMENTS_DIR || playable, 'frames-'));
+  const capture = frames ? Object.fromEntries(['HELION','RIG','FIELD','OPERATOR','TRADE']
+    .map(k=>['STUDIO_'+k+'_SHOTS',frames])) : {};
   const checks = {};
   const started = new Date().toISOString();
   function report() {
@@ -139,8 +171,9 @@ async function helionGate() {
   for (const id of suites) {
     console.log('  ▸ ' + id);
     const start = Date.now();
-    const r = await sh(process.execPath, ['scripts/studio/' + id + '.mjs'], {
-      STUDIO_DIST: dist, STUDIO_URL: '', STUDIO_HARBOR_WIDTH: '',
+    const options=id==='helionWatchRaid'?['--delayed']:id==='helionRelay'?['--power','--escort']:[];
+    const r = await sh(process.execPath, [join(playable || join(ROOT,'scripts/studio'),id+'.mjs'), ...options], {
+      ...capture, STUDIO_DIST: dist, STUDIO_URL: '', STUDIO_HARBOR_WIDTH: '',
     });
     checks[id] = { ok: r.code === 0, seconds: Math.round((Date.now() - start) / 1000), evidence: r.tail };
     report();
@@ -148,6 +181,11 @@ async function helionGate() {
   const failed = suites.filter(id => !checks[id].ok);
   const lines = report().map(r => r.role + ' · ' + r.status);
   if (failed.length) lines.push('Failed fixtures · ' + failed.join(', '));
+  else if (frames) {
+    const { makeMoments } = await import(pathToFileURL(join(playable, 'moments.mjs')).href);
+    makeMoments(frames, join(REPORTS,'first-move'), started);
+    lines.push('First move · studio/reports/first-move/index.html');
+  }
   return { code: failed.length ? 1 : 0, tail: lines.join('\n') };
 }
 
@@ -202,7 +240,7 @@ rmSync(dist, { recursive: true, force: true });
 const read = (f) => { try { return JSON.parse(readFileSync(join(REPORTS, f), 'utf8')); } catch { return null; } };
 // Only this run's stages speak: a report left by an earlier run is not today's result.
 const ran = new Set(results.filter((r) => r.ok || r.id !== 'build').map((r) => r.id));
-const cert = ran.has('cert') ? read('cert/report.json') : null, soak = ran.has('soak') ? read('soak.json') : null, play = ran.has('playtest') ? read('playtest.json') : null;
+const cert = ran.has('cert') ? read(process.env.STUDIO_OFFLINE==='1'?'cert-local/report.json':'cert/report.json') : null, soak = ran.has('soak') ? read('soak.json') : null, play = ran.has('playtest') ? read('playtest.json') : null;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const failed = results.filter((r) => !r.ok);
 writeFileSync(join(REPORTS, 'index.html'), `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio pipeline</title>
@@ -226,7 +264,7 @@ ${play ? `<div><div class="big">${play.firstShotSeconds ?? '–'} s</div><div cl
 ${play ? `<div class="grid">${['', '-tv', '-phone'].flatMap((t) => [`playtest-battle${t}.jpg`, `playtest-debrief${t}.jpg`]).filter((f) => existsSync(join(REPORTS, f))).map((f) => `<img src="${f}" alt="${f}" style="width:100%;border-radius:14px">`).join('')}</div>` : ''}
 <p>${[
   ['helion', 'helion.json', 'Six automated Helion profiles'], ['personas', 'personas/index.html', 'Persona lab'],
-  ['cert', 'cert/index.html', 'Cert contact sheet'], ['soak', 'soak.json', 'soak.json'], ['playtest', 'playtest.json', 'playtest.json'],
+  ['cert', process.env.STUDIO_OFFLINE==='1'?'cert-local/index.html':'cert/index.html', 'Cert contact sheet'], ['soak', 'soak.json', 'soak.json'], ['playtest', 'playtest.json', 'playtest.json'],
 ].filter(([id]) => ran.has(id)).map(([,path,title]) => `<a href="${path}">${title}</a>`).join(' · ')}</p>`);
 console.log(`\nstudio: ${failed.length ? '✗ ' + failed.map((r) => r.id).join(', ') + ' failed' : '✓ all gates passed'} · ${Math.round((Date.now() - t0) / 1000)} s · studio/reports/index.html`);
 process.exit(failed.length ? 1 : 0);

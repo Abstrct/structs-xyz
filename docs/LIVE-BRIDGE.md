@@ -12,7 +12,7 @@ Choose **My bridge** or **Watch live** on Helion, open **Base → Live bridge**,
 
 1. An extractor needs its third daily credit. Select it on the pier to see the work remaining and the reset time.
 2. A fleet reaches the front of the home queue. **Now** identifies the pilot when the owner and position agree. The flagship can still guard the ore while the visitor prevents your crew from finishing the step.
-3. Inspect the visitor. Follow their home world, check the ships in orbit, or open the relevant guild channel. A visiting ship’s intent is unknown. If a battle starts, [watch the exchange over the harbor](HELION-FIELD.md#a-battle-over-home). A guard may take the hit. Use **Log → Replay over harbor** if you missed it.
+3. Inspect the visitor. **Encounters** compares the shots and thefts recorded with this pilot on this device. Save a personal note or clear it at any time. Follow their home world, check the ships in orbit, or open the relevant guild channel. A visiting ship’s intent is unknown. If a battle starts, [watch the exchange over the harbor](HELION-FIELD.md#a-battle-over-home). A guard may take the hit. Use **Log → Replay over harbor** if you missed it.
 4. The visitor leaves. When the queue and production readings agree, **Orbit clear** leads back to the machine or the current step. The open window and current step determine which move is possible.
 5. **Log** keeps observations separate from network events and orders. If the hold grows, the refinery becomes a consideration. A balance change alone cannot identify a miner, thief or sender.
 
@@ -22,15 +22,15 @@ The inspection stays open if another event arrives. Use **Now** to follow the ne
 
 Open **Planet** or **Fleet**, then select a glowing **+** or a unit in the scene. You can also pick a visible pad or unit directly from **Now**. Choose a layer to see its other positions. Selecting a blueprint shows a hologram at the exact site. Select a ship, choose **Defend** or **Attack**, then pick its target. The named action button issues the order immediately. Check the charge and power requirements on the preview. You can back out before pressing the button. Guests can preview choices. Only the active commander can issue orders.
 
-![A Lasersword preview on land slot one in the isolated playthrough](helion-field-build.jpg)
+![A Lasersword preview on a Land pad in the isolated playthrough](helion-field-build.jpg)
 
-Tap empty space or press **Esc** to step back. **Now** returns to current events. **Reports** opens the full list of reports. **Bridge menu → List controls** offers the detailed selectors for building, defense and weapons. See [Playing in the 3D world](HELION-FIELD.md) for controls, lighting and targeting cues.
+Tap empty space or press **Esc** to step back. **Now** returns to current events. **Reports** opens the full list of reports. **Bridge menu → Tactics** offers the detailed selectors for building, defense and weapons. See [Playing in the 3D world](HELION-FIELD.md) for controls, lighting and targeting cues.
 
 | Station | Decision | Follow through |
 | --- | --- | --- |
 | **Build** | Choose a planet or fleet blueprint. Compare construction draw and operating load with free power. Pick a compatible slot or the dedicated command position. | Tap **Build**. Follow construction in **Orders**. The unfinished machine also appears under **Defend → Systems**, where you can scrap it. |
 | **Defend** | Choose a guard and the machine to protect. A guard in a different layer can counter within range but cannot intercept. Sailing can leave a planetary machine without its assigned escort. | Assign or release the guard. Use **Move** to reposition a unit and **Systems** for power, stealth and production. |
-| **Raid** | Find a target by name or ID. Scan the world to check its flagship, stored ore, shield, visitor slots, minimum time in orbit and the risk to your own hold. | Tap **Launch raid**. [Follow the fleet](HELION-FIELD.md#lead-a-raid), pick a ship and a target, then decide whether to hold orbit for the haul or recall. Leaving an active visit gives up your place. |
+| **Raid** | Find a target by pilot or world name. Scan the world to check its flagship, stored ore, shield, visitor slots, minimum time in orbit and the risk to your own hold. | Tap **Launch raid**. [Follow the fleet](HELION-FIELD.md#lead-a-raid), pick a ship and a target, then decide whether to hold orbit for the haul or recall. Leaving an active visit gives up your place. |
 | **Battle** | Choose a shooter and weapon. Inspect an opponent, then lock the required targets using the markers or selector. Check guards, reach, charge, recoil and stealth before firing. | A lock draws a sight line. Tap **Fire** to shoot. A confirmed attack drives the exchange, including misses, interceptions and counters. A new scan updates the surviving hulls. |
 
 ![Construction preview and legal planet slots in the isolated browser playthrough](helion-build.jpg)
@@ -43,17 +43,25 @@ Tap empty space or press **Esc** to step back. **Now** returns to current events
 
 Helion asks before you scrap an unfinished build, interrupt active production, abandon a raid or leave your colony. Resuming work for all commanders on a device also asks for confirmation.
 
+## Recognize a pilot
+
+**Mora’s fleet is at home.** In **Guild**, select **View formation** to inspect how your guildmate arranged her defenses. The command bar disappears when you visit another pilot. Select **My bridge** to return to your own rig. If you started from a guild request, **Return to call** takes you to that request when the same commander and lobby are still present.
+
+The chart looks up names for at most four visible destinations. A world without a name can be identified by its owner. Charts, ship labels and the log use names. A search still accepts an exact identifier. For sensitive choices that need identity checks, expand **Check identities** before accepting.
+
+**Orders** points to the machine doing the work. **Defend** follows a blocked run to the battle and **Follow raid** finds the fleet in orbit. Closing a decision with **Back** restores the previous panel. The **×** returns straight to the scene.
+
 ## Keep a refinery running
 
 Select the dark rig, then **Support**. The upper meter compares usable power with startup demand. Below it, each running machine shows how much power you would have left after stopping it and starting the rig. Choosing a row takes you to the machine. **Switch off** gives the order. Check for visitors too. Enough power can restart a motor while a blockade still prevents progress.
 
 - **Route power** shows the station and connections. **Energy market** lets you compare offers. Paying for a rental starts billing. Connect its allocation and check the actual share before counting on it.
 - **Ask the crew** opens guild calls. Review the commander, lobby and request before sending. **Coverage** shows replies. A volunteer still controls their own ships. **Members** checks whether you can review requests.
-- Use **‹ Helion** to return from the power tools. The bridge remembers your machine and camera in this tab for up to a day. Check the current step when you get back. A different commander, replaced machine or new home ends that return.
-- **Bridge menu → Replicants** shows each helper’s next decision. Pausing a helper stops future automation on this device. Check **Orders** for work already underway. Check grants separately.
-- **Bridge menu → Fleet Depot** compares a funded sale with keeping an escort on patrol. A guard change or expired quote means the terms need another look.
+- Use **Back** to compare another power remedy from the same machine. Use **‹ Helion** if you deliberately opened the advanced tools. The bridge remembers your machine and camera in this tab for up to a day. Check the current step when you get back. A different commander, replaced machine or new home ends that return.
+- **Bridge menu → Replicants** shows each helper’s next decision. Select a helper to compare jobs, visit their world or review shared orders. Pausing a helper stops future automation on this device. Check **Orders** for work already underway. Check grants separately.
+- **Bridge menu → Fleet Depot** compares a funded sale with keeping an escort on patrol. Choose a design, pick a berth on the fleet and review the actual build. Permanent sales still require a separate sale proof. A guard change or expired quote means the terms need another look.
 
-At the last vein, check remaining steps and stored ore before leaving. Your fleet and hold travel. Your sites stay behind. On a fresh world, carried ore can feed a refinery immediately. With an empty hold, plan an extractor first. Try both in the [offline shift](HELION-STUDIO.md#play-the-shift).
+At the last vein, compare **Stay with Greybox** with departure. Check remaining steps and stored ore before leaving. Your fleet and hold travel. Your sites stay behind. On a fresh world, carried ore can feed a refinery immediately. With an empty hold, plan an extractor first. Try both in the [offline shift](HELION-STUDIO.md#play-the-shift).
 
 ## Decisions and evidence
 
@@ -74,7 +82,7 @@ Guild membership and a fleet’s location do not establish intent, distress or o
 - Starting a daily step queues `MsgStructActivate`. Credit follows completion. Recalling the fleet queues `MsgFleetMove` after a short warning. The [queue checks](../src/wallet/orderReview.ts) verify the step or the fleet’s origin, flagship and home before sending.
 - [Bridge orders](../src/game/bridgeOrders.ts) use the existing game actions and transaction queue. The build, defense, raid, exploration and combat controls check the commander and fresh readings when you act and again before broadcast. The queue checks the exact message and the selected targets. A changed target, slot or destination requires a fresh decision. An order can still fail on the network.
 - [The yard](../src/game/bridgeYard.ts) excludes occupied and reserved slots. [The battlefield](../src/game/bridgeFight.ts) reads the home fleet and visitor queue directly. Incomplete readings block fire. The home field pages through up to four targets. The [raid controls](../src/screens/helionRaid.ts) show three units per side. The [orbital scene](../src/gfx/raidStage.ts) uses the verified fleet and planet to keep raid receipts separate from simultaneous fire at home. List controls also let you select targets outside the camera. A receipt can describe a unit that has already left the scene.
-- The bridge handles the core colony and fleet loop, including departure from a depleted world. The galaxy, guild tools, chat and full account management remain available separately. The previous command deck still works for direct links.
+- The bridge handles the core colony and fleet loop, including departure from a depleted world. The galaxy, advanced guild tools, chat and full account management remain available separately. The previous command deck still works for direct links.
 - The bridge saves a previous reading, a priority and up to 32 observations per network and pilot in this browser. If storage is unavailable, history is limited to memory. Public activity depends on available feeds. **Log** keeps up to 12 recent combat and theft reports during a visit. Tap a home battle marked **Replay** to see that attack on the waterfront. A gap between two readings can hide intermediate events. A stale or disconnected view shows the last reading and offers refresh.
 - [The Last Hour](HELION.md) remains a separate local campaign. Its clock, characters, outcomes and inventory never enter the real network.
 

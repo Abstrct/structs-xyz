@@ -2,9 +2,9 @@
  * holographic pedestal, with its full mechanics and computed matchups —
  * what it can hit, what can hit it, and what it shrugs off. */
 import '../styles/dc-lab.css';
-import { termByKey } from '../data/learn';
+import { termByKey } from '../data/glossary';
 import { icon } from '../ui/icons';
-import { term } from '../ui/guide';
+import { term } from '../ui/glossary';
 import { keepFocus } from '../ui/keepFocus';
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';

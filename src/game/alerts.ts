@@ -6,6 +6,8 @@ import { txq } from '../wallet/queue';
 import { live, type LiveTx } from '../chain/live';
 import { big } from '../chain/lcd';
 import { empire, type PlayerState } from './empire';
+import { store } from '../chain/store';
+import { displayName, pilotName, worldName } from './helionNames';
 import { commander } from '../chain/commander';
 import { notices, notify } from '../core/notices';
 import { audio } from '../core/audio';
@@ -13,6 +15,7 @@ import { goTo } from '../core/nav';
 
 export const ALERT_KINDS: [string, string][] = [['atk', 'Under attack'], ['raid', 'Raids on your planets'], ['theft', 'Ore stolen'], ['fleet', 'Enemy fleets nearby'], ['power', 'Running out of power']];
 const MUTE_KEY = 'structs.alerts.muted';
+const colony = (p: PlayerState) => displayName(p.name, displayName(p.planet?.Planet.name, 'Your colony'));
 export function mutedKinds(): Set<string> { try { const v: unknown = JSON.parse(localStorage.getItem(MUTE_KEY) || '[]'); return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : []); } catch { return new Set(); } }
 export function setMuted(kind: string, muted: boolean) {
   const m = mutedKinds();
@@ -43,7 +46,7 @@ const raids = [
   ['shieldsVulnerable', 'Shields down', true],
 ] as const;
 
-interface Incident { raid?: typeof raids[number]; ore?: bigint; fleet?: string; shots: number; lost: number; replay?: number }
+interface Incident { raid?: typeof raids[number]; ore?: bigint; fleet?: string; raidFleet?: string; pilot?: string; shots: number; lost: number; replay?: number }
 
 /** One report per affected commander in a transaction. Fleet arrival, raid
  * status and ore transfer often describe the same incident in any order. */
@@ -78,7 +81,11 @@ function defense(tx: LiveTx) {
       const r = data.eventRaidDetail ?? data, p = host(r.planetId);
       if (!p || !enabled('raid')) continue;
       const status = raids.find(([name], i) => r.status === name || r.status === i || r.status === String(i));
-      if (status && incident(p).raid?.[0] !== 'raidSuccessful') incident(p).raid = status;
+      if (status && incident(p).raid?.[0] !== 'raidSuccessful') {
+        const x=incident(p);
+        x.raid=status;
+        x.raidFleet=r.fleetId;
+      }
     } else if (type === 'EventOreTheft') {
       const t = data.eventOreTheftDetail ?? data, p = mine(t.victimPlayerId);
       if (!p || !enabled('theft')) continue;
@@ -88,15 +95,23 @@ function defense(tx: LiveTx) {
       const f = data.fleet ?? data;
       if (!f.id || !(f.status === 'away' || Number(f.status) === 1) || empire.isMine(f.id) || (f.owner && empire.commands(f.owner))) continue;
       const p = host(f.locationId);
-      if (p && enabled('fleet')) incident(p).fleet = f.id;
+      if (p && enabled('fleet')) {
+        const x=incident(p);
+        x.fleet=f.id;
+        x.pilot=f.owner;
+      }
     }
   }
   for (const [p, x] of affected) {
     const loss = x.ore != null || x.raid?.[0] === 'raidSuccessful' || x.lost > 0;
     const planet = x.raid || x.fleet || x.ore != null;
     const urgent = loss || x.shots > 0 || (x.raid?.[2] ?? true);
-    const title = x.raid?.[1] ?? (x.ore != null ? 'Ore stolen' : x.shots ? 'Under fire' : 'Hostile fleet in orbit');
-    const body = [p.name, x.ore != null && x.ore + ' ore taken', x.shots && x.shots + ' incoming shot' + (x.shots === 1 ? '' : 's'),
+    const title = x.raid?.[1] ?? (x.ore != null ? 'Ore stolen' : x.shots ? 'Under fire' : 'Fleet in orbit');
+    const owner=x.raidFleet && x.raidFleet!==x.fleet?store.fleets.get(x.raidFleet)?.owner:x.pilot;
+    const who=owner && pilotName(owner,'');
+    const place=planet?displayName(p.planet?.Planet.name,colony(p)):colony(p);
+    const arrival=who && (!x.raid || x.raid[0]==='initiated') && owner!==p.playerId;
+    const body = [arrival?who+'’s fleet is over '+worldName(p.planetId,p):place, x.ore===0n?'No ore taken':x.ore != null && x.ore + ' ore taken', x.shots && x.shots + ' incoming shot' + (x.shots === 1 ? '' : 's'),
       x.lost && x.lost + ' destroyed'].filter(Boolean).join(' · ');
     const path = !planet && /^[0-9a-f]{64}$/i.test(tx.hash)
       ? '/combat/' + tx.hash + (x.replay ? '/event/' + x.replay : '')
@@ -127,7 +142,7 @@ export function startAlerts() {
       const before = wasOnline.get(p.playerId);
       wasOnline.set(p.playerId, p.online);
       if (before != null && before !== p.online && !mutedKinds().has('power')) {
-        fire('power:' + p.playerId, p.online ? 'Power restored' : 'Grid offline', p.name, '/economy/power/' + p.playerId, !p.online);
+        fire('power:' + p.playerId, p.online ? 'Power restored' : 'Grid offline', colony(p), '/economy/power/' + p.playerId, !p.online);
       }
     }
   });

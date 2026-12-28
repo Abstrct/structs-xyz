@@ -120,6 +120,11 @@ export function canTargetAmbit(t: StructType, ws: WeaponSystem, from: Ambit, to:
   if (all & AMBIT_FLAG.local) all |= AMBIT_FLAG[from];
   return (all & AMBIT_FLAG[to]) !== 0;
 }
+/** Reach only. The attacker and its weapon must also allow a counter. */
+export function counterReach(t:StructType,from:Ambit,to:Ambit) {
+  return (from===to?t.counterAttackSameAmbit:t.counterAttack)>0 &&
+    WEAPON_SYSTEMS.some(w=>canTargetAmbit(t,w,from,to));
+}
 export function reachLabel(t: StructType, ws: WeaponSystem): string {
   const mask = weaponField(t, ws, 'Ambits') || 0;
   if (mask & AMBIT_FLAG.local) return 'Its own layer';

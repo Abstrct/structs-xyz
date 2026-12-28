@@ -27,7 +27,9 @@ import { record } from './game/record';
 import { startMissions } from './game/missions';
 import { openVault } from './ui/vault';
 import { resumeEnlist } from './game/enlist';
-import { opsDock, narrateJobs, kids, fmtRate } from './ui/opsDock';
+import { displayName, pilotName } from './game/helionNames';
+import { openOps, narrateJobs } from './ui/orderNotices';
+import { kids, fmtRate } from './ui/orderFormat';
 import { togglePalette, toggleManual } from './ui/reference';
 import { session } from './guild/session';
 import { grass } from './grass/grass';
@@ -39,10 +41,9 @@ import type { RawFleet, RawGuild, RawPlayer } from './chain/lcd';
 import { currentRoute, goTo, interceptLinks, normalizeRoute, setPageMeta } from './core/nav';
 import { asset, withBase } from './core/base';
 import { describeRoute } from './data/seo';
-import { GUIDES } from './data/learn';
 import { academy } from './game/academy';
 import { buildHubNav, type HubNav } from './ui/hubs';
-import { showGuide, closeGuide, tipsOn, setTips, wireTerms } from './ui/guide';
+import { showGuide, closeGuide, tipsOn, setTips } from './ui/guide';
 import { showWelcome, markWelcomed } from './ui/welcome';
 import { icon, MARK } from './ui/icons';
 import { startPad } from './core/pad';
@@ -281,7 +282,7 @@ function buildTopbar() {
   // The links: one dot for everyone, each link spelled out in the pro status bar.
   const linkDot = h('span', { class: 'dot pulse' });
   const linkText = h('span', null, 'Linking');
-  const link = h('div', { class: 'link-state warn', title: 'Live link to the Structs testnet (Tendermint WebSocket)' }, linkDot, linkText);
+  const link = h('div', { class: 'link-state warn', title: 'Live reports' }, linkDot, linkText);
   const grassDot = h('span', { class: 'dot' });
   const grassPill = h('button', { class: 'link-state grass-pill warn', title: 'GRASS — the guild event stream', onclick: () => navigate('/intel/activity') }, grassDot, h('span', null, 'Grass'));
   const heightEl = h('span', { class: 'num' }, '—');
@@ -324,9 +325,14 @@ function buildTopbar() {
   me.addEventListener('click', () => { if (commander.id) navigate('/player/' + commander.id); });
   commander.onChange((st) => {
     me.style.display = commander.id ? '' : 'none';
-    if (!st) { me.replaceChildren(h('span', { class: 't-label c-hint' }, commander.id ? 'Reading ' + commander.id + '…' : '')); return; }
-    me.title = `${st.name}: charge ${st.charge} (builds need 8) · grid ${st.online ? 'online' : 'offline: fix it in Trade › Power'}${st.storedOre ? ` · ${st.storedOre} ore at risk: refine it into alpha` : ''}`;
-    me.replaceChildren(portrait(st.pfp, 'xs player', st.id), h('span', { class: 'me-name' }, st.name));
+    if (!st) {
+      me.title='Your pinned commander';
+      me.replaceChildren(h('span', {class:'t-label c-hint'}, commander.id?pilotName(commander.id,'Finding pilot…'):''));
+      return;
+    }
+    const name=displayName(st.name,pilotName(st.id,'Commander'));
+    me.title = `${name} · ${st.charge} charge (builds need 8) · ${st.online ? 'Grid online' : 'Grid offline · Trade › Power'}${st.storedOre ? ` · ${st.storedOre} ore at risk · Refine into Alpha` : ''}`;
+    me.replaceChildren(portrait(st.pfp, 'xs player', st.id), h('span', { class: 'me-name' }, name));
     if (!st.online) me.append(h('span', { class: 'chip enemy' }, 'Off'));
   });
 
@@ -356,13 +362,14 @@ function buildTopbar() {
     // Not a lock (that means "needs a commander" on the hub tiles): a person joining.
     if (st === 'empty') { walletChip.innerHTML = icon('join', 16); walletChip.append(h('span', { class: 'nm' }, 'Enlist')); walletChip.title = 'Make your free commander and start playing (V)'; walletChip.setAttribute('aria-label', 'Enlist'); return; }
     walletChip.removeAttribute('aria-label');
-    walletChip.replaceChildren(portrait(sp?.pfpClientRenderAttributes, 'xs', a?.address || ''), h('span', { class: 'nm' }, a?.label || 'Commander'));
+    const name=displayName(sp?.name,displayName(a?.label,'Commander'));
+    walletChip.replaceChildren(portrait(sp?.pfpClientRenderAttributes, 'xs', a?.address || ''), h('span', { class: 'nm' }, name));
     walletChip.insertAdjacentHTML('beforeend', lock);
-    walletChip.title = st === 'unlocked' ? 'Vault open — signing as ' + (a?.label || '') + ' (V)' : 'Vault locked — click to unlock (V)';
+    walletChip.title = st === 'unlocked' ? 'Vault open · Signing as ' + name + ' (V)' : 'Vault locked — click to unlock (V)';
   };
   wallet.onChange(paintWallet); store.onCore(paintWallet); paintWallet();
   // Moves: the queue and the hashers at a glance; click for the dock.
-  const opsChip = h('button', { class: 'ops-chip', title: 'Moves in progress and proofs at work (Q)', onclick: () => opsDock().toggle() }) as HTMLButtonElement;
+  const opsChip = h('button', { class: 'ops-chip', title: 'Moves in progress and proofs at work (Q)', onclick: () => openOps() }) as HTMLButtonElement;
   const paintOps = () => {
     const active = txq.active.length;
     const failed = txq.jobs.filter((j) => j.status === 'failed' && Date.now() - j.updatedAt < 120_000).length;
@@ -385,9 +392,12 @@ function buildTopbar() {
     if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA' || !plainKey(e)) return;
     if (e.key === '/' ) { e.preventDefault(); togglePalette(navigate); }
     if (current?.name === 'helion') return;
-    if (current?.name !== 'live' && (e.key === 'q' || e.key === 'Q')) opsDock().toggle();
+    if (current?.name !== 'live' && (e.key === 'q' || e.key === 'Q')) openOps();
     if (e.key === 'c' || e.key === 'C') commsDock.toggle();
-    if (e.key === 'v' || e.key === 'V') openVault();
+    if (e.key === 'v' || e.key === 'V') {
+      if (current?.name==='live' && wallet.state==='empty') navigate('/lobby');
+      else openVault();
+    }
   });
   // Comms: the slide-out chat with its unread badge (C toggles it).
   const commsDock = mountCommsDock(navigate);
@@ -526,7 +536,7 @@ function toggleMore(anchor: HTMLElement) {
 /** Help for where you are: the screen's guide card (the manual for anything without one). */
 function toggleHelp() {
   if (document.querySelector('.guide-card')) { closeGuide(); return; }
-  if (current && GUIDES[current.name]) showGuide(current.name, currentRoute(), navigate, true);
+  if (current) void showGuide(current.name, currentRoute(), navigate, true);
   else toggleManual(navigate);
 }
 
@@ -573,7 +583,11 @@ async function boot() {
   live.start();
   // The guild session: members-only Guild API reads (src/chain/reader.ts), behind the scenes.
   session.start();
-  narrateJobs();
+  narrateJobs((player,account)=>{
+    if (current?.name!=='live') return false;
+    (current.screen as import('./screens/voyage').VoyageScreen).showOrders(player,account);
+    return true;
+  });
   startAlerts();
   startMissions();
   // Forgetting the vault lets go of everything that acted for it.
@@ -612,7 +626,7 @@ async function boot() {
   setBoot(0.45, helion ? 'Receiving the distress call' : 'Connecting to the galaxy', 3);
   if (wallet.state === 'locked' && txq.active.length) notify({ source: 'Orders', level: 'attention',
     text: 'Queued moves are waiting for your vault to unlock.', action: { label: 'Vault', run: () => openVault() } });
-  void store.loadCore().catch((e) => { console.warn(e); notify({ source: 'System', level: 'attention', text: 'Could not reach the Structs testnet.', action: { label: 'Connection', run: () => navigate('/ops/health') } }); });
+  void store.loadCore().catch((e) => { console.warn(e); notify({ source: 'System', level: 'attention', text: 'Live reports unavailable. Check the connection.', action: { label: 'Connection', run: () => navigate('/ops/health') } }); });
   await Promise.race([fonts, fontDeadline]);
   buildTopbar();
   ui();
@@ -638,7 +652,6 @@ async function boot() {
   });
   await route();
   setBoot(1, 'Ready');
-  wireTerms();
   if (current?.name === 'helion' || current?.name === 'live' || document.querySelector('.title-overlay')) markWelcomed();
   // (Elsewhere, a newcomer finds the welcome from the Structs mark, the hubs or More › Welcome.)
   // Only when the title stepped aside on the galaxy itself, not because the galaxy is being left.

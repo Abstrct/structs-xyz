@@ -77,7 +77,7 @@ function fixture() {
       w.forbidden.push(path);
       throw Error('Unexpected depot read');
     }
-    if (path === '/structs/guild') return json({ Guild: [{ id: '0-5' }, { id: '0-6' }] });
+    if (path === '/structs/guild') return json({ Guild: [{ id: '0-5', name: 'Sunward' }, { id: '0-6', name: 'High Tide' }] });
     if (path === '/structs/player') return json({ Player: [] });
     if (path === '/structs/fleet') return json({ Fleet: [] });
     if (path.includes('/txs')) return json({ tx_responses: [], total: '0' });
@@ -97,7 +97,7 @@ async function check(base, view, incoming) {
   const read = expr => b.evaluate(`(() => {
     const $ = s => document.querySelector(s), get = key => $('[data-k="gw-' + key + '"]');
     const w = window.supplyTest, box = $('details.gw-supply'), result = $('.gw-supply-result');
-    const text = result?.innerText || '', stale = result?.dataset.stale === 'true';
+    const text = result?.innerText || '', stale = result?.dataset.stale === 'true', block = Number(result?.dataset.height);
     return (${expr});
   })()`);
   const wait = async (expr, ms = 7000) => {
@@ -131,7 +131,7 @@ async function check(base, view, incoming) {
     await sleep(180);
     const width = await read('innerWidth');
     assert.ok(await read(`[$('.gw'),box,result].every(el=>!el || el.scrollWidth <= el.clientWidth+1)`), name + ' overflow ' + width);
-    assert.ok(await read(`Array.from(box.querySelectorAll('summary,input,button,a')).every(el =>
+    assert.ok(await read(`Array.from(box.querySelectorAll('summary,input,select,button,a')).every(el =>
       !el.offsetWidth || (el.offsetWidth >= 44 && el.offsetHeight >= 44))`), name + ' touch targets ' + width);
     if (process.env.STUDIO_WATCH_SHOTS) writeFileSync(process.env.STUDIO_WATCH_SHOTS + '/supply-' + name + '-' + width + '.jpg', await b.shot('jpeg',90));
   };
@@ -144,12 +144,19 @@ async function check(base, view, incoming) {
     assert.deepEqual(await read('w.requests'), checks);
     assert.deepEqual(await read('w.forbidden'), []);
     assert.equal(await read('w.writes + __structs.txq.jobs.length'), 0);
+    assert.doesNotMatch(await read('box?.innerText || ""'), /\b(?:0|12)-\d+|uguild|#\d+|Depot ID/);
     assert.deepEqual(b.problems, []);
   };
-  const setId = async id => {
-    await read(`(() => { const el=get('depot-id'); el.focus(); el.select(); })()`);
-    await b.send('Input.insertText', { text:id });
-    await wait(`get('depot-id')?.value === '${id}'`);
+  const chooseYard = async (label, code = '') => {
+    await read(`(() => {
+      const el=get('depot-id'); el.focus(); el.value=Array.from(el.options).find(o => o.text === '${label}').value;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    if (code) {
+      await wait("document.activeElement === get('yard-code')");
+      await b.send('Input.insertText', { text:code });
+      await wait(`get('yard-code')?.value === '${code}'`);
+    } else await wait(`get('depot-id')?.selectedOptions[0]?.text === '${label}' && get('yard-code').hidden`);
   };
   const open = async () => {
     await wait(`!!get('supply-open')`);
@@ -157,7 +164,7 @@ async function check(base, view, incoming) {
     await wait(`box.open && !!get('depot-id')`);
   };
   const enterId = async () => {
-    await read(`get('depot-id').focus()`);
+    await read(`get('supply').focus()`);
     for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', {
       type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
       text: type === 'keyDown' ? '\r' : undefined,
@@ -170,7 +177,7 @@ async function check(base, view, incoming) {
     else await tap('supply');
     checks.push(mode === 'foreign' ? '/structs/fleet-depot/12-6' : single);
     await wait(mode === 'delay' ? `!!w.pending` : `w.settled === ${checks.length} && get('supply').getAttribute('aria-disabled') !== 'true'`);
-    if (mode === 'ok' || mode === 'foreign') await wait(`text.includes('#${height}') && !stale`);
+    if (mode === 'ok' || mode === 'foreign') await wait(`block === ${height} && !stale`);
     await verify();
   };
   const abort = async (reason, change) => {
@@ -191,7 +198,7 @@ async function check(base, view, incoming) {
     await read(`w.pending(), true`);
     await wait(`w.settled === ${checks.length}`);
     await sleep(120);
-    assert.ok(!await read(`text.includes('#${height}')`), 'Late response replaced the panel after ' + reason);
+    assert.ok(!await read(`block === ${height}`), 'Late response replaced the panel after ' + reason);
     await verify();
   };
   const quantity = (text, n) => assert.match(text, new RegExp('(?:^|\\D)' + n + '(?=\\D|$)'));
@@ -206,6 +213,7 @@ async function check(base, view, incoming) {
     assert.equal(await sharing(), false, 'Sharing options appeared before the pilot requested them');
     await tap('!.gw-supply-result [data-k=gw-request]');
     await wait(`!!result.querySelector('[data-k=gw-copy]') && !!result.querySelector('[data-k=gw-post]')`);
+    assert.match(await read('text'), /Request SAM Launcher at Sunward/);
     assert.deepEqual(await read('w.copies'), []);
     await shot('request');
     // Copy only, never post. Inspect the raw payload before any parser
@@ -236,18 +244,19 @@ async function check(base, view, incoming) {
     const sam = `$('.gw-design h2')?.textContent === 'SAM Launcher'`;
     await wait(`!$('#boot') && ${sam} && !!get('supply-open')`, 30000);
     if (incoming) {
-      await wait(`$('.gw-sender')?.textContent.includes('12-5') && box.open && get('depot-id').value === '12-5'`);
+      await wait(`$('.gw-sender')?.textContent.includes('Escort request') && box.open && get('depot-id').value === '12-5'`);
       assert.equal(await read(`get('layer-air').getAttribute('aria-pressed')`), 'true');
-      assert.doesNotMatch(await read('text'), /#5000|1400000000000000001|9007199254740977/);
+      assert.equal(await read('result.dataset.height || ""'), '');
+      assert.doesNotMatch(await read('text'), /guild tokens/);
       await noRequest();
       await shot('invitation');
       await verify();
       assert.equal(await read('w.lists'), 0);
       await request(5013, 'full');
-      await wait(`!stale && text.includes('#5013') && text.includes('2100000000000000009')`);
+      await wait(`!stale && block === 5013 && text.includes('2,100,000,000,000.000009 guild tokens')`);
       quantity(await read('text'), 42);
       assert.ok(await read("text.includes('Depot full')"));
-      assert.doesNotMatch(await read('text'), /#5000|1400000000000000001/);
+      assert.doesNotMatch(await read('text'), /Since last check|1,400,000,000,000/);
       await noRequest();
       await shot('recipient');
       assert.deepEqual(await read('w.copies'), []);
@@ -258,24 +267,32 @@ async function check(base, view, incoming) {
     }
     await open();
     assert.equal(await read(`get('depot-id').value`), '12-5');
+    assert.deepEqual(await read("Array.from(get('depot-id').options, o=>o.text)"), ['Sunward','High Tide','Enter shipyard code…']);
+    assert.ok(await read("get('yard-code').hidden"));
     assert.equal(await read('w.lists'), 0);
-    await setId('12-0');
+    await chooseYard('Enter shipyard code…','12-0');
     if (!await read(`get('supply').disabled`)) await tap('supply');
     await sleep(120);
     await wait(`get('supply').getAttribute('aria-disabled') !== 'true'`);
     await verify();
-    await setId('12-5');
+    if (view.mobile) await chooseYard('Sunward');
+    else await chooseYard('Enter shipyard code…','12-5');
     await request(5000);
     const first = await read('text');
-    for (const token of ['SAM Launcher', '#5000', 'UTC', 'uguild.0-5', '1400000000000000001', '9007199254740977'])
+    assert.equal(await read("get('depot-id').selectedOptions[0].text"), 'Sunward');
+    assert.ok(await read("get('yard-code').hidden"));
+    assert.match(first, /Sunward/i);
+    for (const token of ['SAM Launcher', 'UTC', '1,400,000,000,000.000001 guild tokens', '9,007,199,254.740977 guild tokens'])
       assert.ok(first.includes(token), 'Missing ' + token + ' in ' + first);
     quantity(first, 27);
     const offers = () => read(`Array.from(result.querySelectorAll('.gw-rounds section'),
       el => Array.from(el.childNodes,n => n.textContent).join(' '))`);
     const prices = await offers();
     assert.equal(prices.length, 2);
-    for (const n of [13, '1400000000000000001']) quantity(prices[0], n);
-    for (const n of [11, '9007199254740977']) quantity(prices[1], n);
+    quantity(prices[0], 13);
+    quantity(prices[1], 11);
+    assert.ok(prices[0].includes('1,400,000,000,000.000001 guild tokens'));
+    assert.ok(prices[1].includes('9,007,199,254.740977 guild tokens'));
     assert.equal(await read(`!!get('source-9')`), false, 'Tank cannot counter Air');
     assert.equal(await read(`!!get('source-11')`), false, 'A posted price is not a fill');
     assert.equal(await read(`!!get('recent-12-5')?.offsetWidth`), false, 'A single check showed a depot switcher');
@@ -283,26 +300,31 @@ async function check(base, view, incoming) {
     const invitation = view.mobile ? await sendRequest() : undefined;
     // A different guild has its own currency and independent block history.
     // Earlier than #5000 is valid here. Neither currency permits comparison.
-    await setId('12-6');
+    await chooseYard('High Tide');
     await request(4995, 'foreign');
     const foreign = await read('text');
-    assert.ok(foreign.includes('uguild.0-6') && foreign.includes('1107'));
-    assert.doesNotMatch(foreign, /uguild\.0-5|Since #|[+−]\d/);
+    assert.match(foreign, /High Tide/i);
+    assert.ok(foreign.includes('0.001107 guild tokens'));
+    assert.doesNotMatch(foreign, /Sunward|Since last check|[+−]\d/i);
+    assert.equal(await read("get('recent-12-5').textContent"), 'Recall Sunward');
     await shot('foreign');
     await tap('recent-12-5');
-    await wait(`get('depot-id').value === '12-5' && text.includes('#5000') && text.includes('1400000000000000001')`);
+    await wait(`get('depot-id').value === '12-5' && block === 5000 && text.includes('1,400,000,000,000.000001 guild tokens')`);
     await verify();
     await request(5006);
     const second = await read('text');
     quantity(second, 23);
     const updated = await offers();
-    for (const n of [8, '2100000000000000009']) quantity(updated[0], n);
-    for (const n of [14, '9007199254740989']) quantity(updated[1], n);
-    for (const n of ['#5000','-4','-5','+3','+700000000000000008','+12']) assert.ok(second.includes(n), 'Missing ' + n + ' in ' + second);
-    assert.doesNotMatch(second, /uguild\.0-6|Since #4995/);
+    quantity(updated[0], 8);
+    quantity(updated[1], 14);
+    assert.ok(updated[0].includes('2,100,000,000,000.000009 guild tokens'));
+    assert.ok(updated[1].includes('9,007,199,254.740989 guild tokens'));
+    for (const n of ['Since last check','-4','-5','+3','+700,000,000,000.000008 guild tokens','+0.000012 guild tokens'])
+      assert.ok(second.includes(n), 'Missing ' + n + ' in ' + second);
+    assert.doesNotMatch(second, /High Tide/i);
     await shot('changed');
     await request(4999, 'older');
-    await wait(`stale && text.includes('#5006') && text.includes('2100000000000000009') && !get('source-5')`);
+    await wait(`stale && block === 5006 && text.includes('2,100,000,000,000.000009 guild tokens') && !get('source-5')`);
     await noRequest();
     assert.equal(await read('w.lists'), 0, 'Watch fetched every depot');
 
@@ -320,17 +342,17 @@ async function check(base, view, incoming) {
       await tap('![data-k="depot:watch"]');
       await wait(`location.pathname.endsWith('${yard}') && ${sam}`);
       assert.equal(await read(`get('layer-air').getAttribute('aria-pressed')`), 'true');
-      console.log('Phone · invalid ID, two isolated currencies, cached switch, exact integers, comparison, rotation, exact listing and Watch return passed.');
+      console.log('Phone · named yards, invalid code, two isolated currencies, cached switch, exact decimals, comparison, rotation, exact listing and Watch return passed.');
     } else {
       await request(5006, 'full');
-      await wait("stale && text.includes('Conflicting') && text.includes('#5006') && !get('source-5')");
+      await wait("stale && text.includes('Conflicting') && block === 5006 && !get('source-5')");
       quantity(await read('text'), 23);
       await request(5006);
-      assert.ok((await read('text')).includes('Since #5000'));
+      assert.ok((await read('text')).includes('Since last check'));
       await request(5010);
       for (const mode of ['bad-fill','wrong-id','offline']) {
         await request(5011, mode);
-        await wait(`stale && !get('source-5') && text.includes('#5010') && !text.includes('#5011')`);
+        await wait(`stale && !get('source-5') && block === 5010`);
       }
       await shot('failed');
       await request(5012);
@@ -338,18 +360,18 @@ async function check(base, view, incoming) {
       // Repaint at the advanced time without hiding the tab. Hiding
       // independently expires the observation and is exercised below.
       await read(`get('depot-id').dispatchEvent(new Event('input',{bubbles:true}))`);
-      await wait(`stale && !get('source-5') && text.includes('#5012')`);
+      await wait(`stale && !get('source-5') && block === 5012`);
       await noRequest();
       await shot('expired');
       await request(5013, 'full');
-      await wait(`!stale && text.includes('#5013')`);
+      await wait(`!stale && block === 5013`);
       await noRequest();
       quantity(await read('text'), 42);
       quantity((await offers())[0], 8);
       quantity((await offers())[1], 0);
       for (const [height, mode] of [[5014,'closed'],[5015,'unpowered']]) {
         await request(height, mode);
-        await wait(`!stale && text.includes('#${height}')`);
+        await wait(`!stale && block === ${height}`);
         await noRequest();
         assert.equal(await read(`!!get('source-5') && !get('source-5').disabled`), false, mode + ' depot offered a hull');
         const blocked = await offers();
@@ -357,14 +379,14 @@ async function check(base, view, incoming) {
         for (const side of blocked) quantity(side, 0);
       }
       await request(5016, 'missing');
-      await wait(`!stale && text.includes('#5016') && !!get('source-5')`);
+      await wait(`!stale && block === 5016 && !!get('source-5')`);
       await noRequest();
       assert.equal(await read(`!!get('listing')`), false, 'Offered a nonexistent listing');
       assert.deepEqual(await offers(), []);
       await shot('missing');
       await tap('source-5');
       await wait(`$('.gw-design h2')?.textContent === 'Pursuit Fighter'`);
-      await wait(`text.includes('#5016') && !!get('listing') && text.includes('40000')`);
+      await wait(`block === 5016 && !!get('listing') && text.includes('0.04 guild tokens')`);
       assert.equal(await read(`get('layer-air').getAttribute('aria-pressed')`), 'true');
       await verify();
       await tap('hull-10');
@@ -372,19 +394,18 @@ async function check(base, view, incoming) {
       if (process.argv.includes('--timers')) {
         await request(5019);
         await read("get('listing').focus()");
-        await wait("stale && text.includes('#5019') && document.activeElement === get('listing') && !get('source-5')", 34000);
+        await wait("stale && block === 5019 && document.activeElement === get('listing') && !get('source-5')", 34000);
         await abort('timeout', () => wait("text.includes('Timed out')", 15000));
-        await wait("stale && text.includes('#5019')");
+        await wait("stale && block === 5019");
         console.log('Real 30s expiry kept listing focus. Real 12s timeout aborted and rejected the late response.');
       }
       await request(5020);
-      const delayed = 6000 + await read('w.aborted');
       await abort('hide', () => visibility(true));
       await visibility(false);
-      await wait(`text.includes('#5020') && !text.includes('#${delayed}')`);
+      await wait(`block === 5020`);
       await abort('close', () => tap('supply-open'));
-      await abort('depot edit', () => setId('12-6'));
-      await setId('12-5');
+      await abort('yard change', () => chooseYard('High Tide'));
+      await chooseYard('Sunward');
       await abort('ship switch', () => tap('hull-5'));
       await tap('hull-10');
       await wait(sam);

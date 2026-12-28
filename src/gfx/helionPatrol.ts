@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 
 type Flyer = {root:THREE.Group; position:THREE.Vector3; typeId:number; jets:THREE.Object3D[]};
+export type Anchorage = {pilot:string;planet:string;height:number;at:number;flag:Flyer & {air:boolean}};
 const {sin,cos,hypot,atan2} = Math;
 const {damp,smoothstep} = THREE.MathUtils;
 const samples=48, interval=1/20, anchor=-.81;
+const crossingTime=3.1;
 const up=new THREE.Vector3(0,1,0);
 const track=(phase:number,i:number,p:THREE.Vector3)=>p.set(
   1.07-3.12*i+3.33*sin(phase),3.57-.45*i-.39*cos(phase)+.10*sin(2*phase),-3.22+.34*i-1.82*cos(phase),
@@ -71,20 +73,46 @@ export class HelionPatrol {
   private turn=new THREE.Quaternion();
   private bearing=new THREE.Euler(0,0,0,'YZX');
   private delta=new THREE.Vector3();
+  private seen?:Anchorage;
+  private crossing=0;
+  private intercept=0;
 
   constructor(parent:THREE.Group) {
     parent.add(this.wake.mesh);
   }
 
-  update(ships:Flyer[],dt:number,still:boolean,hold:boolean,alert:number) {
+  update(ships:Flyer[],dt:number,still:boolean,hold:boolean,alert:number,home?:Anchorage) {
     const {mesh,centers}=this.wake;
     const count=Math.min(2,ships.length);
     mesh.visible=false;
+    // Both shores must have been seen in play with the same hull. A saved
+    // landing report, a visit or a delayed read can't start another pass.
+    const old=this.seen;
+    // A raider can reach the new shore during the flyover. Start the
+    // intercept from the hull's last position instead of snapping to patrol.
+    if (alert && this.crossing && old?.flag.air && old.flag===ships[0]) this.intercept=this.crossing;
+    if (still || alert) home=undefined;
+    const prior=home && old && home.pilot===old.pilot && home.flag===old.flag ? old : undefined;
+    const delayed=home && prior && (home.height<prior.height || home.at<prior.at);
+    if (!home || !prior || delayed) {
+      if (this.crossing) this.previous.length=0;
+      this.crossing=0;
+    } else if (home.planet!==prior.planet) {
+      this.crossing=Number(home.height>prior.height);
+      if (this.crossing && home.flag.air) this.angle=-.42;
+      this.previous.length=0;
+    }
+    if (!delayed) this.seen=home;
+    if (this.crossing && !hold) this.crossing=Math.max(0,this.crossing-dt/crossingTime);
+    if (this.crossing && home && !home.flag.air) {
+      // Bring a moored flagship along the quay at its actual deck height.
+      home.flag.root.position.x-=4.75*this.crossing**2;
+    }
     if (!count) {
       this.previous.length=0;
       this.elapsed=0;
       this.angle=anchor;
-      this.leg=this.facing=0;
+      this.leg=this.facing=this.intercept=0;
       this.speed=1;
       return;
     }
@@ -106,6 +134,8 @@ export class HelionPatrol {
       }
     }
     const turning=this.leg>0 && this.leg<1;
+    if (!turning) this.intercept=0;
+    const crossing=this.intercept || (home?.flag.air ? this.crossing : 0);
     const fold=smoothstep(this.leg,.125,.58);
     this.speed=still ? 0 : damp(this.speed,hold ? 0 : 1,hold ? 26 : 4,dt);
     const stride=turning ? 0 : this.speed*(1-smoothstep(this.facing,0,.6));
@@ -124,9 +154,22 @@ export class HelionPatrol {
       // bank harder at the tighter turns and climb on the near pass.
       const theta=this.angle-.09*i;
       const s=sin(theta), c=cos(theta);
-      const dx=3.33*c, dz=1.82*s, dy=.39*s+.2*cos(2*theta);
+      let dx=3.33*c, dz=1.82*s, dy=.39*s+.2*cos(2*theta), bank=.17+.31*s*s;
       track(theta,i,root.position);
-      root.rotation.set(.17+.31*s*s,atan2(-dz,dx),atan2(dy,hypot(dx,dz)),'YZX');
+      if (crossing) {
+        // Dive over the new wharf and turn into the patrol. Both the offset
+        // and its derivative vanish at the join. Wake sockets, hit tests and
+        // the ship's name all travel with the same hull.
+        const r=crossing, u=1-r, rate=1/(.42*crossingTime);
+        root.position.x-=9*r*r;
+        root.position.y+=(1.8-6*u)*r*r;
+        root.position.z+=25*u*r*r;
+        dx+=18*r*rate;
+        dy+=(18*u-9.6)*r*rate;
+        dz+=25*(1-3*u)*r*rate;
+        bank+=.5*sin(Math.PI*u);
+      }
+      root.rotation.set(bank,atan2(-dz,dx),atan2(dy,hypot(dx,dz)),'YZX');
       if (turning) {
         // Follow the tangent of a curved approach. Pitch into the turn
         // before accelerating, then face the contact after braking.

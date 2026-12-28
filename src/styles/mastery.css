@@ -103,6 +103,9 @@
   border:1px solid var(--rail); border-top:3px solid var(--signal); padding:clamp(12px,4vw,32px); border-radius:7px; overflow-wrap:anywhere; }
 .sm-break article>*+* { margin-top:15px; }
 .sm-break article small { color:var(--signal); }
+.sm-break article>strong { display:block; }
+.sm-break summary { min-height:44px; line-height:44px; cursor:pointer; color:var(--ice); }
+.sm-standings>small { overflow-wrap:anywhere; }
 .sm-break h2,.sm-info h2 { font-size:clamp(24px,2.4vw,45px); }
 .mastery[data-view=running] .sm-scene { filter:blur(6px); opacity:.38; }
 .mastery[data-view=running] .sm-shade { background:radial-gradient(ellipse at center,#0c243260,#041126d6 88%); }

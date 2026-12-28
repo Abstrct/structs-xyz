@@ -64,16 +64,22 @@ export function rigRun(p: PlayerState, kind: 'mine' | 'refine', pending: TxJob[]
   if (!rig) return view('missing', 'Build rig');
   if (!rig.built) return view('building', 'Building');
   if (!step || step.structId !== rig.id || step.playerId !== p.playerId || step.planetId !== p.planetId ||
-      !p.day || !(Number(p.day.deadline) * 1000 > now)) return view('sync', 'Syncing day');
+      !p.day || !(Number(p.day.deadline) * 1000 > now)) return view('sync', 'Checking shift');
   if (step.solvedToday) return view('done', 'Done today');
+  const blocked=(reason:string)=>view('blocked','Shift held',
+    reason==='bound_elsewhere'?'Another rig has this shift.':
+    reason==='building'?'Finish construction first.':
+    reason==='destroyed'?'This rig was destroyed.':
+    reason==='no_ore'?(mining?'Vein empty.':'Mine ore to feed the refinery.'):
+    reason==='invalid_location'?'Check the rig on your current world.':'Check this shift again.');
   if (step.online) {
     // A visiting fleet blocks submission. Eligible rigs can still start work.
     if (step.underRaid || step.submissionBlocker === 'under_raid') return view('held', 'Under raid');
-    if (step.submissionBlocker && step.submissionBlocker !== 'activation_block') return view('blocked', 'Step held', step.submissionBlocker.replaceAll('_', ' '));
+    if (step.submissionBlocker && step.submissionBlocker !== 'activation_block') return blocked(step.submissionBlocker);
     return view('running', 'In progress');
   }
   if (step.activationBlocker === 'no_ore') return view('empty', mining ? 'Vein empty' : 'Needs ore');
-  if (step.activationBlocker) return view('blocked', 'Step held', step.activationBlocker.replaceAll('_', ' '));
+  if (step.activationBlocker) return blocked(step.activationBlocker);
   if (rig.online) return view('sync', 'Reading rig');
   const reason = powerReason(p, rig);
   if (reason) return view('power', 'Check power', reason);

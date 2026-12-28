@@ -4,16 +4,19 @@ import { finishHull } from './helionFinish';
 import * as THREE from 'three';
 import type { ProductionView, RawFleet } from '../chain/lcd';
 import { live } from '../chain/live';
+import { pilotName, worldName } from '../game/helionNames';
 import { store } from '../chain/store';
 import { audio } from '../core/audio';
 import { asset } from '../core/base';
 import { hash32, rngFor } from '../core/util';
 import { typeOf } from '../data/catalogue';
 import { validId } from '../game/depotId';
-import { gridHealth } from '../game/economy';
+import { currentReading, readyStep } from '../game/bridge';
 import type { OwnedStruct, PlayerState } from '../game/empire';
-import { airborne, harborAlert, onPatrol, rigMode, rigReading, type RigMode } from '../game/helionLife';
+import { airborne, critical, harborAlert, onPatrol, rigMarker, rigMode, rigReading, type RigMode } from '../game/helionLife';
+import { voyagePosition } from '../game/voyage';
 import type { HelionWatch, HelionIndustry, HelionPatrol } from './helionWatch';
+import type { Anchorage } from './helionPatrol';
 import type { HarborBattle } from './harborBattle';
 import { firstVisitor } from '../game/voyageNetwork';
 import { WORLD_PALETTES } from '../screens/battle/env';
@@ -30,8 +33,9 @@ export type VoyageLens = 'home' | 'fleet' | 'guild' | 'sector';
 export interface VoyagePin {
   id: string;
   ambit?:string;
+  forecast?:string;
   kind: 'struct' | 'fleet' | 'visitor' | 'planet' | 'slot' | 'blocked';
-  state?:FieldPiece['state']|'critical';
+  state?:FieldPiece['state'];
   label: string;
   value: string;
 }
@@ -43,7 +47,7 @@ export type Craft = Hull & {
   typeId:number; jets:THREE.Object3D[]; mode:RigMode; industry?:HelionIndustry;
   flag?:string;
   active:boolean; joints?:ReturnType<typeof import('./helionIndustry').bearings>;
-  meter?:(n:number,required?:number)=>void; progress?:number; credited?:boolean;
+  meter?:(n:number,required?:number,mode?:RigMode)=>void; progress?:number; credited?:boolean;
   position:THREE.Vector3; air:boolean; phase:number; health?:number; ambit?:string;
   arrive:number; flash:number; building:boolean;
 };
@@ -63,12 +67,12 @@ function hullStatus(s:OwnedStruct,step?:ProductionView) {
   const max = typeOf(s.typeId).maxHealth;
   // A working rig normally shows production credit. When the hull is
   // burning, name the HP explicitly so it can't be confused with steps.
-  if (s.built && s.online && s.health>0 && s.health*2<=max)
+  if (critical(s) && s.online)
     return {value:s.health+' HP',state:'critical' as const};
-  return {value:step ? step.progress+'/'+step.required : !s.built ? 'Building' : !s.online ? 'Off' :
+  return {value:step ? rigMarker(step) : !s.built ? 'Building' : !s.online ? 'Off' :
     s.health>0 && s.health<=max ? s.health+'/'+max : 'Unknown'};
 }
-const readStep=(p:PlayerState,s:OwnedStruct)=>rigReading(p,s,live.now());
+const readStep=(p:PlayerState,s:OwnedStruct)=>currentReading(p)?rigReading(p,s,live.now()):undefined;
 function spent(p:PlayerState|null, id:string) {
   const home = p?.planet?.Planet, destination = p?.target?.Planet;
   const world = home?.id===id ? home : destination?.id===id ? destination : undefined;
@@ -124,6 +128,7 @@ export class VoyageWorld {
   private pulse = this.makeGlow(ice,1.35);
   private flight?: THREE.QuadraticBezierCurve3;
   private pool = new Map<string,Craft>();
+  private sockets = new Map<string,number>();
   private standby = new Map<string,Craft>();
   private set = '';
   private picture = '';
@@ -147,6 +152,7 @@ export class VoyageWorld {
   private stale = false;
   private weather?:HelionWatch;
   private patrol?:HelionPatrol;
+  private anchorage?:Anchorage;
   private damage?:ReturnType<typeof import('./helionWatch').damageTrail>;
   battle?:HarborBattle;
   stage(Battle:typeof HarborBattle) {
@@ -283,7 +289,8 @@ export class VoyageWorld {
     m.progress = step?.progress;
     m.credited = step?.solvedToday;
     m.health = unit?.health;
-    m.meter?.(typeId===1 ? m.health ?? 0 : m.progress ?? 0,step?.required);
+    // Only observe() has the current grid, alert and authority together.
+    m.meter?.(typeId===1 ? m.health ?? 0 : 0);
     for (const jet of m.jets) jet.visible = air && (!unit || unit.online && unit.built);
     return m;
   }
@@ -318,6 +325,7 @@ export class VoyageWorld {
     for (const s of pads) {
       const preferred=pads.length===1 || s.typeId===15 ? 0 : s.typeId===19 ? 4 : -4;
       const [x]=empty.splice(Math.max(0,empty.indexOf(preferred)),1);
+      this.sockets.set(s.id,1+x/4);
       this.owned(p,s,x,.01,x ? .3 : 1.1,2.79,false,fresh);
     }
     for (let i=0;i<Math.min(open.length,empty.length);i++) {
@@ -353,7 +361,7 @@ export class VoyageWorld {
     }
     const id = validId(planet.locationListStart,'9-') && planet.locationListStart!==p.fleetId
       ? planet.locationListStart : p.planetId;
-    const pin = {id,kind:'visitor' as const,label:f && short(store.playerName(f.owner)) || 'Visitor',
+    const pin = {id,kind:'visitor' as const,label:f && short(pilotName(f.owner,'Visitor')) || 'Visitor',
       value:blocked>1 ? '×'+blocked : 'Orbit'};
     const arrival = !fresh && this.visitor!==id;
     this.visitor = id;
@@ -431,8 +439,7 @@ export class VoyageWorld {
       const mine = p?.planetId===id;
       const item = store.planets.get(id);
       const owner = store.homeOf.get(id) || item?.owner;
-      const name = mine ? p?.planet?.Planet.name || 'Home' :
-        item?.name || (owner ? store.playerName(owner) : '');
+      const name = worldName(id,p || undefined);
       const x = n===2 ? i ? 2.96 : -2.96 : i ? i%2 ? -3.9 : 3.9 : 0;
       const y = n<4 ? i ? -.1 : .2 : i ? i<3 ? 1.85 : -1.23 : 0;
       const radius = i===0 ? n===1 ? 2.14 : 1.63 : n===2 ? 1.42 : 1.05;
@@ -443,7 +450,7 @@ export class VoyageWorld {
       orbit.rotation.set(-.62,.18,i%2 ? .25 : -.25);
       this.lanes.add(orbit);
       positions.push(root.position);
-      this.mark({id,kind:'planet',label:short(name || 'Planet'),value:id},root,-radius-.08);
+      this.mark({id,kind:'planet',label:short(name),value:mine?'Home':owner?short(pilotName(owner,'Orbit')):'Orbit'},root,-radius-.08);
     }
     // Thin dotted lines express the selected network of worlds. Only
     // an observed fleet away from home gets a solid course with a pulse.
@@ -477,6 +484,7 @@ export class VoyageWorld {
     this.tactic = undefined;
     this.models.clear();
     this.pins.length = 0;
+    this.sockets.clear();
     this.marks.clear();
     this.picks.clear();
     this.radar.removeFromParent();
@@ -627,7 +635,7 @@ export class VoyageWorld {
   private place(piece:FieldPiece,station:ReturnType<VoyageField['add']>) {
     const {id,label,value,state,side}=piece;
     this.scene.add(this.board.root);
-    this.mark({id,ambit:piece.ambit,label,value,state,kind:state==='blocked'?'blocked':
+    this.mark({id,ambit:piece.ambit,forecast:piece.forecast,label,value,state,kind:state==='blocked'?'blocked':
       !station.hull || state==='preview'?'slot':side==='target'?'visitor':'struct'},station.label,0);
     this.picks.set(station.hull?.root || station.icon,id);
     this.picks.set(station.lamp,id);
@@ -653,7 +661,8 @@ export class VoyageWorld {
     const layer=pieces[0]?.ambit;
     // Keep mixed targets in the orbital overview. A single formation
     // gets a horizon at its operating height, independent of ownership.
-    if ((view.kind==='guard' || view.kind==='fleet') && layer!=='space' &&
+    if (view.destination) this.horizon=view.destination==='space'?undefined:view.destination;
+    else if ((view.kind==='guard' || view.kind==='fleet') && layer!=='space' &&
         pieces.every(s=>s.ambit===layer)) this.horizon=layer;
     if (ground) this.coast(view.planet);
     this.bay.root.visible=ground;
@@ -673,6 +682,7 @@ export class VoyageWorld {
         typeId && typeId>=14 ? .42 : -.46;
       const hull=typeId && typeOf(typeId) ? this.put(id,typeId,1,0,0,0,yaw,
         airborne({typeId,ambit:piece.ambit}),!this.standby.has(id) || fresh,state,undefined,enemy) : undefined;
+      if (ground) this.sockets.set(id,this.sockets.size);
       this.place(piece,this.board.add(piece,hull));
     }
     if (!fresh && this.marks.has(hover)) this.board.hover=hover;
@@ -735,7 +745,7 @@ export class VoyageWorld {
       locations.map(id=>{
         if (!id) return;
         const item = store.planets.get(id), owner = store.homeOf.get(id) || item?.owner;
-        return [id,spent(p,id),item?.name,owner && store.playerName(owner)];
+        return [id,spent(p,id),worldName(id,p || undefined),owner && store.playerName(owner)];
       }),
     ]);
     if (!fresh && this.picture===picture) return;
@@ -760,7 +770,7 @@ export class VoyageWorld {
         const where = lens==='fleet' && fleet?.locationId ? fleet.locationId : p.planetId;
         if (isPlanet(where)) {
           const root = this.world(p,where,0,2.08,0,0,0);
-          this.mark({id:where,kind:'planet',label:where===p.planetId?'Home':'Planet',value:where},root,-2.2);
+          this.mark({id:where,kind:'planet',label:short(worldName(where,p)),value:where===p.planetId?'Home':'In orbit'},root,-2.2);
         }
       }
     } else if (chart) this.chart(p,worlds);
@@ -778,9 +788,11 @@ export class VoyageWorld {
    * slot layout did not change. A projection of a build never runs a rig. */
   observe(p:PlayerState|undefined,current:boolean) {
     const now=live.now(), home=p?.planet?.Planet;
+    this.anchorage=undefined;
     const same=!!p && !!home && home.owner===p.playerId && home.id===p.planetId;
     const scope=same?p.playerId+'/'+p.planetId:'';
     this.stale=!current;
+    this.bay.feeds.set(0,0,0,0);
     this.inOrbit=!!same && p.fleet?.locationId===p.planetId &&
       (this.board.view?.kind==='fleet' || this.set===scope+'/fleet');
     if (same && current) this.alert=harborAlert(p,now);
@@ -796,6 +808,9 @@ export class VoyageWorld {
       if (this.priorView.set===this.set) Object.assign(this,this.priorView);
       this.priorView=undefined;
     }
+    if (!current || !same || this.battle?.engaged) for (const m of this.pool.values()) {
+      if (m.typeId===14 || m.typeId===15) {m.mode='off';m.meter?.(0);}
+    }
     if (this.battle?.engaged) return;
     this.wing.length=0;
     this.hulls.length=0;
@@ -808,7 +823,7 @@ export class VoyageWorld {
       this.heard=this.shoreId;
       if (this.surf && !this.alert && !this.battle?.active && !document.hidden) audio.shore(this.surf);
     }
-    if (!same || !ground && !this.inOrbit && !this.board.raid) return;
+    if (!same || !ground && !this.inOrbit && !this.board.raid && this.board.view?.kind!=='guard') return;
     if (!this.loading && !this.fittings) {
       this.loading=true;
       void import('./helionWatch').then(mod=>{this.fittings=mod;})
@@ -821,22 +836,30 @@ export class VoyageWorld {
       }
       const s=p.structs.get(id);
       if (!s || s.typeId!==m.typeId) continue;
-      // Follow a surviving hull into its own fleet or site inspection.
-      // Targeting boards and speculative blueprints have no live exhaust.
+      // Wounded escorts keep smoking while the pilot compares cover.
+      // Only actual hulls can burn, never a blueprint or a projected hit.
       if (current && s.built && !s.destroyed && !this.battle?.fallen.has(id)) this.hulls.push(m);
       if (!ground) continue;
       m.active=current && this.powered && s.built && s.online && !s.destroyed;
+      const pad=this.sockets.get(id);
+      if (pad!==undefined && current && s.locationId===p.planetId && s.built && !s.destroyed && !this.battle?.fallen.has(id))
+        this.bay.feeds.setComponent(pad,m.active?1:-1);
+      if (!this.board.view && !this.alert && m.active && m.typeId===1 && p.account>=0 &&
+          s.locationType==='fleet' && s.health>0 && !s.hidden && voyagePosition(p)?.ship===s) {
+        this.anchorage={pilot:[p.playerId,p.account,p.address,p.fleetId,id,s.ambit].join('/'),
+          planet:p.planetId,height:p.readHeight,at:p.readAt,flag:m};
+      }
       m.fx.uShade.value=!this.powered ? .32 : s.online ? .96 : .53;
       m.body.material.emissiveIntensity=!this.powered ? .04 : s.online ? 1.55 : .38;
       for (const jet of m.jets) jet.visible=m.air && m.active;
       if (!this.board.view && current && onPatrol(p,s)) this.wing.push(m);
       if (m.typeId===14 || m.typeId===15) {
-        const step=current?rigReading(p,s,now):undefined;
+        const step=current && this.powered && !this.battle?.fallen.has(id)?rigReading(p,s,now):undefined;
         m.mode=rigMode(s,step,this.powered,this.alert);
-        // A clear order window alone cannot power the ready pilot light.
-        if (m.mode==='idle' && gridHealth(p).headroom<BigInt(s.type?.passiveDraw || 0)) m.mode='off';
+        // A public reading can show work, never a prompt to start it.
+        if (m.mode==='idle' && (this.alert || !readyStep(p,m.typeId===14?'mine':'refine',id))) m.mode='off';
         if (m.mode==='off') m.body.material.emissiveIntensity=0;
-        m.meter?.(step?.progress ?? 0,step?.required);
+        m.meter?.(step?.progress ?? 0,step?.required,m.mode);
       }
     }
   }
@@ -850,6 +873,7 @@ export class VoyageWorld {
     this.heard='';
     this.bay.releaseMirror();
     this.patrol?.dispose(); this.patrol=undefined;
+    this.anchorage=undefined;
     this.damage?.dispose(); this.damage=undefined;
     this.weather?.dispose(); this.weather=undefined;
     this.home='';
@@ -1039,7 +1063,7 @@ export class VoyageWorld {
   update(dt:number,still:boolean) {
     this.battle?.resetPose();
     const ground=this.bay.root.visible && !this.tactic;
-    if (this.fittings && (ground || this.inOrbit || this.board.raid)) {
+    if (this.fittings && (ground || this.inOrbit || this.board.raid || this.hulls.length)) {
       this.patrol??=new this.fittings.HelionPatrol(this.harbor);
       this.damage??=this.fittings.damageTrail(this.harbor);
       this.weather??=new this.fittings.HelionWatch(this.harbor);
@@ -1100,7 +1124,8 @@ export class VoyageWorld {
         m.active ? this.battle?.sight(id,freeze) : undefined);
     }
     const action=!!this.battle?.active;
-    this.patrol?.update(this.wing,dt,freeze || action,this.holding || !!this.board.hover || !!this.selected,warning);
+    this.patrol?.update(this.wing,dt,freeze || action,this.holding || !!this.board.hover || !!this.selected,warning,
+      this.selected || document.hidden ? undefined : this.anchorage);
     this.board.root.visible=!action && (!!this.board.view || this.open<1);
     if (action) this.battle!.draw(this.pool,dt,still);
     this.radar.visible=!this.battle?.active;

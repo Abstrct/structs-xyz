@@ -1,8 +1,9 @@
 /** These fields stay in the local queue and never enter the protocol message.
  * A reviewed activation is for one day and attempt. A return is from one
  * particular orbit. Check them again after any delay, reload or retry. */
-import { lcd, type ProductionView } from '../chain/lcd';
-import { live } from '../chain/live';
+import { lcd } from '../chain/lcd';
+import { stepStillReady } from './productionReview';
+export { inactiveStep, stepStillReady } from './productionReview';
 import type { VaultAccount } from './vault';
 import type { TxJob } from './queue';
 
@@ -20,7 +21,7 @@ export interface TacticalReview {
   key:string;
 }
 type TradeReview = (import('../ui/economy/deliveryReview').DeliveryReview | import('../ui/economy/depotData').DepotReview) & {operator:string};
-export type OrderReview = StepReview | ReturnReview | TacticalReview | import('../game/helionCrew').MembershipReview | TradeReview;
+export type OrderReview = import('../game/guildMove').GuildMove | import('../game/homeName').NameReview | StepReview | ReturnReview | TacticalReview | import('../game/helionCrew').MembershipReview | TradeReview;
 
 // Active commander, selected market key and an explicitly managed helper can
 // be three different accounts. In every case verify the exact signing key.
@@ -39,19 +40,6 @@ export function reviewActor(job:TxJob, signer:VaultAccount|null, active:VaultAcc
   return active?.index===signer.index && active.playerId===signer.playerId && active.address===signer.address;
 }
 
-export function inactiveStep(r:ProductionView) {
-  return r.online===false && r.solvedToday===false && r.underRaid===false && r.hasOre===true && r.job===null &&
-    r.nextStep===r.progress+1 && r.activationBlocker==='' && r.submissionBlocker==='inactive';
-}
-
-export async function stepStillReady(plan:StepReview) {
-  const {window:day,production:r}=await lcd.production(plan.id);
-  return (!plan.height || Number(day.height)>=Number(plan.height)) && day.day===plan.day && day.deadline===plan.deadline && Number(day.deadline)*1000>live.now() &&
-    r.structId===plan.id && r.playerId===plan.player && r.planetId===plan.home &&
-    r.progress===plan.progress && r.required===plan.required && r.attempt===plan.attempt &&
-    r.kind===(plan.kind==='mine'?1:2) && inactiveStep(r);
-}
-
 export async function matchesReview(job:TxJob) {
   const r=job.review, msg=job.msgs[0];
   if (r?.kind==='delivery') {
@@ -60,7 +48,9 @@ export async function matchesReview(job:TxJob) {
     return (await import('../ui/economy/deliveryReview')).deliveryReady(r,job.msgs);
   }
   if (!r || job.msgs.length!==1 || job.playerId!==r.player || !job.signer || msg.value.creator!==job.signer) return false;
+  if (r.kind==='world-name') return (await import('../game/homeName')).nameStillReady(r,job);
   if (r.kind==='sale') return (await import('../ui/economy/depotData')).saleStillReady(r,msg);
+  if (r.kind==='guild-move') return job.source==='you' && (await import('../game/guildMove')).guildMoveReady(r,msg);
   if (r.kind==='membership') return (await import('../game/helionCrew')).membershipStillReady(r,msg);
   if (r.kind==='operation') {
     return (await import('../game/bridgeOrders')).verifyQueued(job,r);

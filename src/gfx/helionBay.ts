@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GeoBuilder, type Paint, type V3 } from './droid/kit';
 import type { HelionMirror } from './helionMirror';
 import type { shoreline } from './helionShore';
+import type { RigMode } from '../game/helionLife';
 
 // The mineral port. The hulls sit on the y=0 datum above the tramway.
 // Batch even the moving cars into the quay. uv.x identifies a light circuit,
@@ -9,15 +10,20 @@ import type { shoreline } from './helionShore';
 // or the index of an adjustable turntable (100 and above).
 const pierVertex = /* glsl */ `
   uniform float rail;
+  uniform vec4 feeds;
   uniform vec3 pads[4];
   attribute vec4 panel;
   varying vec4 sides;
   varying vec3 p, n, base;
   varying float lamp;
+  varying vec3 socket;
   void main() {
     p = position;
+    socket = vec3(0.);
     if (uv.y >= 100.) {
-      vec3 pad = pads[int(uv.y - 100.)];
+      int i = int(uv.y - 100.);
+      socket = vec3(p.xz, feeds[i]);
+      vec3 pad = pads[i];
       p.xz = p.xz * pad.z + pad.xy;
     } else if (uv.y != 0.) p.x += sign(uv.y) * (mod(rail + abs(uv.y), 20.) - 10.);
     sides = panel * 2.125;
@@ -34,6 +40,7 @@ const pierFragment = /* glsl */ `
   varying vec4 sides;
   varying vec3 p, n, base;
   varying float lamp;
+  varying vec3 socket;
   float turntable(vec2 q) {
     float d = 100.;
     for (int i=0; i<4; i++) d = min(d, length(q-pads[i].xy) / pads[i].z);
@@ -88,6 +95,19 @@ const pierFragment = /* glsl */ `
       vec3 color = mix(base,vec3(1.,.037+.108*sweep,.009),warning);
       float supply = lamp > 2.5 ? max(power,warning) : power;
       col = color * (.012 + supply*mix(brightness*2.15,1.15+2.55*sweep*sweep,warning));
+    }
+    // The live circuit closes around the turntable from shore to its
+    // seaward edge. An isolated machine leaves two open amber arcs.
+    if (socket.z != 0.) {
+      float edge = abs(length(socket.xy)-1.405);
+      float hot = float(socket.z > 0.);
+      float part = mix(smoothstep(.38,.52,abs(socket.x)),1.,hot);
+      float wave = .5+.5*cos(socket.y*4.2-clock*4.);
+      float flow = mix(.7,.62+1.5*wave*wave,hot);
+      if (lamp>.5) col *= mix(.055,1.,hot);
+      float light = exp(-edge*17.) + .23*exp(-edge*5.);
+      vec3 glow = mix(vec3(1.,.32,.045),vec3(.08,.97,.88),hot);
+      col += glow*light*part*flow*face*(1.-warning*.8);
     }
     // Striated cliffs catch the last light above a pale tide line.
     if (lamp<0.) {
@@ -356,28 +376,49 @@ function port(extra?:PortDetail) {
 }
 
 /** A fixed bank of sockets on the front ledge, above the gate and pad
- * label. Only the recorded count changes the lamps, even under red alert. */
+ * label. A raised signal is legible even when the nameplate hides the
+ * gate. It never fills a socket or depends on colour or animation. */
 export function creditRack(root:THREE.Group,mine:boolean) {
-  const rack=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),14);
-  const pose=new THREE.Matrix4(), tint=new THREE.Color();
+  const rack=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),20);
+  const pose=new THREE.Matrix4(), tint=new THREE.Color(),size=new THREE.Vector3();
   rack.visible=false;
   rack.rotation.y=mine?-.4:.48;
   root.add(rack);
-  let last=-1;
-  return (count:number,required=0)=>{
-    rack.visible=required>0 && required<=12;
-    if (!rack.visible || (last===count && rack.count===required+2)) return;
-    last=count;
+  let last=-1,sockets=0,shown:RigMode='off';
+  return (count:number,required=0,mode:RigMode='off')=>{
+    rack.visible=Number.isInteger(required) && required>0 && required<=12 &&
+      Number.isInteger(count) && count>=0 && count<=required;
+    if (!rack.visible || (last===count && sockets===required && shown===mode)) return;
+    last=count;sockets=required;shown=mode;
     rack.count=required+2;
     const pitch=Math.min(.09,.54/required), width=pitch*required;
-    const box=(i:number,x:number,z:number,w:number,h:number,d:number,color:number,gain=1)=>{
-      rack.setMatrixAt(i,pose.makeScale(w,h,d).setPosition(x,.224,z));
+    const box=(i:number,x:number,z:number,w:number,h:number,d:number,color:number,gain=1,y=.224,turn=0)=>{
+      rack.setMatrixAt(i,pose.makeRotationZ(turn).scale(size.set(w,h,d)).setPosition(x,y,z));
       rack.setColorAt(i,tint.setHex(color).multiplyScalar(gain));
     };
     box(0,0,.371,width+.052,.116,.089,0x102039);
     box(1,0,.418,width+.018,.089,.012,0x72869b);
     for (let i=0;i<required;i++) {
       box(i+2,(i-(required-1)/2)*pitch,.427,pitch*.72,.065,.012,i<count?0xffad41:0x07101b,i<count?2.4:1);
+    }
+    if (mode!=='off') {
+      const x=mode==='idle'?(count-(required-1)/2)*pitch:0;
+      box(rack.count++,x,.385,.214,.174,.061,0x637d91,1,.35);
+      box(rack.count++,x,.406,.196,.155,.05,0x08142a,1,.35);
+      const stroke=(dx:number,dy:number,w:number,turn:number,color:number)=>
+        box(rack.count++,x+dx,.44,w,mode==='idle'?.024:.035,.013,color,1.8,.35+dy,turn);
+      if (mode==='idle') {
+        // Point to the next empty socket. The light is not a credit.
+        for (const i of [-1,1]) stroke(i*.032,-.005,.128,i*.97,0x36ebff);
+        stroke(0,.043,.149,0,0x36ebff);
+      } else if (mode==='running') {
+        for (const dx of [-.04,.037]) for (const i of [-1,1]) stroke(dx,i*.021,.079,-i*.8,0xf5ffff);
+      } else if (mode==='held') {
+        for (const i of [-1,1]) stroke(i*.037,0,.098,Math.PI/2,0xff942d);
+      } else if (mode==='credited') {
+        stroke(-.047,-.016,.061,-.83,0x41ff91);
+        stroke(.022,.006,.134,.8,0x41ff91);
+      }
     }
     rack.instanceColor!.needsUpdate=rack.instanceMatrix.needsUpdate=true;
     rack.computeBoundingSphere();
@@ -387,7 +428,8 @@ export function creditRack(root:THREE.Group,mine:boolean) {
 export class HelionBay {
   readonly root = new THREE.Group();
   private readonly pads=Array.from({length:4},()=>new THREE.Vector3());
-  private readonly uniforms = { clock:{value:0}, power:{value:1}, warning:{value:0}, rail:{value:0}, pads:{value:this.pads},
+  readonly feeds=new THREE.Vector4(0,0,0,0);
+  private readonly uniforms = { feeds:{value:this.feeds}, clock:{value:0}, power:{value:1}, warning:{value:0}, rail:{value:0}, pads:{value:this.pads},
     sunlight:{value:new THREE.Color(1.33,.77,.4)}, haze:{value:new THREE.Color(.071,.15,.307)} };
   private readonly water={value:new THREE.Color(.008,.086,.153)};
   private readonly quay:THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;

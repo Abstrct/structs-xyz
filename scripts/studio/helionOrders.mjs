@@ -38,6 +38,8 @@ async function run(site,w,h,mobile) {
     await check();
     if (shots) writeFileSync(shots+'/ho-'+id+'-'+w+'.jpg',await b.shot('jpeg',91));
     assert.ok(await read("location.pathname.endsWith('/live')"),'left live scene');
+    const labels=await read("[...document.querySelectorAll('.voyage :is(.ho-summary,.ho-actions,.hl-pin)')].map(x=>x.textContent).join(' ')");
+    assert.doesNotMatch(labels,/\b(?:[012459]-\d+|slot\s*\d+)\b/i,id+' shows internal identifiers');
     const clipped=await read(`[...document.querySelectorAll('.voyage :is(.ho-tap,.ho-select,.ho-summary,.vy-belt button,.hl-choice,.hl-text,.hl-head button,nav button,.hl-facts,.hl-event,.hl-pin)')].filter(el=>{const r=el.getBoundingClientRect();return r.width && (r.right>innerWidth+1||r.x< -1||r.top< -1||r.bottom>innerHeight+1)}).map(el=>el.textContent)`);
     assert.deepEqual(clipped,[],w+' '+id+' clipped '+clipped.join(','));
   };
@@ -73,6 +75,9 @@ async function run(site,w,h,mobile) {
     await tap('list-build');
     await wait("!!$('[data-k=review-build]')");
     await frame('build');
+    const layers=await read("[...$('[data-k=site]').options].map(o=>o.textContent)");
+    assert.ok(layers.includes('Land'));
+    assert.equal(layers.length,new Set(layers).size,'one open pad per layer');
     await verify('build','StructBuildInitiate',{structTypeId:14,operatingAmbit:'land',slot:0});
     await tap('group-3');
     await wait("!!$('[data-k=site]')");
@@ -96,6 +101,7 @@ async function run(site,w,h,mobile) {
       for (const cb of x.live.txL) cb(tx) })()`);
     await wait("document.body.innerText.includes('2 damage')");
     await frame('exchange');
+    assert.doesNotMatch(await read("$('.voyage').innerText"),/Layer unknown/i);
     await patch('f.home(false)');
     await tap('play-raid');
     await tap('chart');
@@ -104,6 +110,8 @@ async function run(site,w,h,mobile) {
     await tap('scan-2-89');
     await wait("!!$('[data-k=review-launch]')");
     await frame('raid');
+    assert.match(await read("$('.ho-summary').innerText"),/Vela/i);
+    assert.match(await read("$('.voyage').innerText"),/Rill/i);
     await verify('launch','FleetMove',{fleetId:'9-123',destinationLocationId:'2-89'});
     await patch('f.away()');
     await wait("!!$('.voyage[data-field=raid]')");

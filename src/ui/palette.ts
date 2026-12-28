@@ -1,5 +1,5 @@
 /* ⌘K — the command line. Type a screen, an id, a name, or a verb:
- *   build extractor · sail 2-7 · home · explore · send 5 to Janet-Reed · replicate raider
+ *   build extractor · sail Janet-Reed · home · explore · send 5 to Janet-Reed · replicate raider
  *   1-42 · 2-9 · janet · deck janet · forge attack · ops proofs · intel guild 0-5
  * Suggestions as you type; Enter runs the top one (or the highlighted), Tab completes. */
 import { mountCommsDock } from './comms/dock';
@@ -14,13 +14,15 @@ import { act, buildable, exploreConfirmed, reservedSlots } from '../game/actions
 import { replicants, type Role } from '../game/replicants';
 import { pow } from '../pow/pow';
 import { MSGS } from '../wallet/schema.gen';
-import { STRUCT_TYPES, AMBITS } from '../data/catalogue';
+import { displayName, worldName } from '../game/helionNames';
+import { formatPower } from '../core/util';
+import { STRUCT_TYPES, AMBITS, AMBIT_NAME } from '../data/catalogue';
 import { openVault } from './vault';
-import { opsDock } from './opsDock';
+import { openOps } from './orderNotices';
 import { isAddress } from '../wallet/keys';
 import { lcd } from '../chain/lcd';
 import { academy } from '../game/academy';
-import { GLOSSARY } from '../data/learn';
+import { GLOSSARY } from '../data/glossary';
 
 interface Cmd { line: string; what: string; group: string; run: () => void | Promise<void> }
 
@@ -60,7 +62,7 @@ export function togglePalette(navigate: (hash: string) => void) {
       // The grammar, said once: a command is a verb, then what it acts on.
       placesOnly ? h('div', null, 'Open another screen') : h('div', { class: 'pal-syntax' }, h('span', { class: 'c-player' }, 'verb'), ' + ', h('span', { class: 'c-secondary' }, 'details'), ' → ',
         h('code', null, h('span', { class: 'c-player' }, 'build'), ' ', h('span', { class: 'c-secondary' }, 'extractor')), ' · ',
-        h('code', null, h('span', { class: 'c-player' }, 'sail'), ' ', h('span', { class: 'c-secondary' }, '2-7')), ' · ',
+        h('code', null, h('span', { class: 'c-player' }, 'sail'), ' ', h('span', { class: 'c-secondary' }, 'Janet-Reed')), ' · ',
         h('code', null, h('span', { class: 'c-player' }, 'send'), ' ', h('span', { class: 'c-secondary' }, '5 to janet'))),
       h('span', null, h('kbd', null, '↑↓'), ' pick  ', h('kbd', null, 'Tab'), ' complete  ', h('kbd', null, '↵'), ' run  ', h('kbd', null, 'Esc'), ' close'))));
   document.body.appendChild(el);
@@ -140,7 +142,7 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
   const sail = (id?: string) => async () => {
     const p = me();
     if (id && id !== p.planetId) { (await import('./targets')).openTargets(nav, id, p.playerId); return; }
-    if (p.fleet?.status === 'away' && !(await confirmBox('Recall the fleet', `Bring ${p.name}’s fleet home from ${p.fleet.locationId}? A raid in progress is abandoned.`, 'Recall', 'enemy'))) return;
+    if (p.fleet?.status === 'away' && !(await confirmBox('Recall the fleet', `Bring ${displayName(p.name,'your commander')}’s fleet home from ${worldName(p.fleet.locationId,p)}? A raid in progress is abandoned.`, 'Recall', 'enemy'))) return;
     act.fleetMove(p, p.planetId);
   };
 
@@ -168,18 +170,22 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
 
   // Verbs.
   const V = (line: string, what: string, run: () => void | Promise<void>, group = 'Act') => out.push({ line, what, group, run });
-  if (!text || 'build'.startsWith(verb) && !arg) V('build', 'build <type> [ambit] — into your first free slot', () => nav('/command'));
+  if (!text || 'build'.startsWith(verb) && !arg) V('build', 'build <name> [layer] · first open site', () => nav('/command'));
   if (verb === 'build' && arg) {
     const ambit = AMBITS.find((a) => rest.includes(a));
     // The whole phrase names the type ("ore bunker", "bunker"); exact and prefix matches rank first.
     const phrase = rest.filter((w) => !AMBITS.includes(w as never)).join(' ');
     const rank = (n: string) => (n === phrase ? 0 : n.startsWith(phrase) ? 1 : n.split(' ').some((w) => w.startsWith(phrase)) ? 2 : 3);
-    const matches = STRUCT_TYPES.filter((x) => x.id !== 1 && x.type.toLowerCase().includes(phrase)).sort((a, b) => rank(a.type.toLowerCase()) - rank(b.type.toLowerCase()));
+    const score = (t: typeof STRUCT_TYPES[number]) => Math.min(...[t.type, t.defaultCosmeticName].map(label => {
+      const name = label.toLowerCase();
+      return name.includes(phrase) ? rank(name) : 4;
+    }));
+    const matches = STRUCT_TYPES.filter(t => t.id !== 1 && score(t) < 4).sort((a, b) => score(a) - score(b));
     for (const t of matches.slice(0, 6)) {
-      V(`build ${t.type.toLowerCase()}${ambit ? ' ' + ambit : ''}`, `${t.category} · ⚡${t.buildCharge} · proof range ${t.buildDifficulty}`, () => {
+      V(`build ${t.defaultCosmeticName}${ambit ? ' ' + ambit : ''}`, `${t.type} · ⚡${t.buildCharge} · ${formatPower(t.buildDraw)}`, () => {
         const p = me();
         const owned = [...p.structs.values()].filter((x) => x.typeId === t.id && !x.destroyed).length;
-        if (t.buildLimit && owned >= t.buildLimit) throw new Error(`Build limit reached: ${t.buildLimit} ${t.type} per player`);
+        if (t.buildLimit && owned >= t.buildLimit) throw new Error(`Build limit reached: ${t.buildLimit} ${t.defaultCosmeticName} per player`);
         const holder = (t.category === 'planet' ? p.planet?.Planet : p.fleet) as unknown as Record<string, string[] | string> | undefined;
         if (!holder) throw new Error(`No ${t.category} to build on`);
         for (const a of ambit ? [ambit] : AMBITS) {
@@ -187,9 +193,9 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
           const slots = (holder[a] as string[]) || [];
           const n = Math.max(Number(holder[a + 'Slots'] || 0), slots.length);
           const held = reservedSlots(p.playerId);
-          for (let i = 0; i < n; i++) if (!slots[i] && !held.has(`${t.category}:${a}:${i}`)) { act.build(p, t, a, i); toast(`${t.type} queued · ${a} ${i + 1}`, 'player'); return; }
+          for (let i = 0; i < n; i++) if (!slots[i] && !held.has(`${t.category}:${a}:${i}`)) { act.build(p, t, a, i); toast(`${t.defaultCosmeticName} ordered · ${AMBIT_NAME[a]}`, 'player'); return; }
         }
-        throw new Error(`No free slot for a ${t.type}`);
+        throw new Error(`No room for ${t.defaultCosmeticName}`);
       });
     }
   }
@@ -199,7 +205,7 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
   if (verb === 'home') V('home', 'Fleet returns home', sail());
   if ((verb === 'sail' || verb === 'raid' || verb === 'go') && arg) {
     if (/^2-\d+$/.test(arg)) V(`sail ${arg}`, 'Review fleet move', sail(arg));
-    for (const p of playerByQuery(arg)) if (p.planetId) V(`sail ${p.name}`, `Review fleet move to ${p.planetId}`, sail(p.planetId));
+    for (const p of playerByQuery(arg)) if (p.planetId) V(`sail ${p.name}`, `Review fleet move to ${worldName(p.planetId,undefined,p.id)}`, sail(p.planetId));
   }
   if (verb === 'send' && rest.length >= 2) {
     // Exact units, no float: "2.5", "2.5alpha", "300000ualpha". Never sent without a confirm.
@@ -229,7 +235,7 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
   if ((verb === 'pow' || verb === 'hash')) V(pow.settings.enabled ? 'pow pause' : 'pow resume', pow.settings.enabled ? 'Pause the hashers' : 'Resume hashing', () => pow.save({ enabled: !pow.settings.enabled }), 'Engine');
   if (verb === 'lock') V('lock', 'Lock the vault now', () => wallet.lock(), 'Vault');
   if (('vault'.startsWith(verb) || 'unlock'.startsWith(verb) || 'wallet'.startsWith(verb)) && verb) V('vault', 'Open the vault', () => openVault(), 'Vault');
-  if ('queue'.startsWith(verb) && verb && verb.length > 1) V('queue', 'Open the ops dock', () => opsDock().open('queue'), 'Vault');
+  if ('queue'.startsWith(verb) && verb && verb.length > 1) V('queue', 'Open the ops dock', () => openOps('queue'), 'Vault');
   if ((verb === 'deck' || verb === 'watch' || verb === 'visit') && arg) for (const p of playerByQuery(arg)) V(`visit ${p.name}`, `Visit ${p.name}’s base (look only)`, go('/command/' + p.id), 'Go to');
   if (verb === 'forge') for (const n of Object.keys(MSGS).filter((m) => !arg || m.toLowerCase().includes(arg.replace(/\s+/g, ''))).slice(0, 12)) V(`forge ${n.replace(/^Msg/, '')}`, MSGS[n].doc.slice(0, 80) || 'Hand-craft this message', go('/forge/' + n), 'Forge');
 
@@ -238,13 +244,13 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
 
   // Names: any commander in the galaxy.
   if (text.length >= 2 && !id && !['build', 'send', 'sail', 'forge', 'deck', 'watch', 'visit', 'raid', 'go'].includes(verb)) {
-    for (const p of playerByQuery(text)) out.push({ line: p.name, what: `${p.id} · ${store.guildName((p as { guildId?: string }).guildId || '')}`, group: 'Commanders', run: go('/player/' + p.id) });
+    for (const p of playerByQuery(text)) out.push({ line: p.name, what: [displayName(store.guildName(p.guildId),'Unnamed guild'),p.planetId && worldName(p.planetId,undefined,p.id)].filter(Boolean).join(' · '), group: 'Commanders', run: go('/player/' + p.id) });
   }
   // A game word: what it means, right here (Enter opens the glossary on it).
   if (text.length >= 3) for (const t of GLOSSARY) if (t.word.toLowerCase().includes(lower) || t.key === lower)
     out.push({ line: t.word, what: t.short.length > 90 ? t.short.slice(0, 88) + '…' : t.short, group: 'What does it mean?', run: go('/academy/glossary/' + encodeURIComponent(t.word.replace(/\s*\(.*$/, '').replace(/\s*\/.*$/, ''))) });
   for (const [w, ev, what] of [['manual', 'structs:help', 'Field manual'], ['tips', 'structs:help', 'Field manual and keys'], ['expert', 'structs:expert', 'Expert mode on/off: technical details'], ['settings', 'structs:settings', 'Sound, graphics, motion, text size, alerts'], ['mute', 'structs:mute', 'Toggle sound']] as const)
     if (w.startsWith(lower) && lower.length > 1) out.push({ line: w, what, group: 'Client', run: () => { window.dispatchEvent(new Event(ev)); } });
-  if ('help'.startsWith(lower) && lower) out.push({ line: 'help', what: 'build <type> · sail <planet|name> · home · explore · send <n> to <name> · replicate <role> · rally <planet> · visit <name> · forge <msg> · lock', group: 'Help', run: () => toast('Try: build extractor · sail 2-7 · send 5 to janet · replicate raider · forge attack', 'player', 7000) });
+  if ('help'.startsWith(lower) && lower) out.push({ line: 'help', what: 'build <type> · sail <planet|name> · home · explore · send <n> to <name> · replicate <role> · rally <planet> · visit <name> · forge <msg> · lock', group: 'Help', run: () => void toast('Try build extractor · sail Janet-Reed · send 5 to janet · replicate raider · forge attack', 'player', 7000) });
   return out;
 }

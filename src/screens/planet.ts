@@ -10,6 +10,9 @@ import { face, head, pill, tip, vital } from '../ui/dcbase';
 import type { Engine, Screen } from '../core/engine';
 import { copyText, h, hideTooltip, portrait, showTooltip, toast } from '../core/dom';
 import { empire, type PlayerState } from '../game/empire';
+import { callsign } from '../game/callsign';
+import { chartName, displayName, orderProblem, pilotName, reportText, worldName } from '../game/helionNames';
+import { orderLabel } from '../game/orderLabel';
 import { act, buildable, formatDraw, reservedSlots, verbsFor } from '../game/actions';
 import { wallet } from '../wallet/wallet';
 import { txq, type TxJob } from '../wallet/queue';
@@ -18,7 +21,7 @@ import { openChannel } from '../ui/channel';
 import { audio } from '../core/audio';
 import { currentRoute, setPageMeta } from '../core/nav';
 import { ago, blocksToDuration, clamp, damp, easeInOutCubic, formatAlpha, formatInt, formatPower, hash32, idIndex } from '../core/util';
-import { firstLegal, raidRange, timedBits } from '../pow/work';
+import { firstLegal, raidRange } from '../pow/work';
 import { stepText } from '../game/steps';
 import { lcd, num, big, statusText, type Grid, type PlanetAttributes, type ProductionView, type ProductionWindow, type RawFleet, type RawPlanet, type RawPlayer, type StructFull } from '../chain/lcd';
 import { structsByIds } from '../chain/reader';
@@ -53,6 +56,14 @@ interface PlanetData {
   /** The daily step of each extractor and refinery standing here. */
   steps: { window: ProductionWindow; production: ProductionView }[];
 }
+
+function mapName(p: RawPlanet, owner?: RawPlayer | null) {
+  const pilot = displayName(owner?.name, pilotName(p.owner, ''));
+  const suffix = p.status === 'active' || p.status === '0' ? '’s world' : '’s former world';
+  return displayName(p.name, chartName(p.id) || (pilot ? pilot + suffix : p.owner ? 'Uncharted world' : 'Unclaimed world'));
+}
+
+const site = (x: Slot) => `${AMBIT_NAME[x.ambit]} · ${x.where === 'planet' ? 'Planet' : 'Fleet'}`;
 
 function xFor(side: SideV, slot: number, command: boolean, column: 'fleet' | 'planet') {
   if (side === 'player') {
@@ -98,7 +109,7 @@ class MapUnit extends UnitView {
 /** A queued order's state in a word or two, for the marker over its struct. */
 function pendText(j: TxJob): string {
   if (j.status === 'pending') return 'landing';
-  if (j.status === 'signing') return 'signing';
+  if (j.status === 'signing') return 'sending';
   const m = /charging (\d+)\/(\d+)/.exec(j.waitReason || '');
   if (m) return `⚡${m[1]}/${m[2]}`;
   return j.waitReason === 'wallet locked' ? 'locked' : 'queued';
@@ -213,10 +224,10 @@ export class PlanetScreen implements Screen {
     // While the chain answers: the dossier's outline with a scan sweeping it, and a receiving pill
     // (dc-polish.css), never a bare line of text on empty sky.
     const bars = () => h('span', { class: 'dcp-bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'));
-    const loading = h('div', { class: 'planet-loading', role: 'status', 'aria-label': 'Reading this world from the chain' },
+    const loading = h('div', { class: 'planet-loading', role: 'status', 'aria-label': 'Scanning this world' },
       h('div', { class: 'planet-skel panel player dcp-sweep', 'aria-hidden': 'true' },
         h('i', { class: 'sk-title' }), h('i', { class: 'sk-bar' }), h('div', { class: 'sk-grid' }, h('i'), h('i'), h('i'), h('i')), h('i', { class: 'sk-bar' }), h('i', { class: 'sk-bar short' })),
-      h('span', { class: 'dcp-rx planet-rx', title: 'Reading this world from the chain' }, h('span', { class: 'dcp-dish', 'aria-hidden': 'true', html: icon('planet', 16) }), bars(), 'Receiving'));
+      h('span', { class: 'dcp-rx planet-rx', title: 'Scanning this world' }, h('span', { class: 'dcp-dish', 'aria-hidden': 'true', html: icon('planet', 16) }), bars(), 'Receiving'));
     this.root.appendChild(loading);
     try {
       let id = params.id || '';
@@ -232,15 +243,13 @@ export class PlanetScreen implements Screen {
       }
       this.planetId = id;
       await this.load(token);
-    } catch (e) {
+    } catch {
       if (token !== this.loadToken) return;
       loading.remove();
-      // No signal: the dish, two words and the way on; the testnet's own words are in the title.
-      const why = 'Could not read ' + (params.id || params.player) + ' from the testnet: ' + String((e as Error).message || e);
-      const panel = h('div', { class: 'planet-error panel enemy', role: 'alert' }, h('div', { class: 'panel-body col', title: why },
+      const panel = h('div', { class: 'planet-error panel enemy', role: 'alert' }, h('div', { class: 'panel-body col' },
         h('span', { class: 'dcp-dish big', 'aria-hidden': 'true', html: icon('planet', 34) }),
         h('div', { class: 't-display c-enemy' }, 'No signal'),
-        h('div', { class: 't-body c-hint' }, 'The testnet didn’t answer.'),
+        h('div', { class: 't-body c-hint' }, 'We lost contact with this world.'),
         h('div', { class: 'row' },
           h('button', { class: 'btn', onclick: () => this.navigate('/galaxy') }, h('span', { html: icon('back', 16) }), 'Galaxy'),
           h('button', { class: 'btn solid', onclick: () => { audio.play('select'); panel.remove(); void this.start(params, ++this.loadToken); } }, h('span', { html: icon('refresh', 16) }), 'Try again'))));
@@ -338,8 +347,8 @@ export class PlanetScreen implements Screen {
     ]);
     // The page is named after the world and its commander (search results, link previews, the tab).
     if (/^\/(planet|player)\//.test(currentRoute())) {
-      const ownerName = ownerId ? (store.players.get(ownerId)?.name || ownerId) : null;
-      setPageMeta({ title: ownerName ? `${ownerName} · ${this.planetId}` : `Planet ${this.planetId}`, description: `${ownerName ? `${ownerName}’s world ${this.planetId}` : `Planet ${this.planetId}`} on the Structs testnet: the planet map in 3D, structs, guards, raiders, ore, shield and the commander’s dossier.` });
+      const title = mapName(planet, ownerFull?.Player);
+      setPageMeta({ title, description: `Scout ${title}. Inspect the fleet, defenses and ore reserves, or watch the latest battle.` });
     }
     // Queue head first: the fleet with nothing ahead of it raids; the rest wait.
     const raiders = [...store.fleets.values()].filter((f) => f.locationId === this.planetId && f.owner !== ownerId && f.status === 'away')
@@ -556,7 +565,8 @@ export class PlanetScreen implements Screen {
       u.online = !!a.isOnline;
       u.building = !a.isBuilt;
       if (a.isDestroyed && !u.destroyed) { u.destroyed = true; u.mesh.visible = false; u.ring.visible = false; u.tag.remove(); }
-      void st;
+      u.tag.setAttribute('role', 'img');
+      u.tag.setAttribute('aria-label', `${this.typeName(id)} · ${AMBIT_NAME[u.ambit]} · ${this.pilot(s.Struct.owner)} · ${statusText(st)} · ${num(a.health)} HP`);
       for (const def of s.structDefenders || []) if (d.structs.has(def)) pairs.push({ from: def, to: id });
     }
     view.setTethers(pairs);
@@ -578,7 +588,7 @@ export class PlanetScreen implements Screen {
         if (involved) {
           if (this.intentJob && txq.jobs.find((j) => j.id === this.intentJob)?.msgs.some((m) => m.value.operatingStructId === det.attackerStructId)) { view.clearIntent(); this.intentJob = null; }
           view.playChainAttack(det);
-          this.addLog(`${det.attackerStructType} ${det.attackerStructId} opened fire`, 'enemy', live.height);
+          this.addLog(`${this.typeName(det.attackerStructId, det.attackerStructType)} opened fire`, 'enemy', live.height);
           if (!this.attackReload) { this.attackReload = true; this.later(6000, () => { this.attackReload = false; void this.load(this.loadToken, true); }); }
         }
       } else if (e.type === 'EventStructAttribute') {
@@ -625,8 +635,8 @@ export class PlanetScreen implements Screen {
     this.root.appendChild(h('div', { class: 'planet-error panel player' }, h('div', { class: 'panel-body row', style: 'align-items:flex-start' },
       portrait(p.pfpClientRenderAttributes, 'player', p.id),
       h('div', { class: 'col' },
-        h('div', { class: 't-display c-player' }, p.name || p.id),
-        h('div', { class: 't-body c-hint', title: 'Their last world may be spent. A new one comes from planet-explore.' }, 'No planet right now.', h('span', { class: 'x-only' }, ' A new one comes from ', h('code', null, 'planet-explore'), '.')),
+        h('div', { class: 't-display c-player' }, displayName(p.name, pilotName(p.id))),
+        h('div', { class: 't-body c-hint' }, 'This commander has no current homeworld.'),
         pill('back', 'Galaxy', 'Back to the galaxy', () => this.navigate('/galaxy'), 'btn')))));
   }
 
@@ -646,21 +656,14 @@ export class PlanetScreen implements Screen {
     const raidStart = num(a.blockStartRaid);
     const height = this.height;
     const owner = d.owner;
-    const guild = owner ? store.guildName(owner.guildId) : '—';
+    const world = mapName(p, owner);
+    const guild = owner ? displayName(store.guildName(owner.guildId), 'Unnamed guild') : '—';
     // A spent world's former owner has moved on: their fleet is not "away", it is elsewhere for good.
     const fleetAway = !spent && d.fleet && d.fleet.locationId !== this.planetId;
     const newHome = spent && owner?.planetId && owner.planetId !== this.planetId ? owner.planetId : null;
 
-    const progress = (since: number) => (height ? `${blocksToDuration(height - since)} ago` : `block #${formatInt(since)}`);
-    /* A timed puzzle as a vital: how long until it opens, ✓ once it has; Expert, what it asks for now. */
-    const clock = (ico: string, label: string, hint: string, since: number, range: number, tone: string) => {
-      if (!height) return vital(ico, 'since ' + progress(since), label, hint, tone + ' dcb-clock');
-      const opens = firstLegal(since, range), wait = opens - height, bits = timedBits(since, height + 1, range);
-      const readout = opens ? (wait > 0 ? `opens in ${blocksToDuration(wait)} · #${opens}` : `open · ${bits} bits`) : 'shut';
-      return vital(ico, h('span', null, h('span', { class: 'x-only' }, readout), h('span', { class: 's-only' }, !opens ? '—' : wait > 0 ? blocksToDuration(wait) : '✓')),
-        `${label}: ${!opens ? 'shut' : wait > 0 ? `opens in ${blocksToDuration(wait)}` : 'open'}`,
-        `${hint} ${readout[0].toUpperCase() + readout.slice(1)}. It opens asking for 31 zero bits, then falls to 4 at ${formatInt(range)} blocks old. Started ${progress(since)}, block #${formatInt(since)}.`, tone + ' dcb-clock');
-    };
+    const opens = raidStart && firstLegal(raidStart, raidRange(shield));
+    const wait = !height ? '…' : !opens ? 'Closed' : opens > height ? blocksToDuration(opens - height) : 'Open';
     /* A rig's daily steps: 2/3 ✓ (done today), 1/3 … (being solved), 1/3 ▸ (waiting to be switched on). */
     const rig = (kind: 1 | 2, ico: string, label: string, hint: string) => {
       const v = d.steps.find((x) => x.production.kind === kind);
@@ -673,23 +676,23 @@ export class PlanetScreen implements Screen {
     const wasOpen = this.els.left ? !this.els.left.classList.contains('collapsed') : false;
     const left = h('div', { class: 'planet-left panel ' + (d.raiders.length ? 'enemy' : 'player') + (window.innerWidth <= 760 && !wasOpen ? ' collapsed' : '') },
       h('div', { class: 'panel-head dcb-head', title: 'Dossier', onclick: () => { if (window.innerWidth > 760) return; left.classList.toggle('collapsed'); audio.play('select'); this.fit(); } },
-        h('span', { class: 'dcb-head-t' }, h('span', { class: 'dcb-ico', html: icon('planet', 18) }), h('span', { class: 't-label' }, p.id, p.name ? h('span', { class: 'dcb-strip-name' }, ' · ' + p.name) : null)),
+        h('span', { class: 'dcb-head-t' }, h('span', { class: 'dcb-ico', html: icon('planet', 18) }), h('span', { class: 't-label' }, 'Planet', h('span', { class: 'dcb-strip-name' }, ' · ' + world))),
         h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'chip ' + (spent ? 'warn' : d.raiders.length ? 'enemy' : 'player') }, spent ? 'Spent' : d.raiders.length ? 'Under raid' : 'Active'), h('span', { class: 'fold-ind t-label', 'aria-label': 'Dossier' }))),
       h('div', { class: 'panel-body col' },
-        h('div', { class: 't-display ' + (spent ? 'c-warn' : 'c-player'), style: 'overflow:hidden; text-overflow:ellipsis; white-space:nowrap' }, p.name || (owner ? (owner.name || owner.id) + (spent ? '’s former world' : '’s world') : 'Unclaimed world')),
+        h('div', { class: 't-display ' + (spent ? 'c-warn' : 'c-player'), style: 'overflow:hidden; text-overflow:ellipsis; white-space:nowrap', title: world }, world),
         spent ? tip(h('div', { class: 't-tiny c-warn', tabindex: 0 }, 'Spent: its ore ran out.'), 'Spent: its ore ran out', 'The world and every struct on it went with it.', 'neutral') : null,
-        newHome ? pill('base', `Home ${newHome} ▸`, 'Their current home', () => this.navigate('/planet/' + newHome)) : null,
+        newHome ? pill('base', `Visit ${worldName(newHome, undefined, owner?.id)} ▸`, 'Their current home', () => this.navigate('/planet/' + newHome)) : null,
         // The world's ore as cells: what is left to mine, out of what it started with.
         vital('mine', `${ore}/${maxOre}`, 'Unmined ore', ore <= 1 && !spent ? 'Nearly mined out. The structs here stay until their commander explores a new planet.' : 'Each mining run (three daily steps) lifts one ore into the commander’s hold, where raiders can take it.',
           'dcb-ore ' + (ore <= 1 && !spent ? 'c-warn hot' : 'c-neutral'), h('span', { class: 'ore-cells' }, Array.from({ length: Math.max(maxOre, 1) }, (_, i) => h('i', { class: i < ore ? 'on' : '' })))),
         h('div', { class: 'dcb-vitals dossier-kv' },
-          vital('shield', formatInt(shield), 'Shield', 'Base 25 plus every defensive struct online. The higher it is, the harder the raid puzzle.', 'c-secondary'),
+          vital('shield', formatInt(shield), 'Shield', 'Base 25 plus every defensive struct online. Stronger shields slow down raiders.', 'c-secondary'),
           vital('target', String(cannons), 'Defense cannons', 'Planetary cannons that fire back at raiders.', cannons ? 'c-player' : 'dim'),
           vital('air', interceptors ? `${interceptors} · ${num(a.lowOrbitBallisticsInterceptorNetworkSuccessRateNumerator)}/${num(a.lowOrbitBallisticsInterceptorNetworkSuccessRateDenominator) || 1}` : '0', 'Interceptors', 'Low-orbit ballistic interceptors: how many, and their success rate.', 'x-only'),
-          vital('build', `${used}/16`, 'Slots used', 'Planetary slots built on, of 16.'),
+          vital('build', `${used}/16`, 'Sites used', 'Each world has 16 building sites.'),
           rig(1, 'mine', 'Mining', 'Three daily steps lift one ore into the hold.'),
           rig(2, 'alpha', 'Refining', 'Six daily steps turn one ore into alpha.'),
-          raidStart ? clock('battle', 'Raid clock', 'The raider’s puzzle: when it is solved, the raid takes the ore.', raidStart, raidRange(shield), 'c-enemy') : vital('battle', '—', 'Raid clock: not raidable', 'No raid is under way here.', 'dim'),
+          raidStart ? vital('battle', wait, 'Raid window: ' + wait, 'Once the window opens, the raider can finish the raid and steal ore.' + (height ? ` Started ${blocksToDuration(height - raidStart)} ago.` : ''), 'c-enemy dcb-clock') : vital('battle', '—', 'Raid window: quiet', 'No raid is under way here.', 'dim'),
         ),
         h('div', { class: 'divider' }),
         owner ? this.commanderBlock(owner, guild, !!fleetAway) : h('div', { class: 't-body c-hint' }, 'No commander holds this world.'),
@@ -708,7 +711,7 @@ export class PlanetScreen implements Screen {
 
     const raiderRows = d.raiders.map((r, i) => h('div', { class: 'raider-row' + (i === 0 ? ' shown' : '') },
       h('button', { class: 'linkish ' + (empire.commands(r.owner) ? 'c-player' : 'c-enemy'), title: i === 0 ? 'On the map' : 'Show this raider on the map', onclick: () => { if (i === 0) return; this.raiderId = r.id; void this.load(++this.loadToken); } },
-        (i === 0 ? '▸ ' : '') + store.playerName(r.owner)),
+        (i === 0 ? '▸ ' : '') + pilotName(r.owner)),
       h('span', { class: 'dcb-ico c-hint', title: r.locationListForward ? 'Queued behind the head of the raid' : 'Raiding: at the head of the queue', html: icon(r.locationListForward ? 'queue' : 'battle', 16) }),
       pill('planet', '', 'Their world', () => this.navigate('/player/' + r.owner), 'btn ghost mini')));
     this.els.log = h('div', { class: 'feed scroll' });
@@ -727,19 +730,19 @@ export class PlanetScreen implements Screen {
       empire.commander?.fleet?.locationId === p.id
         ? pill('back', 'Homeworld', 'Return to your base controls', () => this.navigate('/command'))
         : pill('back', 'Galaxy', 'Back to the galaxy', () => this.navigate('/galaxy/' + this.planetId)),
-      h('span', { class: 't-label c-hint dcb-crumb', title: `Map of ${p.id}` }, h('span', { class: 'dcb-ico', html: icon('planet', 16) }), p.id),
-      pill('refresh', '', 'Refresh: read it again from the chain', () => { audio.play('select'); void this.load(this.loadToken).then(() => toast('Re-read from the chain', 'player', 1200)); }));
+      h('span', { class: 't-label c-hint dcb-crumb', title: `Map of ${world}` }, h('span', { class: 'dcb-ico', html: icon('planet', 16) }), h('span', { style: 'max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, world)),
+      pill('refresh', '', 'Refresh the map', () => { audio.play('select'); void this.load(this.loadToken).then(() => toast('Map updated', 'player', 1200)); }));
     this.root.appendChild(crumbs);
     // Column captions over the map: an icon and a word each.
     const cols = h('div', { class: 'planet-columns t-label' });
     this.root.appendChild(cols);
     this.els.cols = cols;
     const caption = (ico: string, cls: string, x: string, y: string, ...text: (string | Node)[]) => h('span', { class: 'colcap dcb-cap ' + cls, 'data-x': x, 'data-y': y }, h('span', { class: 'dcb-ico', html: icon(ico, 14) }), ...text);
-    if (fleetAway) cols.appendChild(caption('ship', 'c-warn', '-8', '11.8', `Away · ${d.fleet!.locationId}`));
+    if (fleetAway) cols.appendChild(caption('ship', 'c-warn', '-8', '11.8', `Away · ${worldName(d.fleet!.locationId)}`));
     cols.appendChild(caption('planet', 'c-hint', '-22', '11.8', 'Planet'));
     if (!spent) cols.appendChild(caption('shield', this.flip ? 'c-enemy' : 'c-player', '-22', '-11.9', `Shield ${formatInt(shield)}`));
     if (!fleetAway) cols.appendChild(caption('ship', 'c-hint', '-8', '11.8', spent ? 'No fleet' : 'Fleet'));
-    cols.appendChild(caption(d.raiders.length ? 'battle' : 'explore', d.raiders.length ? (this.flip ? 'c-player' : 'c-enemy') : 'c-hint', '9', '11.8', d.raiders.length ? store.playerName(d.raiders[0].owner) : 'Orbit clear'));
+    cols.appendChild(caption(d.raiders.length ? 'battle' : 'explore', d.raiders.length ? (this.flip ? 'c-player' : 'c-enemy') : 'c-hint', '9', '11.8', d.raiders.length ? pilotName(d.raiders[0].owner) : 'Orbit clear'));
     this.renderCard();
   }
 
@@ -759,8 +762,8 @@ export class PlanetScreen implements Screen {
     const d = this.data!;
     const home = d.fleet && d.fleet.locationId === this.planetId ? d.fleet : null;
     const raider = d.raiders[0] || null;
-    const ownerName = d.owner ? (d.owner.name || d.owner.id) : 'the defender';
-    const raiderName = raider ? store.playerName(raider.owner) : '';
+    const ownerName = displayName(d.owner?.name, pilotName(d.planet.owner, 'the defender'));
+    const raiderName = raider ? pilotName(raider.owner) : '';
     const go = (units: ReturnType<typeof unitsFromChainFleet>['units'], title: string) => {
       const err = validate(units);
       if (err) { toast('Cannot simulate: ' + err, 'warn'); return; }
@@ -770,8 +773,8 @@ export class PlanetScreen implements Screen {
     const homeU = home ? unitsFromChainFleet(this.fleetInput(home), 'player') : null;
     const raidU = raider ? unitsFromChainFleet(this.fleetInput(raider), 'computer') : null;
     if (homeU && raidU && !homeU.problem && !raidU.problem) return [
-      { word: 'Defend', bar: 'Practice defence', title: 'Fly the defence', cls: '', run: () => go([...homeU.units, ...raidU.units], `Defend ${this.planetId} as ${ownerName}`) },
-      { word: 'Raid', bar: 'Practice raid', title: 'Fly the raid', cls: 'danger', run: () => go([...mirrorUnits(raidU.units, 'player'), ...mirrorUnits(homeU.units, 'computer')], `Raid ${this.planetId} as ${raiderName}`) }];
+      { word: 'Defend', bar: 'Practice defence', title: 'Fly the defence', cls: '', run: () => go([...homeU.units, ...raidU.units], `Defend ${mapName(d.planet, d.owner)} as ${ownerName}`) },
+      { word: 'Raid', bar: 'Practice raid', title: 'Fly the raid', cls: 'danger', run: () => go([...mirrorUnits(raidU.units, 'player'), ...mirrorUnits(homeU.units, 'computer')], `Raid ${mapName(d.planet, d.owner)} as ${raiderName}`) }];
     if (homeU && !homeU.problem) return [{ word: 'Copy', bar: 'Fight a copy', title: 'Fight a copy of it', cls: '', run: () => go([...homeU.units, ...mirrorUnits(homeU.units, 'computer')], `${ownerName}’s fleet vs its mirror`) }];
     if (raidU && !raidU.problem) return [{ word: 'Copy', bar: 'Fight a copy', title: 'Fight a copy of it', cls: 'danger', run: () => go([...mirrorUnits(raidU.units, 'player'), ...mirrorUnits(raidU.units, 'computer')], `${raiderName}’s fleet vs its mirror`) }];
     return [];
@@ -801,7 +804,7 @@ export class PlanetScreen implements Screen {
       if (log && log.querySelector('.log-empty') && owner) {
         const mine = recs.filter((r) => r.attack.attackerPlayerId === owner || (r.attack.eventAttackShotDetail || []).some((s) => s.targetPlayerId === owner)).slice(0, 4).reverse();
         for (const r of mine) {
-          const s = summarize(r.attack, (id) => store.playerName(id));
+          const s = summarize(r.attack, (id) => pilotName(id));
           this.addLog(`${s.title}: ${s.result}`, r.attack.attackerPlayerId === owner ? 'player' : 'enemy', r.height, r.hash);
         }
       }
@@ -810,9 +813,9 @@ export class PlanetScreen implements Screen {
       const at = Date.parse(hit.time);
       const keep = this.dossierScroll;
       this.dossierScroll = 0;
-      const when = Number.isFinite(at) ? ago(Date.now() - at) + ' ago' : 'at block #' + hit.height;
+      const when = Number.isFinite(at) ? ago(Date.now() - at) + ' ago' : 'Replay';
       kv.append(h('button', { class: 'dcb-vital wide c-enemy dcb-fight', title: 'Last fight: the newest attack by or on this world’s owner, replayed in the combat theatre', 'aria-label': `Watch the last fight, ${when}`, onclick: () => { audio.play('select'); this.navigate('/combat/' + hit.hash + '/e'); } },
-        h('span', { class: 'dcb-ico', html: icon('replay', 20) }), h('b', { class: 'dcb-n' }, Number.isFinite(at) ? when : '#' + hit.height), h('span', { class: 'grow' }), face('a')));
+        h('span', { class: 'dcb-ico', html: icon('replay', 20) }), h('b', { class: 'dcb-n' }, when), h('span', { class: 'grow' }), face('a')));
       kv.append(h('button', { class: 'btn bs-predict', title: 'Predict the first volley from this recorded attack',
         onclick: () => this.navigate('/combat/' + hit.hash + '/call/' + (hit.evt ?? 0)) },
         h('span', { html: icon('battle', 16) }), 'Turning Point'));
@@ -843,19 +846,19 @@ export class PlanetScreen implements Screen {
       h('div', { class: 'row', style: 'align-items:center' },
         portrait(owner.pfpClientRenderAttributes, 'player', owner.id),
         h('div', { class: 'col grow', style: 'gap:4px; min-width:0' },
-          h('div', { class: 't-label-lg c-player', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, owner.name || 'Commander'),
-          h('div', { class: 'row wrap dcb-idrow' }, h('span', { class: 't-tiny c-hint x-only' }, owner.id), h('span', { class: 'dcb-guild', title: 'Their guild (team)' }, h('span', { class: 'dcb-ico', html: icon('team', 16) }), guild)),
+          h('div', { class: 't-label-lg c-player', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, displayName(owner.name, pilotName(owner.id, 'Commander'))),
+          h('div', { class: 'row wrap dcb-idrow' }, h('span', { class: 'dcb-guild', title: 'Their guild (team)' }, h('span', { class: 'dcb-ico', html: icon('team', 16) }), guild)),
           // Two lamps: the grid (lit = online) and the fleet (home, or away).
           h('div', { class: 'row dcb-lamps' },
-            vital('power', online ? '' : 'Off', online ? 'Grid online' : 'Grid offline', 'Load ≤ capacity means online.', 'lamp ' + (online ? 'c-player' : 'c-enemy hot')),
+            vital('power', online ? '' : 'Off', online ? 'Grid online' : 'Grid offline', 'The grid shuts down when demand exceeds available power.', 'lamp ' + (online ? 'c-player' : 'c-enemy hot')),
             vital('ship', fleetAway ? 'Away' : '', fleetAway ? 'Fleet away' : 'Fleet home', fleetAway ? 'Out of orbit, so it isn’t defending this world.' : 'On station, guarding this world.', 'lamp ' + (fleetAway ? 'c-warn' : 'c-player'))))),
       h('div', { class: 'dcb-vitals' },
-        vital('charge', charge, 'Charge', 'Blocks since this commander’s last action. Builds need 8, attacks 3–5.', 'wide c-player', bar),
+        vital('charge', charge, 'Charge', 'Charge recovers over time. Builds need 8, attacks 3–5.', 'wide c-player', bar),
         vital('power', `${formatPower(load.toString())} / ${formatPower((cap + big(g.connectionCapacity)).toString())}`, 'Power', 'Load / capacity, their substation’s share included.', 'wide'),
         vital('ore', String(storedOre), 'Ore in hold', storedOre ? 'Stealable: raiders can take ore until it is refined.' : 'Nothing to steal.', 'wide ' + (storedOre ? 'c-warn hot' : '')),
         vital('alpha', formatAlpha(this.data!.alpha), 'Alpha Matter', 'Refined alpha. Raiders can’t take it.', 'wide c-player')),
-      h('div', { class: 'row x-only', style: 'gap:6px' },
-        h('button', { class: 'btn ghost grow', title: 'Copy address', onclick: () => copyText(owner.primaryAddress, 'Address copied', 1200) }, owner.primaryAddress.slice(0, 12) + '…' + owner.primaryAddress.slice(-5))),
+      owner.primaryAddress ? h('div', { class: 'row x-only', style: 'gap:6px' },
+        h('button', { class: 'btn ghost grow', title: 'Copy address', onclick: () => copyText(owner.primaryAddress, 'Address copied', 1200) }, owner.primaryAddress.slice(0, 12) + '…' + owner.primaryAddress.slice(-5))) : null,
       h('div', { class: 'dcb-quick' },
         pin,
         pill('chat', 'Chat', 'This planet’s chat room', () => { audio.play('select'); void openChannel(this.data!.planet.id); }),
@@ -876,7 +879,7 @@ export class PlanetScreen implements Screen {
     this.els.charge.textContent = formatInt(charge);
     this.els.charge.closest('.dcb-vital')?.setAttribute('aria-label', `Charge ${formatInt(charge)}`);
     (this.els.chargeBar.firstChild as HTMLElement).style.width = clamp(charge / 30, 0, 1) * 100 + '%';
-    this.els.chargeBar.title = `Charge ${formatInt(charge)} blocks = current block − last action. Builds need 8, attacks 3–5.`;
+    this.els.chargeBar.title = `Charge ${formatInt(charge)} · Builds need 8, attacks 3–5.`;
   }
 
   /** `hash`: an attack transaction; the row then opens it in the combat theatre. */
@@ -885,7 +888,7 @@ export class PlanetScreen implements Screen {
     if (!log) return;
     log.querySelector('.log-empty')?.remove();
     const cls = tone === 'player' ? 'c-player' : tone === 'enemy' ? 'c-enemy' : tone === 'neutral' ? 'c-neutral' : 'c-hint';
-    const row = h('div', { class: 'feed-row', style: hash ? '' : 'cursor:default', title: hash ? 'Watch it in the combat theatre' : '' }, h('span', { class: 'when num' }, '#' + (height % 100000)), h('span', { class: 'what ' + cls }, text));
+    const row = h('div', { class: 'feed-row', style: hash ? '' : 'cursor:default', title: hash ? 'Watch it in the combat theatre' : '' }, h('span', { class: 'when num' }, height && this.height >= height ? blocksToDuration(this.height - height) : '—'), h('span', { class: 'what ' + cls }, reportText(text)));
     if (hash) row.addEventListener('click', () => { audio.play('select'); this.navigate('/combat/' + hash); });
     log.prepend(row);
     while (log.children.length > 60) log.lastElementChild?.remove();
@@ -901,8 +904,8 @@ export class PlanetScreen implements Screen {
     const { guard, aim, threats, flag } = read();
     if (!guard && !aim) return null;
     const pick = (arm: Arm, name: string, glyph: string, cost: number) => {
-      const hull = typeOf(f.structs.get(arm.struct)!.Struct.type);
-      return h('button', { class: 'btn station-pick ' + arm.kind, title: hull.type + ' · ' + arm.struct + ' · select a target on the map',
+      const hull = this.typeName(arm.struct);
+      return h('button', { class: 'btn station-pick ' + arm.kind, title: hull + ' · select a target on the map',
         onclick: () => {
           if (!this.view || this.field()?.structs !== f.structs || empire.commander?.playerId !== player.playerId ||
               !empire.commander.online || !empire.commands(player.playerId)) { this.refreshField(true); return; }
@@ -913,7 +916,7 @@ export class PlanetScreen implements Screen {
             toast('The field changed. Check the new targets.', 'warn'); this.refreshField(true); return;
           }
           this.beginArm(arm);
-        } }, h('i', { html: icon(glyph, 20) }), h('span', null, name + ' · ' + cost + '⚡', h('small', null, hull.type)));
+        } }, h('i', { html: icon(glyph, 20) }), h('span', null, name + ' · ' + cost + '⚡', h('small', null, hull)));
     };
     const hint = flag && this.view.units.has(flag) ? threats + (threats === 1 ? ' hull in range of your flagship' : ' hulls in range of your flagship') : 'Choose a ship on the map';
     return h('section', { class: 'action-bar panel bs-live', 'aria-label': 'Battle Stations' },
@@ -939,7 +942,7 @@ export class PlanetScreen implements Screen {
       // Why no slot glows to build in, when it's for a reason the commander can fix.
       const paused = commanding ? this.buildPause() : null;
       const own = 'Click one of your machines to give it orders';
-      const say = !commanding ? 'Click any ship or building to see what it is' : paused ? `${own} · builds paused: ${paused}` : this.canBuild ? `${own} — or an empty slot to build` : own;
+      const say = !commanding ? 'Click any ship or building to see what it is' : paused ? `${own} · builds paused: ${paused}` : this.canBuild ? `${own} — or an open site to build` : own;
       const pause = paused ? tip(h('span', { class: 'chip warn', tabindex: 0 }, h('span', { class: 'dcb-ico', html: icon('lock', 12) }), 'Builds paused'), 'Builds paused', cap(paused) + '.', 'neutral') : null;
       const units = [...d.structs.values()].filter((x) => !x.structAttributes?.isDestroyed).length;
       const build = commanding && this.canBuild;
@@ -948,7 +951,7 @@ export class PlanetScreen implements Screen {
         const used = AMBITS.map((x) => (d.planet[x] || []).filter(Boolean).length).reduce((n, k) => n + k, 0);
         const busiest = () => [...store.planets.values()].filter((x) => x.active && x.owner && x.structs > 0 && x.id !== this.planetId).sort((x, y) => y.structs - x.structs)[0]?.id;
         this.root.appendChild(h('div', { class: 'action-bar panel empty dcb-emptyworld' + (this.held ? ' pa-armed' : '') }, this.hint(),
-          tip(h('span', { class: 'chip', tabindex: 0 }, h('span', { class: 'dcb-ico', html: icon('planet', 14) }), 'Empty', h('b', { class: 'dcb-n' }, ` ${used}/16`)), `Empty world: ${used} of 16 slots built`, 'No ships or buildings here yet, so there is nothing to pick.'),
+          tip(h('span', { class: 'chip', tabindex: 0 }, h('span', { class: 'dcb-ico', html: icon('planet', 14) }), 'Empty', h('b', { class: 'dcb-n' }, ` ${used}/16`)), `Empty world: ${used} of 16 sites used`, 'No ships or buildings here yet, so there is nothing to pick.'),
           h('button', { class: 'btn solid dcb-verb', title: 'Go to the world with the most ships and buildings on it', onclick: async (e: Event) => {
             audio.play('select');
             // Opened from a link, the galaxy's world list may still be on its way: wait for it (a few
@@ -1002,20 +1005,20 @@ export class PlanetScreen implements Screen {
       h('div', { class: 'unit-card' },
         h('div', { class: 'sprite big ' + (mine ? 'player' : 'enemy') }, img),
         h('div', { class: 'col grow', style: 'gap:4px; min-width:0' },
-          h('div', { class: 'unit-name t-label-lg ' + (mine ? 'c-player' : 'c-enemy') }, t.type),
-          h('div', { class: 't-tiny c-hint' }, h('span', { class: 'x-only' }, `${st.id} · ${t.defaultCosmeticModelNumber} “${t.defaultCosmeticName}” · `), store.playerName(st.owner)),
+          h('div', { class: 'unit-name t-label-lg ' + (mine ? 'c-player' : 'c-enemy') }, this.typeName(st.id)),
+          h('div', { class: 't-tiny c-hint' }, t.type, ' · ', this.pilot(st.owner)),
           h('div', { class: 'row', title: `${hp}/${t.maxHealth} HP · ${statusText(num(at.status))}` }, h('span', { class: 'dcb-ico c-hint', html: icon('health', 14) }), h('div', { class: 'pips' }, Array.from({ length: t.maxHealth }, (_, i) => h('i', { class: i < hp ? '' : 'lost' }))), h('span', { class: 't-tiny c-hint' }, `${hp}/${t.maxHealth}`)),
           h('div', { class: 'row wrap', style: 'gap:4px' },
-            h('span', { class: 'chip ambit-' + st.operatingAmbit, title: AMBIT_NAME[st.operatingAmbit as Ambit] || st.operatingAmbit }, h('span', { class: 'dcb-ico', html: icon(st.operatingAmbit, 13) })),
-            h('span', { class: 'chip', title: st.locationType === 'planet' ? 'Planetary slot ' + (num(st.slot) + 1) : t.id === COMMAND_SHIP_ID ? 'Flagship' : 'Fleet slot ' + (num(st.slot) + 1) }, h('span', { class: 'dcb-ico', html: icon(st.locationType === 'planet' ? 'planet' : t.id === COMMAND_SHIP_ID ? 'star' : 'ship', 13) }), t.id === COMMAND_SHIP_ID ? '' : String(num(st.slot) + 1)),
+            h('span', { class: 'chip ambit-' + st.operatingAmbit, title: AMBIT_NAME[st.operatingAmbit as Ambit] || st.operatingAmbit }, h('span', { class: 'dcb-ico', html: icon(st.operatingAmbit, 13) }), AMBIT_NAME[st.operatingAmbit as Ambit]),
+            h('span', { class: 'chip' }, st.locationType === 'planet' ? 'Planet' : t.id === COMMAND_SHIP_ID ? 'Flagship' : 'Fleet'),
             DEFENSE_NAME[t.unitDefenses] ? h('span', { class: 'chip', title: DEFENSE_HINT[t.unitDefenses] || '' }, DEFENSE_NAME[t.unitDefenses]) : null,
             PASSIVE_NAME[t.passiveWeaponry] ? h('span', { class: 'chip' }, PASSIVE_NAME[t.passiveWeaponry]) : null),
           (s.structDefenders || []).length ? h('div', { class: 't-tiny c-hint' }, `Guarded by ${s.structDefenders!.length} struct${s.structDefenders!.length > 1 ? 's' : ''}`) : null,
           !at.isBuilt && num(at.blockStartBuild) ? (() => {
             const since = num(at.blockStartBuild), age = this.height ? this.height - since : 0;
             const wait = firstLegal(since, t.buildDifficulty) - this.height;
-            const full = `Under construction since block #${formatInt(since)}${this.height ? ` (${blocksToDuration(age)} ago) · the puzzle ${wait > 0 ? `opens in ${blocksToDuration(wait)}` : `is open and asks for ${timedBits(since, this.height + 1, t.buildDifficulty)} zero bits`}` : ''}. It stands when its proof-of-work lands.`;
-            return h('div', { class: 't-tiny c-warn', title: full }, h('span', { class: 's-only' }, '▸ Being built'), h('span', { class: 'x-only' }, full));
+            const full = this.height ? `Started ${blocksToDuration(age)} ago. ${wait > 0 ? 'At least ' + blocksToDuration(wait) + ' left.' : 'Can finish now.'}` : '';
+            return h('div', { class: 't-tiny c-warn', title: full }, 'Under construction', full ? h('span', { class: 'x-only' }, ' · ' + full) : null);
           })() : null,
         )),
       h('div', { class: 'col', style: 'gap:4px; min-width:260px; max-width:300px' },
@@ -1193,7 +1196,7 @@ export class PlanetScreen implements Screen {
       if (!el) { el = h('span', { class: 'pa-pend' }); u.tag.appendChild(el); }
       const text = pendText(j);
       if (el.textContent !== text) el.textContent = text;
-      el.title = j.label;
+      el.title = orderLabel(empire.players.get(j.playerId || ''), j);
       el.classList.toggle('landing', j.status === 'pending');
     }
     const atk = [...jobs].reverse().find((j) => j.msgs.some((m) => m.typeUrl.endsWith('MsgStructAttack')));
@@ -1245,7 +1248,7 @@ export class PlanetScreen implements Screen {
   private release(held: NonNullable<PlanetScreen['held']>) {
     if (wallet.byPlayer(held.owner)?.index !== held.account) { audio.play('deny'); toast(`Dropped “${held.label}” — this vault no longer signs for that commander`, 'warn', 4000); return; }
     try { this.execute(held.intent); held.after?.(); audio.play('confirm'); toast(`${held.label} — queued`, 'player', 2000); }
-    catch (e) { audio.play('deny'); toast(`Dropped “${held.label}” — ${(e as Error).message}`, 'enemy', 4500); }
+    catch (e) { audio.play('deny'); toast(`Dropped “${held.label}” — ${orderProblem(e, 'check the field and try again')}`, 'enemy', 4500); }
   }
 
   /** What the card shows, in brief: it re-renders only when this changes (charge is painted in place). */
@@ -1289,12 +1292,12 @@ export class PlanetScreen implements Screen {
         h('span', null, `${weaponLabel(t, a.weapon)} armed — ${this.valid.size ? `${verb} a red reticle to fire` : 'nothing in reach'}${max > 1 ? ` · ${a.picks.length}/${max} targets` : ''}`), cancel);
     }
     if (a.kind === 'defend') return h('div', { class: 'pa-hint' }, h('span', null, `Guard — ${verb} one of your structs to protect`), cancel);
-    return h('div', { class: 'pa-hint' }, h('span', null, `${t.drive_label || 'Move'} — ${verb} a glowing slot`), cancel);
+    return h('div', { class: 'pa-hint' }, h('span', null, `${t.drive_label || 'Move'} — ${verb} a glowing position`), cancel);
   }
 
   /** The owner's battery: charge in blocks since their last action, the cells every order draws on. */
   private batteryEl(p: PlayerState) {
-    return h('span', { class: 'pa-batt', 'data-player': p.playerId, title: 'Charge: blocks since this player’s last action. Each order spends some; the queue holds an order until the battery covers it.' },
+    return h('span', { class: 'pa-batt', 'data-player': p.playerId, title: 'Charge recovers over time. Orders wait until you have enough.' },
       h('span', { class: 'battery pa-battery' }, ...Array.from({ length: 8 }, (_, i) => h('i', { class: [1, 2, 3, 5, 8].includes(i + 1) ? 'mark' : '' }))),
       h('span', { class: 'pa-charge num' }, ''));
   }
@@ -1351,7 +1354,7 @@ export class PlanetScreen implements Screen {
       }
       if (t.movable && own.built) {
         const n = moveDestinations(f, st.id).length;
-        actions.push(btn({ name: t.drive_label || 'Move', sub: moveState || (n ? (t.id === COMMAND_SHIP_ID ? 'to another layer' : 'to an empty slot') : 'nowhere to go'), cost: t.moveCharge, kbd: 'M', cls: 'secondary',
+        actions.push(btn({ name: t.drive_label || 'Move', sub: moveState || (n ? (t.id === COMMAND_SHIP_ID ? 'to another layer' : 'to an open position') : 'nowhere to go'), cost: t.moveCharge, kbd: 'M', cls: 'secondary',
           active: a?.kind === 'move' && a.struct === st.id, disabled: !!moveState || !n, run: () => this.beginArm({ kind: 'move', struct: st.id }) }));
       }
       for (const v of verbsFor(p, own)) actions.push(btn({ name: v.label, sub: v.hint, cost: v.cost, cls: v.danger ? 'danger' : 'ghost', run: () => { this.order(v.label, { kind: 'verb', struct: st.id, verb: v.id }); this.refreshField(true); } }));
@@ -1361,15 +1364,15 @@ export class PlanetScreen implements Screen {
       h('div', { class: 'unit-card' },
         h('div', { class: 'sprite big player' }, img),
         h('div', { class: 'col grow', style: 'gap:4px; min-width:0' },
-          h('div', { class: 'unit-name t-label-lg c-player' }, t.type),
-          h('div', { class: 't-tiny c-hint', title: `${st.locationType === 'planet' ? 'Planetary slot ' + (own.slot + 1) : t.id === COMMAND_SHIP_ID ? 'Flagship' : 'Fleet slot ' + (own.slot + 1)}` }, h('span', { class: 'x-only' }, `${st.id} · ${st.locationType === 'planet' ? 'Planetary slot ' + (own.slot + 1) : t.id === COMMAND_SHIP_ID ? 'Flagship' : 'Fleet slot ' + (own.slot + 1)} · `), p?.name || store.playerName(st.owner)),
+          h('div', { class: 'unit-name t-label-lg c-player' }, this.typeName(st.id)),
+          h('div', { class: 't-tiny c-hint' }, t.type, ' · ', displayName(p?.name, this.pilot(st.owner))),
           h('div', { class: 'row', title: `${hp}/${t.maxHealth} HP · ${statusText(num(at.status))}` }, h('span', { class: 'dcb-ico c-hint', html: icon('health', 14) }), h('div', { class: 'pips' }, Array.from({ length: t.maxHealth }, (_, i) => h('i', { class: i < hp ? '' : 'lost' }))), h('span', { class: 't-tiny c-hint' }, `${hp}/${t.maxHealth}`)),
           h('div', { class: 'row wrap', style: 'gap:4px' },
-            h('span', { class: 'chip ambit-' + st.operatingAmbit, title: AMBIT_NAME[st.operatingAmbit as Ambit] || st.operatingAmbit }, h('span', { class: 'dcb-ico', html: icon(st.operatingAmbit, 13) })),
+            h('span', { class: 'chip ambit-' + st.operatingAmbit, title: AMBIT_NAME[st.operatingAmbit as Ambit] || st.operatingAmbit }, h('span', { class: 'dcb-ico', html: icon(st.operatingAmbit, 13) }), AMBIT_NAME[st.operatingAmbit as Ambit]),
             DEFENSE_NAME[t.unitDefenses] ? h('span', { class: 'chip', title: DEFENSE_HINT[t.unitDefenses] || '' }, DEFENSE_NAME[t.unitDefenses]) : null,
             own.hidden ? h('span', { class: 'chip warn' }, 'Stealthed') : null,
             own.defenders.length ? h('span', { class: 'chip player' }, `Guarded ×${own.defenders.length}`) : null),
-          pend ? h('div', { class: 't-tiny c-warn' }, `Queued: ${pend.label}`) : null)),
+          pend ? h('div', { class: 't-tiny c-warn' }, `Queued: ${orderLabel(p || undefined, pend)}`) : null)),
       h('div', { class: 'col pa-orders' },
         h('div', { class: 'row pa-orders-head' },
           h('span', { class: 'dcb-head-t', style: 'flex:none' }, h('span', { class: 'dcb-ico', html: icon('flag', 16) }), h('span', { class: 't-label c-player' }, 'Orders')),
@@ -1398,11 +1401,11 @@ export class PlanetScreen implements Screen {
       return h('button', { class: 'pa-opt' + (no ? ' dim' : ''), disabled: !!no, title: no ? cap(no) : roleOf(t), onclick: () => {
         this.buildAt = null;
         this.quietUntil = performance.now() + 400;
-        this.order(`Build ${t.type}`, { kind: 'build', typeId: t.id, at: x }, () => toast(t.type + ' queued', 'player', 1600));
+        this.order(`Build ${t.defaultCosmeticName} · ${site(x)}`, { kind: 'build', typeId: t.id, at: x });
         this.refreshField(true);
       } }, h('div', { class: 'sprite' }, img), h('div', { class: 'col', style: 'gap:2px; min-width:0; text-align:left' },
-        h('div', { class: 't-label-lg c-player pa-opt-name' }, t.type),
-        h('div', { class: 't-tiny c-hint pa-opt-role x-only' }, roleOf(t)),
+        h('div', { class: 't-label-lg c-player pa-opt-name' }, t.defaultCosmeticName),
+        h('div', { class: 't-tiny c-hint pa-opt-role' }, t.type),
         h('div', { class: 'row t-tiny', style: 'gap:8px' },
           h('span', { class: 'pa-cost', 'data-cost': String(t.buildCharge) }, `⚡${t.buildCharge}`),
           h('span', { class: 'c-hint', title: 'Power drawn while it builds → while online' }, `${formatDraw(t.buildDraw)} → ${formatDraw(t.passiveDraw)}`),
@@ -1411,13 +1414,13 @@ export class PlanetScreen implements Screen {
     this.root.appendChild(h('div', { class: 'action-bar panel player pa-build' + (this.held ? ' pa-armed' : '') }, this.hint(),
       h('div', { class: 'col grow', style: 'gap:6px; min-width:0' },
         h('div', { class: 'spread' },
-          h('span', { class: 'dcb-head-t', title: `Build · ${x.where === 'planet' ? 'Planetary' : 'Fleet'} slot · ${AMBIT_NAME[x.ambit]} ${x.slot + 1}. Construction starts when the order lands; the proof engine grinds the proof-of-work that completes it.` },
-            h('span', { class: 'dcb-ico', html: icon('build', 18) }), h('span', { class: 't-label c-player' }, 'Build'), h('span', { class: 'chip ambit-' + x.ambit }, h('span', { class: 'dcb-ico', html: icon(x.ambit, 13) }), String(x.slot + 1))),
+          h('span', { class: 'dcb-head-t', title: `Build · ${site(x)}` },
+            h('span', { class: 'dcb-ico', html: icon('build', 18) }), h('span', { class: 't-label c-player' }, 'Build'), h('span', { class: 'chip ambit-' + x.ambit }, h('span', { class: 'dcb-ico', html: icon(x.ambit, 13) }), site(x))),
           h('span', { class: 'row', style: 'gap:8px' }, p ? this.batteryEl(p) : h('span', { class: 't-tiny c-hint' }, 'Reading your empire…'),
             h('button', { class: 'btn ghost icon', 'aria-label': 'Close', onclick: close }, '×'))),
         warn ? h('div', { class: 't-tiny c-warn' }, warn) : null,
         types.length ? h('div', { class: 'pa-opts scroll' }, opts) : h('div', { class: 't-tiny c-hint' }, 'Nothing can be built in this layer.'),
-        h('div', { class: 't-tiny c-hint x-only' }, 'Construction starts when the order lands; the proof engine grinds the proof-of-work that completes it.'))));
+        h('div', { class: 't-tiny c-hint x-only' }, 'Keep the game open to finish construction.'))));
     this.paintBattery();
   }
 
@@ -1449,7 +1452,7 @@ export class PlanetScreen implements Screen {
       if (u && this.valid.has(u.id)) { if (a.kind === 'attack') this.pickTarget(u.id); else if (a.kind === 'defend') this.guardWard(u.id); return; }
       if (tile && a.kind === 'move' && tile.state === 'move') { this.moveTo(tile); return; }
       if (u && u.id !== a.struct) {
-        const why = a.kind === 'attack' ? attackBlock(f, a.struct, u.id, a.weapon) : a.kind === 'defend' ? guardBlock(f, a.struct, u.id) : 'pick one of the glowing slots';
+        const why = a.kind === 'attack' ? attackBlock(f, a.struct, u.id, a.weapon) : a.kind === 'defend' ? guardBlock(f, a.struct, u.id) : 'pick a glowing position';
         audio.play('deny');
         toast(cap(why || 'not a target'), 'warn', 2400);
         return;
@@ -1458,7 +1461,7 @@ export class PlanetScreen implements Screen {
       return;
     }
     if (tile?.state === 'build') { this.openBuild(tile); return; }
-    if (tile?.state === 'reserved') { audio.play('deny'); toast('An order is already headed for this slot', 'warn', 1800); return; }
+    if (tile?.state === 'reserved') { audio.play('deny'); toast('An order is already headed here', 'warn', 1800); return; }
     this.selected = u ? u.id : null;
     this.buildAt = null;
     if (u) audio.play('select');
@@ -1488,7 +1491,19 @@ export class PlanetScreen implements Screen {
     else this.refreshField(true);
   }
 
-  private typeName(id: string) { return TYPES_BY_ID[Number(this.data?.structs.get(id)?.Struct.type)]?.type || id; }
+  private pilot(id: string) {
+    const owner = this.data?.owner;
+    return displayName(owner?.id === id ? owner.name : '', pilotName(id));
+  }
+
+  /** Match the harbor's launch order even after a ship changes position. */
+  private typeName(id: string, fallback = 'Unknown unit') {
+    const d=this.data, s=d?.structs.get(id);
+    if (!d || !s) return fallback;
+    const peers=[...d.structs.values()].filter(x=>x.Struct.owner===s.Struct.owner &&
+      x.Struct.locationId===s.Struct.locationId && x.Struct.type===s.Struct.type);
+    return callsign(asOwned(s),peers.map(asOwned),fallback);
+  }
 
   private fire() {
     const a = this.arm;
@@ -1515,7 +1530,7 @@ export class PlanetScreen implements Screen {
     if (a?.kind !== 'move') return;
     this.arm = null;
     this.quietUntil = performance.now() + 400;
-    this.order(`${this.typeName(a.struct)} → ${AMBIT_NAME[x.ambit]}${x.command ? '' : ' ' + (x.slot + 1)}`, { kind: 'move', struct: a.struct, to: x }, () => audio.play('warp', 0.5));
+    this.order(`${this.typeName(a.struct)} → ${site(x)}`, { kind: 'move', struct: a.struct, to: x }, () => audio.play('warp', 0.5));
     this.refreshField(true);
   }
 
@@ -1533,7 +1548,7 @@ export class PlanetScreen implements Screen {
       return;
     }
     try { this.execute(intent); after?.(); audio.play('confirm'); toast(`${label} — queued`, 'player', 1800); }
-    catch (e) { audio.play('deny'); toast(cap((e as Error).message), 'enemy', 4000); }
+    catch (e) { audio.play('deny'); toast(cap(orderProblem(e, 'Check the field and try again.')), 'enemy', 4000); }
   }
 
   /** Queue what an intent means, checked against the board as it stands now (throws why not). */
@@ -1569,10 +1584,10 @@ export class PlanetScreen implements Screen {
   }
 
   private tileTip(x: TileSpec) {
-    const where = `${x.where === 'planet' ? 'Planetary' : 'Fleet'} slot · ${AMBIT_NAME[x.ambit]}${x.command ? '' : ' ' + (x.slot + 1)}`;
+    const where = site(x);
     const job = x.state === 'reserved' ? txq.active.find((j) => j.playerId === x.owner && j.msgs.some((m) => slotOfMsg(m.typeUrl, m.value) === slotKey(x))) : undefined;
-    return h('div', null, h('div', { class: 't-label ' + (x.state === 'reserved' ? 'c-warn' : 'c-player') }, x.state === 'move' ? 'Move here' : x.state === 'reserved' ? 'Order on its way' : 'Empty slot'),
-      h('div', { class: 't-tiny c-hint' }, x.state === 'reserved' ? (job?.label || where) : x.state === 'move' ? where : `${where} — ${matchMedia('(pointer: coarse)').matches ? 'tap' : 'click'} to build`));
+    return h('div', null, h('div', { class: 't-label ' + (x.state === 'reserved' ? 'c-warn' : 'c-player') }, x.state === 'move' ? 'Move here' : x.state === 'reserved' ? 'Order on its way' : 'Open site'),
+      h('div', { class: 't-tiny c-hint' }, x.state === 'reserved' ? (job ? orderLabel(empire.players.get(x.owner), job) : where) : x.state === 'move' ? where : `${where} — ${matchMedia('(pointer: coarse)').matches ? 'tap' : 'click'} to build`));
   }
 
   /* ── Input ────────────────────────────────────────────────────────────── */
@@ -1699,15 +1714,15 @@ export class PlanetScreen implements Screen {
     const t = TYPES_BY_ID[Number(s.Struct.type)];
     let order: HTMLElement | null = null;
     if (a && u.id !== a.struct) {
-      const why = a.kind === 'attack' ? attackBlock(f, a.struct, u.id, a.weapon) : a.kind === 'defend' ? guardBlock(f, a.struct, u.id) : 'pick one of the glowing slots';
+      const why = a.kind === 'attack' ? attackBlock(f, a.struct, u.id, a.weapon) : a.kind === 'defend' ? guardBlock(f, a.struct, u.id) : 'pick a glowing position';
       const shooter = TYPES_BY_ID[Number(f.structs.get(a.struct)?.Struct.type)];
       order = why ? h('div', { class: 't-tiny c-warn', style: 'margin-top:3px' }, cap(why))
         : a.kind === 'attack' ? h('div', { class: 't-label c-enemy', style: 'margin-top:4px' }, `Fire ${weaponLabel(shooter, a.weapon)} · ${weaponField(shooter, a.weapon, 'Damage')} dmg ▸`)
         : h('div', { class: 't-label c-player', style: 'margin-top:4px' }, 'Guard this struct ▸');
     }
     this.showTip(h('div', null,
-      h('div', { class: 'spread' }, h('span', { class: 't-label ' + (u.side === 'player' ? 'c-player' : 'c-enemy') }, t.type), h('span', { class: 't-tiny c-hint' }, s.Struct.id)),
-      h('div', { class: 't-tiny c-hint' }, `${statusText(num(s.structAttributes?.status))} · ${num(s.structAttributes?.health)}/${t.maxHealth} HP · ${store.playerName(s.Struct.owner)}`),
+      h('div', { class: 'spread' }, h('span', { class: 't-label ' + (u.side === 'player' ? 'c-player' : 'c-enemy') }, this.typeName(u.id)), h('span', { class: 't-tiny c-hint' }, AMBIT_NAME[s.Struct.operatingAmbit as Ambit])),
+      h('div', { class: 't-tiny c-hint' }, `${statusText(num(s.structAttributes?.status))} · ${num(s.structAttributes?.health)}/${t.maxHealth} HP · ${this.pilot(s.Struct.owner)}`),
       (s.structDefenders || []).length ? h('div', { class: 't-tiny c-hint' }, `Guarded by ${s.structDefenders!.length}`) : null,
       order), u.side);
   }

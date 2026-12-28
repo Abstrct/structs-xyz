@@ -5,12 +5,14 @@ import { canReach, reachableNow } from '../guild/transport';
 import { h, toast, copyText, confirmBox, portrait } from '../core/dom';
 import { audio } from '../core/audio';
 import { wallet } from '../wallet/wallet';
+import type { VaultAccount } from '../wallet/vault';
+import { chartName, displayName, guildName, orderProblem, reportText } from '../game/helionNames';
 import { insecurePage } from '../wallet/secure';
 import { isValidMnemonic, normaliseMnemonic, isAddress } from '../wallet/keys';
 import { balances } from '../wallet/tx';
 import { txq } from '../wallet/queue';
 import { formatAlpha } from '../core/util';
-import { loadGuilds, type GuildEntry } from '../game/onboard';
+import { guilds as loadGuilds, type GuildEntry } from '../guild/directory';
 import { NAME_RULE, validCommanderName } from '../game/commanderName';
 import { enlist, enlisting, retryEnlist } from '../game/enlist';
 import { store } from '../chain/store';
@@ -106,6 +108,18 @@ function renderImport(body: HTMLElement, setBusy: (b: boolean) => void) {
 
 /* ── Locked ──────────────────────────────────────────────────────────── */
 
+function accountTitle(a:VaultAccount,name?:string) {
+  return displayName(name,displayName(a.label,a.index===0?'Commander':a.role==='key'?'Field key':'Replicant'));
+}
+
+function identity(a:VaultAccount) {
+  return h('details',{class:'vault-identity t-tiny c-hint'},
+    h('summary',null,'Check identity'),
+    h('div',null,[a.playerId,'HD #'+a.index].filter(Boolean).join(' · ')),
+    h('button',{class:'addr mono',type:'button',title:'Copy this address',
+      onclick:()=>copyText(a.address,'Address copied')},a.address));
+}
+
 function renderUnlock(body: HTMLElement, setBusy: (b: boolean) => void) {
   if (wallet.deviceSealed) {
     body.replaceChildren(
@@ -121,8 +135,10 @@ function renderUnlock(body: HTMLElement, setBusy: (b: boolean) => void) {
   const p = h('input', { class: 'input', type: 'password', placeholder: 'passphrase', autocomplete: 'current-password' }) as HTMLInputElement;
   const err = h('div', { class: 't-tiny c-enemy' });
   const go = h('button', { class: 'btn solid', type: 'submit' }, 'Unlock') as HTMLButtonElement;
-  const acct = wallet.primary;
+  const acct = wallet.active;
   const pl = acct?.playerId ? store.players.get(acct.playerId) : undefined;
+  const waiting=txq.active.length;
+  const home=pl?.planetId && chartName(pl.planetId);
   const form = h('form', { class: 'col', onsubmit: async (e: Event) => {
     e.preventDefault();
     go.disabled = true; go.textContent = 'Unlocking…';
@@ -133,8 +149,10 @@ function renderUnlock(body: HTMLElement, setBusy: (b: boolean) => void) {
     } }, 'Forget vault'), h('div', { class: 'grow' }), go));
   body.replaceChildren(
     h('div', { class: 'row vault-who' }, portrait(pl?.pfpClientRenderAttributes, 'sm player', acct?.address || ''),
-      h('div', { class: 'col', style: 'gap:2px' }, h('div', { class: 't-label-lg c-player' }, pl?.name || acct?.label || 'Commander'), h('div', { class: 't-tiny c-hint mono' }, acct?.address || ''))),
-    h('div', { class: 't-tiny c-hint' }, `Locked. ${txq.active.length ? txq.active.length + ' queued transaction(s) wait for you.' : 'Unlock to sign.'}`),
+      h('div', { class: 'col grow', style: 'gap:2px' }, h('div', { class: 't-label-lg c-player' }, acct?accountTitle(acct,pl?.name):'Commander'),
+        home && h('span',null,home),acct && identity(acct))),
+    h('div', { class: 't-tiny c-hint' }, waiting?
+      waiting+(waiting===1?' order is':' orders are')+' waiting. Unlocking lets them proceed.':'Unlock to take command.'),
     form,
   );
   p.focus();
@@ -153,9 +171,8 @@ function renderAccounts(body: HTMLElement, rerender: () => void, setBusy: (b: bo
     list.appendChild(h('div', { class: 'acct' + (active ? ' on' : '') },
       portrait(p?.pfp || sp?.pfpClientRenderAttributes, 'sm ' + (active ? 'player' : ''), a.address),
       h('div', { class: 'col grow', style: 'gap:2px' },
-        h('div', { class: 'row' }, h('span', { class: 't-label-lg ' + (active ? 'c-player' : '') }, p?.name || a.label), h('span', { class: 'chip ' + (a.index === 0 ? 'player' : 'neutral') }, a.index === 0 ? 'commander' : a.role === 'key' ? 'key' : (a.role || 'replicant')), a.playerId ? h('span', { class: 'chip' }, a.playerId) : a.role === 'key' ? h('span', { class: 'chip neutral' }, 'field key') : h('span', { class: 'chip warn' }, 'no player')),
-        h('button', { class: 'addr mono t-tiny c-hint', title: 'Copy this address (others can send you alpha with it)', onclick: () => copyText(a.address, 'Address copied') }, a.address),
-        h('div', { class: 'row t-tiny' }, h('span', { class: 'c-hint' }, 'Alpha'), bal, h('span', { class: 'c-hint x-only' }, `· HD #${a.index}`))),
+        h('div', { class: 'row' }, h('span', { class: 't-label-lg ' + (active ? 'c-player' : '') }, accountTitle(a,p?.name || sp?.name)), h('span', { class: 'chip ' + (a.index === 0 ? 'player' : 'neutral') }, a.index === 0 ? 'commander' : a.role === 'key' ? 'key' : (a.role || 'replicant')), a.playerId ? chartName(p?.planetId || sp?.planetId || '') : a.role === 'key' ? h('span', { class: 'chip neutral' }, 'field key') : h('span', { class: 'chip warn' }, 'no player')),
+        h('div', { class: 'row t-tiny' }, h('span', { class: 'c-hint' }, 'Alpha'), bal),identity(a)),
       h('div', { class: 'col', style: 'gap:4px' },
         active ? h('span', { class: 't-label c-player' }, 'Active') : h('button', { class: 'btn ghost mini', onclick: () => { wallet.setActive(a.index); audio.play('select'); } }, 'Act as'),
         !a.playerId && a.role !== 'key' ? h('button', { class: 'btn mini', onclick: () => { wallet.setActive(a.index); renderEnlist(body, a.index, setBusy); } }, 'Join guild') : null)));
@@ -318,7 +335,7 @@ function renderEnlist(body: HTMLElement, index: number, setBusy: (b: boolean) =>
     pickHint.hidden = !usable.length;
     list.replaceChildren(...usable.map((g) => {
       const el = h('button', { class: 'guild-opt' },
-        h('div', { class: 'row' }, h('span', { class: 't-label-lg c-player' }, g.meta?.name || g.id), g.meta?.tag ? h('span', { class: 'chip neutral' }, g.meta.tag) : null, h('span', { class: 'chip' }, `${store.members(g.id)} members`), g.services?.matrix ? h('span', { class: 'chip player', title: 'This guild has a chat server' }, 'chat') : null),
+        h('div', { class: 'row' }, h('span', { class: 't-label-lg c-player' }, guildName(g)), g.meta?.tag ? h('span', { class: 'chip neutral' }, g.meta.tag) : null, h('span', { class: 'chip' }, `${store.members(g.id)} members`), g.services?.matrix ? h('span', { class: 'chip player', title: 'This guild has a chat server' }, 'chat') : null),
         g.meta?.description ? h('div', { class: 't-tiny c-hint clamp2' }, g.meta.description) : null);
       el.addEventListener('click', () => { pick = g; chosen = true; for (const x of list.children) x.classList.remove('on'); el.classList.add('on'); ready(); audio.play('select'); });
       if (pick && pick.id === g.id) el.classList.add('on');
@@ -343,11 +360,11 @@ function renderEnlist(body: HTMLElement, index: number, setBusy: (b: boolean) =>
     if (!validCommanderName(nm)) { err.textContent = NAME_RULE; audio.play('deny'); return; }
     go.disabled = true; go.textContent = 'Enlisting…'; setBusy(true);
     try {
-      await enlist(nm, pick.id, pick.meta?.name || pick.id, index);
+      await enlist(nm, pick.id, guildName(pick), index);
       audio.play('confirm');
       setBusy(false);
       closeVault();
-      goTo('/command');
+      goTo('/live');
     } catch (e) {
       err.textContent = (e as Error).message;
       go.disabled = false; go.textContent = 'Enlist'; setBusy(false);
@@ -379,9 +396,9 @@ function renderProgress(body: HTMLElement, setBusy: (b: boolean) => void) {
   const e = enlisting.current!;
   body.replaceChildren(...[
     h('div', { class: 't-display c-player' }, e.status === 'failed' ? 'Enlisting stalled' : `Enlisting ${e.name}`),
-    h('div', { class: 't-tiny c-hint' }, e.status === 'failed' ? 'The guild did not finish creating your commander.' : `${e.guildName} is creating your commander on chain. Keep exploring; this finishes by itself.`),
-    h('div', { class: 'col join-log' }, ...e.steps.map((s) => h('div', { class: 't-tiny c-player-hi join-step' }, '▸ ' + s))),
-    e.error ? h('div', { class: 't-tiny c-enemy' }, e.error) : null,
+    h('div', { class: 't-tiny c-hint' }, e.status === 'failed' ? 'The guild did not finish creating your commander.' : `${displayName(e.guildName,'Your guild')} is preparing your commander. Keep exploring while you wait.`),
+    h('div', { class: 'col join-log' }, ...e.steps.map((s) => h('div', { class: 't-tiny c-player-hi join-step' }, '▸ ' + reportText(s)))),
+    e.error ? h('div', { class: 't-tiny c-enemy' }, orderProblem(new Error(e.error),'Check your connection and try again.')) : null,
     h('div', { class: 'row' }, h('div', { class: 'grow' }),
       e.status === 'failed' ? h('button', { class: 'btn ghost', onclick: () => renderEnlist(body, e.index, setBusy) }, 'Another guild') : null,
       e.status === 'failed' ? h('button', { class: 'btn solid', onclick: () => retryEnlist() }, 'Retry') : null,

@@ -23,8 +23,8 @@ export function setup(catalogue, spectator=false) {
   const { wallet, empire, txq, screens, pow } = window.__structs;
   const pid = '1-340', acct = { playerId: pid, label: 'Nova', index: 0, address: 'fixture' };
   if (!spectator) Object.defineProperties(wallet, {
-    state: { value: 'unlocked', configurable: true }, unlocked: { value: true }, accounts: { value: [acct] },
-    backedUp: { value: false }, active: { value: acct },
+    state: { value: 'unlocked', configurable: true }, unlocked: { value: true, configurable: true }, accounts: { value: [acct] },
+    backedUp: { value: false, configurable: true }, active: { value: acct },
   });
   txq.paused = true;
   pow.settings.enabled = false;

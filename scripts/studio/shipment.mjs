@@ -11,13 +11,14 @@ Object.assign(process.env, { VITE_GRASS_URL: 'off', VITE_LCD_URL: 'https://fixtu
 function fixture() {
   const original = window.fetch.bind(window);
   const player = { id: '1-1', name: 'Pilot', planetId: '2-1', fleetId: '9-1', guildId: '0-5', primaryAddress: 'structs1fixture' };
-  const fleet = { id: player.fleetId, owner: player.id, status: 'onStation', locationId: player.planetId, commandStruct: '5-1',
+  const fleet = { id: player.fleetId, owner: player.id, locationType:'planet', status: 'onStation', locationId: player.planetId, commandStruct: '5-1',
     space: ['', '', '', ''], air: ['', '', '', ''], land: ['5-9', '', '', ''], water: ['', '', '', ''] };
   const depot = i => {
     const hulls = Array.from({ length: 12 }, (_, j) => String(j + 2));
     const shut = window.shipmentFixture.closed || (window.shipmentFixture.homeClosed && i === 5);
+    const ask = shut ? '0' : (i === 5 && window.shipmentFixture.homeAsk) || '40000';
     return {
-      depot: { id: '12-' + i, substationId: shut ? '' : '4-' + i, listings: hulls.map(typeId => ({ typeId, bid: shut ? '0' : '32000', ask: shut ? '0' : '40000', maximum: '10', stock: shut ? '0' : '2' })) },
+      depot: { id: '12-' + i, substationId: shut ? '' : '4-' + i, listings: hulls.map(typeId => ({ typeId, bid: shut ? '0' : i===5 ? window.shipmentFixture.homeBid || '32000' : '32000', ask, maximum: '10', stock: shut ? '0' : '2' })) },
       denom: 'uguild.0-' + i, guildId: '0-' + i, height: '5000000', supply: shut ? '0' : '34500000', draw: shut ? '0' : '19000000', vaultAddress: 'structs1depot' + i,
       // The busier rival depot opens both sides on every hull. Our guild's
       // first stocked design and first open bid sit in different tabs.
@@ -43,7 +44,8 @@ function fixture() {
     if (path === '/structs/fleet-depot') return json({ depots: [5, 6].map(depot) });
     if (path === '/structs/fleet-depot/12-5/quote') {
       const sale = u.searchParams.has('structId'), freight = u.searchParams.has('recipientDepotId');
-      const price = sale ? '32000' : '40000';
+      const price = sale ? '32000' : window.shipmentFixture.homeAsk || '40000';
+      if (!sale && !freight) window.shipmentFixture.purchase = Object.fromEntries(u.searchParams);
       return json({ denom: 'uguild.0-5', total: price, unitPrice: price, requiredPower: sale || freight ? '300000' : '75000',
         height: '5000001', blockedReason: window.shipmentFixture.blocked, supply: '34500000', drawAfter: '18700000' });
     }
@@ -51,14 +53,26 @@ function fixture() {
       referenceHeight: '4999990', height: '5000000', expiresAt: '5003590' });
     if (path === '/structs/player') return json({ Player: [player] });
     if (path === '/structs/player/1-1') return json({ Player: player, gridAttributes: { capacity: '5000000' } });
-    if (path === '/structs/planet/2-1') return json({ Planet: { id: player.planetId, owner: player.id, status: 'active', land: [], water: [], space: [], air: [] } });
-    if (path === '/structs/fleet') return json({ Fleet: [fleet] });
-    if (path === '/structs/fleet/9-1') return json({ Fleet: fleet });
-    if (path === '/structs/struct/5-1' || path === '/structs/struct/5-9') {
-      const type = path.endsWith('9') ? '9' : '1';
-      const online = type === '1' || window.shipmentFixture.online;
+    const { wardHealth, berthTaken, visitor, dark, unfinished } = window.shipmentFixture;
+    if (path === '/structs/planet/2-1') return json({ Planet: { id: player.planetId, owner: player.id, status: 'active',
+      locationListStart: visitor || '', land: wardHealth ? ['5-18', '', '', ''] : [], water: [], space: [], air: [] } });
+    if (path === '/structs/struct/5-18' && wardHealth) return json({
+      Struct: { id: '5-18', index: '18', type: '18', owner: player.id, locationType: 'planet',
+        locationId: player.planetId, slot: '0', operatingAmbit: 'land' },
+      structDefenders: [], structAttributes: { status: unfinished?'1':'7', health: wardHealth, isBuilt: !unfinished, isOnline: !unfinished } });
+    const {incoming}=window.shipmentFixture;
+    if (incoming && path === '/structs/struct/5-90') return json({
+      Struct:{id:'5-90',index:'90',type:'9',owner:player.id,locationType:'fleet',locationId:fleet.id,slot:'1',operatingAmbit:'land'},
+      structDefenders:[],structAttributes:{status:'7',health:'3',isBuilt:true,isOnline:true,protectedStructIndex:'0'}});
+    const formation = incoming ? { ...fleet, land:['5-9','5-90','',''] } : berthTaken ? { ...fleet, land: ['5-9', '5-10', '', ''] } : fleet;
+    if (path === '/structs/fleet') return json({ Fleet: [formation] });
+    if (path === '/structs/fleet/9-1') return json({ Fleet: formation });
+    if (path === '/structs/struct/5-1' || path === '/structs/struct/5-9' || (berthTaken && path === '/structs/struct/5-10')) {
+      const type = path.split('-').at(-1);
+      const online = type === '1' ? !dark : window.shipmentFixture.online;
       return json({ Struct: { id: '5-' + type, index: type, type, owner: player.id, locationType: 'fleet',
-        locationId: fleet.id, slot: '0', operatingAmbit: type === '9' ? 'land' : 'space' },
+        locationId: fleet.id, slot: type === '10' ? '1' : '0', operatingAmbit: type === '1' ? 'space' : 'land' },
+      structDefenders: type==='1' && !window.shipmentFixture.reassigned ? ['5-9'] : [],
       structAttributes: { status: online ? '7' : '3', health: '3', isBuilt: true, isOnline: online,
         protectedStructIndex: type === '9' && !window.shipmentFixture.reassigned ? '1' : '0' } });
     }
@@ -74,8 +88,8 @@ function fixture() {
 }
 
 async function check(site, view) {
-  const b = await openBrowser(view, { siteBase: site.base, init: '(' + fixture.toString() + ')()',
-    flags: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });
+  const b = await openBrowser(view, { siteBase: site.base, init: 'localStorage.setItem("structs.muted","1");(' + fixture.toString() + ')()',
+    flags: ['--mute-audio','--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });
   const read = expr => b.evaluate(`(() => { const $ = s => document.querySelector(s); return (${expr}); })()`);
   const until = async (expr, ms = 12000) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(80)) {
@@ -206,6 +220,14 @@ async function check(site, view) {
         unlocked: {value:true}, state: {value:'unlocked'} });
       txq.paused = true;
       txq.enqueue = (msg, opts) => {
+        if (txq.paused && window.shipmentFixture.captureBuy && Array.isArray(msg) && msg.length===1 &&
+            msg[0].typeUrl==='/structs.structs.MsgFleetDepotBuy' && msg[0].value.deliveryMode==='fleet') {
+          const job={...opts, id:'escort-delivery', signer:'structs1fixture', status:'queued', msgs:msg, updatedAt:Date.now()};
+          window.shipmentFixture.captureBuy=false;
+          window.shipmentFixture.orders.push(job);
+          txq.jobs.push(job);
+          return job;
+        }
         if (!txq.paused || !/^\\/structs\\.structs\\.MsgStruct(BuildInitiate|Activate)$/.test(msg.typeUrl)) {
           window.shipmentFixture.writes++;
           throw Error('Unexpected shipment order');
@@ -327,10 +349,215 @@ async function check(site, view) {
     await tap('.gw-design a[href*="hull-10"]');
     await until(`$('.fd-detail')?.textContent.includes('SAM Launcher')`);
     assert.equal(await read("!!$('.confirm-back')"), false);
+    // A shipbuilder stays above the homeworld, sees who loses a guard,
+    // then places this design in the fleet without opening the trade desktop.
+    await read("Object.assign(shipmentFixture,{closed:false,homeClosed:false,reassigned:false,online:true})");
+    await read(`(() => {
+      const x=window.__structs;
+      Object.assign(x.live,{height:5000000,state:'live',lastBlockAt:Date.now()});
+      Object.assign(x.empire.commander,{readAt:Date.now(),readHeight:5000000});
+      x.empire.emit();
+      x.navigate('/live');
+    })()`);
+    await until("!!$('.voyage[data-mode=command]')",30000);
+    await tap('[data-k="Bridge menu"]');
+    await tap('[data-k="Fleet Depot"]');
+    await until("!!$('.trade-station .fd-yard')");
+    if (await read("!!$('.fd-detail')")) await press('back');
+    await press('group:land');
+    await snap('live-yard');
+    await press('ship:9');
+    await until("$('.fd-detail')?.textContent.includes('Spearpoint loses this guard')");
+    assert.doesNotMatch(await read("$('.trade-station').innerText"), /\d+-\d+|structsd|Nonce|uguild|Slot \d/i);
+    assert.match(await read("$('.fd-detail').innerText"),/No other guards are assigned/);
+    assert.match(await read("$('.fd-detail').innerText"),/Strikes Land/);
+    await snap('live-guard');
+    await press('mode:Buy');
+    await press('review');
+    const purchase = await until("$('.confirm-back')?.innerText");
+    assert.match(purchase,/0\.04 guild tokens/);
+    assert.doesNotMatch(purchase,/\d+-\d+|structs1fixture|uguild|Slot \d/i);
+    assert.match(await read("$('.confirm-back details').textContent"), /structs1fixture.*12-5.*uguild\.0-5/);
+    await tap('.confirm-back .btn.ghost');
+    await press('mode:Build');
+    await until("$('.fd-detail')?.textContent.includes('proof from outside Helion')");
+    await press('place');
+    await until("$('.hf-hud')?.textContent.includes('Place Breakaway')");
+    await sleep(550); // Let the camera settle on the highlighted berth.
+    await tap('[data-k="pin-9-1:land:1"]');
+    await until("!!$('[data-k=commit-build]') && !$('.trade-station') && location.pathname.endsWith('/live')");
+    await snap('live-plan');
+    // Opening a blueprint remembers the offer. It does not place an
+    // order or mean this new design has been completed.
+    await read("shipmentFixture.homeBid='24000'");
+    await tap('[data-k="Bridge menu"]');
+    await tap('[data-k="Fleet Depot"]');
+    await until("$('.fd-watch')?.innerText.includes('Bid fell')");
+    assert.match(await read("$('.fd-watch').innerText"),/0\.032 guild tokens to 0\.024 guild tokens/);
+    await until(`$('[data-k="depot:group:land"]')?.getAttribute('aria-pressed')==='true'`);
+    await snap('live-bid');
+    await read("shipmentFixture.homeClosed=true");
+    await tap('.trade-tools button:first-child');
+    await until("$('.fd-watch')?.innerText.includes('Bid closed')");
+    await press('resume');
+    await until("$('.fd-detail')?.textContent.includes('No open bid')");
+    assert.equal(await read("$('.fd-yard').value"),'12-5');
+    assert.equal(await read(`!!$('[data-k="depot:prepare"]')`),false);
+    assert.equal(await read(`!!$('[data-k="depot:patrol"]')`),true);
+    assert.doesNotMatch(await read("$('.trade-station').innerText"), /\d+-\d+|structsd|Nonce|uguild|Slot \d/i);
+    await snap('live-buyer');
+    await press('bid:12-6');
+    await until("$('.fd-yard')?.value==='12-6' && $('.fd-detail')?.textContent.includes('Spearpoint loses this guard')");
+    assert.match(await read("$('.fd-offer').innerText"),/0\.032 guild tokens/i);
+    assert.equal(await read("!!$('.confirm-back')"),false);
+    await press('keep');
+    await until("!$('.trade-station') && !!$('.voyage') && location.pathname.endsWith('/live')");
+
+    // Start with an exposed bunker. The home yard has Air stock and an
+    // artillery bid, but only one Land design the pilot can buy.
+    const formation = patch => read(`(() => {
+      const {live,empire}=window.__structs;
+      Object.assign(live,{height:5000000,state:'live',lastBlockAt:Date.now()});
+      Object.assign(window.shipmentFixture,${JSON.stringify(patch)});
+      return empire.refresh('1-1');
+    })()`);
+    const reassess = async () => {
+      await press('reassess');
+      await until("!$('.hl-drawer') && !!$('.voyage[data-field=guard]') && !!$('[data-k=cover-build]')");
+      assert.match(await read("$('[data-k=pin-5-18]').textContent"), /Exposed/);
+      assert.match(await read("$('.hf-info').textContent"), /Hardshell/);
+      assert.equal(await read("!!$('[data-k=commit-defend]') || !!$('.confirm-back')"), false);
+    };
+    const priorPlan = await tracked();
+    await formation({ homeClosed: false, wardHealth: '6', purchase: null });
+    await until("window.__structs.empire.commander.structs.has('5-18')");
+    await tap('[data-k=tab-home]');
+    await tap('[data-k=layer-land]');
+    await tap('[data-k=pin-5-18]');
+    await tap('[data-k=order-cover]');
+    await tap('[data-k=cover-yard]');
+    await until(`!!$('[data-k="depot:escort:12-5:9"]')`);
+    assert.deepEqual(await read(`Array.from(document.querySelectorAll('.trade-station .fd-card'),el=>el.dataset.k).sort()`),
+      ['depot:escort:12-5:9','depot:escort:12-6:10','depot:escort:12-6:8','depot:escort:12-6:9']);
+    assert.match(await read("$('.trade-station').textContent"), /Reassess Hardshell.*Land escorts for Hardshell/);
+    assert.match(await read(`$('[data-k="depot:escort:12-5:9"]').textContent`),
+      /Breakaway.*0\.04 guild tokens.*75 W to build.*75 W online/);
+    assert.doesNotMatch(await read("$('.trade-station').innerText"), /\d+-\d+|uguild|Slot \d/i);
+    assert.equal(await read("!!$('[data-k=trade-detail],.fd-yard,.confirm-back')"), false);
+    assert.equal(await read('window.shipmentFixture.purchase'), null, 'comparison requested a quote');
+    await snap('live-escorts');
+    await press('escort:12-5:9');
+    await until(`$('[data-k="depot:review"]')?.textContent === 'Quote purchase'`);
+    assert.equal(await read("!!$('.fd-modes,.fd-actions input,.fd-actions select')"), false);
+    // A changed ask must be seen before any purchase review can open.
+    await read("window.shipmentFixture.homeAsk='45000'");
+    await press('review');
+    await until("$('.fd-actions')?.textContent.includes('quote changed') && $('.fd-offer')?.textContent.includes('0.045 guild tokens')");
+    assert.equal(await read("!!$('.confirm-back')"), false);
+    assert.deepEqual(await read("window.shipmentFixture.purchase"), { playerId:'1-1', typeId:'9', operatingAmbit:'land', slot:'1' });
+    await press('review');
+    const escort = await until("$('.confirm-back')?.innerText");
+    assert.match(escort, /Breakaway.*open land berth.*0\.045 guild tokens/i);
+    assert.doesNotMatch(escort, /\d+-\d+|uguild|Slot \d/i);
+    await tap('.confirm-back .btn.ghost');
+    await until("!$('.confirm-back')");
+    await reassess();
+    await tap('[data-k=pin-5-9]');
+    await until("!!$('[data-k=commit-defend]:enabled')");
+    assert.match(await read("$('.hf-info p').textContent"), /Can intercept in Land.*Leaves Spearpoint/);
+    await snap('live-escort-return');
+    await tap('[data-k=field-back]');
+    // A hit on the bunker or a new arrival in the proposed berth voids
+    // an open review, even though two other berths are still empty.
+    await tap('[data-k=cover-yard]');
+    await press('escort:12-5:9');
+    await press('review');
+    await until("!!$('.confirm-back')");
+    await formation(view.mobile ? { wardHealth: '5' } : { berthTaken: true });
+    await until("!$('.confirm-back') && $('.trade-station')?.textContent.includes('Formation changed')");
+    assert.equal(await read(`!!$('.fd-card,.fd-detail,[data-k="depot:review"]')`), false);
+    await reassess();
+    // Unchanged text on the cover HUD must not retain the old comparison.
+    await tap('[data-k=cover-yard]');
+    await press('escort:12-5:9');
+    await press('review');
+    await until("!!$('.confirm-back')");
+    assert.equal(await read("window.shipmentFixture.purchase.slot"),view.mobile?'1':'2');
+    // Arrivals and blackouts cut off delivery even while terms are open.
+    await formation(view.mobile ? { visitor:'9-99' } : { dark:true });
+    await until("!$('.confirm-back') && $('.trade-station')?.textContent.includes('Formation changed')");
+    await reassess();
+    await tap('[data-k=cover-yard]');
+    await press('escort:12-5:9');
+    await until("$('.fd-actions')?.textContent.includes(" + JSON.stringify(view.mobile?'Clear orbit':'flagship must be online') + ")");
+    assert.equal(await read('!!$(\'[data-k="depot:review"]\')'),false);
+    await reassess();
+    await formation({ visitor:'', dark:false, unfinished:true });
+    await until("window.__structs.empire.commander.structs.get('5-18')?.built===false");
+    await tap('[data-k=cover-yard]');
+    await press('escort:12-5:9');
+    await until("$('.fd-actions')?.textContent.includes('Assign a guard after delivery')");
+    await reassess();
+    assert.equal(await tracked(), priorPlan, 'An uncommitted comparison must not change a build plan');
+    // Two Breakaways in the same fleet. The first guards Spearpoint.
+    // The new one must stay unmarked until its own receipt arrives.
+    await formation({berthTaken:false,unfinished:false,captureBuy:true});
+    await until("window.__structs.empire.commander.structs.get('5-18')?.built && !window.__structs.empire.commander.structs.has('5-10')");
+    await tap('[data-k=cover-yard]');
+    await press('escort:12-5:9');
+    await press('review');
+    await tap('.confirm-back .btn.solid');
+    await until("!$('.hl-drawer') && !window.shipmentFixture.captureBuy");
+    assert.equal(await read('window.shipmentFixture.orders.length'),++sent);
+    await formation({incoming:true});
+    await until("!!$('[data-k=pin-5-90]')");
+    const pin = id => read(`$('[data-k=pin-${id}]')?.textContent`);
+    assert.doesNotMatch(await pin('5-90'),/Arrived/);
+    assert.equal(await read("!!$('[data-k=commit-defend]')"),false);
+    await read(`(() => {
+      const x=window.__structs, job=window.shipmentFixture.orders.at(-1);
+      const data={playerId:'1-1',callerAddress:'structs1fixture',fleetId:'9-1',planetId:'2-1',
+        typeId:'9',depotId:'12-5',structId:'5-90'};
+      Object.assign(job,{status:'success',height:4999999,events:[{type:'EventFleetDepotShipIn',data}]});
+      for (const listener of x.txq.doneL) listener(job);
+      x.empire.emit();
+    })()`);
+    await until("$('[data-k=pin-5-90]')?.textContent.includes('Arrived')");
+    assert.match(await pin('5-9'),/Breakaway A/);
+    assert.doesNotMatch(await pin('5-9'),/Arrived/);
+    assert.doesNotMatch(await read("$('.toasts')?.textContent || ''"),/Order pending/);
+    assert.match(await pin('5-90'),/Breakaway B/);
+    assert.match(await read("$('.hf-info').textContent"),/Breakaway B arrived.*guard Hardshell/);
+    assert.equal(await read("!!$('[data-k=commit-defend]')"),false);
+    await snap('live-new-escort');
+    await tap('[data-k=pin-5-90]');
+    await until("!!$('[data-k=commit-defend]:enabled')");
+    assert.match(await read("$('.hf-info').textContent"),/Breakaway B/);
+    assert.doesNotMatch(await read("$('.hf-info').textContent"),/Spearpoint/);
+    await tap('[data-k=tab-now]');
+    await until("$('[data-k=inspect-delivery]')?.textContent.includes('Breakaway B')");
+    await tap('[data-k=inspect-delivery]');
+    await until("$('.hf-info h2')?.textContent.includes('Breakaway B')");
+    assert.match(await pin('5-9'),/Breakaway A/);
+    assert.doesNotMatch(await read("$('.toasts')?.textContent || ''"),/Order pending/);
+    assert.match(await pin('5-90'),/Breakaway B/);
+    await tap('[data-k=order-guard]');
+    await until("$('.voyage[data-field=guard] [data-k=pin-5-18]')?.textContent.includes('Cover')");
+    await tap('[data-k=pin-5-18]');
+    await until("!!$('[data-k=commit-defend]')");
+    assert.match(await read("$('.hf-info').textContent"),/Breakaway B.*Protect Hardshell/);
+    await formation({incoming:false});
+    await until("!$('[data-k=commit-defend]') && !$('[data-k=pin-5-90]')");
+    assert.doesNotMatch(await pin('5-9'),/Arrived/);
+    const planAfterPurchase=JSON.parse(await tracked());
+    assert.equal(planAfterPurchase.typeId,9);
+    assert.equal(planAfterPurchase.depotId,'12-5');
+    assert.equal(planAfterPurchase.height,4999999,'Record the delivery only after it lands');
+    assert.equal(await read("location.pathname.endsWith('/live')"), true);
     assert.equal(await read('window.shipmentFixture.writes'), 0);
     assert.equal(await read('window.shipmentFixture.orders.length'), sent);
     assert.deepEqual(b.problems, []);
-    console.log('First Shipment · ' + view.w + '×' + view.h + ' · build, activate, guild quotes, guard reassignment, patrol, no network writes');
+    console.log('First Shipment · ' + view.w + '×' + view.h + ' · build, activate, guild quotes, guard reassignment, escort comparison, patrol, no network writes');
   } finally { await b.close(); }
 }
 

@@ -1,0 +1,216 @@
+/** Secondary bridge views load only when the player asks for them. */
+import { chartName, displayName, machineName, pilotName, reportText, worldName } from '../game/helionNames';
+import { store } from '../chain/store';
+import { formatPower } from '../core/util';
+import { replicants } from '../game/replicants';
+import { h } from '../core/dom';
+import { controls, priorities, type Priority } from '../game/bridge';
+import { encountersWith, notebook, pilotNote, remembered, replayPath, savePilotNote } from '../game/helionMemory';
+import { resumeShift } from '../game/helionShift';
+import { togglePalette } from '../ui/reference';
+import { icon } from '../ui/icons';
+import { txq } from '../wallet/queue';
+import { wallet } from '../wallet/wallet';
+import type { VoyageScreen } from './voyage';
+import '../styles/helionDirectory.css';
+
+const pilots=/^1-[1-9]\d*$/;
+const glyph=(i:string,size=19)=>h('span',{class:'hl-glyph',html:icon(i,size)});
+const tag=(s:string)=>h('span',{class:'hl-tag'},s);
+const row=(i:string,label:string,hint:string,run:()=>void,key=label)=>h('button',{class:'hl-row','data-k':key,onclick:run},
+  glyph(i),h('span',null,label,hint && h('small',null,hint)),glyph('play',13));
+
+export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<VoyageScreen['directory']>) {
+  const {p,journal,net,age}=host;
+  const route=(i:string,name:string,hint:string,path:string)=>row(i,name,hint,()=>host.go(path));
+  if (panel==='menu') {
+    const owner=p && controls(p);
+    if (p) aside.append(tag((owner?'Captain · ':'Watching · ')+displayName(p.name,pilotName(p.playerId))+
+      (p.planetId?' / '+worldName(p.planetId,p):'')));
+    if (p && owner) {
+      const saved=resumeShift(p,host.bookmark);
+      const watts=p.capacity+p.connectionCapacity-p.load-p.structsLoad;
+      const helpers=replicants.roster.length;
+      aside.append(h('div',{class:'vy-stations'},
+        row('power','Power',formatPower(watts<0n?-watts:watts)+(watts<0n?' short':' free'),()=>host.open('supply'),'power'),
+        row('team','Crew',net.guild || 'Find a guild',()=>host.open(p.guildId?'crew':'guilds'),'crew'),
+        p.account===0 && route('robot','Replicants',helpers?helpers+' in the crew':'Build a helper','/ops/replicants'),
+        route('build','Fleet Depot','Build or trade','/economy/depot')));
+      if (wallet.deviceSealed && !wallet.backedUp) aside.append(row('key','Save recovery phrase',
+        'You’ll need it to recover this commander on another device.',host.vault,'save-recovery'));
+      if (p.planet?.Planet.owner===p.playerId && ['active','0'].includes(p.planet.Planet.status))
+        aside.append(row('planet',displayName(p.planet.Planet.name,'Name your world'),'Edit the name on star charts',()=>host.open('world'),'edit-world'));
+      if (saved) aside.append(row('back','Return to '+machineName(saved.unit.id,p,'production'),'Inspect the current shift',host.backToRig,'return-rig'));
+    } else if (wallet.active?.playerId) aside.append(route('base','Return to my bridge',pilotName(wallet.active.playerId),'/live'));
+    else aside.append(row('key','Sign in or enlist','Command your own world',host.vault));
+    if (p && journal) aside.append(row('target','Standing priority',priorities[journal.priority],()=>host.open('goal')),
+      row('grid','All reports','Ships, machines and calls',()=>host.open('scenes')),
+      row('book','Ship log','Encounters and changes',()=>host.open('log')));
+    if (p?.planet && ['active','0'].includes(p.planet.Planet.status))
+      aside.append(row('planet','Watch harbor','Hide controls · Tap to return',()=>{
+        host.choose('home','','',true);
+        host.hide();
+      },'watch-harbor'));
+    if (owner) aside.append(tag('Tactics'),h('div',{class:'vy-tactics'},
+      ...(['build','defend','battle'] as const).map(mode=>row(mode==='defend'?'shield':mode,
+        mode==='build'?'Build':mode==='defend'?'Guard':'Fire','',()=>host.start(mode),'list-'+mode))));
+    aside.append(h('details',{class:'vy-more'},h('summary',null,'Destinations'),
+      row('eye','Watch a player','Follow a public world',()=>host.open('pilots')),
+      owner && route('flag','Guild invitations','Compare power and rank','/guild/all'),
+      route('explore','Galaxy','Inspect the wider map','/galaxy'),route('team','Guild Watch','Scout and coordinate','/watch'),
+      route('chat','Comms','Open channels','/comms'),owner && route('queue','Orders','Track work and orders','/ops/queue'),
+      row('find','All screens','Find a place to go',()=>{host.close(); togglePalette(host.navigate);}),
+      route('play','Helion · The Last Hour','Local story campaign','/helion')),
+      h('details',{class:'vy-more'},h('summary',null,'View & settings'),
+      row('key','Accounts','Choose the active commander',host.vault),
+      row('refresh','Refresh',p?'Last report '+age(p.readAt):'Request a new report',()=>host.refresh()),
+      row('target','Center view','Drag to orbit · Pinch or scroll to zoom · R',()=>{host.close();host.center();}),
+      row('eye','Hide controls','Tap the scene to return · H',()=>host.hide()),
+      row('gear','Settings','Sound, picture and opening screen',()=>{host.close();window.dispatchEvent(new Event('structs:settings'));}),
+      route('terminal','Connection status','','/ops/health')));
+  } else if (panel==='goal' && journal) {
+    aside.append(h('p',null,'What should we watch for? Emergencies always come first.'));
+    const hints={auto:'Follow the highest priority report.',colony:'Keep mining and refining steps moving.',fleet:'Check the flagship, escorts and raid queue.',guild:'Follow the latest calls and member activity.',
+      power:'Check machine draw and expiring power.',replicants:'Manage the next action for each helper.'};
+    for (const k of Object.keys(priorities) as Priority[]) if (k==='replicants'?p?.account===0:k!=='power'||p && p.account>=0) aside.append(row(journal.priority===k?'check':'target',priorities[k],hints[k],
+      ()=>{journal.save(k); host.choose('now');},'goal-'+k));
+  } else if (panel==='pilots') {
+    if (wallet.active?.playerId) aside.append(route('base','My bridge',pilotName(wallet.active.playerId),'/live'));
+    else aside.append(row('key','Sign in or enlist','Command your own world',()=>host.vault()));
+    const input=h('input',{class:'input',type:'search',placeholder:'Pilot or world name','aria-label':'Find a player'});
+    const results=h('div');
+    const show=()=>{
+      const q=input.value.trim().toLowerCase();
+      const list=[...store.players.values()].filter(x=>pilots.test(x.id) && (!q?!!x.planetId:
+        [x.name,x.id,x.planetId,chartName(x.planetId)].some(v=>v?.toLowerCase().includes(q)))).sort((a,b)=>
+        Number(b.id===q || b.planetId===q)-Number(a.id===q || a.planetId===q)).slice(0,30);
+      results.replaceChildren(...list.map(x=>route('planet',pilotName(x.id),x.planetId?displayName(chartName(x.planetId),'Visit homeworld'):'No planet','/live/'+x.id)));
+      if (pilots.test(q) && !list.some(x=>x.id===q)) results.prepend(route('eye','Watch this pilot','Request the public report','/live/'+q));
+      if (!results.childElementCount) results.append(h('p',null,store.coreLoaded?'No matching pilots.':'Waiting for the public roster…'));
+    };
+    input.addEventListener('input',show);
+    show();
+    aside.append(tag('Public worlds'),input,results);
+  } else if (panel==='scenes' && p) {
+    for (const t of ['home','fleet','guild','sector'] as const) {
+      const records=host.reports(t);
+      aside.append(tag(t==='guild' && net.guild?net.guild:host.tabs[t][0]));
+      for (const b of records) aside.append(row(host.tabs[t][1],b.title,'source' in b?b.name+' · '+b.source:b.chapter+' · '+b.line,
+        ()=>host.choose(t,b.id),t+'-'+b.id));
+      if (t==='home' || t==='fleet') {
+        const location=t==='fleet'?p.fleetId:p.planetId;
+        for (const s of p.structs.values()) if (s.locationId===location && !s.destroyed && !host.battle?.fallen.has(s.id))
+          aside.append(row(t==='fleet'?'ship':'build',machineName(s.id,p,'Machine'),
+            [s.ambit,!s.built?'Building':s.online?'Online':'Offline',s.health+' HP'].join(' · '),()=>host.choose(t,'',s.id),s.id));
+      }
+      if (!records.length) aside.append(row('explore','Open '+host.tabs[t][0],'No current reports',()=>host.choose(t)));
+    }
+  } else if (panel==='history' && p && host.samePilot() && host.target && pilots.test(host.target)) {
+    const id=host.target, subject=pilotName(id,'Visiting pilot');
+    const history=encountersWith(p.playerId,id,host.receipts);
+    const present=net.nearby.find(s=>s.playerId===id && s.id.startsWith('orbit:'));
+    const draft=h('input',{type:'text',class:'input',maxLength:180,'aria-label':'Your note about '+subject,
+      value:pilotNote(p.playerId,id),placeholder:'What will you try next time?',autocomplete:'off'});
+    const status=h('small',{role:'status'},'Saved on this device only');
+    const save=(value:string)=>{
+      if (!aside.isConnected || !host.samePilot()) return;
+      if (savePilotNote(p.playerId,id,value)) {
+        draft.value=value.trim();
+        status.textContent=draft.value?'Saved on this device':'Note removed';
+      } else status.textContent='Couldn’t save. Check storage or remove an old note.';
+    };
+    aside.append(h('div',{class:'vy-contact'},
+      tag(present?.title || 'Pilot'),h('h2',null,subject),present && h('p',null,present.line)),
+      tag('Your note'),draft,h('div',{class:'hl-tools vy-notes'},
+        h('button',{class:'hl-tool','data-k':'note-save',onclick:()=>save(draft.value)},'Save'),
+        h('button',{class:'hl-tool','data-k':'note-clear',onclick:()=>save('')},'Clear'),status),
+      tag('Recorded encounters'));
+    if (!history.length) aside.append(h('p',null,'No earlier exchanges with this pilot on this device.'));
+    for (const c of history) {
+      const path=replayPath(c);
+      const title=reportText(c.title,p)+' · '+new Date(c.at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+      const line=reportText(c.line,p);
+      aside.append(path ? row('play',title,line+' Replay exchange',()=>{if(host.samePilot()) host.go(path);},c.id):
+        h('div',{class:'hl-row'},glyph('ore'),h('span',null,title,h('small',null,line))));
+    }
+  } else if (panel==='log' && journal && p) {
+    const pastWatch=host.returning;
+    if (pastWatch && controls(p)) {
+      const {inspect,rebuild,lines,since,receipts}=pastWatch;
+      aside.append(tag('While away · '+age(since)),
+        h('div',{class:'hl-row'},h('span',null,lines[0],lines.length>1 && h('small',null,lines.slice(1,4).join(' · ')))));
+      if (rebuild && p.fleet?.commandStruct==='') aside.append(row('build','Rebuild flagship','Choose a berth',
+        ()=>{if (host.samePilot()) host.recover();},'return-rebuild'));
+      const last=pastWatch.replay;
+      if (last && host.canReplay()) aside.append(row('play','Replay the last stand','Recorded over '+worldName(p.planetId,p),async()=>{
+        const {HarborBattle}=await import('../gfx/harborBattle');
+        if (!aside.isConnected || !host.samePilot() || !host.canReplay() || pastWatch.replay!==last) return;
+        host.choose('home','','',true);
+        host.stage(HarborBattle).replay(last);
+        host.paint();
+      },'return-stand'));
+      if (inspect && p.structs.has(inspect) && !p.structs.get(inspect)?.destroyed)
+        aside.append(row('shield','Inspect '+machineName(inspect,p,'ship'),'Check health and guards',
+          ()=>{if (host.samePilot()) host.recover(inspect);},'return-inspect'));
+      for (const s of receipts.slice(0,3))
+        aside.append(row('book',reportText(s.line,p),'Recorded · '+age(s.at)+' · Encounters',
+          ()=>{if (host.samePilot()) host.open('history',s.playerId);},'record-'+s.id));
+    }
+    aside.append(tag(displayName(p.name,pilotName(p.playerId))+' · Observations'));
+    const battle=host.battle, exchange=battle?.recent;
+    if (battle) battle.loss='';
+    const replay=(item=exchange)=>{
+      host.choose('home','','',true);
+      battle?.replay(item);
+      host.paint();
+    };
+    if (exchange) aside.append(row('play','Replay over harbor','Last home exchange',
+      ()=>replay(),'replay-harbor'));
+    if (p.account>=0) aside.append(route('queue','Track orders','Check progress and failures','/ops/queue'));
+    const losses:HTMLElement[]=[],contacts:HTMLElement[]=[];
+    for (const s of host.receipts || []) {
+      const clip=battle?.recording(s.id);
+      const button=clip ? row('play',clip.headline,'Replay · '+(s.urgent?'':s.name+' · ')+s.line,()=>replay(clip),s.id) :
+        route('battle',s.title+' · '+s.name,s.source+' · '+s.line,s.path);
+      if (clip?.loss) {
+        button.classList.add('vy-loss');
+        losses.push(button);
+      } else contacts.push(button);
+    }
+    if (losses.length) aside.append(tag('Confirmed losses'),...losses);
+    if (contacts.length) aside.append(tag('Direct encounters'),...contacts);
+    if (controls(p)) {
+      const past=h('div',{class:'vy-past'});
+      aside.append(past);
+      {
+        const notes=notebook(p.playerId);
+        if (notes.length) {
+          past.append(tag('Your notes · this device'));
+          for (const n of notes) past.append(row('book',pilotName(n.other),n.text,()=>host.open('history',n.other),'note-'+n.other));
+        }
+        const front=net.nearby.find(c=>c.id==='orbit:'+p.planetId+':'+p.planet?.Planet.locationListStart)?.playerId;
+        const items=remembered(p.playerId).filter(c=>!host.receipts?.some(s=>s.id===c.id) &&
+          !pastWatch?.receipts.slice(0,3).some(s=>s.id===c.id))
+          .sort((a,b)=>Number(b.playerId===front)-Number(a.playerId===front));
+        if (items.length) past.append(tag('Earlier encounters · saved here'));
+        for (const c of items.slice(0,8)) {
+          const path=replayPath(c);
+          const when=new Date(c.at).toLocaleDateString();
+          const label=(front===c.playerId?'In orbit now · ':'')+displayName(c.name,pilotName(c.playerId || ''))+' · '+when;
+          past.append(path?route('play',label,reportText(c.line,p)+' Replay exchange',path):
+            h('div',{class:'hl-row'},h('span',null,label,h('small',null,reportText(c.line,p)))));
+        }
+      }
+    }
+    if (losses.length || contacts.length) aside.append(tag('History'));
+    const entries=journal.entries(p,store.feed,txq.jobs);
+    if (!entries.length) aside.append(h('p',null,'Watching for changes around your planet.'));
+    for (const e of entries) {
+      const caption=[e.source,age(e.at)].filter(Boolean).join(' · ');
+      if (e.path) aside.append(route('news',reportText(e.text,p),caption,e.path));
+      else aside.append(h('div',{class:'hl-row'},h('span',null,reportText(e.text,p),h('small',null,caption))));
+    }
+    host.clearNews();
+
+  }
+}

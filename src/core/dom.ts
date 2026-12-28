@@ -1,6 +1,7 @@
 /* A tiny DOM kit: hyperscript, toasts, banners and a shared tooltip. */
 import { withBase } from './base';
 import { layerUrl, pfpAttrs, PFP_PARTS } from '../data/portrait';
+import { rememberFocus, stepFocus, topModal } from '../ui/keepFocus';
 
 type Child = Node | string | number | null | undefined | false | Child[];
 type Props = Record<string, unknown> & { class?: string; style?: Partial<CSSStyleDeclaration> | string };
@@ -82,6 +83,7 @@ export function toast(text: string, kind: '' | 'player' | 'enemy' | 'warn' = '',
   action?.signal?.addEventListener('abort', () => t.remove(), { once: true });
   toastBox.replaceChildren(t);
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, ms);
+  return t;
 }
 
 /** Copy text and say so. The async clipboard is missing on plain-http hosts and can be refused,
@@ -162,8 +164,9 @@ const openConfirms = new Set<() => void>();
 /** Close every open confirm as "no" (screens call this on exit, so nothing dangles). */
 export function dismissConfirms() { [...openConfirms].forEach((f) => f()); }
 
-export function confirmBox(title: string, text: string, ok = 'Confirm', tone: 'player' | 'enemy' = 'enemy'): Promise<boolean> {
+export function confirmBox(title: string, text: string, ok = 'Confirm', tone: 'player' | 'enemy' = 'enemy', identities?: string): Promise<boolean> {
   return new Promise((resolve) => {
+    const restore = rememberFocus();
     let settled = false;
     const done = (v: boolean) => {
       if (settled) return;
@@ -171,30 +174,32 @@ export function confirmBox(title: string, text: string, ok = 'Confirm', tone: 'p
       openConfirms.delete(cancel);
       back.remove();
       window.removeEventListener('keydown', key, true);
+      restore();
       resolve(v);
     };
     const cancel = () => done(false);
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopImmediatePropagation(); done(false); return; }
-      if (e.key !== 'Enter') return;
+      if (topModal() !== back) return;
       e.stopImmediatePropagation();
-      // A held key that opened the dialog must not also answer it; a focused button answers for itself.
-      if (e.repeat) { e.preventDefault(); return; }
-      if (back.contains(document.activeElement) && document.activeElement instanceof HTMLButtonElement) return;
-      e.preventDefault();
-      done(true);
+      if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+      else if (e.key === 'Tab') { e.preventDefault(); stepFocus(back, e.shiftKey); }
+      // Only a fresh press on the focused control can answer or reveal identities.
+      else if ((e.key === 'Enter' || e.key === ' ') && (e.repeat || !back.contains(document.activeElement))) e.preventDefault();
     };
     const back = h('div', { class: 'modal-back confirm-back', onclick: (e: Event) => { if (e.target === back) done(false); } },
-      h('div', { class: 'modal panel ' + tone, style: 'width:min(400px, calc(100vw - 32px))' },
+      h('div', { class: 'modal panel ' + tone, role:'dialog', 'aria-modal':'true', 'aria-label':title,
+        style: 'width:min(400px, calc(100vw - 32px));max-height:90dvh;overflow-y:auto;overflow-wrap:anywhere' },
         h('div', { class: 'panel-head' }, h('span', { class: 't-label' }, title)),
         h('div', { class: 'panel-body col' },
           h('div', { class: 't-body' }, text),
-          h('div', { class: 'row', style: 'justify-content:flex-end; margin-top:6px' },
-            h('button', { class: 'btn ghost', onclick: () => done(false) }, 'Cancel'),
-            h('button', { class: 'btn ' + (tone === 'enemy' ? 'danger' : 'solid'), onclick: () => done(true) }, ok)))));
+          identities && h('details',{class:'confirm-identity'},h('summary',{tabindex:0,style:'cursor:pointer;padding:13px 0'},'Check identities'),
+            h('div',{style:'white-space:pre-line'},identities)),
+          h('div', { class: 'row', style: 'justify-content:flex-end; margin-top:6px;flex-wrap:wrap' },
+            h('button', { class: 'btn ghost', style:'min-height:44px', onclick: cancel }, 'Cancel'),
+            h('button', { class: 'btn ' + (tone === 'enemy' ? 'danger' : 'solid'), style:'min-height:44px', onclick: () => done(true) }, ok)))));
     document.body.appendChild(back);
-    // A destructive question starts on Cancel: a stray Enter keeps things as they were.
-    if (tone === 'enemy') (back.querySelector('.btn.ghost') as HTMLButtonElement | null)?.focus();
+    // Positive reviews can also spend funds or publish to the guild.
+    back.querySelector<HTMLButtonElement>('.btn.ghost')?.focus();
     window.addEventListener('keydown', key, true);
     openConfirms.add(cancel);
   });

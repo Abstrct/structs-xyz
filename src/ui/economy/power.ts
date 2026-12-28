@@ -5,6 +5,7 @@ import { h } from '../../core/dom';
 import { audio } from '../../core/audio';
 import { store } from '../../chain/store';
 import { empire } from '../../game/empire';
+import { displayName, pilotName } from '../../game/helionNames';
 import { wallet } from '../../wallet/wallet';
 import { guildLabel } from '../../guild/directory';
 import {
@@ -82,8 +83,8 @@ export function mountPower(ctx: EcoCtx) {
           () => { peeked.set(id, { at, m: e?.m ?? 'missing', busy: false }); ctx.repaint(); });
       }
       const p = peeked.get(id)!.m;
-      if (p === 'loading') { ctx.host.replaceChildren(empty('Reading…', `Reading ${ctx.arg}’s grid…`)); return; }
-      if (p === 'missing') { ctx.host.replaceChildren(blank('find', `No player ${ctx.arg}`, `No player ${ctx.arg} on chain.`, ['Back', () => ctx.navigate('/economy/power')])); return; }
+      if (p === 'loading') { ctx.host.replaceChildren(empty('Reading…', `Reading ${pilotName(id,'the pilot')}’s grid…`)); return; }
+      if (p === 'missing') { ctx.host.replaceChildren(blank('find', 'Pilot unavailable', 'Check the pilot’s name or return to your grid.', ['Back', () => ctx.navigate('/economy/power')])); return; }
       subject = p; readOnly = true;
     }
   }
@@ -102,6 +103,8 @@ export function mountPower(ctx: EcoCtx) {
 /* ── The hero meter ─────────────────────────────────────────────────────── */
 
 function hero(m: Mine) {
+  const pilot=displayName(m.label,pilotName(m.playerId,'Pilot'));
+  const guild=m.player.guildId && displayName(guildLabel(m.player.guildId).name,'');
   const gh = gridHealth(m.grid);
   const sub = m.player.substationId ? eco.galaxy?.subs.get(m.player.substationId) : undefined;
   const after1 = sub ? connectionShare(sub.capacity, sub.load, sub.connections + 1n, sub.max) : 0n;
@@ -118,7 +121,7 @@ function hero(m: Mine) {
     !verified(m) ? h('div', { class: 't-tiny c-warn' }, 'Last reading · Refresh to verify usable power.') : null,
     h('div', { class: 'eco-hero-top' },
       h('div', { class: 'col', style: 'gap:2px; min-width:0' },
-        h('span', { class: 't-label c-hint eco-ell', title: `${m.label} · ${m.playerId}${m.player.guildId ? ' · ' + guildLabel(m.player.guildId).name : ''}` }, m.label === m.playerId ? m.playerId : m.label),
+        h('span', { class: 't-label c-hint eco-ell', title: [pilot,guild].filter(Boolean).join(' · ') }, pilot),
         h('span', { class: 'eco-hero-state c-' + tone, title: STATE_HINT[gh.state] }, STATE_TEXT[gh.state])),
       h('div', { class: 'eco-hero-head', title: (gh.headroom < 0n ? 'Short: power missing. ' : 'Headroom: power to spare. ') + risk },
         h('span', { class: 'eco-huge ' + (gh.headroom < 0n ? 'c-enemy' : 'c-player') }, h('span', { html: icon('power', 30) }), powerText(gh.headroom)),
@@ -257,7 +260,7 @@ function substationCard(ctx: EcoCtx, m: Mine) {
         title: 'Migrate players', label: `Migrate ${picked.length} to ${s.sel.value}`,
         text: `Move ${picked.map((p) => p.playerId).join(', ')} onto substation ${s.sel.value}: one transaction per player, each signed by that player's own account. Every signer needs connection permission on ${s.sel.value}.`,
         msgs: [],
-        each: picked.map((p) => ({ as: { account: p.account, playerId: p.playerId }, label: `Migrate ${p.playerId} to ${s.sel.value}`, msgs: [M('MsgSubstationPlayerMigrate', { substationId: s.sel.value, playerId: [p.playerId] })] })),
+        each: picked.map((p) => ({ as: p, label: `Migrate ${p.playerId} to ${s.sel.value}`, msgs: [M('MsgSubstationPlayerMigrate', { substationId: s.sel.value, playerId: [p.playerId] })] })),
       });
     }, 'solid mini');
     return h('div', { class: 'eco-form' }, s.el, h('div', { class: 'col', style: 'gap:4px' }, ...boxes.map((b) => b.el)), h('div', { class: 'row' }, go));

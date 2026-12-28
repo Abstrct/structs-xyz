@@ -1,3 +1,4 @@
+import { contact } from './names';
 import { h } from '../../core/dom';
 import { changes, observe, sightingStatus, type Sighting } from '../../game/watch/scout';
 import { REFRESH_AFTER } from '../../game/watch/shift';
@@ -69,7 +70,7 @@ export function sentry(s: Sighting, use: (fresh: Sighting, changed: boolean) => 
         feedback.append(note('Watch ended · ' + count + (count === 1 ? ' check.' : ' checks.')));
         if (count) {
           feedback.append(note('No changes observed. ' + sightingStatus(latest) + ' · ' +
-            latest.target.ore + ' ore · ' + stamp(latest.at) + ' · near block ' + latest.height));
+            latest.target.ore + ' ore · ' + stamp(latest.at, true)));
           const finished = generation;
           const fresh = () => {
             const age = Date.now() - latest.at;
@@ -104,7 +105,7 @@ export function sentry(s: Sighting, use: (fresh: Sighting, changed: boolean) => 
         return;
       }
       const attempt = pending = new AbortController();
-      detail.textContent = 'Checking ' + s.target.planetId + '…';
+      detail.textContent = 'Checking ' + contact(s.target).world + '…';
       try {
         const next = await observe(s.target.planetId, attempt.signal);
         if (attempt.signal.aborted || !root.isConnected || key !== watchKey() || Date.now() >= end) return;
@@ -117,7 +118,7 @@ export function sentry(s: Sighting, use: (fresh: Sighting, changed: boolean) => 
         }
         latest = next;
         samples();
-        feedback.replaceChildren(note(count + '/' + slots + ' · No change near block ' + next.height));
+        feedback.replaceChildren(note(count + '/' + slots + ' · No change · ' + stamp(next.at, true)));
       } catch {
         if (attempt.signal.aborted) return;
         stop();

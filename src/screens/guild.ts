@@ -21,7 +21,7 @@ import { wallet } from '../wallet/wallet';
 import { txq } from '../wallet/queue';
 import { empire } from '../game/empire';
 import { openVault } from '../ui/vault';
-import { kids } from '../ui/opsDock';
+import { kids } from '../ui/orderFormat';
 import { loadGuilds, type GuildEntry } from '../game/onboard';
 import { replaceRoute } from '../core/nav';
 import { icon } from '../ui/icons';

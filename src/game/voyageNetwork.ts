@@ -10,6 +10,8 @@ import { validId } from './depotId';
 import type { PlayerState } from './empire';
 import type { PulseEvent } from './watch/pulse';
 import { sourceWindow } from './watch/visits';
+import { displayName, machineName, worldName, reportText } from './helionNames';
+import { typeOf } from '../data/catalogue';
 import type { Signal } from '../ui/war/signals';
 
 export interface VoyageSignal {
@@ -27,6 +29,7 @@ export interface VoyageSignal {
   label: string;
   planetId?: string;
   urgent: boolean;
+  settled?: boolean;
   marker?: string;
 }
 export interface VoyageNetwork {
@@ -43,7 +46,7 @@ function clean(text: unknown, max = 36) {
 }
 function person(playerId: string) {
   const row = store.players.get(playerId);
-  return { playerId, name: clean(row?.name) || playerId, pfp: row?.pfpClientRenderAttributes };
+  return { playerId, name: displayName(clean(row?.name),'Unknown pilot'), pfp: row?.pfpClientRenderAttributes };
 }
 const world = (id?: string) => validId(id,'2-') ? id : undefined;
 const actor = (id?: string) => validId(id,'1-') ? id : undefined;
@@ -85,7 +88,7 @@ export function firstVisitor(p: PlayerState): RawFleet | undefined {
   return first;
 }
 
-function report(e: PulseEvent, guildName: string): VoyageSignal {
+function report(e: PulseEvent, guildName: string, p:PlayerState): VoyageSignal {
   const who = e.playerId ? person(e.playerId) : {name:guildName};
   // Some paths point to a *current* home or fleet. Only pulse.context
   // vouches for the location of a past action.
@@ -106,7 +109,7 @@ function report(e: PulseEvent, guildName: string): VoyageSignal {
     planetId ? 'Check the planet for changes since this report.' :
     'Check the latest positions before making a plan.';
   return { ...who, id:'crew:'+e.id, title:e.title, planetId, urgent:false,
-    line:[subject, message].filter(Boolean).join(' · '), at:e.at, path, label,
+    line:[subject && reportText(subject,p), message].filter(Boolean).join(' · '), at:e.at, path, label,
     source:'Guild Watch' };
 }
 
@@ -121,7 +124,7 @@ function dispatch(s: Signal): VoyageSignal {
 
 // Unlike a feed headline, a shot or theft receipt identifies both sides.
 // Keep only the relationship to the observed player, for this visit.
-function encounters(p: PlayerState, tx: LiveTx) {
+export function encounters(p: PlayerState, tx: LiveTx) {
   const rows: VoyageSignal[] = [];
   if (!Number.isSafeInteger(tx.height) || tx.height <= 0 || !/^[\da-f]{64}$/i.test(tx.hash)) return rows;
   const hash=tx.hash.toUpperCase(),height=tx.height;
@@ -139,10 +142,10 @@ function encounters(p: PlayerState, tx: LiveTx) {
         s.targetPlayerId !== attacker && (!incoming || s.targetPlayerId === p.playerId) &&
         !(s.targetStructId && shots[i+1]?.targetStructId===s.targetStructId && shots[i+1]?.targetPlayerId===s.targetPlayerId));
       if (!shot) continue;
-      const target = validId(shot.targetStructId,'5-') ? shot.targetStructId : 'the target';
+      const target = typeOf(shot.targetStructTypeId)?.defaultCosmeticName || machineName(shot.targetStructId,p,'the target');
       const outcome = shot.targetDestroyed === true ? ' destroyed '+target :
         shot.blocked===true && shot.blockerDestroyed===true && validId(shot.blockedByStructId,'5-') ?
-          ' destroyed '+shot.blockedByStructId+' guarding '+target :
+          ' destroyed '+(typeOf(shot.blockedByStructTypeId)?.defaultCosmeticName || machineName(shot.blockedByStructId,p,'the guard'))+' guarding '+target :
         shot.blocked === true ? ' fired on '+target+'. A guard blocked the shot' :
         shot.evaded === true || shot.evadedByPlanetaryDefenses === true ? ' fired on '+target+'. The shot missed' :
         ' fired on '+target;
@@ -155,11 +158,13 @@ function encounters(p: PlayerState, tx: LiveTx) {
       const thief = actor(t?.thiefPlayerId), victim = actor(t?.victimPlayerId);
       if (!thief || !victim || thief === victim || (thief !== p.playerId && victim !== p.playerId)) continue;
       const loss = victim === p.playerId;
-      const amount = /^[1-9]\d{0,19}$/.test(t.amount) ? t.amount+' ore' : 'ore';
+      const amount = String(t.amount);
+      if (!/^(0|[1-9]\d{0,19})$/.test(amount)) continue;
+      const empty=amount==='0', who=person(thief).name;
       rows.push({...person(loss ? thief : victim), id:'theft:'+hash+':'+rows.length, height,at,source,
-        title:loss ? 'Ore stolen' : 'Ore seized', urgent:loss,
-        line:person(thief).name+' took '+amount+' from '+person(victim).name+'. Check the remaining stores.',
-        path:'/command/'+p.playerId, label:'Review stores'});
+        title:empty?'Raid ended':loss?'Ore stolen':'Ore seized', urgent:loss && !empty,
+        line:empty?who+' left without ore.':who+' took '+amount+' ore from '+person(victim).name+'.',
+        path:!loss && !empty?'/command/refine':'/command/'+p.playerId, label:!loss && !empty?'Refine ore':'Review fleet'});
     }
   }
   return rows;
@@ -167,7 +172,7 @@ function encounters(p: PlayerState, tx: LiveTx) {
 
 export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: Signal[] = [], now = Date.now()): VoyageNetwork {
   const gid = guild(p);
-  const guildName = gid ? clean(store.guildName(gid)) || 'Guild '+gid : '';
+  const guildName = gid ? displayName(clean(store.guildName(gid)),'Your guild') : '';
   const nearby: VoyageSignal[] = [];
   const crew: VoyageSignal[] = [];
   const links = new Set<string>();
@@ -187,12 +192,12 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
     queue(w,p,(fleet,first)=>{
       const who = person(fleet.owner);
       links.add(fleet.owner);
-      const spot = first ? 'First in orbit' : 'In the queue';
-      const line = local ? 'Check the visitor list before moving the home fleet.' :
+      const spot = first ? 'first in orbit over ' : 'waiting in orbit over ';
+      const line = local ? 'Check their formation before leaving home.' :
         'Check the queue before deciding whether to stay.';
       nearby.push({...who, id:'orbit:'+w.id+':'+fleet.id, planetId:w.id, title:local?'Visitor at home':'Sharing orbit',
-        source:(mate(fleet.owner)?'Guild fleet':'Fleet')+' · '+fleet.id,
-        line:spot+' at '+w.id+'. '+line, urgent:local && first && own && fresh,
+        source:mate(fleet.owner)?'Guild fleet':'Visiting fleet',
+        line:who.name+'’s fleet is '+spot+worldName(w.id,p)+'. '+line, urgent:local && first && own && fresh,
         at:p.readAt, path:route(w.id), label:'Inspect orbit'});
     });
   };
@@ -200,7 +205,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
   if (away && target?.id === away && actor(target.owner) && target.owner !== p.playerId) {
     links.add(target.owner);
     nearby.push({...person(target.owner), id:'host:'+away+':'+target.owner, planetId:away,
-      title:'At their world', line:'Fleet '+p.fleetId+' is at '+away+'. Review the owner’s defences and the return route.',
+      title:'At their world', line:(own?'Your':person(p.playerId).name+'’s')+' fleet is in orbit over '+worldName(away,p)+'. Check the defenses before striking.',
       source:mate(target.owner)?'Guild world':'Planet owner', at:p.readAt, urgent:false, path:route(away),label:'View world'});
     position(target,false);
   }
@@ -220,8 +225,8 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
     nearby.push({...person(id),id:key,planetId,urgent:false,at:row.replay ? 0 : row.at,
       title:replay?'Contact’s attack':row.kind === 'raid'?'Raid report':'Fleet arrival',
       line:replay?'This pilot fired in a recorded exchange. Review the original targets.' :
-        row.kind === 'raid' ? 'Raid activity at '+planetId+'. Check the shield and the remaining fleets.' :
-        'A fleet arrived at '+planetId+'. Check whether it is still there.',
+        row.kind === 'raid' ? 'Raid activity at '+worldName(planetId!,p)+'. Check the shield and the remaining fleets.' :
+        person(id).name+'’s fleet arrived at '+worldName(planetId!,p)+'. Check whether it is still there.',
       source:row.replay?'History':'Live report',
       path:replay?'/combat/'+row.hash!.toUpperCase()+'/by/'+id:route(planetId!),label:replay?'Watch attack':'View planet'});
   }
@@ -234,7 +239,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
       if (e.playerId && (e.playerId === p.playerId || !actor(e.playerId) || !mate(e.playerId))) continue;
       if (!e.playerId && e.role !== 'guild') continue;
       covered.add(e.playerId || gid);
-      crew.push(report(e,guildName));
+      crew.push(report(e,guildName,p));
       if (crew.length >= 6) break;
     }
     // A quiet guild can still share an orbit. Neither fleet location
@@ -249,8 +254,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
       covered.add(id);
       crew.push({...person(id), id:'fleet:'+f.id+':'+f.locationId, planetId:f.locationId,
         title:visiting?'Fleet away':'Visitor at a guild home', source:'Fleet roster',at:0,urgent:false,
-        line:visiting?'Fleet '+f.id+' is listed at '+f.locationId+'. Check the other ships there.' :
-          person(f.owner).name+' has a fleet listed at '+f.locationId+'. Inspect the orbit for changes.',
+        line:person(f.owner).name+'’s fleet is in orbit over '+worldName(f.locationId,p)+'. Check the other ships there.',
         path:route(f.locationId), label:'Inspect orbit'});
     }
     if (!crew.length) {
@@ -262,7 +266,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
             f.locationType !== 'planet' || f.locationId !== pilot.planetId) continue;
         crew.push({...person(pilot.id), id:'station:'+f.id+':'+f.locationId, planetId:f.locationId,
           title:'On station', source:'Fleet roster',at:0,urgent:false,
-          line:'Fleet '+f.id+' is listed at home on '+f.locationId+'. Compare its formation with yours.',
+          line:person(pilot.id).name+'’s fleet is at home. Compare its formation with yours.',
           path:route(f.locationId), label:'View formation'});
         if (crew.length === 2) break;
       }
@@ -289,7 +293,15 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
     if (receipts.length) {
       receipts = receipts.filter(r=>sourceWindow(r.at,now) === 'chart');
       const timely = myWatch(p) && live.state === 'live' && now >= live.lastBlockAt && now-live.lastBlockAt < 30_000;
-      const direct = receipts.slice(0,3).map(r=>({...r,urgent:r.urgent && timely && now-r.at < 60_000}));
+      const direct = receipts.slice(0,3).map(r=>{
+        // A transfer closes this pair's earlier exchange. Another pilot
+        // can still be shooting, and a later shot starts a new encounter.
+        const past=r.id.startsWith('shot:') && receipts.some(t=>t.playerId===r.playerId &&
+          t.id.startsWith('theft:') && t.height!>r.height!);
+        const recent=timely && now>=r.at && now-r.at<60_000;
+        return {...r,title:past?'Earlier exchange':r.title,urgent:!past && r.urgent && recent,
+          settled:r.id.startsWith('theft:') && recent && now-r.at<30_000};
+      });
       // The same transaction can reach us through the public wire.
       const others = next.nearby.filter(r=>!r.path.startsWith('/combat/') ||
         !direct.some(d=>d.playerId === r.playerId && d.path.startsWith(r.path.split('/by/')[0]+'/')));

@@ -67,6 +67,8 @@ async function checkMember(b, base) {
   const read = expr => b.evaluate(`(() => {
     const $ = s => document.querySelector(s), all = s => Array.from(document.querySelectorAll(s));
     const member = $('select[data-k=gw-member]'), card = $('.gw-member-card'), active = document.activeElement;
+    const receipt = n => !!card?.querySelector('time[data-height="' + n + '"]');
+    const headlines = () => all('.gw-member-card .gw-signal').map(e => [e.querySelector('b').textContent, Number(e.querySelector('time').dataset.height)]);
     const rows = all('.gw-feed .gw-event'), ids = rows.map(e => e.dataset.event);
     return (${expr});
   })()`);
@@ -143,7 +145,8 @@ async function checkMember(b, base) {
   await wait(`ids.length === 6 && member?.offsetWidth && member.options.length === 3`);
   const names = await read('Object.fromEntries(Array.from(member.options, o => [o.value,o.textContent]))');
   assert.deepEqual(Object.keys(names).sort(), ['', '1-19', '1-9']);
-  for (const id of ['1-9','1-19']) assert.ok(names[id].includes('Juno') && names[id].includes(id), names[id]);
+  for (const id of ['1-9','1-19']) assert.ok(names[id].includes('Juno') && !names[id].includes(id), names[id]);
+  assert.notEqual(names['1-9'], names['1-19']);
   assert.equal(await read('member.value'), '');
   assert.equal(await read('!!card'), false);
   assert.equal(await read(`all('.gw-faces button').length`), 2);
@@ -152,17 +155,18 @@ async function checkMember(b, base) {
   await wait(`member.value === '1-9' && active === member && !!card`);
   await wait(`ids.length === 3 && ids.every(id => id.startsWith('1-9:'))`);
   assert.match(await read('card.textContent'), /Juno/);
-  assert.ok(await read(`card.textContent.includes('1-9') && card.textContent.includes('#5010') && card.textContent.includes('Ship sold')`));
+  assert.doesNotMatch(await read('card.textContent'), /\b[01259]-\d+\b|#\d+/);
+  assert.match(await read('card.textContent'), /\d\d:\d\d:\d\d UTC/);
   assert.ok(await read(`!!card.querySelector('a[href$="/player/1-9"]')`));
   assert.ok(await read(`card.querySelector('a[href*="/watch/maker/"]')?.textContent.includes('SAM Launcher')`));
-  assert.deepEqual(await read(`all('.gw-member-card .gw-signal b').map(e => e.textContent)`),
-    ['Ship sold · #5010', 'Planet discovered · #5002', 'Attack recorded · #5001']);
+  assert.deepEqual(await read('headlines()'),
+    [['Ship sold',5010], ['Planet discovered',5002], ['Attack recorded',5001]]);
   await capture('normal-');
   // An actor's latest receipt and suggested hull remain available when the
   // category changes. Mark only the focused, visible combat entry as seen.
   await tap('[data-k=gw-filter-captain]');
   await wait(`ids.length === 1 && ids[0] === '1-9:attack:5001'`);
-  assert.ok(await read(`member.value === '1-9' && card.textContent.includes('#5010')`));
+  assert.ok(await read(`member.value === '1-9' && receipt(5010)`));
   await read(`rows[0].focus()`);
   await read(`rows[0].scrollIntoView({block:'center',behavior:'instant'})`);
   await wait(`$('[data-k=gw-seen]').getAttribute('aria-disabled') === 'false'`);
@@ -194,7 +198,7 @@ async function checkMember(b, base) {
   await choose('1-19');
   await wait(`ids.length === 2 && ids.every(id => id.startsWith('1-19:'))`);
   assert.ok(await read(`rows.every(e => e.textContent.includes('Unseen')) && card.textContent.includes('Ship purchased')`));
-  assert.ok(await read(`card.textContent.includes('#5020') && !!card.querySelector('a[href$="/watch/maker/land-9"]')`));
+  assert.ok(await read(`receipt(5020) && !!card.querySelector('a[href$="/watch/maker/land-9"]')`));
   await tap('[data-k=gw-oldest]');
   await wait(`active.dataset.event === '1-19:attack:4999' && rows.length === 1`);
   assert.equal(await read('member.value'), '1-19');
@@ -209,7 +213,7 @@ async function checkMember(b, base) {
   await read(`rows[0].focus()`);
   await read(`crew.feed('1-19','attack',5030,1)`);
   await wait(`ids[0] === '1-19:attack:5030' && active.dataset.event === '1-19:buy:5020'`);
-  await wait(`card.querySelector('.gw-signal b')?.textContent === 'Attack recorded · #5030'`);
+  await wait(`headlines()[0]?.join(':') === 'Attack recorded:5030'`);
   assert.ok(await read(`!!card.querySelector('a[href$="/watch/maker/land-9"]')`));
   // An undated replay, a later receipt from the other Juno and late
   // history for this one cannot displace the newest known event.
@@ -219,8 +223,8 @@ async function checkMember(b, base) {
     crew.feed('1-19','explore',4971,72*60);
   })()`);
   await wait(`ids.length === 5 && ids.every(id => id.startsWith('1-19:'))`);
-  assert.deepEqual(await read(`all('.gw-member-card .gw-signal b').map(e => e.textContent)`),
-    ['Attack recorded · #5030', 'Ship purchased · #5020', 'Planet discovered · #4971']);
+  assert.deepEqual(await read('headlines()'),
+    [['Attack recorded',5030], ['Ship purchased',5020], ['Planet discovered',4971]]);
   assert.equal(await read(`$('.gw-feed').textContent.includes('untrusted event description')`), false);
   await read(`card.querySelector('[data-k=gw-signal-captain]').focus()`);
   const renamed = 'Ori' + 'o'.repeat(36) + 'n';
@@ -234,7 +238,7 @@ async function checkMember(b, base) {
   assert.ok(await read('active === member'));
   assert.equal(await read(`!!member.querySelector('option[value="1-19"]')`), false);
   await choose('1-9');
-  await wait(`card.textContent.includes('#5040') && card.textContent.includes('Alpha refined')`);
+  await wait(`receipt(5040) && card.textContent.includes('Alpha refined')`);
   assert.equal(await seen(), marker);
   const hull = '.gw-member-card a[href*="/watch/maker/"]';
   const path = await read(`$('${hull}').pathname`);
@@ -276,7 +280,7 @@ async function checkMember(b, base) {
     __structs.store.feed.push({kind:'attack',height:5500,at:Date.now(),playerId:'1-8',planetId:'2-42',tone:'hint',text:'fixture'});
     hiddenCrew(false);
   })()`);
-  await wait(`member?.value === '1-9' && member.options.length === 3 && ids.length === 1 && card?.textContent.includes('#5010')`);
+  await wait(`member?.value === '1-9' && member.options.length === 3 && ids.length === 1 && receipt(5010)`);
   assert.equal(await read(`$('${selector}').value`), period);
   assert.deepEqual(await read('ids'), ['1-9:explore:5002']);
   assert.equal(await seen(), marker);
@@ -313,7 +317,14 @@ async function checkMember(b, base) {
   })()`);
   await wait(`member?.value === '1-9' && rows.length === 30 && ids[29] === '1-9:explore:6490'`);
   await tap('[data-event="1-9:explore:6490"]');
-  await wait(`location.pathname.endsWith('/planet/2-42') && !member`);
+  await wait(`location.pathname.endsWith('/planet/2-42') && !member && !!$('.planet-left .t-display')`, 15000);
+  assert.equal(await read(`$('.planet-left .t-display').textContent`), 'Helion');
+  assert.match(await read(`$('.planet-left .panel-head').textContent`), /Helion/);
+  assert.match(await read(`$('.planet-left').textContent`), /Vega/);
+  assert.match(await read(`$('.planet-crumbs .dcb-crumb').textContent`), /Helion/);
+  const map = await read(`all('.screen.planet, .screen.planet [title], .screen.planet [aria-label]')
+    .flatMap(e => [e === $('.screen.planet') ? e.textContent : '', e.title, e.getAttribute('aria-label')]).join(' ')`);
+  assert.doesNotMatch(map, /\b(?:0-3|1-42|2-42|2-50|9-42)\b|from the chain|zero bits|block #|slot \d/i);
   await read(`(() => {
     __structs.store.feed.push({kind:'explore',height:7000,at:Date.now(),playerId:'1-9',planetId:'2-42',tone:'hint',text:'fixture'});
     history.back();
@@ -322,7 +333,7 @@ async function checkMember(b, base) {
   // that older typed receipt's real time and hull through the flood.
   await wait(`member?.value === '1-9' && active.dataset.event === '1-9:explore:6490' && rows.length === 30 && rows.includes(active)`);
   assert.equal(await read(`parseInt($('[data-k=gw-range]').textContent,10) + rows.indexOf(active)`), 31);
-  assert.ok(await read(`!ids.includes('1-9:sell:5010') && card.textContent.includes('#5010') && !!card.querySelector('[data-k=gw-test-10]')`));
+  assert.ok(await read(`!ids.includes('1-9:sell:5010') && receipt(5010) && !!card.querySelector('[data-k=gw-test-10]')`));
   const restored = await read('ids');
   const remaining = await read(`parseInt($('[data-k=gw-range]').textContent,10) - 1`);
   assert.ok(remaining > 0 && remaining < 30);

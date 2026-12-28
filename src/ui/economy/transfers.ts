@@ -86,7 +86,7 @@ function vaultCard(ctx: EcoCtx, m: Mine) {
       h('div', { class: 'spread' },
         h('span', { class: 't-tiny c-hint eco-ell', title: `Coins still on ${r.address}, a signing key of ${m.playerId}. The chain spends from the vault, so collect them (a spend also collects what it needs).` }, `On key ${r.address.slice(0, 12)}…${r.address.slice(-4)}`),
         btn('Collect', () => void act(ctx, {
-          title: 'Collect into the vault', label: `Collect ${r.address.slice(0, 10)}… → vault`, as: { account: m.account, playerId: m.playerId },
+          title: 'Collect into the vault', label: `Collect ${r.address.slice(0, 10)}… → vault`, as: m,
           text: `Move everything spendable on ${r.address} (${r.coins.map((c) => showAmount(BigInt(c.amount), c.denom)).join(', ')}) into ${m.playerId}'s vault ${f!.vault.address}. Needs Token Transfer on ${m.playerId}.`,
           msgs: [M('MsgPlayerSend', { from_address: r.address, to_address: f!.vault.address, amount: r.coins.map((c) => ({ denom: c.denom, amount: c.amount })) })],
         }), 'ghost mini')),
@@ -125,7 +125,7 @@ function sendCard(ctx: EcoCtx) {
     if (!t.to || !a || !m.funds) return;
     const pay = fromVault(m, a, [transferMsg(m.funds, t.to, a, d)], d);
     void act(ctx, {
-      title: 'Send', label: `Send ${showAmount(a, d, 3)} to ${t.to}`, as: { account: m.account, playerId: m.playerId },
+      title: 'Send', label: `Send ${showAmount(a, d, 3)} to ${t.to}`, as: m,
       text: `${m.label} (${m.playerId}) sends ${showAmount(a, d)} (exactly ${a.toString()} ${d}) to ${t.label}. Transfers are final.${pay.note}`,
       msgs: pay.msgs,
     });

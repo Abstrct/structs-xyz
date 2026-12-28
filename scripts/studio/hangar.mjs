@@ -37,7 +37,7 @@ function offline() {
       if (path === '/api/auth/signup' && init.method === 'POST') {
         f.requests.push(JSON.parse(init.body));
         return f.accept ? Response.json({ success: true }, { status: 202 })
-          : Response.json({ errors: { guild: 'The guild is temporarily closed' } }, { status: 403 });
+          : Response.json(f.noReason ? {} : { errors: { guild: 'The guild is temporarily closed' } }, { status: 403 });
       }
     }
     if (path === '/structs/address/fixture') return Response.json({ playerId: f.requests.length === 2 ? f.pid : '1-0' });
@@ -142,12 +142,17 @@ async function run(site, mobile) {
     await tap('.vault-back [aria-label="Close"]');
     await read(`(() => { const w = __structs.wallet; w.accounts.pop(); w.emit(); })()`);
     await until(`!!$('.su-droid')`);
-    const before = await read(`$('.su-spec').textContent`);
+    // A different build can share the same glow and gait. Test the actual
+    // five parts, and keep the readable summary independent of those codes.
+    const parts = () => read(`JSON.parse(sessionStorage.getItem('structs.lobby.draft')).attrs`);
+    const before = await parts();
+    const label = await read(`$('.su-spec').textContent`);
     if (mobile) await tap('.pr-roll');
     else await padPress(b, 'X');
-    assert.notEqual(await read(`$('.su-spec').textContent`), before);
+    assert.notDeepEqual(await parts(), before);
     await tap('[aria-label="Undo part change"]');
-    assert.equal(await read(`$('.su-spec').textContent`), before);
+    assert.deepEqual(await parts(), before);
+    assert.equal(await read(`$('.su-spec').textContent`), label);
     await tap('[aria-label="Next head"]');
     const draft = await read(`JSON.parse(sessionStorage.getItem('structs.lobby.draft')).attrs`);
     if (mobile) await tap(next);
@@ -164,6 +169,7 @@ async function run(site, mobile) {
     await until(`document.querySelectorAll('button.su-guild').length === 2`);
     assert.equal(await read(selected), '0-11', 'largest reachable guild must lead');
     await check('guild');
+    assert.doesNotMatch(await read("$('.su-guild').innerText"),/\b0-\d+\b/);
     if (mobile) await tap('button[data-id="0-10"]');
     else await padPress(b, 'DOWN');
     assert.equal(await read(selected), '0-10');
@@ -172,17 +178,21 @@ async function run(site, mobile) {
     if (!mobile) await padPress(b, 'START');
     assert.deepEqual(await read('[f.signed.length,f.requests.length,__structs.wallet.accounts.length]'), [0, 0, 0]);
     await check('review');
+    assert.doesNotMatch(await read("$('.su-review').innerText"),/\b0-\d+\b/);
     if (mobile) await tap(back);
     else await padPress(b, 'B');
     await until(`${selected} === '0-10'`);
     await tap(next);
+    await read(`f.noReason = ${mobile}`);
     await tap('[data-act="launch"]');
-    await until(`$('.su-arrival .su-err')?.textContent.includes('temporarily closed')`);
+    await until(`$('.su-arrival .su-err')?.textContent.includes('${mobile?'choose another guild':'temporarily closed'}')`);
+    assert.doesNotMatch(await read("$('.su-arrival .su-err').textContent"),/HTTP|403/);
     assert.deepEqual(await read('f.signed'), ['GUILD0-10ADDRESSfixtureNONCE0']);
     const request = await read('f.requests[0]');
     assert.equal(request.username, 'Nova-31');
     assert.equal(request.guild_id, '0-10');
     assert.deepEqual(JSON.parse(request.pfp_client_render_attributes), draft);
+    assert.equal(await read("!!$('.toasts .has-action')"),false,'the visible launch panel already offers retry');
     await check('stalled');
     // A failed read cannot authorize an automatic Explore. The campaign
     // has a separate retry flow once the host is answering again.
@@ -192,7 +202,12 @@ async function run(site, mobile) {
     await until(`!!$('.su-arrival .su-step.now') && f.requests.length === 2`);
     await check('signing-in');
     await until(`!!$('.su-backup') && !!$('.su-arrival [data-act="next"]')`);
+    assert.doesNotMatch(await read("$('.toasts')?.innerText || ''"),/Welcome to/,'one greeting on landing');
     await check('landed');
+    assert.equal(await read("$('.su-arrival .su-go .primary').dataset.act"),'bridge');
+    assert.doesNotMatch(await read("$('.su-arrival').innerText"),/\b\d+-\d+\b/);
+    assert.match(await read("$('.su-spec').textContent"),/glow · (Walker|Hover)/);
+    assert.match(await read("$('.su-arrival').textContent"),/Build Lasersword/);
     assert.deepEqual(await read('f.requests[1]'), request);
     assert.deepEqual(await read('f.jobs.map(j=>j.typeUrl)'), mobile ? [] : ['/structs.structs.MsgPlanetExplore']);
     const destination = mobile ? '/live' : '/command';

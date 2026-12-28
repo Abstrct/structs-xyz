@@ -1,0 +1,31 @@
+.helion .hrp-team .hc-actions { gap:5px }
+.helion .hrp-team .hc-actions .hl-tool { padding:5px 9px }
+.helion .hrp-id { display:flex;align-items:center;gap:12px }
+.helion .hrp-id .pfp { flex:none;width:48px;height:48px }
+.helion .hrp-team small { display:block;color:#c5d7eb;font-size:14px;margin-top:3px }
+.helion .hrp-intent { padding-left:10px; margin:14px 0;border-left:3px solid var(--ice) }
+.helion .hrp-intent[data-held=true] { border-color:var(--fire) }
+.helion .hrp-team p.hrp-result { color:var(--ice);font-weight:800 }
+.helion .hrp-team .hl-tool[data-k="rep:advanced"] { margin:10px 0 15px }
+.helion .hrp-team .hl-tool:is([data-k$=":resume"],[data-k="rep:create"],[data-k="rep:assign"]) { color:var(--ink);background:var(--fire) }
+.helion .hrp-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; margin:6px 0 }
+.helion .hrp-open { display:flex; align-items:center; gap:9px; border:1px solid var(--edge); border-left:3px solid var(--ice);
+  text-align:left; cursor:pointer; padding:8px; font-size:16px; border-radius:8px; background:#051931cf; color:white; overflow-wrap:anywhere }
+.helion .hrp-open .pfp { width:36px; height:36px; flex:none }
+.helion .hrp-world { color:var(--ice); font-size:14px }
+.helion .hrp-row[data-alert=true] .hrp-open { border-left-color:var(--fire) }
+.helion .hrp-open:is(:focus-visible,:hover) { background:#185982; border-color:var(--ice) }
+.helion .hrp-team .hrp-selection { background:#071931fa; padding:6px; border-radius:9px; position:sticky; top:calc(var(--head) + 60px) }
+.helion .hrp-team button { scroll-margin-top:calc(var(--head) + 60px) }
+.helion .hrp-team .hrp-row button { scroll-margin-top:calc(var(--head) + 128px) }
+.helion .hrp-outcomes { display:grid; gap:6px }
+.helion .hrp-outcomes > [data-ok=false] { color:var(--fire) }
+.helion .hrp-proof { border-top:1px solid var(--edge); padding:9px 0 }
+.helion .hrp-proof strong { font:700 16px var(--face) }
+@media (max-width:380px) {
+  .helion .hrp-team .hc-card { padding:10px }
+  .helion .hrp-team .hc-actions .hl-tool { padding:4px 7px;font-size:13px }
+  .helion .hrp-open { gap:6px; padding:7px }
+  .helion .hrp-open .pfp { width:28px; height:28px }
+  .helion .hrp-row .hl-tool { padding:4px 8px; font-size:13px }
+}

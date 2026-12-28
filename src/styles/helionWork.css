@@ -1,0 +1,10 @@
+.voyage .ho-orders { padding-bottom:var(--foot) }
+.voyage .hl-drawer .ho-orders .ho-job { padding:12px 3px; gap:10px }
+.voyage .ho-orders .ho-job[data-state=held] { color:var(--fire) }
+.voyage .ho-orders .ho-job:is([data-state=ready],[data-state=work]) { color:var(--ice) }
+.voyage .ho-orders [data-state=ready] .hl-tool { color:var(--ink);background:var(--fire) }
+.voyage .ho-orders .ho-job .hl-tool { padding:6px 10px }
+@media (max-width:380px) {
+  .voyage .hl-drawer .ho-orders .ho-job { gap:8px;font-size:15px }
+  .voyage .ho-orders .ho-job .hl-tool { font-size:13px;padding:6px 8px }
+}

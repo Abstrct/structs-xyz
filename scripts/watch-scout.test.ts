@@ -76,7 +76,7 @@ visitor = '9-8';
 const back = await observe(planetId);
 assert.equal(back.height, 420);
 assert.equal(tipReads, 1, 'fresh feed already supplied a nearby tip');
-assert.equal(sightingStatus(back), 'Slots full');
+assert.equal(sightingStatus(back), 'Orbit full');
 const diff = changes(old, back);
 assert.deepEqual(diff.slice(0, 2), [
   { label: 'Visitor slots', before: '0 of 1', after: '1 of 1 · Full', danger: true },
@@ -123,8 +123,8 @@ for (const [key, message] of [
   planetReads = 0;
   await assert.rejects(observe(planetId), message);
 }
-await assert.rejects(observe('2-18446744073709551616'), /planet ID/);
-await assert.rejects(observe('2-01'), /planet ID/);
+await assert.rejects(observe('2-18446744073709551616'), /Choose a planet/);
+await assert.rejects(observe('2-01'), /Choose a planet/);
 // A cached response can still resolve after cancellation. No dependent
 // player, fleet, flagship or second planet read may start in that case.
 const cancelled = new AbortController();

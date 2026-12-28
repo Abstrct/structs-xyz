@@ -236,7 +236,9 @@ export class LobbyScreen implements Screen {
       this.risingUp = false;
       if (draft) void this.keepDraft(draft, visit, pid);
       this.navigate(destination);
-      this.backupReminder();
+      // Device-backed pilots have a continuing reminder in the live
+      // bridge. A floating prompt would obscure their first controls.
+      if (destination!=='/live' || !wallet.deviceSealed) this.backupReminder();
       return;
     }
     try {
@@ -561,7 +563,7 @@ export class LobbyScreen implements Screen {
     const save = h('button', { type: 'button', class: 'cw-btn primary', onclick: () => {
       const p = empire.commander;
       if (!p) { toast('Your commander is still loading. Try again in a moment.', 'warn'); return; }
-      try { act.setPortrait(p, now, 'lobby'); saved = true; this.pendingLook = { pid: p.playerId, attrs: { ...now } }; toast('New look sent. It lands in a block or two.', 'player', 3000); w.close(); } catch (e) { toast((e as Error).message, 'enemy'); }
+      try { act.setPortrait(p, now, 'lobby'); saved = true; this.pendingLook = { pid: p.playerId, attrs: { ...now } }; toast('New look sent. Your droid will update shortly.', 'player', 3000); w.close(); } catch (e) { toast((e as Error).message, 'enemy'); }
     } }, h('span', { class: 'dc-face a' }, 'A'), 'Keep it');
     w.body.append(rows.el, h('div', { class: 'cw-actions' }, h('button', { type: 'button', class: 'cw-btn', onclick: () => w.close() }, h('span', { class: 'dc-face b' }, 'B'), 'Cancel'), save));
     focusFirst(w);

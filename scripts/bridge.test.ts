@@ -32,6 +32,10 @@ assert.equal(leadStory([work,fleet],net,'auto'),work);
 assert.equal(leadStory([work,fleet],net,'fleet'),fleet);
 assert.equal(leadStory([work,fleet],net,'guild'),guild);
 const shot={id:'shot:test',urgent:true} as VoyageSignal;
+const haul={id:'theft:test',settled:true,urgent:false} as VoyageSignal;
+assert.equal(leadStory([work],{...net,nearby:[haul]},'auto'),haul);
+assert.equal(leadStory([work],{...net,nearby:[haul,shot]},'auto'),shot);
+assert.equal(leadStory([work],{...net,nearby:[{...haul,settled:false}]},'auto'),work);
 assert.equal(leadStory([work,fleet],{...net,nearby:[shot]},'guild'),shot);
 assert.equal(leadStory([beat('fleet',77),work],net,'colony'),work);
 assert.equal(leadStory([quiet,fleet],net,'auto'),contact,'nearby danger interrupts a quiet shift');
@@ -106,13 +110,34 @@ const long=book.entries(p,Array.from({length:90},(_,i)=>event(i,{playerId})),[])
 assert.deepEqual([long.length,long[0].at,long.at(-1)?.at],[64,89,26]);
 const build=order({status:'success',label:'Build Ore Bunker',msgs:[{
   typeUrl:'/structs.structs.MsgStructBuildInitiate',value:{structTypeId:18,operatingAmbit:'land',slot:1}}]});
-assert.equal(orderLabel(p,build),'Build Hardshell · Land 2');
+assert.equal(orderLabel(p,build),'Build Hardshell · Land');
 assert.equal(orderStatus(build),'Started','starting work does not complete it');
 const finish=order({status:'success',label:'Mine 3/3 5-14 · proof',msgs:[{
   typeUrl:'/structs.structs.MsgStructOreMinerComplete',value:{structId:id}}]});
 assert.equal(orderLabel(p,finish),'Finish mining step');
 assert.equal(orderStatus(finish),'Complete');
 assert.equal(orderStatus(order({status:'waiting',waitReason:'charging 2/5'})),'Charging 2/5');
+assert.equal(orderStatus(order({status:'waiting',waitReason:'previous action landing'})),'Waiting for the previous order');
+assert.equal(orderStatus(order({status:'waiting',waitReason:'next block'})),'Sending shortly');
+const message=(kind:string,value:Record<string,unknown>)=>order({label:'Raw 5-14 · slot 1 · proof',
+  msgs:[{typeUrl:'/structs.structs.Msg'+kind,value}]});
+assert.equal(orderLabel(p,message('StructMove',{structId:id,ambit:'water',slot:0})),'Move '+rig.type!.defaultCosmeticName+' · Water');
+{
+  const a={...rig,id:'5-80',typeId:9,type:typeOf(9),blockStartBuild:80}, b={...a,id:'5-81',blockStartBuild:90};
+  const squad={...p,structs:new Map([[b.id,b],[a.id,a]])};
+  assert.equal(orderLabel(squad,message('StructDefenseSet',{defenderStructId:a.id,protectedStructId:b.id})),
+    'Breakaway A protects Breakaway B');
+  const collect={...message('PlayerSend',{}),label:'Collect structs1ab… → vault'};
+  assert.doesNotMatch(orderLabel(squad,collect),/structs1/);
+}
+assert.equal(orderLabel(p,message('SubstationAllocationConnect',{allocationId:'8-35'})),'Connect power');
+assert.equal(orderLabel(p,message('PlanetExplore',{})),'Explore a new world');
+assert.equal(orderLabel(p,message('GuildMembershipRequestApprove',{playerId:'1-123'})),'Approve new recruit');
+assert.match(orderLabel(p,message('VaultSend',{recipientOwnerId:'1-123',amount:[{denom:'ualpha',amount:'1234567'}]})),/Send 1\.234567 g to /);
+for(const sample of [message('Custom',{}),message('FleetMove',{destinationLocationId:away}),
+  order({label:'8-32 → 12-45',msgs:[]}),order({label:'structs1'+'a'.repeat(41),msgs:[]})]) {
+  assert.doesNotMatch(orderLabel(p,sample),/\d+-\d+|slot|proof|structs1/i);
+}
 assert.doesNotMatch(orderStatus(order({status:'failed',error:'Proof already tried this block'})),/proof|block/i);
 
 Object.defineProperty(wallet,'active',{value:account,configurable:true});

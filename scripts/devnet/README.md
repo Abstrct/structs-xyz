@@ -86,12 +86,59 @@ export DEVNET_HOME="$(mktemp -d)/node"
 export STRUCTSD=/tmp/bin/structsd
 BLOCK_TIME=210ms DAY_SECONDS=24 STEP_WORK=10000000 bash scripts/devnet/setup.sh all
 npm run test:devnet:helion
+# Choose a longer run if needed. Each starts a new pilot.
+npm run test:devnet:week
+npm run test:devnet:crossing
 npm run test:devnet:campaign
 bash scripts/devnet/setup.sh stop
 ```
 
-The test requires the default local ports, the devnet chain ID and the loopback mock guild. It supplies its own private Vite build and Chrome profiles. The first profile claims a planet, orders both rigs and repeats real activations until one ore becomes one Alpha. Then it builds a Tank through the shipyard, activates it only if needed and goes on patrol. The second profile scouts a local planet outside the ore shortlist, checks the friendly warning, deploys and verifies the move on chain. It ends at arrival. The test does not sell a ship or claim raid loot.
+The test requires the default local ports, the devnet chain ID and the loopback mock guild. It supplies its own private Vite build and Chrome profiles. In `test:devnet:campaign` the first profile claims a planet, orders both rigs and repeats real activations until one ore becomes one Alpha. Then it builds a Tank through the shipyard, activates it only if needed and goes on patrol. The second profile scouts a local planet outside the ore shortlist, checks the friendly warning, deploys and verifies the move on chain. It ends at arrival. The test does not sell a ship or claim raid loot.
 
 The independent `test:devnet:helion` check starts a fresh commander through the lobby and opens the live bridge. The fleet already has its flagship. The player previews a mine, commits once, inspects power, and starts mining. The check verifies the finished Lasersword and its first credited step directly against the private node. The new commander stays in `/live` for the entire sequence after signup.
 
+Two longer checks also play through the bridge. Run each on a fresh disposable chain if you need fixed planet assignments or a completely independent history.
+
+- `npm run test:devnet:week` stays with Lasersword for three mining shifts, builds Greybox and refines for six more shifts. The test compares the selected rig’s step and return time with the current shift. It checks the player’s ore and Alpha against the node before and after refining. Days are accelerated. No mock credits are injected.
+- `npm run test:devnet:crossing` works the five ore on the first world. It cancels one departure, submits the next and reloads the browser after acceptance. It expects the previous colony to have closed and the same flagship and cargo to reach the new world. It follows the recommendation to build Greybox on the new shore. This longer route can take about ten minutes.
+
+### Name a world and fly a raid
+
+On a separate fresh chain, add a pilot called Vela. Vela commands the flagship at Rill and belongs to a different crew. Leave the ports from the first run free.
+
+```bash
+export DEVNET_HOME="$(mktemp -d)/node"
+RIVAL_WORLD=1 BLOCK_TIME=450ms DAY_SECONDS=24 STEP_WORK=10000000 bash scripts/devnet/setup.sh all
+npm run test:devnet:skirmish
+bash scripts/devnet/setup.sh stop
+```
+
+The new pilot tries an invalid name, closes without publishing, then publishes Beacon Cove from the bridge. The test looks for a single change on the node. It searches for Vela by name, launches for Rill, selects both flagships in the scene and fires once. The test compares enemy health before and after the shot and checks that the same fleet returns to the same home. Shield, damage and recall come from the local chain. Loot and destruction are separate outcomes.
+
 To run only the deployment check, use `node scripts/devnet/campaign.mjs --sortie`. The legacy `e2e.mjs` walkthrough predates the hangar and campaign.
+
+### Independent private worlds
+
+The following checks use [privateWorld.mjs](privateWorld.mjs). Set `STRUCTSD` to the absolute path of your local v0.24.0 executable. Each check creates a separate home, local accounts, a private chain ID, loopback ports and fresh Chrome profiles. It stops its own node and removes its temporary home on exit. No running dev server, existing devnet home or personal account is needed. Start these checks from the repository root.
+
+Run `npm run test:devnet:studio` to play each case in turn, or pass `-- --only=duel,lookout` to choose cases. Add `--recheck` after the case list to preserve the original run and save the follow-up separately in `studio/reports/helion-private-recheck.json`. Use `-- --list` to list them without launching a browser. Each case builds its own isolated game. The runner records progress, duration and outcome in `studio/reports/helion-private.json`. Failed checks leave the remaining cases runnable and cause a failing exit code. Use a new screenshot directory per case if retaining individual captures.
+
+| Command | What is exercised in the browser | Independent evidence |
+| --- | --- | --- |
+| `npm run test:devnet:relief` | Nova, Vela and Lyra share two fronts on three isolated browsers. Vela has a shot lined up when Lyra appears at home. | Opening the warning clears aim. Staying costs no order. Recall clears Sundown while Lyra remains at Morning Star. Compare the return volley on both ships and verify Lyra’s withdrawal. |
+| `npm run test:devnet:duel` | Two pilots name their worlds. One accepts a second guild’s invitation and deploys. Both fire in the scene. The visitor returns. | Compare the hits and recipient on both screens, check health and the fleet’s home position. |
+| `npm run test:devnet:rebuild` | Continue the duel to a lost flagship and select its cleared berth to replace it. | Compare both destruction reports and the cleared command position. The old hull can disappear before the next query. Verify the new hull, owner, ambit and fleet. |
+| `npm run test:devnet:cargo` | Play three accelerated mining shifts before the duel. Follow the stolen ore home to a refinery preview. | Check one raid completion, the defender’s empty hold and the exact gain on the other account. The preview sends no order. |
+| `npm run test:devnet:lookout` | On a capped grid, pause Lookout, check Greybox and bring the gun back. | Compare the 200 W shortfall and 400 W projected surplus with actual free power and shield and cannon counts. |
+| `npm run test:devnet:help-call` | Ask for help at Lasersword. Visit, watch a shift and return to the same request. | Two independent node pilots and a local chat fixture. Verify the visitor issued no order and only a real credit advanced the work. |
+| `npm run test:devnet:help-power` | Vela offers a spare, prepaid feed. Cancel it, change the destination’s load and review again. | Confirm an explicit connection only after a fresh review, the new share for Nova, no additional payment and a separate first mining credit. |
+| `npm run test:devnet:depot` | Find an escort from the formation, reject a price change and buy a hull. Put it on guard and reload. | One ship in initial inventory. Check buyer balance, delivered hull and guard assignment. No sale or sale proof is exercised. |
+| `npm run test:devnet:night` | Close the defender’s Chrome process for the last hit. Reopen at Sundown. Refresh the same commander while its history is in flight and compare both records. | The old pilot sees the spent hold and the original opponent, can review the engagement and choose the empty command berth. No automatic replay or second order. |
+| `npm run test:devnet:remember` | Remember Lasersword, exit Chrome and miss an entire accelerated day. | Compare the new attempt, retained player choice and on-chain credit count. Opening the view never starts a shift. |
+| `npm run test:devnet:admission` | Visit a candidate and return to the request. Withdraw, change rights while approving, cancel a review and decide fresh requests. | Recheck the signer and candidate, rank, roster and both station shares. Withdrawing or losing approval rights sends nothing. |
+| `npm run test:devnet:invitation` | Ask, withdraw, review a revoked invitation, decline another and join Horizon. | Inspect the signing pilot, entry rank, both stations and power per connection. A revoked offer sends nothing. |
+| `npm run test:devnet:team` | Run a Producer and a Raider under a 300 W limit. Pause the Raider after a Gambit build is queued and restore supply with orders paused. | Verify each account independently. Only the two expected Raider messages may advance its sequence. |
+| `npm run test:devnet:helper` | Create a producer. Pause it, inspect its planet, return, allow a build and pause again. | Verify the separate pilot, first construction and completion. Confirm the paused helper issues no follow-up activation or second build. |
+| `npm run test:devnet:rental` | Rent, route and compare power after a new member joins. End a rental early, then repeat while the supplier is closing. | Recompute each power share and both debits and refunds, including the fee or compensation, from committed heights. |
+
+Set `STUDIO_DUEL_SHOTS` to a local output directory to retain views from both sides of the fight. The two browsers are driven by a script. The signup service is a local substitute. The orders and colony state come from the disposable node.

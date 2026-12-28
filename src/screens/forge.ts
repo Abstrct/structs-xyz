@@ -17,7 +17,7 @@ import { typeOf } from '../data/catalogue';
 import { empire } from '../game/empire';
 import { chainId, simulate, signTx, account, DEFAULT_GAS, FEE_DENOM, stripCosmosTail } from '../wallet/tx';
 import { openVault } from '../ui/vault';
-import { kids } from '../ui/opsDock';
+import { kids } from '../ui/orderFormat';
 import { replaceRoute } from '../core/nav';
 import { icon } from '../ui/icons';
 import { keepFocus } from '../ui/keepFocus';
