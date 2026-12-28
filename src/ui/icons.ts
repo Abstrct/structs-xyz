@@ -93,7 +93,7 @@ const GLYPHS: Record<string, string> = {
 
 /** Each hub menu item's picture, by its path (or action). */
 export const ITEM_ICONS: Record<string, string> = {
-  '/command': 'base', '/ops/record': 'record', '/ops/queue': 'queue',
+  '/command': 'base', '/ops/record': 'record', '/live': 'ship', '/helion': 'clock', '/ops/queue': 'queue',
   '/turn': 'battle', '/sim': 'target', '/sim/daily': 'daily', '/combat': 'replay', '/codex': 'book',
   '/galaxy': 'explore', '/grid': 'grid', '/intel': 'news',
   '/economy/power': 'power', '/economy/fuel': 'fuel', '/economy/market': 'market', '/economy/banks': 'bank', '/economy/transfers': 'send',

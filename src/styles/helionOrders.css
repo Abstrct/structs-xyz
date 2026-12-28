@@ -1,0 +1,84 @@
+.voyage[data-operation] .hl-dock { grid-template-columns:minmax(0,1fr) minmax(395px,.94fr); gap:clamp(18px,4vw,76px); align-items:center }
+.voyage .ho-summary,.voyage .ho-actions { min-width:0 }
+.voyage .ho-summary p { max-width:62ch; font-size:clamp(15px,1.14vw,21px); color:#d5e7fb; line-height:1.36 }
+.voyage .ho-summary h2 { overflow-wrap:anywhere }
+.voyage .ho-actions { display:grid; gap:9px }
+.voyage .ho-group { display:flex; gap:8px; align-items:stretch; width:100%; min-width:0 }
+.voyage .ho-group>* { min-width:0; flex:1 }
+.voyage .ho-review { display:grid; gap:5px; align-content:end }
+.voyage .ho-select,.voyage .ho-tap { background:linear-gradient(100deg,#173957,#102544); border:1px solid #92bddc66; border-radius:6px;
+  box-shadow:inset 0 -2px #060e243d; min-height:48px; min-width:0; color:#f4faff }
+.voyage .ho-select { position:relative; display:flex; flex-direction:column; justify-content:center;
+  gap:3px; padding:7px 12px 6px; cursor:pointer; width:100%; flex:1.45 }
+.voyage .ho-select>span:first-child { color:var(--ice); font:800 11px/1.1 'DC Text',sans-serif; letter-spacing:.12em; text-transform:uppercase }
+.voyage .ho-select .hl-glyph { position:absolute; right:11px; bottom:12px; pointer-events:none; color:var(--ice) }
+.voyage .ho-select select { width:100%; min-width:0; border:0; margin:0; font:800 clamp(14px,1.1vw,18px)/1.35 'DC Text',sans-serif;
+  background:none; color:inherit; appearance:none; text-overflow:ellipsis; cursor:pointer; padding:0 19px 0 0; outline:none }
+.voyage .ho-select option { background:#0a1b36; color:#fff }
+.voyage .ho-select:focus-within { outline:2px solid var(--ice); outline-offset:2px }
+.voyage .ho-tap { justify-content:center; font-size:clamp(15px,1.1vw,20px); font-weight:800; gap:8px; padding:7px 12px;
+  width:100%; text-align:center; cursor:pointer; line-height:1.16; overflow-wrap:normal }
+.voyage .ho-tap.on { color:var(--ice); box-shadow:inset 0 -2px #77ffff47; background:linear-gradient(120deg,#1f5f71,#10425a); border-color:var(--ice) }
+.voyage .ho-tap.primary { min-height:52px; background:linear-gradient(102deg,#ffe09b,#ffad50); color:#201932; border-color:#ffe1a1; box-shadow:inset 0 -2px #be6829 }
+.voyage .ho-tap:disabled { background:#102440; border-color:#42516a; box-shadow:none; color:#afc2d8; cursor:default }
+.voyage .ho-hint { align-self:center; color:#ffe1a1; font-size:14px; line-height:1.3; overflow-wrap:anywhere }
+.voyage .ho-group>.ho-hint { flex:1.8 }
+.voyage .ho-list span:not(.hl-glyph) { flex:1 }
+.voyage .ho-summary .hl-facts { margin-top:14px; padding-top:10px }
+.voyage[data-operation=build] .hl-pin { max-width:210px }
+.voyage[data-operation] .hl-pin.is-red { --signal:#ffb661; background:#302239ed; border-color:#ffb6619c }
+@media (hover:hover) {
+  .voyage .ho-tap:not(:disabled):hover,.voyage .ho-select:hover { border-color:#fff; filter:brightness(1.15) }
+}
+@media(max-width:1020px) {
+  .voyage[data-operation] .hl-dock { grid-template-columns:minmax(0,1fr) minmax(358px,1.1fr); gap:2vw }
+  .voyage .ho-summary p { font-size:14px }
+  .voyage .ho-tap { padding:6px 9px; min-height:42px; font-size:14px; gap:6px }
+  .voyage .ho-tap.primary { min-height:45px }
+  .voyage .ho-select { min-height:44px; padding:5px 9px; gap:2px }
+  .voyage .ho-actions { gap:7px }
+  .voyage .ho-summary .hl-facts { font-size:13px; margin-top:9px; padding-top:8px }
+  .voyage .ho-hint { font-size:13px }
+}
+@media(max-width:760px) and (min-height:481px) {
+  .voyage[data-operation] .hl-dock { grid-template-columns:1fr; gap:12px }
+  .voyage .ho-summary .hl-facts { justify-content:space-between }
+}
+@media(max-width:520px), (max-height:620px) {
+  .voyage .ho-summary h2 { font-size:23px; margin:3px 0 5px }
+  .voyage .ho-summary p { font-size:13px }
+  .voyage .ho-select>span:first-child { font-size:10px }
+  .voyage .ho-summary .hl-facts { padding-top:5px; margin-top:7px; font-size:12px }
+  .voyage .ho-tap { padding:6px; gap:4px; font-size:13px }
+  .voyage .ho-tap svg { width:15px }
+  .voyage .ho-hint { font-size:12px }
+}
+@media(max-width:370px), (max-height:480px) {
+  .voyage .ho-tap .hl-glyph { display:none }
+  .voyage .ho-actions,.voyage .ho-group { gap:5px }
+  .voyage .ho-tap,.voyage .ho-tap.primary { min-height:35px }
+  .voyage .ho-select { min-height:39px; padding:4px 7px }
+  .voyage .ho-select select { font-size:13px }
+  .voyage .ho-select .hl-glyph { bottom:7px }
+  .voyage .ho-summary .hl-tag { font-size:10px }
+  .voyage .ho-summary h2 { font-size:20px }
+  .voyage .ho-summary p { font-size:12px }
+  .voyage .ho-summary .hl-facts { font-size:11px; gap:4px 9px; margin-top:4px }
+}
+@media (max-height:480px) and (min-width:561px) {
+  .voyage[data-operation] .vy-head nav { display:none }
+  .voyage[data-operation] .hl-head { padding-right:95px }
+  .voyage[data-operation] .hl-dock { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:2vw; max-height:52vh; overflow:auto }
+  .voyage[data-operation] .ho-summary { grid-area:1/1 }
+  .voyage[data-operation] .hl-dock:has(.hl-event) { row-gap:3px }
+  .voyage[data-operation] .hl-dock:has(.hl-event) .ho-actions { grid-area:1/2/3/3 }
+  .voyage[data-operation] .hl-dock .hl-event { grid-area:2/1; position:static; align-self:end; justify-content:start; padding:0; min-width:0; min-height:29px }
+  .voyage[data-operation=battle] .hl-pin { min-height:31px }
+}
+@media (max-height:650px) and (max-width:560px) {
+  .voyage[data-operation] .vy-head nav { display:none }
+  .voyage[data-operation] .hl-dock { gap:6px; max-height:56vh; overflow:auto; grid-template-columns:minmax(0,1fr) }
+  .voyage[data-operation] .hl-dock .hl-event { position:static; padding:0 }
+  .voyage[data-operation] .ho-summary h2 { margin:2px 0 }
+  .voyage[data-operation] .ho-actions { gap:5px }
+}

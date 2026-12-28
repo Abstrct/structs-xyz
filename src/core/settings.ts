@@ -11,11 +11,12 @@ import { academy } from '../game/academy';
 
 /** `expert`: show the technical layer (chain links, block heights, raw event names, data sources);
  * off by default so the game reads plainly. Everything stays reachable either way. */
-/** `startIn`: where PRESS START takes a commander: Homeworld, the Concourse or the title doors. */
-export interface Settings { volume: number; music: number; bloom: boolean; quality: Quality; look: Look; reduceMotion: boolean; expert: boolean; bigText: boolean; startIn: 'command' | 'lobby' | 'galaxy' }
+/** Auto opens Helion for guests and the live bridge for commanders. */
+const STARTS = ['auto', 'live', 'helion', 'command', 'lobby', 'galaxy'] as const;
+export interface Settings { volume: number; music: number; bloom: boolean; quality: Quality; look: Look; reduceMotion: boolean; expert: boolean; bigText: boolean; startIn: typeof STARTS[number] }
 const KEY = 'structs.settings';
 const DEFAULTS: Settings = {
-  volume: 0.8, music: 0.55, bloom: true, quality: 'auto', look: 'modern', expert: false, bigText: false, startIn: 'command',
+  volume: 0.8, music: 0.55, bloom: true, quality: 'auto', look: 'modern', expert: false, bigText: false, startIn: 'auto',
   reduceMotion: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
 };
 
@@ -33,7 +34,7 @@ export function loadSettings(): Settings {
       bloom: flag('bloom'), reduceMotion: flag('reduceMotion'), bigText: flag('bigText'),
       quality: one(v.quality, ['auto', 'high', 'low'], DEFAULTS.quality),
       look: one(v.look, ['dc', 'modern'], DEFAULTS.look),
-      startIn: one(v.startIn, ['command', 'lobby', 'galaxy'], DEFAULTS.startIn),
+      startIn: one(v.startIn, STARTS, DEFAULTS.startIn),
       // The old "pro status bar" switch became expert mode.
       expert: typeof v.expert === 'boolean' ? v.expert : !!v.proHud,
     };
@@ -42,7 +43,7 @@ export function loadSettings(): Settings {
 
 export const commanderStart = () => {
   const route = loadSettings().startIn;
-  return route === 'galaxy' ? '' : '/' + route;
+  return route === 'galaxy' ? '' : route === 'auto' ? '/live' : '/' + route;
 };
 
 /** Flip expert mode from anywhere (the More menu, the command line). */
@@ -107,10 +108,10 @@ export function openSettings(engine: Engine) {
     commit();
   });
   const start = h('button', { class: 'btn ghost mini' });
-  const showStart = () => { start.textContent = { command: 'Homeworld', lobby: 'Concourse', galaxy: 'Title doors' }[s.startIn]; };
+  const showStart = () => { start.textContent = { auto: 'Auto', live: 'Live bridge', helion: 'Helion', command: 'Homeworld', lobby: 'Concourse', galaxy: 'Title doors' }[s.startIn]; };
   showStart();
   start.addEventListener('click', () => {
-    s.startIn = s.startIn === 'command' ? 'lobby' : s.startIn === 'lobby' ? 'galaxy' : 'command';
+    s.startIn = STARTS[(STARTS.indexOf(s.startIn) + 1) % STARTS.length];
     showStart();
     commit();
   });
@@ -134,7 +135,7 @@ export function openSettings(engine: Engine) {
           h('span', { class: 't-label c-hint' }, 'Picture quality'), h('div', { class: 'grow' }), quality),
         toggle('Reduce motion', () => s.reduceMotion, () => { s.reduceMotion = !s.reduceMotion; }, 'No camera shake, flashes or slow motion'),
         toggle('Larger text', () => s.bigText, () => { s.bigText = !s.bigText; }, 'Bigger labels and small print, easier to read'),
-        h('div', { class: 'set-row', title: 'Where Press Start takes a commander' },
+        h('div', { class: 'set-row', title: 'Auto opens the live bridge for commanders and Helion for guests.' },
           h('span', { class: 't-label c-hint' }, 'Start in'), h('div', { class: 'grow' }), start),
         head('Help & learning'),
         tipsRow,

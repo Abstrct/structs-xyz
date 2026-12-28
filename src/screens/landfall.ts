@@ -13,7 +13,7 @@ import { pow } from '../pow/pow';
 import { empire, type PlayerState, type OwnedStruct } from '../game/empire';
 import type { View } from './homeScene';
 import type { HomeBriefing } from './homeBriefing';
-import { HomeDrill } from '../game/homeDrill';
+import type { HomeDrill } from '../game/homeDrill';
 import { lastVolley } from '../game/lastVolley';
 import { observeHome, saveHome, recallFleet, recallReason, visitorCount, type Arrival } from '../game/homeworld';
 import { enlisting } from '../game/enlist';
@@ -82,7 +82,8 @@ export class Landfall {
   private pin = '';
   private wasAway = false;
   private returned = false;
-  private lesson = new HomeDrill();
+  private lesson?: HomeDrill;
+  private loadingLesson = false;
   view?: View;
 
   constructor(private nav: (path: string) => void, private repaint: () => void, start?: Track, readonly practice = false) {
@@ -188,8 +189,8 @@ export class Landfall {
       hud, world, h('section', { class: 'lf-stage' + (this.plan ? ' plan' : '') }, shift, task)));
   }
 
-  private example(guest: boolean) {
-    const d = this.lesson;
+  private example(d?: HomeDrill) {
+    const guest = !d;
     const model = (type: number, site = false) => ({ id: String(type), type, built: !site, online: !site, site });
     return {
       fleet: guest ? [model(1), model(3), model(4)] : d.escort ? [model(1), model(3)] : [model(1)],
@@ -212,7 +213,7 @@ export class Landfall {
       raid: ['Cross the line', 'Command the fleet. Break the flagship. Take the ore. Bring your crew home.'],
       depot: ['Outfit your fleet', yardIntro],
     })[t];
-    this.render({ ...this.example(true), flight: 'home' }, 'Helion',
+    this.render({ ...this.example(), flight: 'home' }, 'Helion',
       { mine: 'Mine', refine: 'Alpha', raid: 'Raid', depot: shipped.select },
       copy(title, words, btn('hw-practice', 'Practice flight', 'play', () => this.nav('/command/practice')), this.go('Create droid', 'robot', '/lobby')),
       h('header', { class: 'lf-hud' }, h('b', { class: 'hw-tag' }, glyph('planet'), 'Homeworld'),
@@ -225,6 +226,18 @@ export class Landfall {
 
   /** An isolated walk-through, including when entered with a real wallet. */
   drill() {
+    if (!this.lesson) {
+      if (this.loadingLesson) return;
+      this.loadingLesson = true;
+      void import('../game/homeDrill').then(({ HomeDrill }) => {
+        this.lesson = new HomeDrill();
+        if (this.el.isConnected) this.repaint();
+      }, () => {
+        this.loadingLesson = false;
+        this.el.replaceChildren(btn('retry', 'Retry practice flight', 'refresh', () => this.repaint()), this.go('Exit', 'back', '/command'));
+      });
+      return;
+    }
     const d = this.lesson, { station, title, text, action, alternate } = d.order;
     const t = this.track ??= station;
     const advance = (alt = false) => {
@@ -251,7 +264,7 @@ export class Landfall {
         depot: yardIntro,
       })[t], focus);
     const preview = d.beat === 'launch';
-    this.render({ ...this.example(false), flight: d.out ? 'away' : preview ? 'preview' : d.done ? 'returning' : 'home' }, 'Helion', labels, task,
+    this.render({ ...this.example(d), flight: d.out ? 'away' : preview ? 'preview' : d.done ? 'returning' : 'home' }, 'Helion', labels, task,
       h('header', { class: 'lf-hud' }, h('b', { class: 'hw-tag' }, glyph('academy'), 'Practice'),
         h('div', { class: 'lf-stats' }, metric('ore', 'Ore', String(d.ore)), metric('alpha', 'Alpha', String(+d.banked))),
         h('div', { class: 'lf-tools' }, this.go('Exit', 'back', '/command'))), 'Simulation · no orders',

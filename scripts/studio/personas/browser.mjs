@@ -375,7 +375,7 @@ export async function playAs(persona, lab, site, outDir, { routes = [], log = ()
   const J = {
     async firstBattle() {
       const at = Date.now();
-      step('title shows', await go('/', TITLE, persona.network === '3g' ? 120000 : 45000));
+      step('title shows', await go('/galaxy', TITLE, persona.network === '3g' ? 120000 : 45000));
       rep.boot ??= +((Date.now() - at) / 1000).toFixed(1);
       await sleep(600);
       rep.engineInfo ??= await b.evaluate(ENGINE_PROBE).catch((e) => ({ error: String(e.message || e) }));
@@ -502,7 +502,7 @@ export async function playAs(persona, lab, site, outDir, { routes = [], log = ()
     },
 
     async chaos() {
-      step('title shows', await go('/', TITLE));
+      step('title shows', await go('/galaxy', TITLE));
       const live = routes.length ? routes : ['/', '/sim', '/academy'];
       const keys = ['Enter', ' ', 'Escape', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'g', 'd', '1', 'Backspace'];
       let rotated = false, hang = 0;
@@ -546,7 +546,7 @@ export async function playAs(persona, lab, site, outDir, { routes = [], log = ()
 
     async offline() {
       const at = Date.now();
-      step('the first load finishes', await go('/', TITLE, 150000), { network: persona.network || 'online' });
+      step('the first load finishes', await go('/galaxy', TITLE, 150000), { network: persona.network || 'online' });
       rep.boot ??= +((Date.now() - at) / 1000).toFixed(1);
       await checkpoint('title-slow');
       for (const r of ['/galaxy', '/economy']) { await inApp(r); await sleep(6000); }

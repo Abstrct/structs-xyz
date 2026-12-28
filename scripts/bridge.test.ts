@@ -1,0 +1,165 @@
+/** Offline live-bridge decisions. The mock account has no key and cannot sign. */
+import assert from 'node:assert/strict';
+import { lcd, type ProductionView } from '../src/chain/lcd';
+import { live } from '../src/chain/live';
+import type { FeedItem } from '../src/chain/store';
+import { typeOf } from '../src/data/catalogue';
+import { BridgeLog, controls, currentReading, leadStory, readyStep, type Priority } from '../src/game/bridge';
+import { empire, type OwnedStruct, type PlayerState } from '../src/game/empire';
+import type { VoyageBeat } from '../src/game/voyage';
+import type { VoyageNetwork, VoyageSignal } from '../src/game/voyageNetwork';
+import { txq, type TxJob } from '../src/wallet/queue';
+import { matchesReview } from '../src/wallet/orderReview';
+import { wallet } from '../src/wallet/wallet';
+
+globalThis.fetch=async()=>{ throw Error('Unexpected network access'); };
+const beat=(id:string,priority:number)=>({id,priority} as VoyageBeat);
+const guild={id:'crew',urgent:false} as VoyageSignal;
+const contact={id:'nearby',urgent:true} as VoyageSignal;
+const net:VoyageNetwork={guild:'Guild',memberCount:2,crew:[guild],nearby:[contact]};
+const work=beat('mine',68), fleet=beat('fleet',26);
+for (const critical of [beat('orbit',90),beat('power',99),beat('landing',70),beat('sync',40),beat('orders',88)]) {
+  for (const goal of ['auto','colony','guild','fleet'] as Priority[]) {
+    assert.equal(leadStory([critical,fleet],net,goal),critical,critical.id+' takes precedence over '+goal);
+  }
+}
+const quiet=beat('arrival',58);
+assert.equal(leadStory([work,fleet],net,'auto'),work);
+assert.equal(leadStory([work,fleet],net,'fleet'),fleet);
+assert.equal(leadStory([work,fleet],net,'guild'),guild);
+const shot={id:'shot:test',urgent:true} as VoyageSignal;
+assert.equal(leadStory([work,fleet],{...net,nearby:[shot]},'guild'),shot);
+assert.equal(leadStory([beat('fleet',77),work],net,'colony'),work);
+assert.equal(leadStory([quiet,fleet],net,'auto'),contact,'nearby danger interrupts a quiet shift');
+contact.urgent=false;
+assert.equal(leadStory([quiet,fleet],net,'auto'),quiet,'a routine contact is not a crisis');
+assert.equal(leadStory([work],{...net,crew:[]},'guild'),work);
+
+const now=Date.now(), playerId='1-6', planetId='2-21', id='5-14', away='2-40';
+const account={index:0,playerId,address:'test'};
+const rig={id,typeId:14,type:typeOf(14),locationId:planetId,built:true,online:false,destroyed:false,materialized:true} as OwnedStruct;
+const step={structId:id,kind:1,playerId,planetId,required:3,progress:2,attempt:'1',nextStep:3,hasOre:true,
+  underRaid:false,activationBlocker:'',submissionBlocker:'inactive',online:false,solvedToday:false,job:null} as ProductionView;
+const p={
+  playerId,planetId,account:0,address:account.address,online:true,capacity:1_000_000n,connectionCapacity:0n,
+  load:0n,structsLoad:50_000n,lastAction:96,readHeight:100,readAt:now,ore:6,
+  fleet:{locationId:away},planet:{Planet:{id:planetId,owner:playerId,status:'active',locationListCount:'0',locationListStart:''},
+    gridAttributes:{ore:'3'}},
+  structs:new Map([[id,rig]]),steps:new Map([[id,step]]),
+  day:{day:'48',deadline:String(Math.floor(now/1000)+1000),rules:{mineSteps:3,refineSteps:6}},
+} as unknown as PlayerState;
+
+const mem=new Map<string,string>();
+let unavailable=false;
+Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+  getItem:(key:string)=>{if(unavailable)throw Error('storage unavailable'); return mem.get(key) || null;},
+  setItem:(key:string,data:string)=>{if(unavailable)throw Error('quota'); mem.set(key,data);},
+}});
+const log=new BridgeLog(playerId);
+log.note(p,[]);
+assert.equal(mem.size,0);
+log.save('guild');
+for (let i=0;i<35;i++) log.note(p,['Reading '+i,'Changed']);
+const saved=new BridgeLog(playerId);
+assert.equal(saved.priority,'guild');
+assert.equal(saved.entries(p,[],[]).length,32);
+assert.equal(saved.entries(p,[],[])[0].text,'Reading 34 · Changed');
+assert.equal(new BridgeLog('1-7').entries(p,[],[]).length,0);
+const key=[...mem.keys()][0];
+mem.set(key,JSON.stringify({priority:'constructor',notes:[null,{at:'now'},{at:2,height:20,text:'Stored',source:'Network event',path:'/fake'}]}));
+const restored=new BridgeLog(playerId);
+assert.equal(restored.priority,'auto');
+assert.deepEqual(restored.entries(p,[],[]),[{at:2,height:20,text:'Stored',source:'Observation'}]);
+mem.set(key,'{');
+assert.equal(new BridgeLog(playerId).entries(p,[],[]).length,0);
+unavailable=true;
+const isolated=new BridgeLog(playerId);
+isolated.note(p,['One']);
+assert.equal(isolated.entries(p,[],[])[0].text,'One');
+
+const hash='ab'.repeat(32);
+const event=(at:number,patch:Partial<FeedItem>={}):FeedItem=>({kind:'fleet',text:'Event '+at,tone:'neutral',height:at,at,...patch});
+const order=(patch:Partial<TxJob>={})=>({account:0,playerId,status:'pending',updatedAt:50,label:'Activate',hash,
+  msgs:[{typeUrl:'/structs.structs.MsgStructActivate',value:{structId:id}}],...patch} as TxJob);
+const book=new BridgeLog(playerId);
+const feed=[event(1,{playerId}),event(2,{planetId}),event(3,{toPlanetId:away,replay:true}),
+  event(4,{kind:'attack',planetId:away,hash}),event(5,{kind:'attack',planetId,hash:'bad'}),
+  event(6,{planetId:'2-999',playerId:'1-123'}),event(7)];
+const jobs=[order({signer:'another-key'}),order({account:1}),order({playerId:'1-7'}),order({unknown:true})];
+const entries=book.entries(p,feed,jobs);
+assert.deepEqual(entries.map(e=>e.at),[50,5,4,3,2,1]);
+assert.equal(entries[0].source,'Order · unknown');
+assert.equal(entries[0].path,'/ops/queue');
+assert.equal(entries[1].path,'/planet/'+planetId);
+assert.equal(entries[2].path,'/combat/'+hash);
+assert.equal(entries[3].source,'Recent history');
+assert.equal(entries[3].path,'/planet/'+away);
+assert.equal(entries[4].source,'Network event');
+assert.equal(entries[5].path,'/intel/activity');
+assert.deepEqual(book.entries({...p,account:-1},[],jobs),[],'no private orders in a spectator log');
+const long=book.entries(p,Array.from({length:90},(_,i)=>event(i,{playerId})),[]);
+assert.deepEqual([long.length,long[0].at,long.at(-1)?.at],[64,89,26]);
+
+Object.defineProperty(wallet,'active',{value:account,configurable:true});
+empire.players.set(playerId,p);
+live.state='live';
+live.height=p.readHeight;
+live.lastBlockAt=now;
+const ready=()=>readyStep(p,'mine',id);
+assert.equal(controls(p),true);
+assert.equal(controls({...p}),false,'only the active empire reading is actionable');
+assert.deepEqual(ready(),{player:playerId,account:0,address:p.address,home:planetId,id,kind:'mine',day:'48',
+  deadline:p.day!.deadline,attempt:'1',progress:2,required:3,charge:rig.type!.activateCharge,draw:rig.type!.passiveDraw});
+assert.equal(readyStep(p,'refine',id),undefined);
+assert.equal(readyStep(p,'mine','5-66'),undefined);
+assert.equal(currentReading({...p,readAt:now-60_000}),false);
+assert.equal(currentReading({...p,readAt:now+60_000}),false);
+live.lastBlockAt=now-45_000;
+assert.equal(ready(),undefined);
+live.lastBlockAt=now;
+live.state='connecting';
+assert.equal(ready(),undefined);
+live.state='live';
+function blocked<T extends object>(obj:T, patch:Partial<T>) {
+  const before={...obj};
+  Object.assign(obj,patch);
+  assert.equal(ready(),undefined,'withhold a shortcut after a change in '+Object.keys(patch));
+  Object.assign(obj,before);
+}
+blocked(account,{index:1});
+blocked(account,{address:'other'});
+blocked(p,{account:-1});
+blocked(p,{capacity:0n});
+blocked(p.day!,{deadline:String(Math.floor(now/1000)-1)});
+blocked(p.day!,{day:''});
+blocked(p.planet!.Planet,{owner:'1-8'});
+blocked(p.planet!.Planet,{locationListStart:'9-3'});
+blocked(p.planet!.Planet,{locationListCount:'1'});
+for (const patch of [{hasOre:false},{submissionBlocker:'under_raid'},{nextStep:2},{kind:2},{progress:3},{progress:-1},{progress:0.5},{playerId:'1-8'},{planetId:away},{online:true},
+  {attempt:''},{activationBlocker:undefined},{activationBlocker:'no_ore'},{solvedToday:true},{underRaid:true},
+  {job:{day:'47',startHeight:'96',step:3,work:'0',challenge:''}}]) blocked(step,patch);
+blocked(rig,{built:false});
+blocked(rig,{destroyed:true});
+txq.jobs=[order()];
+assert.equal(ready(),undefined);
+txq.jobs=[order({msgs:[{typeUrl:'/structs.structs.MsgPlanetExplore',value:{}}]})];
+assert.equal(ready(),undefined);
+txq.jobs=[];
+assert.ok(ready());
+const job=order({signer:account.address,review:{...ready()!,height:'100'}});
+job.msgs[0].value.creator=account.address;
+lcd.production=async()=>({window:{...p.day!,height:'101'},production:step});
+assert.ok(await matchesReview(JSON.parse(JSON.stringify(job))));
+lcd.production=async()=>({window:{...p.day!,height:'99'},production:step});
+assert.equal(await matchesReview(job),false,'older window cannot authorize activation');
+lcd.production=async()=>({window:{...p.day!,height:'110',day:'49'},production:step});
+assert.equal(await matchesReview(job),false,'new day needs new order');
+const recall=order({signer:account.address,review:{kind:'return',player:playerId,id:'9-1',from:away,home:planetId,
+  flagship:'5-6',guild:'0-2',visitor:''},msgs:[{typeUrl:'/structs.structs.MsgFleetMove',
+  value:{creator:account.address,fleetId:'9-1',destinationLocationId:planetId}}]});
+const visitingFleet={id:'9-1',status:'away',locationId:away,owner:playerId,commandStruct:'5-6'};
+Object.assign(lcd,{player:async()=>({Player:{id:playerId,planetId,guildId:'0-2',fleetId:'9-1'}}),fleet:async()=>visitingFleet,planet:async()=>p.planet});
+assert.ok(await matchesReview(recall));
+visitingFleet.locationId='2-999';
+assert.equal(await matchesReview(recall),false,'return cannot abandon another visit');
+console.log('Bridge priority, bounded history, event sources, spectator privacy and live activation checks passed.');

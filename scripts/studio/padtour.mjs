@@ -37,7 +37,7 @@ async function gotoHub(hi) {
 const until = async (expr, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await b.evaluate(expr).catch(() => false)) return true; await sleep(200); } return false; };
 
 try {
-  await b.send('Page.navigate', { url: site.base + '/' });
+  await b.send('Page.navigate', { url: site.base + '/galaxy' });
   if (!(await until(`!!document.querySelector('.dc-title .dc-press')`, 30000))) throw new Error('title never showed');
   await b.evaluate(`window.dispatchEvent(new Event('gamepadconnected'))`);
   await sleep(300);

@@ -1,0 +1,368 @@
+/** A bridge battle uses the planet map's combat rules. The roster can tell
+ * us where to look, but only fresh LCD reads can authorize a selection. */
+import type { RawAttack, RawShot } from '../chain/combat';
+import { lcd, type PlanetAttributes, type RawFleet, type RawPlanet, type RawPlayer, type StructFull } from '../chain/lcd';
+import type { LiveTx } from '../chain/live';
+import { AMBITS, COMMAND_SHIP_ID, hasWeapon, typeOf, weaponField, WEAPON_SYSTEMS, type WeaponSystem } from '../data/catalogue';
+import { attackBlock, readyBlock, type Field } from '../screens/planetActions';
+import type { TxJob } from '../wallet/queue';
+import { controls, currentReading } from './bridge';
+import { validId } from './depotId';
+import { empire, type PlayerState } from './empire';
+import { ordersFor } from './landfall';
+import { friendlyRoster } from './targets';
+
+export interface Arena extends Field {
+  pilots: Map<string, RawPlayer>;
+  attributes: PlanetAttributes;
+  lastActions: Map<string, number>;
+  /** Start of the scan, so a delayed response cannot refresh old positions. */
+  readAt: number;
+  /** A partial scan can be inspected but cannot be used to fire. */
+  issue: string;
+}
+export type Salvo = { kind:'fire'; id:string; weapon:WeaponSystem; targets:string[] };
+
+const ship = (id:unknown) => validId(id,'5-');
+const pilot = (id:unknown) => validId(id,'1-');
+const fleet = (id:unknown) => validId(id,'9-');
+const planet = (id:unknown) => validId(id,'2-');
+const active = (p:RawPlanet) => p.status === 'active' || p.status === '0';
+
+/** Walk the chain's queue. Never invent the home fleet from the player's
+ * number or fill a gap with a cached ship from a different block. */
+export async function readArena(planetId:string, signal?:AbortSignal):Promise<Arena> {
+  signal?.throwIfAborted();
+  if (!planet(planetId)) throw Error('Invalid planet.');
+  const readAt = Date.now();
+  const {Planet:w, planetAttributes} = await lcd.planet(planetId,signal);
+  signal?.throwIfAborted();
+  if (!w || w.id !== planetId || !pilot(w.owner)) throw Error('Could not verify the planet and its owner.');
+  const field:Arena = { planet:w, pilots:new Map(), lastActions:new Map(), attributes:planetAttributes || {}, readAt,
+    fleets:[], structs:new Map(), issue:active(w) ? '' : 'This planet is no longer active.' };
+  const partial = (reason:string) => { field.issue ||= reason; };
+  async function read<T>(task:Promise<T>, id:string) {
+    try {
+      const result = await task;
+      signal?.throwIfAborted();
+      return result;
+    } catch {
+      signal?.throwIfAborted();
+      partial('Could not verify '+id+'. Refresh the battlefield.');
+    }
+  }
+  async function commander(id:string, fleetId?:string) {
+    const report = await read(lcd.player(id,signal),id);
+    const p = report?.Player;
+    if (!p || p.id !== id || typeof p.fleetId !== 'string' || (fleetId && p.fleetId !== fleetId) ||
+        (!fleetId && p.planetId !== planetId) || (p.guildId !== '' && !validId(p.guildId,'0-'))) {
+      partial('Could not verify the pilot of '+(fleetId || planetId)+'.');
+      return;
+    }
+    field.pilots.set(id,p);
+    const last = report.gridAttributes?.lastAction;
+    if (last != null) field.lastActions.set(id,Number(last));
+    return p;
+  }
+  async function home() {
+    const owner = await commander(w.owner);
+    if (!owner?.fleetId) return;
+    const f = fleet(owner.fleetId) ? await read(lcd.fleet(owner.fleetId,signal),owner.fleetId) : undefined;
+    if (!f || f.id !== owner.fleetId || f.owner !== owner.id || f.locationType !== 'planet' ||
+        !planet(f.locationId) || f.status !== (f.locationId === planetId ? 'onStation' : 'away')) {
+      partial('The home fleet changed during the scan.');
+      return;
+    }
+    return f;
+  }
+  async function visitors() {
+    const queue: RawFleet[] = [];
+    const owners = new Set([w.owner]);
+    const seen = new Set<string>();
+    const count = w.locationListCount ? Number(w.locationListCount) : undefined;
+    let next = w.locationListStart;
+    while (next) {
+      if (!fleet(next) || seen.has(next) || (count != null && queue.length >= count)) {
+        partial('Could not verify the full visitor queue.');
+        break;
+      }
+      seen.add(next);
+      const f = await read(lcd.fleet(next,signal),next);
+      if (!f || f.id !== next || !pilot(f.owner) || owners.has(f.owner) || f.status !== 'away' ||
+          f.locationType !== 'planet' || f.locationId !== planetId ||
+          (f.locationListForward || '') !== (queue.at(-1)?.id || '')) {
+        partial('The visitor queue changed during the scan.');
+        break;
+      }
+      queue.push(f);
+      owners.add(f.owner);
+      next = f.locationListBackward;
+    }
+    if ((count != null && count !== queue.length) ||
+        (w.locationListLast && w.locationListLast !== queue.at(-1)?.id))
+      partial('The visitor count changed during the scan.');
+    return queue;
+  }
+  const [homeFleet, queue] = await Promise.all([home(),visitors()]);
+  field.fleets = homeFleet?.locationId === planetId ? [homeFleet,...queue] : queue;
+  const slots = new Map<string,{where:RawFleet | RawPlanet; ambit?:string; slot?:number}>();
+  function add(id:string, where:RawFleet | RawPlanet, ambit?:string, slot?:number) {
+    if (!id) return;
+    if (!ship(id) || slots.has(id)) partial('The slot map changed during the scan.');
+    else slots.set(id,{where,ambit,slot});
+  }
+  for (const c of [w,...field.fleets]) {
+    if ('commandStruct' in c) add(c.commandStruct,c);
+    for (const ambit of AMBITS) {
+      const list = c[ambit];
+      if (!Array.isArray(list)) { partial('Missing slots on '+c.id+'.'); continue; }
+      list.forEach((id,i)=>add(id,c,ambit,i));
+    }
+  }
+  // Bound concurrent requests and preserve slot order despite different
+  // response times. Aborting a scan stops work that has not started yet.
+  const work = [
+    ...queue.map(f=>async()=>{await commander(f.owner,f.id);}),
+    ...[...slots].map(([id,{where,ambit,slot}])=>async()=>{
+      const record = await read(lcd.struct(id,signal),id);
+      const s = record?.Struct, flags = record?.structAttributes;
+      if (!record || !s || s.id !== id || !flags || s.owner !== where.owner || s.locationId !== where.id ||
+          s.locationType !== (where === w ? 'planet' : 'fleet') || !AMBITS.some(a=>a === s.operatingAmbit) ||
+          (ambit ? s.operatingAmbit !== ambit || Number(s.slot) !== slot : Number(s.type) !== COMMAND_SHIP_ID) ||
+          typeOf(s.type)?.category !== s.locationType || (record.structDefenders && !Array.isArray(record.structDefenders))) {
+        partial('Could not verify '+id+' in its slot.');
+        return;
+      }
+      // Older replies omit derived booleans. The raw status also carries
+      // stealth, which affects cross-layer visibility while picking.
+      if (flags.status != null) {
+        const status = Number(flags.status);
+        if (!Number.isSafeInteger(status) || status < 0) partial('Missing status for '+id+'.');
+        else for (const [key,mask] of [['isBuilt',2],['isOnline',4],['isHidden',16],['isDestroyed',32]] as const) {
+          if (flags[key] != null && flags[key] !== !!(status & mask)) partial('Status changed on '+id+'.');
+          flags[key] = !!(status & mask);
+        }
+      }
+      field.structs.set(id,record);
+    }),
+  ];
+  async function scan(tasks:(()=>Promise<void>)[]) {
+    let cursor = 0;
+    await Promise.all(Array.from({length:Math.min(tasks.length,6)}, async()=>{
+      while (cursor < tasks.length) {
+        signal?.throwIfAborted();
+        await tasks[cursor++]();
+      }
+    }));
+    signal?.throwIfAborted();
+  }
+  await scan(work);
+
+  // A planet's defense links persist after fleets sail away. The keeper's
+  // IsProtecting check skips these guards. Only omit a verified remote hull,
+  // never a local slot whose read failed or an unaccounted-for visitor.
+  const remote = new Map<string,Promise<RawFleet|undefined>>();
+  async function elsewhere(id:string,owner:string) {
+    if (homeFleet?.id===id) return homeFleet;
+    if (field.pilots.has(owner) || field.fleets.some(f=>f.id===id)) return;
+    const [f,report] = await Promise.all([read(lcd.fleet(id,signal),id),read(lcd.player(owner,signal),owner)]);
+    const pilot=report?.Player;
+    if (!f || !pilot || pilot.id!==owner || pilot.fleetId!==id || !planet(pilot.planetId) ||
+        f.status!==(f.locationId===pilot.planetId?'onStation':'away')) return;
+    return f;
+  }
+  async function departed(id:string,ward:string) {
+    const guard=await read(lcd.struct(id,signal),id);
+    const s=guard?.Struct, a=guard?.structAttributes;
+    const status=Number(a?.status);
+    if (!s || s.id!==id || !a || a.protectedStructIndex!==ward.slice(2) || !pilot(s.owner) ||
+        !Number.isSafeInteger(status) || !(status&2) || (status&(32|256)) || a.isDestroyed || a.isShippedOut ||
+        s.locationType!=='fleet' || !fleet(s.locationId) || !typeOf(s.type)?.canDefend) return false;
+    if (!remote.has(s.locationId)) remote.set(s.locationId,elsewhere(s.locationId,s.owner));
+    const f=await remote.get(s.locationId);
+    if (!f || f.id!==s.locationId || f.owner!==s.owner || f.locationType!=='planet' ||
+        !planet(f.locationId) || f.locationId===planetId) return false;
+    const ambit=AMBITS.find(a=>a===s.operatingAmbit);
+    return !!ambit && (Number(s.type)===COMMAND_SHIP_ID ? f.commandStruct===id :
+      /^\d+$/.test(s.slot) && f[ambit]?.[Number(s.slot)]===id);
+  }
+  const extra:(()=>Promise<void>)[]=[];
+  const absent=new Set<string>();
+  for (const [id,s] of field.structs) for (const guard of s.structDefenders || []) {
+    if (slots.has(guard)) continue;
+    if (!ship(guard) || s.Struct.locationType!=='planet' || absent.has(guard)) {
+      partial('A guard is missing from the scan.');
+      continue;
+    }
+    absent.add(guard);
+    extra.push(async()=>{
+      if (!await departed(guard,id)) partial('Could not verify guard '+guard+'. Refresh the battlefield.');
+    });
+  }
+  if (!field.issue && extra.length) await scan(extra);
+  const result = new Map<string,StructFull>();
+  for (const id of slots.keys()) {
+    const s = field.structs.get(id);
+    if (!s) continue;
+    result.set(id,!field.issue && absent.size && s.structDefenders ?
+      {...s,structDefenders:s.structDefenders.filter(guard=>!absent.has(guard))} : s);
+  }
+  field.structs = result;
+  return field;
+}
+
+export function friendly(p:PlayerState,f:Field,ownerId:string):boolean {
+  const owner = (f as Partial<Arena>).pilots?.get(ownerId);
+  return ownerId === p.playerId || !owner || owner.id !== ownerId ||
+    (!!p.guildId && p.guildId === owner.guildId) || friendlyRoster()(ownerId,owner.guildId);
+}
+
+function placed(f:Field,id:string) {
+  const record = f.structs.get(id);
+  if (!record || record.Struct.id !== id) return false;
+  const {Struct:s,structAttributes:a} = record, hull = typeOf(s.type);
+  const loc = s.locationType === 'planet' ? f.planet : f.fleets.find(x=>x.id === s.locationId);
+  const layer = AMBITS.find(x=>x === s.operatingAmbit);
+  if (!hull || !layer || !loc || loc.id !== s.locationId || loc.owner !== s.owner ||
+      hull.category !== s.locationType || !a || a.isShippedOut || Number(a.status) & 256) return false;
+  if (hull.id === COMMAND_SHIP_ID) return 'commandStruct' in loc && loc.commandStruct === id;
+  return loc[layer]?.[Number(s.slot)] === id;
+}
+
+/** At signing, pass the other jobs only. The order under review does not
+ * compete with itself for charge. */
+export function fireBlock(p:PlayerState,f:Field,o:Salvo,jobs:TxJob[]):string {
+  if (!controls(p)) return 'Only the active commander can fire.';
+  const arena = f as Partial<Arena>;
+  if (!currentReading(p) || !arena.readAt || Date.now()-arena.readAt >= 60_000 || arena.readAt > Date.now()+1000)
+    return 'Refresh the battlefield and commander before firing.';
+  if (arena.issue) return arena.issue;
+  const me = arena.pilots?.get(p.playerId);
+  if (!me || me.id !== p.playerId || me.fleetId !== p.fleetId || me.planetId !== p.planetId ||
+      me.guildId !== p.guildId || !active(f.planet)) return 'Commander or planet changed. Refresh the battlefield.';
+  const last = arena.lastActions?.get(p.playerId);
+  if (last != null && last !== p.lastAction) return 'The charge reading changed. Refresh before firing.';
+  if (o.kind !== 'fire' || !ship(o.id) || !WEAPON_SYSTEMS.includes(o.weapon)) return 'Choose a weapon.';
+  const a = f.structs.get(o.id), own = p.structs.get(o.id);
+  if (!a || !placed(f,o.id) || a.Struct.owner !== p.playerId || own?.id !== o.id ||
+      own.locationId !== a.Struct.locationId || own.typeId !== Number(a.Struct.type) ||
+      own.ambit !== a.Struct.operatingAmbit || own.type?.id !== own.typeId) return 'Select one of your current ships.';
+  const here = f.fleets.find(x=>x.id === p.fleetId);
+  if (!here || here.owner !== p.playerId || a.Struct.locationType !== 'fleet' || a.Struct.locationId !== p.fleetId ||
+      p.fleet?.id !== here.id || p.fleet.owner !== p.playerId || p.fleet.status !== here.status ||
+      p.fleet.commandStruct !== here.commandStruct || p.fleet.locationId !== f.planet.id || here.locationId !== f.planet.id)
+    return 'Your fleet is no longer in this orbit.';
+  const why = readyBlock(a,p);
+  if (why) return why;
+  if (!own.built || !own.online || own.destroyed || own.status & (32|256) ||
+      Number(a.structAttributes?.status) & 32 || !(Number(a.structAttributes?.health) > 0))
+    return 'Waiting for the ship to report ready.';
+  const hull = typeOf(a.Struct.type);
+  if (!hull || !hasWeapon(hull,o.weapon)) return 'That weapon is unavailable.';
+  const count = weaponField(hull,o.weapon,'Targets') || 1;
+  if (!Array.isArray(o.targets) || new Set(o.targets).size !== o.targets.length) return 'Choose distinct targets.';
+  if (o.targets.length !== count) return 'Choose '+count+' target'+(count === 1 ? '.' : 's.');
+  for (const id of o.targets) {
+    const target = f.structs.get(id)?.Struct;
+    if (!ship(id) || !target || !placed(f,id)) return 'The target has left the battlefield.';
+    if (friendly(p,f,target.owner)) return 'Choose a verified target outside your fleet and guild.';
+    const reason = attackBlock(f,o.id,id,o.weapon);
+    if (reason) return reason;
+    const victim = f.structs.get(id)!;
+    if (Number(victim.structAttributes?.status) & 32 || !(Number(victim.structAttributes?.health) > 0) ||
+        victim.structDefenders?.some(guard=>!placed(f,guard))) return 'Check the target and its guards again.';
+    if (victim.structDefenders?.some(guard=>friendly(p,f,f.structs.get(guard)!.Struct.owner)))
+      return 'A friendly guard could intercept this shot.';
+  }
+  if (ordersFor(p,jobs).some(j=>j.lane === 'action' ||
+      j.msgs.some(m=>/\.(MsgStruct\w+|MsgFleetMove|MsgFleetDepot\w+|MsgPlanetExplore|MsgPlanetRaidComplete)$/.test(m.typeUrl))))
+    return 'Wait for the previous order to settle.';
+  const cost = Number(weaponField(hull,o.weapon,'Charge'));
+  const charge = empire.charge(p);
+  if (!Number.isSafeInteger(charge) || charge < cost) return 'Requires '+cost+' charge.';
+  return '';
+}
+
+/** Bind the review to the orbit, pilots and combat facts. Advancing a
+ * block, updating a portrait or earning charge does not change a choice. */
+export function fireKey(p:PlayerState,f:Field,o:Salvo):string {
+  const arena = f as Partial<Arena>, w = f.planet;
+  const actors = [...(arena.pilots?.keys() || [])].sort().map(id=>{
+    const a = arena.pilots!.get(id)!;
+    return [id,a.id,a.guildId,a.planetId,a.fleetId,a.primaryAddress];
+  });
+  const units = [...f.structs.keys()].sort().map(id=>{
+    const {Struct:s,structAttributes:x,structDefenders:guards} = f.structs.get(id)!;
+    return [id,s.id,s.owner,s.type,s.locationType,s.locationId,s.operatingAmbit,s.slot,
+      x?.health,x?.status,x?.isBuilt,x?.isOnline,x?.isHidden,x?.isDestroyed,x?.isLocked,x?.protectedStructIndex,guards || []];
+  });
+  return JSON.stringify([
+    o.kind,o.id,o.weapon,o.targets,p.playerId,p.account,p.address,p.planetId,p.fleetId,p.guildId,p.lastAction,p.online,
+    w.id,w.status,w.owner,w.locationListStart,w.locationListLast,w.locationListCount,w.locationListExtra,AMBITS.map(a=>w[a]),
+    Object.entries(arena.attributes || {}).filter(([key])=>!key.startsWith('ore') && !key.startsWith('blockStartOre')).sort(),
+    f.fleets.map(x=>[x.id,x.owner,x.status,x.locationType,x.locationId,x.locationListForward,x.locationListBackward,
+      x.commandStruct,AMBITS.map(a=>x[a])]),
+    arena.issue,actors,units,
+  ]);
+}
+
+export type Volley = { id:string; from:string; to:string; blocked?:boolean; miss?:boolean; line:string };
+
+/** EventAttack rows are receipts, including misses, guard interceptions
+ * and counters. No shot, impact or damage is inferred from a queued order. */
+export function volleys(tx:LiveTx, playerId:string):Volley[] {
+  const rows:Volley[] = [];
+  if (!pilot(playerId) || !/^[\da-f]{64}$/i.test(tx.hash) || !Array.isArray(tx.events)) return rows;
+  let index = 0;
+  for (const event of tx.events) {
+    if (event.type !== 'EventAttack') continue;
+    const key = tx.hash.toUpperCase()+':'+index++;
+    const a = (event.data?.eventAttackDetail ?? event.data) as RawAttack | null;
+    if (!a || !pilot(a.attackerPlayerId) || !ship(a.attackerStructId) || !Array.isArray(a.eventAttackShotDetail)) continue;
+    const from = a.attackerStructId, start = rows.length;
+    a.eventAttackShotDetail.forEach((shot:RawShot,i)=>{
+      if (!pilot(shot?.targetPlayerId) || !ship(shot.targetStructId) ||
+          (a.attackerPlayerId !== playerId && shot.targetPlayerId !== playerId)) return;
+      const id = key+':'+i;
+      const outcome = (amount:string, destroyed:boolean) =>
+        (/^\d{1,10}$/.test(amount) ? ' · '+amount+' damage' : '')+(destroyed === true ? ' · Destroyed' : '');
+      let stopped = false;
+      if (Array.isArray(shot.eventAttackDefenderCounterDetail)) {
+        shot.eventAttackDefenderCounterDetail.forEach((c,j)=>{
+          if (!ship(c?.counterByStructId)) return;
+          stopped ||= c.counterDestroyedAttacker === true;
+          rows.push({id:id+':guard:'+j,from:c.counterByStructId,to:from,
+            line:c.counterByStructId+' countered '+from+outcome(c.counterDamage,c.counterDestroyedAttacker)});
+        });
+      }
+      if (stopped) return;
+      const blocked = shot.blocked === true;
+      const to = blocked ? shot.blockedByStructId : shot.targetStructId;
+      if (!ship(to)) return;
+      const miss = shot.evadedByPlanetaryDefenses === true || shot.evaded === true;
+      const line = shot.evadedByPlanetaryDefenses === true ? 'Planetary defenses stopped fire from '+from :
+        miss ? to+' evaded fire from '+from : (blocked ? to+' intercepted fire from '+from : from+' fired on '+to)
+        +outcome(shot.damage,blocked ? shot.blockerDestroyed : shot.targetDestroyed);
+      rows.push({id,from,to,blocked,miss,line});
+      if (shot.targetCountered === true) rows.push({id:id+':counter',from:shot.targetStructId,to:from,
+        line:shot.targetStructId+' countered '+from+outcome(shot.targetCounteredDamage,shot.targetCounterDestroyedAttacker)});
+      if (shot.postDestructionDamageToAttacker === true) rows.push({id:id+':blast',from:to,to:from,
+        line:'Destruction of '+to+' damaged '+from+outcome(shot.postDestructionDamage,false)});
+    });
+    // Recoil and planetary fire resolve once per attack, after all projectiles.
+    // The receipt doesn't name a cannon. Annotate the last relevant row
+    // without manufacturing another ship or playing a second impact.
+    if (rows.length===start) continue;
+    const after:string[]=[];
+    const recoil=a.recoilDamageToAttacker===true && /^[1-9]\d{0,19}$/.test(a.recoilDamage);
+    const cannon=a.planetaryDefenseCannonDamageToAttacker===true && /^[1-9]\d{0,19}$/.test(a.planetaryDefenseCannonDamage);
+    if (recoil) after.push(a.recoilDamage+' recoil');
+    if (cannon) after.push(a.planetaryDefenseCannonDamage+' cannon');
+    if (after.length) {
+      const destroyed=(recoil && a.recoilDamageDestroyedAttacker===true) ||
+        (cannon && a.planetaryDefenseCannonDamageDestroyedAttacker===true);
+      rows[rows.length-1].line+=' · '+from+' took '+after.join(' + ')+' damage'+(destroyed?' · Destroyed':'');
+    }
+  }
+  return rows;
+}

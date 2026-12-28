@@ -255,13 +255,14 @@ export class GalaxyScreen implements Screen {
     // Leave sets the flag): you land on the doors, not on the bare map.
     let toMenu = false;
     try { toMenu = sessionStorage.getItem('structs.menu') === '1'; sessionStorage.removeItem('structs.menu'); } catch { /* storage blocked */ }
-    const start = toMenu && wallet.active?.playerId && commanderStart();
+    const fromHelion = params.fromGame === 'helion' && !params.focus;
+    const start = toMenu && !fromHelion && wallet.active?.playerId && commanderStart();
     if (start) { this.titleShown = true; redirectTo(start); return; }
     // "Watch" from the Concourse: the live galaxy itself, no title in the way (once).
     let watch = false;
     try { watch = sessionStorage.getItem('structs.watch') === '1'; sessionStorage.removeItem('structs.watch'); } catch { /* storage blocked */ }
     if ((watch || params.fromGame) && !toMenu) this.titleShown = true;
-    if ((!this.titleShown || toMenu) && !this.titleUp) { this.titleShown = true; if (!params.focus) this.showTitle(); }
+    if ((!this.titleShown || toMenu || fromHelion) && !this.titleUp) { this.titleShown = true; if (!params.focus) this.showTitle(fromHelion); }
     // The roster already includes home worlds. Leave the much larger planet walk
     // and feed history for the map, so training doesn't download the entire galaxy.
     this.surveying = !this.titleUp;
@@ -801,7 +802,7 @@ export class GalaxyScreen implements Screen {
 
   /** The front door, Dreamcast style: the logo over the live galaxy and PRESS START. Any button
    * opens four doors, each a picture and one word; Escape (or B) just watches the galaxy. */
-  private showTitle() {
+  private showTitle(started = false) {
     const daily = dailyScenario();
     // Keep keyboard and screen-reader navigation out of the covered map.
     const hud = [...this.root.children] as HTMLElement[];
@@ -915,8 +916,7 @@ export class GalaxyScreen implements Screen {
       try { sessionStorage.setItem('structs.started', '1'); } catch { /* ignore */ }
       firstDoor()?.focus({ preventScroll: true });
     };
-    let started = false;
-    try { started = sessionStorage.getItem('structs.started') === '1'; } catch { /* ignore */ }
+    try { started ||= sessionStorage.getItem('structs.started') === '1'; } catch { /* ignore */ }
     const { root: o, dispose } = titleFrame({
       started, open, navigate: path => go(path === '/galaxy' ? null : path)(),
       visit: path => {

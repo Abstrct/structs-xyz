@@ -37,7 +37,7 @@ try {
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   };
 
-  await b.send('Page.navigate', { url: site.base + '/' });
+  await b.send('Page.navigate', { url: site.base + '/galaxy' });
   const daily = await until(`!$('#boot') && $('.title-events .title-event strong')?.textContent`);
   await tap('.title-events .title-event');
   await until(`location.pathname.endsWith('/sim/daily') && $('.setup-panel .daily.active') && s?.daily`);

@@ -31,6 +31,8 @@ export function recallReason(p: PlayerState, jobs: TxJob[]): string {
   if (f.status !== 'away') return 'Fleet already home.';
   if (ordersFor(p, jobs).some(j => j.msgs.some(m => /\.(MsgFleetMove|MsgPlanetExplore)$/.test(m.typeUrl))))
     return 'Fleet or home change pending.';
+  if (ordersFor(p,jobs).some(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgPlanetRaidComplete') && m.value.fleetId===f.id)))
+    return 'Wait for the raid receipt before recalling the fleet.';
   if (!p.online) return 'Restore power first.';
   const ship = p.structs.get(f.commandStruct);
   if (!ship || ship.id !== f.commandStruct || ship.locationId !== f.id || ship.typeId !== 1 ||
@@ -62,7 +64,7 @@ export async function recallFleet(p: PlayerState, active: () => boolean): Promis
     if (!valid()) return;
     const yes = await confirmBox('Recall fleet ' + fleetId + '?',
       p.name + ' (' + playerId + ') will leave ' + origin + ' and return to ' + planetId +
-      '. This ends the visit and gives up your place in the raid queue. No charge spent.', 'Recall fleet');
+      '. This ends the visit and gives up your place in the raid queue. No charge spent. Approval expires in two minutes.', 'Recall fleet');
     const reviewed = yes && valid();
     if (!reviewed) return;
     // Read the player, current fleet, home and flagship directly from the LCD.
@@ -70,7 +72,10 @@ export async function recallFleet(p: PlayerState, active: () => boolean): Promis
     await checkFleet(reviewed);
     const latest = valid();
     if (!latest) return;
-    act.fleetMove(latest, latest.planetId);
+    act.fleetMove(latest, latest.planetId, 'you', {
+      kind:'return', player:playerId, home:planetId, id:fleetId, from:origin!, flagship:ship!, guild:guildId,
+      visitor:latest.planet?.Planet.locationListStart || '',
+    });
     toast('Fleet return queued', 'player');
   } catch (error) {
     if (reviewing === active && active()) {

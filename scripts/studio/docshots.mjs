@@ -9,7 +9,7 @@ import { openBrowser, pool, serveSite, sleep } from './cdp.mjs';
 const ROOT = new URL('../../', import.meta.url).pathname;
 const clickText = (re) => `[...document.querySelectorAll('button, a')].find((b) => ${re}.test(b.textContent))?.click()`;
 const SHOTS = {
-  title: { route: '/', wait: 10 },
+  title: { route: '/galaxy', wait: 10 },
   training: { route: '/sim', wait: 8 },
   lobby: { route: '/lobby', wait: 14, run: `document.querySelector('.dc-press')?.click()`, after: 4000 },
   galaxy: { route: '/galaxy', wait: 12, run: `document.querySelector('.dc-press')?.click()`, after: 1500 },

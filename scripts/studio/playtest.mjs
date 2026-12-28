@@ -46,7 +46,7 @@ const until = async (expr, ms, every = 250) => {
 };
 
 try {
-  await b.send('Page.navigate', { url: site.base + '/' });
+  await b.send('Page.navigate', { url: site.base + '/galaxy' });
   step('title shows PRESS START', await until(`!!document.querySelector('.dc-title .dc-press')`, 30000));
   await b.evaluate(`window.dispatchEvent(new Event('gamepadconnected'))`);
   await sleep(300);

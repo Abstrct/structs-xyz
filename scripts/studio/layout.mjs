@@ -19,7 +19,7 @@ const VIEWS = { tv: { w: 640, h: 480 }, desktop: { w: 1440, h: 900 }, phone: { w
 const viewName = process.env.STUDIO_VIEW || 'desktop';
 const view = VIEWS[viewName];
 const save = process.argv.includes('--save');
-const ROUTES = ['/', '/galaxy#hud', '/planet/2-1', '/command', '/combat', '/grid', '/sim', '/codex/5', '/economy', '/guild', '/comms', '/academy', '/ops/record', '/ops/proofs', '/forge/MsgStructAttack', '/intel/activity'];
+const ROUTES = ['/galaxy', '/galaxy#hud', '/planet/2-1', '/command', '/combat', '/grid', '/sim', '/codex/5', '/economy', '/guild', '/comms', '/academy', '/ops/record', '/ops/proofs', '/forge/MsgStructAttack', '/intel/activity'];
 /** The frame: chrome that must not move when only the phone layout changes. */
 const FRAME = [
   '.topbar', '.topbar .hub', '.topbar .brand', '.wallet-chip', '.tb-notices', '.cp-dock-btn',

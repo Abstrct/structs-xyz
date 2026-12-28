@@ -53,7 +53,7 @@ async function bundle() {
   const kb = (n) => Math.round(n / 1024);
   const entryGz = entry.reduce((a, x) => a + x.gz, 0), totalGz = files.reduce((a, x) => a + x.gz, 0);
   const manifest = JSON.parse(readFileSync(join(dist, '.vite/manifest.json'), 'utf8'));
-  const routeBytes = (route, extra) => {
+  const routeBytes = (route, ...extras) => {
     const seen = new Set(), paths = new Set(entry.map(x => 'assets/' + x.f));
     const visit = (id) => {
       if (seen.has(id)) return;
@@ -65,7 +65,7 @@ async function bundle() {
     };
     visit('index.html');
     visit('src/screens/' + route + '.ts');
-    if (extra) visit(extra);
+    for (const extra of extras) visit(extra);
     return files.reduce((sum, x) => sum + (paths.has('assets/' + x.f) ? x.gz : 0), 0);
   };
   const art = ['first-light.webp', 'structs-xyz.svg'].reduce((sum, f) => sum + statSync(join(dist, 'img', f)).size, 0);
@@ -79,6 +79,10 @@ async function bundle() {
     ['largest drill', Math.max(...drills.map(path => routeBytes('mastery', path))), b.masteryGzKB],
     ['station art', Math.max(...stationArt), b.sceneKB],
     ['entry', entryGz, b.entryGzKB], ['galaxy', routeBytes('galaxy'), b.galaxyGzKB],
+    ['helion route', routeBytes('helion'), b.helionGzKB], ['live bridge', routeBytes('voyage'), b.liveGzKB],
+    ['live operations', routeBytes('voyage','src/screens/helionOrders.ts'), b.operationsGzKB],
+    ['interactive field', routeBytes('voyage','src/screens/helionField.ts','src/gfx/helionAir.ts','src/gfx/helionMirror.ts',
+      'src/gfx/helionFocus.ts','src/gfx/voyageTactics.ts'), b.fieldGzKB],
     ['training', routeBytes('battle/battle'), b.trainingGzKB], ['turn', routeBytes('battle/turn'), b.turnGzKB],
     ['sunrise route', routeBytes('sunrise'), b.sunriseGzKB], ['all', totalGz, b.totalGzKB],
     ['lobby', routeBytes('lobby/lobby'), b.lobbyGzKB], ['command', routeBytes('command'), b.commandGzKB],

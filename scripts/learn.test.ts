@@ -12,8 +12,8 @@ let fails = 0;
 const ok = (cond: unknown, msg: string) => { if (!cond) { fails++; console.error('FAIL', msg); } };
 
 /** Route heads the router in src/main.ts understands (anything else falls back to the galaxy). */
-const HEADS = new Set(['galaxy', 'planet', 'player', 'sim', 'turn', 'codex', 'combat', 'grid', 'command', 'ops', 'forge', 'comms', 'guild', 'economy', 'intel', 'academy', 'lobby', 'watch', 'war', 'sunrise', 'mastery']);
-const SCREENS = ['galaxy', 'planet', 'sim', 'turn', 'codex', 'combat', 'grid', 'command', 'ops', 'forge', 'comms', 'intel', 'economy', 'guild', 'academy', 'lobby', 'watch', 'war', 'sunrise', 'mastery'];
+const SCREENS = ['live', 'helion', 'galaxy', 'planet', 'sim', 'turn', 'codex', 'combat', 'grid', 'command', 'ops', 'forge', 'comms', 'intel', 'economy', 'guild', 'academy', 'lobby', 'watch', 'war', 'sunrise', 'mastery'];
+const HEADS = new Set([...SCREENS, 'player']);
 const routes = (p: string) => p.startsWith('/') && HEADS.has(p.split('/')[1]);
 
 /* ── Hubs ───────────────────────────────────────────────────────────────── */
@@ -45,6 +45,8 @@ ok(hubFor('/ops/record') === 'base' && hubFor('/ops/queue') === 'base' && hubFor
 ok(hubFor('/ops/proofs') === 'lab' && hubFor('/ops/health') === 'lab' && hubFor('/forge/MsgStructAttack') === 'lab', 'ops pages of the lab');
 ok(hubFor('/intel/guild/0-5') === 'team' && hubFor('/guild/perms') === 'team' && hubFor('/intel/leaderboards') === 'explore', 'guild pages vs intel');
 ok(hubFor('/academy/strategy') === null, 'the Academy sits beside the hubs');
+ok(hubFor('/live/1-2') === 'base' && describeRoute('live', {}).title.includes('Live bridge'), 'Live commander bridge');
+ok(hubFor('/helion') === 'base' && describeRoute('helion', {}).title.includes('The Last Hour'), 'Base leads back to the Helion story');
 ok(hubFor('/') === 'explore', 'the front door is the galaxy');
 
 /* ── Lessons ────────────────────────────────────────────────────────────── */

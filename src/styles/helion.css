@@ -1,0 +1,248 @@
+/* Helion lives in the renderer. Every control above it belongs to the watch. */
+body.helion-mode :is(.shell,.cp-dock,.ops-dock,.notice-urgent) { display:none !important }
+body.helion-mode #ui { inset:0 !important }
+body .screen.helion {
+  --ice:#8efaf0; --fire:#ffc169; --ink:#051329; --edge:#a1e2ff42;
+  --gutter:max(4.2vw,env(safe-area-inset-left),env(safe-area-inset-right));
+  --head:max(25px,env(safe-area-inset-top));
+  --foot:max(26px,env(safe-area-inset-bottom));
+  --face:'DC Display',sans-serif;
+  position:absolute; inset:0; overflow:hidden; user-select:none; color:#f9fcff;
+  font:500 16px/1.45 'DC Text',system-ui,sans-serif; font-variant-numeric:tabular-nums;
+}
+.helion :is(h1,h2,p) { margin:0; padding:0; font:inherit; color:inherit; text-align:left }
+.helion button { -webkit-tap-highlight-color:transparent; touch-action:manipulation; display:flex; align-items:center; gap:10px;
+  appearance:none; cursor:pointer; color:inherit; border:0; background:none; padding:0; font:inherit; line-height:1.18;
+  text-align:left; box-shadow:none; min-height:42px; transition:background-color .16s,color .16s,box-shadow .16s }
+.helion button[hidden] { display:none }
+.helion button:focus-visible { outline:3px solid #fff; outline-offset:3px }
+.helion button:active { filter:brightness(.83) }
+.helion .hl-glyph { display:inline-flex; flex:none; align-items:center; justify-content:center }
+.helion .hl-display,.helion .hl-world,.helion .hl-cover { position:absolute; inset:0 }
+.helion .hl-world { touch-action:none; cursor:grab; background:linear-gradient(#03112899,transparent 18%,transparent 64%,#020b21b3) }
+.helion .hl-world:active { cursor:grabbing }
+.helion .hl-cover { pointer-events:none; background:linear-gradient(90deg,#020c24d9,#06143596 26%,transparent 56%),linear-gradient(0deg,#020b20d9,transparent 23%) }
+.helion .hl-cover button { pointer-events:auto }
+.helion .hl-top,.helion .hl-foot,.helion .hl-head { position:absolute; left:var(--gutter); right:var(--gutter); display:flex; align-items:center; gap:20px }
+.helion .hl-top { top:calc(var(--head) + 1vh); justify-content:space-between }
+.helion .hl-top img { width:clamp(137px,13vw,222px); height:auto; filter:drop-shadow(0 3px 7px #00132e88) }
+.helion .hl-tools,.helion .hl-actions { display:flex; align-items:center; gap:9px }
+.helion .hl-tool { background:#071934ac; border:1px solid var(--edge); border-radius:8px; padding:0 14px;
+  font-size:14px; justify-content:center; font-weight:800; min-width:44px }
+.helion .hl-tool:has(> :only-child) { padding:0; width:44px }
+.helion .hl-poster { position:absolute; top:48%; transform:translateY(-50%); left:calc(var(--gutter) + 2.1vw); width:max-content }
+.helion .hl-kicker,.helion .hl-tag { display:flex; align-items:center; gap:10px; color:var(--ice); font:800 12px/1.3 'DC Text',sans-serif; text-transform:uppercase; letter-spacing:.16em }
+.helion .hl-kicker { gap:15px; font-size:clamp(11px,1vw,16px); letter-spacing:.28em; margin:0 0 14px 4px }
+.helion .hl-kicker i { display:block; background:var(--ice); width:36px; height:3px; transform:skew(-35deg); box-shadow:9px 0 0 -1px #50ebff7d }
+.helion .hl-cover h1 { font:900 min(11.15vw,19vh)/.92 var(--face); letter-spacing:-.042em; margin-left:-.026em;
+  text-transform:uppercase; background:linear-gradient(173deg,#fff 34%,#d8f2ff 72%,#7fbdff);
+  color:transparent; background-clip:text; filter:drop-shadow(0 5px 1px #0f3974) drop-shadow(0 10px 20px #03123699) }
+.helion .hl-sub { display:flex; align-items:center; gap:.6em; text-transform:uppercase; color:var(--fire);
+  font:900 min(2.64vw,4.5vh)/1.1 var(--face); letter-spacing:.235em; margin:.28em 0 0 .15em; text-shadow:0 2px 10px #001b46 }
+.helion .hl-sub:after { content:''; width:1.55em; height:.66em; transform:skew(-25deg); background:repeating-linear-gradient(90deg,currentColor 0 .32em,transparent .32em .51em) }
+.helion .hl-synopsis { font-size:clamp(16px,1.35vw,23px); line-height:1.45; width:21em; max-width:37vw; margin:clamp(20px,3.9vh,48px) 0 0 4px; text-shadow:0 2px 6px #01102b,0 0 18px #01102b }
+.helion .hl-actions { margin:clamp(22px,4vh,50px) 0 0 4px; gap:14px }
+.helion .hl-actions button { font:900 clamp(15px,1.32vw,23px)/1 var(--face); text-transform:uppercase; letter-spacing:.045em; min-height:clamp(55px,7.1vh,78px);
+  justify-content:center; padding:0 clamp(20px,2vw,42px); border-radius:7px; transform:skew(-8deg) }
+.helion .hl-start { color:#201827; background:linear-gradient(110deg,#ffdf83,#ff9b36); box-shadow:inset 0 2px #fff3b6,0 4px #ba521d,0 7px 32px #ff842443 }
+.helion .hl-actions .hl-galaxy { background:#031537ce; border:1px solid #b7dfff77; box-shadow:0 4px #010b23a6 }
+.helion .hl-foot { bottom:var(--foot); gap:32px }
+.helion .hl-link { color:#eff7ff; font-size:15px; font-weight:800 }
+.helion .hl-link .hl-glyph { color:var(--ice) }
+.helion .hl-foot>span { font-size:12px; opacity:.8; margin-left:auto; text-transform:uppercase; letter-spacing:.16em }
+
+/* The HUD reserves the actual space above and below the world for the camera. */
+.helion .hl-head { top:0; left:0; right:0; padding:var(--head) var(--gutter) 12px; gap:16px; background:linear-gradient(#020921cc,transparent) }
+.helion .hl-place { display:flex; align-items:center; gap:14px }
+.helion .hl-place strong { font:900 clamp(23px,2.2vw,36px)/1 var(--face); text-transform:uppercase; letter-spacing:.02em }
+.helion .hl-head .hl-tools { margin-left:auto }
+.helion .hl-meters,.helion .hl-meter { display:flex; align-items:center }
+.helion .hl-meters { margin-left:1vw; gap:24px; font-size:18px; text-shadow:0 1px 6px #020716 }
+.helion .hl-meter { gap:6px }
+.helion .hl-meter small { font-size:13px; opacity:.85 }
+.helion .hl-meter .hl-glyph { color:var(--ice) }
+.helion .hl-ore .hl-glyph { color:var(--fire) }
+.helion .hl-clock .hl-glyph { color:#ffc7a1 }
+.helion .hl-pin { --signal:var(--ice); position:absolute; top:0; left:0; padding:0 12px; gap:8px; border-radius:5px;
+  background:#04132def; border:1px solid #72ebe478; min-height:36px; white-space:nowrap; font-size:14px; line-height:1;
+  box-shadow:0 4px 16px #03102f5c; font-weight:800 }
+.helion .hl-pin:disabled { opacity:1; cursor:default }
+.helion .hl-pin i { display:block; width:7px; height:7px; background:var(--signal); transform:rotate(45deg); box-shadow:0 0 7px var(--signal) }
+.helion .hl-pin b { color:var(--signal) }
+.helion .hl-pin.is-red { --signal:#ff9686; border-color:#ff9473a8; background:#2b122bee }
+.helion .hl-dock { position:absolute; bottom:0; left:0; right:0; padding:22px var(--gutter) var(--foot);
+  background:linear-gradient(112deg,#041226fa 20%,#071c3bf7 62%,#0e2640fa); border-top:1px solid #84dcff57;
+  box-shadow:0 -20px 56px #020f27ad; display:grid; grid-template-columns:1fr minmax(350px,.72fr); gap:4vw; align-items:center }
+.helion .hl-dock:before { content:''; background:var(--ice); top:-2px; left:var(--gutter); width:7vw; height:3px; position:absolute; box-shadow:0 0 14px #6bffffa1 }
+.helion .hl-event { display:flex; align-items:center; justify-content:center; gap:10px; color:#b9fdf8; font-size:14px; line-height:1.35;
+  position:absolute; left:0; right:0; bottom:100%; padding:8px 6vw; background:linear-gradient(90deg,transparent,#03142cec 16% 84%,transparent); text-align:center }
+.helion .hl-story { display:flex; align-items:center; gap:clamp(15px,1.7vw,32px) }
+.helion .hl-portrait { width:clamp(75px,7vw,118px); aspect-ratio:1; position:relative; overflow:hidden; border-radius:11px; background:#0f3a50; box-shadow:0 0 0 1px #7ae9fd7d }
+.helion .hl-portrait img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.helion .hl-face { flex-direction:column; justify-content:center; gap:6px; color:var(--ice); font-size:13px }
+.helion h2 { font:900 clamp(26px,2.45vw,46px)/1.08 var(--face); text-transform:uppercase; margin:4px 0 9px }
+.helion .hl-text p { color:#dbe9fa; max-width:62ch; font-size:clamp(15px,1.16vw,21px) }
+.helion .hl-facts { display:flex; align-items:center; flex-wrap:wrap; gap:6px 1.7vw; margin-top:18px; padding-top:13px; border-top:1px solid #96bfee38; font-size:clamp(13px,1vw,17px) }
+.helion .hl-facts div { display:flex; align-items:center; gap:.6em }
+.helion .hl-facts span { color:#a4bad8 }
+.helion .hl-facts b { color:white; font-weight:800 }
+.helion .hl-choices { display:grid; align-content:center; gap:9px }
+.helion .hl-choice { background:linear-gradient(100deg,#173b61,#102447); border:1px solid #7bb2ff57; border-radius:7px;
+  min-height:63px; padding:10px 17px; gap:14px; color:#f8fdff }
+.helion .hl-choice kbd { display:grid; place-items:center; width:24px; height:24px; border:1px solid currentColor; border-radius:5px;
+  flex:none; font:800 14px/1 'DC Text',sans-serif }
+.helion .hl-choice b { font-size:clamp(16px,1.24vw,22px); letter-spacing:.005em }
+.helion .hl-choice small { display:block; font-size:clamp(13px,.95vw,16px); margin-top:3px; opacity:.86 }
+.helion .hl-choice .hl-glyph { margin-left:auto; color:var(--ice) }
+.helion .hl-choice:first-child { background:linear-gradient(110deg,#ffe095,#ffae52); color:#1c1730; border-color:#ffde8b; box-shadow:inset 0 -2px #ce6b247a }
+.helion .hl-choice:first-child .hl-glyph { color:#794021 }
+.helion .hl-restore,.helion .hl-unsaved { position:absolute; top:var(--head); right:var(--gutter); opacity:.68 }
+.helion .hl-unsaved { top:90px; color:var(--fire) }
+.helion .hl-curtain { position:absolute; inset:0; display:flex; justify-content:flex-end; background:#02092393; z-index:2 }
+.helion .hl-drawer { width:min(100%,480px); background:linear-gradient(145deg,#0c2647,#04122afc); border-left:1px solid var(--edge);
+  overflow:auto; overscroll-behavior:contain; padding:0 24px var(--foot); box-shadow:-22px 0 90px #0004 }
+.helion .hl-drawer header { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:16px; padding:var(--head) 0 16px; background:#0b2443 }
+.helion .hl-drawer h2 { margin:0; font-size:30px }
+.helion .hl-drawer .hl-tag { display:block; font-size:11px; margin:19px 0 12px }
+.helion .hl-drawer .hl-row { width:100%; padding:15px 4px; border-top:1px solid var(--edge); gap:15px; font-weight:800 }
+.helion .hl-row .hl-glyph,.helion .hl-row em { color:var(--ice); font:900 18px var(--face) }
+.helion .hl-row small,.helion .hl-drawer p { display:block; color:#c5d7eb; font-size:14px; font-weight:500; line-height:1.5; margin-top:6px }
+.helion .hl-drawer>p,.helion .hl-drawer>.hl-tools { margin:20px 0 }
+.helion .hl-row .hl-glyph:last-child { margin-left:auto }
+.helion .hl-message { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:18px; border-top:1px solid var(--edge); padding:16px 0 }
+.helion .hl-message .hl-portrait { width:68px }
+.helion .hl-message .hl-tag { display:inline; letter-spacing:.07em; margin-left:10px }
+@media (hover:hover) {
+  .helion :is(.hl-tool,.hl-galaxy,.hl-row,.hl-pin:not(:disabled)):hover { background-color:#185982; border-color:var(--ice) }
+  .helion .hl-link:hover,.helion .hl-face:hover { color:var(--fire) }
+  .helion .hl-choice:hover,.helion .hl-start:hover { filter:brightness(1.14); box-shadow:0 0 0 2px white }
+}
+@keyframes hl-open { from { opacity:0; translate:0 9px } }
+@media (prefers-reduced-motion:no-preference) {
+  .helion:not(.hl-still) :is(.hl-story,.hl-choices,.hl-drawer) { animation:hl-open .25s ease-out }
+  .helion:not(.hl-still) .hl-poster { animation:hl-open .62s ease-out }
+}
+
+.helion .hl-cover h1 { padding:0 .12em 0 .04em; margin-left:-.065em }
+.helion .hl-choice kbd { background:#03132c59; color:white; text-shadow:none }
+.helion .hl-choice:first-child kbd { background:#ffe6af; color:#613811 }
+@media(max-width:1050px), (max-height:680px) {
+  body .screen.helion { --gutter:max(3vw,env(safe-area-inset-left),env(safe-area-inset-right)); --head:max(14px,env(safe-area-inset-top)); --foot:max(14px,env(safe-area-inset-bottom)) }
+  .helion .hl-head,.helion .hl-place,.helion .hl-meters { gap:11px }
+  .helion .hl-head .hl-tool { padding:0; width:44px }
+  .helion .hl-head .hl-tool>span:not(.hl-glyph) { display:none }
+  .helion .hl-dock { gap:2.5vw; padding-top:14px }
+  .helion .hl-text p { font-size:14px }
+  .helion .hl-facts { font-size:12px; gap:5px 12px; margin-top:10px; padding-top:8px }
+  .helion .hl-tag { font-size:11px }
+  .helion .hl-event { font-size:13px; padding:6px 3vw }
+  .helion .hl-choices { gap:6px }
+  .helion .hl-choice { min-height:53px; gap:9px; padding:7px 12px }
+  .helion .hl-choice b { font-size:15px }
+  .helion .hl-choice small { font-size:12px; margin-top:2px }
+  .helion .hl-choice .hl-glyph { display:none }
+  .helion .hl-pin { font-size:12px; padding:0 8px; gap:6px }
+  .helion .hl-actions button { padding:0 16px; min-height:49px }
+}
+@media (max-aspect-ratio:1/1) {
+  .helion .hl-cover { background:linear-gradient(0deg,#020a21 4%,#03112ce3 34%,#07163244 57%,transparent 69%) }
+  .helion .hl-poster { top:auto; bottom:max(calc(var(--foot) + 78px),9vh); left:7vw; transform:none }
+  .helion .hl-cover h1 { font-size:min(21.8vw,13.4vh) }
+  .helion .hl-sub { font-size:min(5vw,3.1vh) }
+  .helion .hl-kicker { font-size:11px; margin:0 0 6px 3px }
+  .helion .hl-synopsis { max-width:84vw; font-size:clamp(14px,1.95vh,20px); margin-top:2.2vh }
+  .helion .hl-actions { margin-top:2.6vh; gap:10px }
+  .helion .hl-actions button { font-size:clamp(14px,3.4vw,19px); padding:0 3.2vw; gap:6px; min-height:clamp(50px,6vh,62px) }
+  .helion .hl-top,.helion .hl-foot { left:7vw; right:7vw }
+  .helion .hl-foot { gap:22px }
+  .helion .hl-foot>span { font-size:11px; letter-spacing:.08em }
+  .helion .hl-foot:has(.hl-link:nth-child(2))>span { display:none }
+}
+@media(max-width:850px) {
+  .helion .hl-meter small { display:none }
+  .helion .hl-meters { margin:0; font-size:16px }
+  .helion .hl-dock { grid-template-columns:1fr 1fr }
+  .helion .hl-choice kbd { display:none }
+  .helion .hl-portrait { width:56px }
+  .helion .hl-story { align-items:start }
+  .helion .hl-place .hl-tag { display:none }
+}
+@media (max-width:760px) and (min-height:541px), (max-aspect-ratio:4/5) {
+  body .screen.helion { --gutter:4vw }
+  .helion .hl-dock { grid-template-columns:1fr; gap:13px; max-height:68%; padding-top:13px }
+  .helion .hl-facts { justify-content:space-between; max-width:600px; padding-top:8px; margin-top:8px; gap:5px }
+  .helion .hl-facts div { display:grid; gap:0; line-height:1.3 }
+  .helion .hl-story { gap:12px }
+  .helion .hl-face { font-size:12px }
+  .helion h2 { font-size:clamp(21px,5.2vw,28px); margin:4px 0 6px }
+  .helion .hl-choices { grid-template-columns:1fr 1fr; gap:8px }
+  .helion .hl-choices[data-count="1"] { grid-template-columns:1fr }
+  .helion .hl-choice { padding:9px 12px; min-height:65px }
+  .helion .hl-choice:last-child:nth-child(3) { grid-column:1 / -1; min-height:52px }
+  .helion .hl-choice small { margin-top:5px; line-height:1.22 }
+  .helion .hl-pin { min-height:36px; padding:0 7px; font-size:12px; gap:4px }
+  .helion .hl-pin i { display:none }
+  .helion .hl-head { gap:9px; padding-bottom:6px }
+  .helion .hl-head .hl-tools { gap:5px }
+  .helion .hl-head .hl-tool { min-width:40px; width:40px; min-height:40px }
+  .helion .hl-place strong { font-size:18px }
+  .helion .hl-meter { gap:2px; font-size:14px }
+  .helion .hl-meter svg { width:16px }
+  .helion .hl-meters { gap:8px }
+  .helion .hl-event { font-size:12px; padding:6px 4vw; background:#04132ad9 }
+}
+@media(max-width:450px) {
+  .helion .hl-place { display:none }
+  .helion .hl-meter { font-size:15px }
+  .helion .hl-meters { gap:10px }
+  .helion .hl-portrait { width:48px }
+  .helion .hl-tag { letter-spacing:.1em; font-size:11px }
+  .helion .hl-text p { line-height:1.36 }
+  .helion .hl-choice { padding:8px 10px }
+  .helion .hl-choice b { font-size:14px }
+  .helion .hl-choice small { margin-top:3px }
+}
+@media(max-width:365px), (max-height:670px) and (max-aspect-ratio:1/1) {
+  .helion .hl-actions button { font-size:13px; padding:0 10px }
+  .helion .hl-text p { font-size:13px }
+  .helion .hl-dock { gap:7px; padding-top:9px; padding-bottom:max(8px,env(safe-area-inset-bottom)) }
+  .helion .hl-choices { gap:5px }
+  .helion .hl-choice { padding:6px; min-height:56px }
+  .helion .hl-head .hl-tools button:last-child { display:none }
+  .helion .hl-facts { margin-top:6px; padding-top:5px }
+  .helion .hl-pin { padding:0 4px; font-size:11px }
+  .helion .hl-event { padding:4px }
+}
+@media(max-height:540px) and (min-aspect-ratio:1/1) {
+  body .screen.helion { --head:max(5px,env(safe-area-inset-top)); --foot:max(6px,env(safe-area-inset-bottom)); --gutter:max(2.5vw,env(safe-area-inset-left),env(safe-area-inset-right)) }
+  .helion .hl-poster { top:49% }
+  .helion .hl-actions,.helion .hl-synopsis { margin-top:12px }
+  .helion .hl-synopsis { font-size:14px; max-width:43vw }
+  .helion .hl-actions button { padding:0 11px; min-height:42px; font-size:14px }
+  .helion .hl-kicker,.helion .hl-place,.helion .hl-face,.helion .hl-choice kbd { display:none }
+  .helion .hl-head { padding-bottom:3px }
+  .helion .hl-dock { grid-template-columns:1fr 1.08fr; padding-top:8px; gap:2vw }
+  .helion .hl-facts { margin-top:5px; padding-top:4px; font-size:12px; gap:10px }
+  .helion .hl-facts div { display:grid; line-height:1.18; gap:1px }
+  .helion .hl-text p { font-size:13px; line-height:1.26 }
+  .helion .hl-tag { font-size:11px }
+  .helion h2 { font-size:20px; margin:3px 0 }
+  .helion .hl-choices:is([data-count="3"],[data-count="4"]) { grid-template-columns:1fr 1fr }
+  .helion .hl-choice { padding:6px 8px; min-height:45px; line-height:1.1 }
+  .helion .hl-choice b { font-size:14px }
+  .helion .hl-choice:last-child:nth-child(3) { grid-column:1/-1 }
+  .helion .hl-choice small { margin-top:2px }
+  .helion .hl-event { padding:4px 2vw; font-size:12px }
+  .helion .hl-pin { padding:0 6px; font-size:11px; min-height:29px; gap:4px }
+  .helion .hl-pin i { display:none }
+}
+.helion .hl-pass { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:end; align-items:center;
+  padding:0 var(--gutter) max(7vh,var(--foot)); gap:7px; background:linear-gradient(#020a24,transparent 14%,transparent 70%,#020a24) }
+.helion .hl-pass b { font:900 clamp(24px,3.6vw,52px)/1.1 var(--face); text-transform:uppercase; text-shadow:0 2px 12px #001 }
+.helion .hl-pass button { position:absolute; right:var(--gutter); top:var(--head) }
+@media (pointer:coarse) { .helion .hl-pin { min-height:40px } }
+@media (max-width:560px) {
+  .helion .hl-foot:has(button:nth-child(3)) { gap:12px; left:4vw; right:4vw; justify-content:space-between }
+  .helion .hl-foot:has(button:nth-child(3)) .hl-link { font-size:12px; gap:4px }
+  .helion .hl-foot:has(button:nth-child(3)) .hl-glyph { display:none }
+}

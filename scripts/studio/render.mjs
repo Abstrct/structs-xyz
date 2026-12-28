@@ -1,11 +1,12 @@
 /* Local WebGL regression check. Use STUDIO_GL=swiftshader to exercise the software path. */
 import assert from 'node:assert/strict';
 import { openBrowser, serveSite, sleep } from './cdp.mjs';
+import { offline } from './landfall.mjs';
 
 const site = await serveSite();
 let b;
 try {
-  b = await openBrowser({ w: 1440, h: 900, dpr: 2 }, { siteBase: site.base });
+  b = await openBrowser({ w: 1440, h: 900, dpr: 2 }, { siteBase: site.base, init: '(' + offline + ')();' });
   // Nothing here needs a chain connection or a commander.
   await b.send('Network.setBlockedURLs', { urls: ['https://*', 'wss://*'] });
   await b.send('Page.navigate', { url: site.base + '/' });
@@ -26,6 +27,21 @@ try {
     assert.equal(result.error, 0, label + ' raised a WebGL error');
     console.log(label, result.width + '×' + result.height, result.calls, 'draws');
   };
+  const helion = `location.pathname.endsWith('/helion') && !document.querySelector('#boot') && !!document.querySelector('.helion-mode .screen.helion .hl-galaxy')`;
+  const menu = `location.pathname.endsWith('/galaxy') && !!document.querySelector('.dc-title.menu .title-helion')`;
+  await until(helion);
+  assert.equal(await b.evaluate(`!!document.querySelector('.guide-card, .modal-back') || !!document.querySelector('.topbar').getClientRects().length`), false, 'guest story covered by console UI');
+  await frame('Guest arrival on Helion', 2_500_000);
+  await b.evaluate("document.querySelector('.hl-foot .hl-galaxy').click()");
+  await until(menu);
+  await b.evaluate('history.back()');
+  await until(helion);
+  await b.evaluate('history.forward()');
+  await until(menu);
+  await b.evaluate("document.querySelector('.title-helion').click()");
+  await until(helion);
+  // A direct map link must still serve the illustrated title, even for a guest.
+  await b.send('Page.navigate', { url: site.base + '/galaxy' });
   await until('window.__structs?.screens().galaxy?.occluded && !document.querySelector("#boot")');
   await frame('Covered title capture', 2_500_000);
   const count = 'window.__structs.engine.renderer.info.render.frame';

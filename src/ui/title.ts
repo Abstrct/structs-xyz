@@ -45,6 +45,8 @@ export function titleFrame(opts: {
   const dailyLabel = h('span');
   const daily = h('button', { class: 'title-event', onclick: () => opts.visit('/sim/daily') },
     largeIcon('daily'), h('span', { class: 'event-caption' }, dailyLabel, dailyName), h('i'));
+  const story = h('button', { class: 'title-event title-helion', 'aria-label': 'Play Helion · The Last Hour', onclick: () => opts.visit('/helion') },
+    largeIcon('clock'), h('span', { class: 'event-caption' }, h('span', null, 'Helion · Story'), h('strong', null, 'The Last Hour')), h('i'));
   const versus = h('strong');
   let hash = '';
   const replay = h('button', { class: 'title-event title-replay', hidden: true, onclick: () => opts.visit('/combat/' + hash + '/e') },
@@ -58,7 +60,7 @@ export function titleFrame(opts: {
       h('h1', { class: 'dc-logo' }, h('img', { src: '/img/structs-xyz.svg', alt: 'Structs XYZ', draggable: false })),
       press, doors, save),
     h('div', { class: 'title-foot' },
-      h('div', { class: 'title-events' }, daily, replay),
+      h('div', { class: 'title-events' }, daily, story, replay),
       h('div', { class: 'title-links' },
         h('button', { onclick: () => opts.visit('/command') }, largeIcon('planet'), 'Homeworld'),
         h('button', { onclick: () => toggleManual(opts.navigate) }, largeIcon('book'), 'Field manual'),

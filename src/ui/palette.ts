@@ -4,6 +4,7 @@
  * Suggestions as you type; Enter runs the top one (or the highlighted), Tab completes. */
 import { mountCommsDock } from './comms/dock';
 import { h, toast, confirmBox } from '../core/dom';
+import { currentRoute } from '../core/nav';
 import { formatDecimal, parseAlpha } from '../game/economy';
 import { audio } from '../core/audio';
 import { store } from '../chain/store';
@@ -27,6 +28,8 @@ interface Cmd { line: string; what: string; group: string; run: () => void | Pro
  * use (base, training, replays…); an alias only shows once you type it. */
 const SCREENS: [string, string, string, 1?][] = [
   ['academy', '/academy', 'Lessons on strategy, economics and technology'], ['learn', '/academy', 'The Academy', 1], ['glossary', '/academy/glossary', 'Every game word, explained'],
+  ['live', '/live', 'Live bridge · Your planet and fleet'], ['bridge', '/live', 'Live bridge', 1],
+  ['helion', '/helion', 'The Last Hour · Story'], ['the last hour', '/helion', 'Helion · Story', 1], ['last hour', '/helion', 'Helion · Story', 1],
   ['homeworld', '/command', 'Your planet, fleet and next moves'], ['practice flight', '/command/practice', 'Homeworld · Training on Helion'],
   ['struct mastery', '/mastery', 'Operate your machines · Daily drills and guild scores'], ['mine blaster', '/mastery/mine-blaster', 'Ore Extractor · Time the laser'],
   ['command', '/command', 'Homeworld', 1], ['base', '/command', 'My Base', 1], ['galaxy', '/galaxy', 'Galaxy Map: the live galaxy'], ['combat', '/combat', 'Battle Replays: every real attack'], ['replays', '/combat', 'Battle Replays', 1],
@@ -42,29 +45,33 @@ const SCREENS: [string, string, string, 1?][] = [
   ['record', '/ops/record', 'Rank, XP and missions'], ['missions', '/ops/record', 'The mission ladder', 1], ['health', '/ops/health', 'System Health: every link, measured'], ['daily', '/sim/daily', 'Daily Challenge'],
 ];
 
-const POPULAR = ['academy', 'training', 'galaxy', 'base', 'replays', 'units', 'trade', 'chat', 'code', 'glossary'];
+const POPULAR = ['live', 'academy', 'helion', 'training', 'galaxy', 'base', 'replays', 'units', 'trade', 'chat', 'code', 'glossary'];
 
 let el: HTMLElement | null = null;
 
 export function togglePalette(navigate: (hash: string) => void) {
   if (el) { close(); return; }
-  const input = h('input', { class: 'input pal-input', placeholder: 'Find a player, planet, place or command…', spellcheck: false, autocomplete: 'off' }) as HTMLInputElement;
+  // From the story a player can change screens, never issue a live command.
+  const placesOnly = ['helion','live'].includes(currentRoute().split('/')[1]);
+  const input = h('input', { class: 'input pal-input', placeholder: placesOnly ? 'Find a place to go…' : 'Find a player, planet, place or command…', spellcheck: false, autocomplete: 'off' }) as HTMLInputElement;
   const list = h('div', { class: 'pal-list scroll' });
   el = h('div', { class: 'modal-back pal-back', onclick: (e: Event) => { if (e.target === el) close(); } },
     h('div', { class: 'pal panel player' }, input, list, h('div', { class: 'pal-foot t-tiny c-hint' },
       // The grammar, said once: a command is a verb, then what it acts on.
-      h('div', { class: 'pal-syntax' }, h('span', { class: 'c-player' }, 'verb'), ' + ', h('span', { class: 'c-secondary' }, 'details'), ' → ',
+      placesOnly ? h('div', null, 'Open another screen') : h('div', { class: 'pal-syntax' }, h('span', { class: 'c-player' }, 'verb'), ' + ', h('span', { class: 'c-secondary' }, 'details'), ' → ',
         h('code', null, h('span', { class: 'c-player' }, 'build'), ' ', h('span', { class: 'c-secondary' }, 'extractor')), ' · ',
         h('code', null, h('span', { class: 'c-player' }, 'sail'), ' ', h('span', { class: 'c-secondary' }, '2-7')), ' · ',
         h('code', null, h('span', { class: 'c-player' }, 'send'), ' ', h('span', { class: 'c-secondary' }, '5 to janet'))),
       h('span', null, h('kbd', null, '↑↓'), ' pick  ', h('kbd', null, 'Tab'), ' complete  ', h('kbd', null, '↵'), ' run  ', h('kbd', null, 'Esc'), ' close'))));
   document.body.appendChild(el);
+  window.addEventListener('popstate', close);
+  window.addEventListener('structs:navigate', close);
   audio.play('select');
-  academy.mark('palette');
+  if (!placesOnly) academy.mark('palette');
   let cmds: Cmd[] = [];
   let cur = 0;
   const paint = () => {
-    cmds = suggest(input.value, navigate);
+    cmds = suggest(input.value, navigate, placesOnly);
     cur = Math.min(cur, Math.max(0, cmds.length - 1));
     let last = '';
     list.replaceChildren(...cmds.slice(0, 40).flatMap((c, i) => {
@@ -73,7 +80,7 @@ export function togglePalette(navigate: (hash: string) => void) {
       return [...head, h('button', { class: 'pal-row' + (i === cur ? ' on' : ''), onmousedown: (e: Event) => { e.preventDefault(); void run(c); } },
         h('span', { class: 'pal-line' }, c.line), h('span', { class: 't-tiny c-hint' }, c.what))];
     }));
-    if (!cmds.length) list.replaceChildren(h('div', { class: 'pane-empty' }, 'No match. Try “help”.'));
+    if (!cmds.length) list.replaceChildren(h('div', { class: 'pane-empty' }, placesOnly ? 'No match. Try “galaxy”.' : 'No match. Try “help”.'));
     list.querySelector('.pal-row.on')?.scrollIntoView({ block: 'nearest' });
   };
   const run = async (c: Cmd) => {
@@ -93,7 +100,11 @@ export function togglePalette(navigate: (hash: string) => void) {
   input.focus();
 }
 
-function close() { el?.remove(); el = null; }
+function close() {
+  window.removeEventListener('popstate', close);
+  window.removeEventListener('structs:navigate', close);
+  el?.remove(); el = null;
+}
 
 function me() {
   const pid = wallet.active?.playerId;
@@ -112,13 +123,20 @@ function playerByQuery(q: string) {
   return out.sort((a, b) => Number(b.name.toLowerCase() === s) - Number(a.name.toLowerCase() === s));
 }
 
-function suggest(raw: string, nav: (h: string) => void): Cmd[] {
+function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cmd[] {
   const text = raw.trim();
   const lower = text.toLowerCase();
   const [verb, ...rest] = lower.split(/\s+/);
   const arg = rest.join(' ');
   const out: Cmd[] = [];
   const go = (hash: string) => () => nav(hash);
+  if (placesOnly) {
+    for (const [line, path, what, alias] of SCREENS) {
+      if (path === '/' + currentRoute().split('/')[1] || (lower ? !line.startsWith(lower) : alias)) continue;
+      out.push({ line, what, group: 'Places', run: go(path) });
+    }
+    return out;
+  }
   const sail = (id?: string) => async () => {
     const p = me();
     if (id && id !== p.planetId) { (await import('./targets')).openTargets(nav, id, p.playerId); return; }

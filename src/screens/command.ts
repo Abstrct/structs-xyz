@@ -63,6 +63,7 @@ export class CommandScreen extends PanelScreen {
   private get onWorld() { return !!this.campaign?.el.isConnected; }
   private playerId: string | null = null;
   private selected: string | null = null;
+  private revealSelection = false;
   private mode: Mode = { kind: 'none' };
   private els!: { vitals: HTMLElement; boards: HTMLElement; side: HTMLElement; tabs: HTMLElement; work: HTMLElement };
   private enemy: { planetId: string; structs: StructFull[]; at: number } | null = null;
@@ -246,7 +247,8 @@ export class CommandScreen extends PanelScreen {
     this.playerId = chapter || practice ? null : params.player || null;
     this.campaign = this.playerId ? undefined : new Landfall(this.navigate, () => this.paint(), chapter, practice);
     this.dest = null;
-    this.selected = null;
+    this.selected = this.playerId && /^5-[1-9]\d*$/.test(params.struct || '') ? params.struct : null;
+    this.revealSelection = !!this.selected;
     this.mode = { kind: 'none' };
     this.els = { vitals: h('div', { class: 'cd-vitals panel player' }), boards: h('div', { class: 'cd-boards' }), side: h('div', { class: 'cd-side panel' }), tabs: h('div', { class: 'cd-tabs' }), work: h('div', { class: 'cd-work panel' }) };
     this.root.append(h('div', { class: 'cd' }, this.els.tabs, h('div', { class: 'cd-grid' }, this.els.vitals, this.els.boards, h('div', { class: 'cd-right' }, this.els.side, this.els.work))));
@@ -356,6 +358,10 @@ export class CommandScreen extends PanelScreen {
     this.paintBoards(me);
     this.paintSide(me);
     this.paintWork(me);
+    if (this.revealSelection && this.selected && me.structs.has(this.selected)) {
+      this.revealSelection = false;
+      this.revealSide();
+    }
   }
 
   private paintEnlist() {
@@ -420,7 +426,8 @@ export class CommandScreen extends PanelScreen {
         portrait(p?.pfp || store.players.get(a.playerId!)?.pfpClientRenderAttributes, 'xs', a.address),
         h('span', { class: 'nm' }, p?.name || a.label), h('span', { class: 'chip ' + (ch >= 8 ? 'player' : 'warn') }, '⚡' + (ch > 999 ? '999+' : ch)),
         p && !p.online ? h('span', { class: 'chip enemy dcb-ico', html: icon('power', 12) }) : null);
-    }), h('div', { class: 'grow' }), ...kids(!watched && cur === wallet.active?.playerId ? pill('flag', 'Homeworld', 'Return to your colony', () => this.navigate('/command'), 'btn mini') : null, wallet.state === 'locked' ? pill('lock', 'Unlock', 'Unlock your vault to act', () => openVault(), 'btn mini') : null));
+    }), h('div', { class: 'grow' }), ...kids(cur ? pill('ship', 'Bridge', 'Return to the live bridge', () => this.navigate(watched ? '/live/'+cur : '/live'), 'btn mini') : null,
+      !watched && cur === wallet.active?.playerId ? pill('flag', 'Homeworld', 'Return to your colony', () => this.navigate('/command'), 'btn mini') : null, wallet.state === 'locked' ? pill('lock', 'Unlock', 'Unlock your vault to act', () => openVault(), 'btn mini') : null));
   }
 
   private paintVitals() {

@@ -38,6 +38,8 @@ export const HUBS: Hub[] = [
     items: [
       { path: '/command', label: 'Homeworld', desc: 'Build your colony, mine ore, refine alpha and launch a raid.' },
       { path: '/ops/record', label: 'Rank & Missions', desc: 'Your rank, your XP and the mission ladder from first build to first raid.' },
+      { path: '/live', label: 'Live bridge', desc: 'See what changed at home, inspect your fleet and follow your guild’s moves.' },
+      { path: '/helion', label: 'Helion', desc: 'The Last Hour · Defend your crew and secure the ore before reset. A local story.' },
       { path: '/mastery', label: 'Struct Mastery', desc: 'Operate your machines. Try nine drills, race a ghost and challenge your guild.' },
       { path: '/command/practice', label: 'Practice flight', desc: 'Play a simulated first raid on Helion without a wallet.' },
       { path: '/ops/queue', label: 'Moves in Progress', desc: 'Every move you have sent, and whether it landed.', needsKeys: true },
@@ -103,7 +105,7 @@ export function hubFor(path: string, homePlanet?: string | null): HubId | null {
   const p = path.replace(/\/+$/, '') || '/';
   if (homePlanet && p === '/planet/' + homePlanet) return 'base';
   if (p.startsWith('/academy')) return null;
-  if (p.startsWith('/command') || p.startsWith('/mastery') || p === '/ops' || p.startsWith('/ops/record') || p.startsWith('/ops/queue')) return 'base';
+  if (p === '/live' || p.startsWith('/live/') || p === '/helion' || p.startsWith('/command') || p.startsWith('/mastery') || p === '/ops' || p.startsWith('/ops/record') || p.startsWith('/ops/queue')) return 'base';
   if (p.startsWith('/ops')) return 'lab';
   if (p.startsWith('/forge')) return 'lab';
   if (p.startsWith('/sim') || p.startsWith('/turn') || p.startsWith('/combat') || p.startsWith('/codex')) return 'battle';
@@ -245,6 +247,16 @@ export const GUIDES: Record<string, Guide> = {
     'Pick a planet. Open Calls to ask a station for help.',
     'Answer a call and share a copy with your crew.',
     'Merge their replies and follow the decisions you helped shape.',
+  ]),
+  live: guide('Live bridge', 'Command your colony and fleet in Helion. Guests can watch public worlds.', [
+    'Select an open pad on Planet or Fleet. Preview a blueprint there, then review the build.',
+    'Pick a ship. Choose Defend and select its ward, or Attack and select enemy targets. Raid scouts other worlds.',
+    'Check Orders for proofs and Log for receipts. Follow other pilots in Guild and Contacts.',
+  ]),
+  helion: guide('Helion · The Last Hour', 'A hostile fleet is in orbit. Your crew has one hour.', [
+    'Inspect the fleet and the refinery before you give an order.',
+    'Talk to the crew. How much time can you afford to spend?',
+    'Check what survived the shift. Your choices here stay on this device.',
   ]),
   mastery: guide('Struct Mastery', 'Operate a machine in a local simulation.', [
     'Practice any drill for thirty seconds. Build the matching Struct to play Classic and Daily.',

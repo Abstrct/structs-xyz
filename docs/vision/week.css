@@ -1,0 +1,70 @@
+.week{border:1px solid #516581;background:linear-gradient(90deg,#021025ed,#07142bac 49%,#05254521),linear-gradient(#020e1f88,transparent 25%,#06122544 72%,#061728ba),var(--plate) 70% center / cover;isolation:isolate}
+.week button,.week a{font:var(--pilot);color:inherit;background:none;border:0;padding:0;min-height:44px;display:inline-flex;align-items:center;cursor:pointer;text-transform:uppercase;font-size:15px}
+.week button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.week button:hover,.week a:hover{color:var(--teal)}
+.w-top,.w-top>div,.w-bottom,.w-actions,.w-ledger{display:flex;align-items:center;gap:1em}
+.w-top,.w-bottom{justify-content:space-between;padding:16px 4%;font:var(--pilot);text-transform:uppercase;letter-spacing:.05em}
+.w-top span:not(.face){color:var(--gold)}
+.w-top strong{font-size:22px}
+.w-bottom{color:var(--soft);font-size:14px;background:#051328aa}
+.w-body{display:grid;grid-template-columns:1.26fr 1fr;align-items:center;gap:6%;padding:4%;min-height:clamp(425px,35vw,570px)}
+.w-body h1{font-size:clamp(45px,4.45vw,78px);margin:16px 0 22px;text-shadow:1px 3px 12px #001831}
+.w-body h1:focus{outline:0}
+.w-body section p{font-size:clamp(16px,1.29vw,21px);line-height:1.6;max-width:48ch}
+.w-actions{flex-wrap:wrap;margin-top:24px;gap:10px}
+.w-actions button,.w-actions a{border-radius:4px;padding:13px 18px;justify-content:center;min-height:50px}
+.w-actions .primary{background:#ff9958;color:#101829}
+.w-actions .primary:hover{background:#ffbc83;color:#101829}
+.w-actions .secondary{background:#061a34df;border:1px solid #8ba2bf}
+.w-ledger{margin-top:18px;font-size:14px;flex-wrap:wrap;gap:6px 18px}
+.w-ledger b{font-size:18px;margin-left:4px;color:var(--teal)}
+.w-ledger span:nth-child(2) b{color:var(--orange)}
+.week aside{padding:clamp(18px,2.1vw,38px);background:#07172bef;border:1px solid #738bac;border-top:3px solid var(--teal);box-shadow:0 12px 35px #030d23a6}
+.w-caption,.w-hold{font:var(--pilot);text-transform:uppercase;letter-spacing:.04em}
+.w-caption{color:var(--teal);font-size:16px}
+.w-hold{display:grid;grid-template-columns:repeat(3,1fr);margin-block:24px 20px;color:#c5d6ee;font-size:14px}
+.w-hold>div{display:grid;gap:1px}
+.w-hold b{font-size:clamp(34px,3.1vw,56px);color:white}
+.w-hold>div:nth-child(2) b{color:var(--gold)}
+.w-hold>div:nth-child(3) b{color:var(--teal)}
+.w-hold small{font:500 12px Rounded,sans-serif;text-transform:none;letter-spacing:0}
+.w-grid{display:grid;grid-template-columns:max-content repeat(8,minmax(0,1fr));gap:4px;text-align:center;font:600 14px/2.3 var(--mono);color:var(--soft)}
+.w-grid strong{text-align:left;font:800 14px Rounded,sans-serif;align-self:center;padding-right:5px}
+.w-grid .work{background:#234b69;color:white}
+.w-grid .off,.w-grid .later{background:#162437}
+.w-grid .yield{color:#051b32;background:var(--gold);font-size:12px;display:grid;align-items:center}
+.w-grid .yield:last-child{background:var(--teal)}
+.week aside p{font-size:14px;color:#c7d8ee;margin-top:18px}
+@media(max-width:1040px){
+ .w-body{grid-template-columns:1fr 1fr;gap:4%;padding:3%}
+ .w-grid{gap:2px;font-size:12px}
+ .w-grid .yield,.w-grid strong{font-size:11px}
+ .w-actions button,.w-actions a{padding:12px;font-size:14px}
+}
+@media(max-width:760px){
+ .w-body{display:flex;flex-direction:column;align-items:stretch;gap:18px;padding:16px}
+ .w-body h1{font-size:clamp(32px,8.6vw,46px);margin:9px 0 12px}
+ .w-body section p{font-size:15px;line-height:1.48}
+ .w-body .eyebrow{font-size:12px}
+ .w-top,.w-bottom{font-size:12px;gap:4px;letter-spacing:0;padding:7px 14px}
+ .w-top>div{font-size:0}
+ .w-top strong,.week button,.week a{font-size:13px}
+ .w-top .face{width:30px;margin-right:7px}
+ .w-bottom span{display:none}
+ .w-actions{margin-top:14px;gap:6px}
+ .w-actions>*{flex:auto}
+ .week aside{padding:12px 14px}
+ .w-hold{margin-block:12px;font-size:12px}
+ .w-hold small{font-size:11px}
+ .week aside p{margin-top:10px;font-size:13px}
+ .w-caption{font-size:14px}
+ .w-grid .yield{font-size:10px}
+ .w-ledger{gap:3px 11px;margin-top:10px;font-size:12px}
+ .w-ledger b{font-size:14px}
+}
+@media(max-width:360px){
+ .w-grid .yield{font-size:9px}
+ .w-grid strong{padding-right:0}
+ .w-top .face{display:none}
+ .w-body{padding:12px}
+}

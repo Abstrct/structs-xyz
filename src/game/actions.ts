@@ -1,6 +1,7 @@
 /* Game verbs: every struct, fleet and planet action as one call that checks what it can,
  * names itself, prices its charge and queues the transaction. UIs (the Command Deck, the
  * planet map, the palette, replicants) all act through here. */
+import type { OrderReview, StepReview, ReturnReview, TacticalReview } from '../wallet/orderReview';
 import { txq, type TxJob } from '../wallet/queue';
 import { confirmBox } from '../core/dom';
 import { wallet } from '../wallet/wallet';
@@ -14,37 +15,37 @@ const M = (name: string, value: Record<string, unknown>) => ({ typeUrl: `/struct
 
 export interface Verb { id: string; label: string; cost: number; hint: string; danger?: boolean; run: () => TxJob }
 
-function q(p: PlayerState, name: string, value: Record<string, unknown>, label: string, cost?: number, source = 'you'): TxJob {
+function q(p: PlayerState, name: string, value: Record<string, unknown>, label: string, cost?: number, source = 'you', review?: OrderReview): TxJob {
   return txq.enqueue(M(name, value), {
-    account: p.account, playerId: p.playerId, label, source,
+    account: p.account, playerId: p.playerId, label, source, ...(review ? {review} : {}),
     lane: cost != null ? 'action' : 'immediate', chargeCost: cost,
   });
 }
 
 export const act = {
-  build(p: PlayerState, t: StructType, ambit: string, slot: number, source?: string) {
-    return q(p, 'MsgStructBuildInitiate', { playerId: p.playerId, structTypeId: t.id, operatingAmbit: ambit, slot }, `Build ${t.type} · ${ambit} ${slot + 1}`, t.buildCharge, source);
+  build(p: PlayerState, t: StructType, ambit: string, slot: number, source?: string, review?: TacticalReview) {
+    return q(p, 'MsgStructBuildInitiate', { playerId: p.playerId, structTypeId: t.id, operatingAmbit: ambit, slot }, `Build ${t.type} · ${ambit} ${slot + 1}`, t.buildCharge, source, review);
   },
-  cancelBuild: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructBuildCancel', { structId: s.id }, `Cancel ${name(s)}`),
-  activate: (p: PlayerState, s: OwnedStruct, source?: string) => q(p, 'MsgStructActivate', { structId: s.id }, `Power up ${name(s)}`, s.type?.activateCharge ?? 0, source),
-  deactivate: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructDeactivate', { structId: s.id }, `Power down ${name(s)}`),
-  stealthOn: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructStealthActivate', { structId: s.id }, `Stealth ${name(s)}`, s.type?.stealthActivateCharge ?? 0),
-  stealthOff: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructStealthDeactivate', { structId: s.id }, `Unstealth ${name(s)}`, s.type?.stealthActivateCharge ?? 0),
-  defend: (p: PlayerState, s: OwnedStruct, protectedId: string, source?: string) => q(p, 'MsgStructDefenseSet', { defenderStructId: s.id, protectedStructId: protectedId }, `${name(s)} guards ${protectedId}`, s.type?.defendChangeCharge ?? 0, source),
-  clearDefense: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructDefenseClear', { defenderStructId: s.id }, `${name(s)} stands down`, s.type?.defendChangeCharge ?? 0),
-  move: (p: PlayerState, s: OwnedStruct, locationType: 'planet' | 'fleet', ambit: string, slot: number) =>
-    q(p, 'MsgStructMove', { structId: s.id, locationType, ambit, slot }, `Move ${name(s)} → ${locationType} ${ambit} ${slot + 1}`, s.type?.moveCharge ?? 0),
-  attack(p: PlayerState, s: OwnedStruct, targets: string[], weapon: WeaponSystem, source?: string) {
+  cancelBuild: (p: PlayerState, s: OwnedStruct, review?: TacticalReview) => q(p, 'MsgStructBuildCancel', { structId: s.id }, `Cancel ${name(s)}`, undefined, undefined, review),
+  activate: (p: PlayerState, s: OwnedStruct, source?: string, review?: StepReview | TacticalReview) => q(p, 'MsgStructActivate', { structId: s.id }, `Power up ${name(s)}`, s.type?.activateCharge ?? 0, source, review),
+  deactivate: (p: PlayerState, s: OwnedStruct, review?: TacticalReview) => q(p, 'MsgStructDeactivate', { structId: s.id }, `Power down ${name(s)}`, undefined, undefined, review),
+  stealthOn: (p: PlayerState, s: OwnedStruct, review?: TacticalReview) => q(p, 'MsgStructStealthActivate', { structId: s.id }, `Stealth ${name(s)}`, s.type?.stealthActivateCharge ?? 0, undefined, review),
+  stealthOff: (p: PlayerState, s: OwnedStruct, review?: TacticalReview) => q(p, 'MsgStructStealthDeactivate', { structId: s.id }, `Unstealth ${name(s)}`, s.type?.stealthActivateCharge ?? 0, undefined, review),
+  defend: (p: PlayerState, s: OwnedStruct, protectedId: string, source?: string, review?: TacticalReview) => q(p, 'MsgStructDefenseSet', { defenderStructId: s.id, protectedStructId: protectedId }, `${name(s)} guards ${protectedId}`, s.type?.defendChangeCharge ?? 0, source, review),
+  clearDefense: (p: PlayerState, s: OwnedStruct, review?: TacticalReview) => q(p, 'MsgStructDefenseClear', { defenderStructId: s.id }, `${name(s)} stands down`, s.type?.defendChangeCharge ?? 0, undefined, review),
+  move: (p: PlayerState, s: OwnedStruct, locationType: 'planet' | 'fleet', ambit: string, slot: number, review?: TacticalReview) =>
+    q(p, 'MsgStructMove', { structId: s.id, locationType, ambit, slot }, `Move ${name(s)} → ${locationType} ${ambit} ${slot + 1}`, s.type?.moveCharge ?? 0, undefined, review),
+  attack(p: PlayerState, s: OwnedStruct, targets: string[], weapon: WeaponSystem, source?: string, review?: TacticalReview) {
     const t = s.type!;
     const cost = weapon === 'primaryWeapon' ? t.primaryWeaponCharge : t.secondaryWeaponCharge;
-    return q(p, 'MsgStructAttack', { operatingStructId: s.id, targetStructId: targets, weaponSystem: weapon }, `${name(s)} fires on ${targets.join(', ')}`, cost, source);
+    return q(p, 'MsgStructAttack', { operatingStructId: s.id, targetStructId: targets, weaponSystem: weapon }, `${name(s)} fires on ${targets.join(', ')}`, cost, source, review);
   },
   /** Burns alpha from the player's vault (v0.22). `collect` are shortfall legs from its keys, signed with it. */
   infuseGenerator: (p: PlayerState, s: OwnedStruct, ualpha: bigint, collect: Msg[] = []) => txq.enqueue([...collect, M('MsgStructGeneratorInfuse', { structId: s.id, infuseAmount: `${ualpha}ualpha` })],
     { account: p.account, playerId: p.playerId, label: `Burn ${alphaWords(ualpha)} in ${name(s)}`, source: 'you' }),
   trash: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructTrash', { structId: s.id }, `Scrap ${name(s)}`, s.type?.buildCharge ?? 8),
-  fleetMove: (p: PlayerState, destination: string, source?: string) => q(p, 'MsgFleetMove', { fleetId: p.fleetId, destinationLocationId: destination }, destination === p.planetId ? 'Fleet returns home' : `Fleet sails for ${destination}`, undefined, source),
-  explore: (p: PlayerState, source?: string) => q(p, 'MsgPlanetExplore', { playerId: p.playerId }, 'Explore a new planet', undefined, source),
+  fleetMove: (p: PlayerState, destination: string, source?: string, review?: ReturnReview | TacticalReview) => q(p, 'MsgFleetMove', { fleetId: p.fleetId, destinationLocationId: destination }, destination === p.planetId ? 'Fleet returns home' : `Fleet sails for ${destination}`, undefined, source, review),
+  explore: (p: PlayerState, source?: string, review?: TacticalReview) => q(p, 'MsgPlanetExplore', { playerId: p.playerId }, 'Explore a new planet', undefined, source, review),
   renamePlanet: (p: PlayerState, nm: string) => q(p, 'MsgPlanetUpdateName', { planetId: p.planetId, name: nm }, `Name planet “${nm}”`),
   renamePlayer: (p: PlayerState, nm: string) => q(p, 'MsgPlayerUpdateName', { playerId: p.playerId, name: nm }, `Rename to “${nm}”`),
   setPortrait: (p: PlayerState, attrs: Record<string, number>, source?: string) => q(p, 'MsgPlayerUpdatePfpClientRenderAttributes', { playerId: p.playerId, pfpClientRenderAttributes: JSON.stringify(attrs) }, 'New portrait', undefined, source),

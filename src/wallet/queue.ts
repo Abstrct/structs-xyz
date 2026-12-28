@@ -20,6 +20,7 @@
  *   gas        simulated, ×1.6; a simulation that fails for a reason that time fixes (charge,
  *              proof) waits and retries, anything else fails the job with the chain's reason.
  * Jobs persist in localStorage (messages only — never keys). */
+import type { OrderReview } from './orderReview';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { wallet, WalletLockedError } from './wallet';
 import { account, broadcast, ChainTxError, stripCosmosTail, chainId, DEFAULT_GAS, FEE_DENOM, GAS_MULTIPLIER, getTx, humanError, signTx, simulate, TX_LIFETIME_BLOCKS, type TxResult } from './tx';
@@ -36,6 +37,7 @@ export type JobStatus = 'queued' | 'waiting' | 'signing' | 'pending' | 'success'
 export type Lane = 'immediate' | 'action';
 
 export interface TxJob {
+  review?: OrderReview;
   id: string;
   account: number;
   label: string;
@@ -84,6 +86,7 @@ export interface TxJob {
 }
 
 export interface EnqueueOpts {
+  review?: OrderReview;
   account?: number; label?: string; lane?: Lane; chargeCost?: number; playerId?: string;
   source?: string; memo?: string; maxAttempts?: number; front?: boolean;
 }
@@ -182,6 +185,7 @@ class TxQueue {
       id: now.toString(36) + Math.random().toString(36).slice(2, 7),
       account: idx, label: o.label || list.map((m) => humanMsg(m.typeUrl)).join(' + '),
       msgs: list, memo: o.memo, lane: o.lane ?? 'immediate', chargeCost: o.chargeCost, playerId: o.playerId ?? acct?.playerId,
+      ...(o.review ? { review: o.review } : {}),
       source: o.source ?? 'you', status: 'queued', attempts: 0, maxAttempts: o.maxAttempts ?? 4, createdAt: now, updatedAt: now, proto: PROTO_REF,
     };
     job.signer = acct?.address;
@@ -332,6 +336,14 @@ class TxQueue {
         if (m) { s.sequence = BigInt(m[1]); throw new RetryNow(); }
         // The ante handler or the message itself refused: the same reason the real tx would fail with.
         throw new ChainTxError(-2, 'simulate', stripCosmosTail(msg.replace(/^.*?message index: \d+: /, '').replace(/: unknown request$/, '')));
+      }
+      if (j.review) {
+        const { matchesReview } = await import('./orderReview');
+        const unchanged = await matchesReview(j);
+        const a = wallet.active;
+        if (!unchanged || !leader.isLeader || this.paused || !wallet.unlocked || a?.index !== j.account ||
+            a.playerId !== j.playerId || a.address !== j.signer || Date.now() - j.createdAt > 120_000)
+          throw new ChainTxError(-5, 'client', 'Order review expired or the situation changed. Review the move again.');
       }
       const bytes = signTx(key, j.msgs, { chainId: cid, ...s, timeoutHeight }, { ...fee0, gas }, j.memo);
       const hash = toHex(sha256(bytes)).toUpperCase();

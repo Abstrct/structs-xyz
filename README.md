@@ -2,7 +2,11 @@
 
 [Structs](https://structs.ai) is a space strategy game where sentient machines fight over Alpha Matter. **XYZ** is a browser game in that same universe. It shares the network and combat rules with Structs Desktop. Bring a controller, a keyboard or a phone.
 
-![A machine commander watches a fleet cross a planet at sunrise on the Structs XYZ title screen](docs/title.jpg)
+![Spearpoint banks over the mineral port in Helion, The Last Hour](docs/helion-title.jpg)
+
+**[Live bridge](docs/LIVE-BRIDGE.md)** at `/live` puts the commander’s actual machines at the center of play. [Pick a pad to build or a ship to give orders](docs/HELION-FIELD.md). Scout a raid, fight in orbit, track proofs and follow your guild without leaving the bridge. **Play live** on the title screen opens the bridge. Guests can follow public commanders.
+
+**[Helion · The Last Hour](docs/HELION.md)** opens for new guests. Play as Mira, a machine commander with six ore in the hold and two hull lights left. Inspect the port, call your crew and try to break the blockade before five days of refinery work slip away. Your decisions save in this browser. No account required.
 
 Start with **Battle**, try the **Daily challenge**, or pick **Last engagement** to watch a real fight and try your own orders with **Refight**. Training runs locally. Enlist when you want to build a base and give real orders on the Structs testnet.
 
@@ -20,11 +24,13 @@ Choose [**Homeworld**](docs/HOMEWORLD.md) from the title or the **Base** menu. S
 
 Read the [design and network notes](docs/XYZ.md) for the relationship to `structs-universe`, the performance measurements and the artwork. See [Run it](#run-it) for the local build.
 
+**Design study** · [The worlds we leave](docs/vision/README.md) follows a colony from first landing to its last ore. The [gameplay and Desktop review](docs/vision/SECOND-READ.md) adds a playable eight-day opening. The study includes branching storyboards, a console prototype and a map of player decisions across the current client.
+
 ## Look and feel
 
 XYZ keeps the quick start, readable silhouettes and controller layout of a Dreamcast game.
 - **Screens**: icons and big numbers come first, labels are one to three words, and explanations wait in hover titles, the **?** card and Expert mode.
-- **The front door** opens four choices with PRESS START. Battle is already selected for a new visitor.
+- **The front door** opens Helion for guests. **Main menu** leads to Join, Battle, Learn and Watch. Returning commanders keep their start preference.
 - **Buttons**: face-button colours are verbs (A goes, B backs out, X guards, Y drifts). The A/B badges appear only while a pad is in use; in battle a keyboard sees its own keys instead.
 - **Controllers**: any gamepad plays the whole game. Back jumps to the hubs, the d-pad walks and aims, and a hit rumbles the pad like the Jump Pack.
 - **Picture** starts in Modern with automatic quality. The 3D view adapts to your screen and frame rate while text and controls stay sharp. Settings › Picture quality cycles through Auto, High and Low. Settings › Dreamcast picture brings back the console's 480-line, dithered 16-bit look. Saved preferences carry over.
@@ -59,7 +65,7 @@ The client is built so a curious thirteen-year-old can find their way in and kee
   - **Also:** the sidebar shows today's Daily Challenge and your streak, the **Commander career** tab is the live game's mission ladder, and the **Glossary** explains every game word. Progress stays in the browser and nothing needs an account.
 - **Help where you are**: press <kbd>?</kbd> (Back on a pad) on any screen for a short card: what it is, three things to try, and its lesson. Settings › Screen tips shows a card the first time you open each screen; it's off by default, so the game can speak for itself. Words with a dotted underline (charge, alpha, ore, shield, power…) explain themselves on hover or tap, and every icon's meaning is in its title.
 - **The top bar** gives you the six hubs, Academy progress, **Find**, chat, the vault, your moves and the bell. The pinned commander shows grid status and links to their profile. **More** opens help, settings and other tools. Turn on **Expert mode** in More, Settings or the command line for technical details. On upright phones, the hubs move to the bottom and the vault, bell and More stay at the top.
-- **Front door**. PRESS START opens Join, Battle, Learn and Watch. Commanders start on Homeworld by default. **Settings → Start in** also offers the Concourse or the title doors. After 30 idle seconds the cover reveals a tour of the live galaxy, unless reduced motion is on. The **Field manual** gives an overview of the controls, hubs and game vocabulary.
+- **Start in** under Settings lets you choose Auto, Live bridge, Helion, Homeworld, Concourse or Title doors. Auto opens Helion for new guests and the live bridge for commanders or pinned players. Open `/galaxy` for the illustrated title and the six hubs. The **Field manual** covers their controls and vocabulary.
 - **Expert mode, off by default**: the game reads plainly until you ask for more. With it off, these step back:
   - chain links and the block height in the top bar;
   - raw event names (`tm.event=Tx`, `EventAttack`), transaction hashes and block numbers;
@@ -201,7 +207,7 @@ The game also includes a generative ambient score that intensifies in battle, a 
 | The galaxy's worlds, commanders, guilds, raids in progress and activity feed | Every battle in the Battle Simulator, Gauntlet and Spectate |
 | Planet maps: structs, health, status, guards, raiders, ore, shield, proof-of-work clocks | Fights loaded from a real planet ("Fly the defence/raid"): the fleets are real, the fight is local |
 | Real `EventAttack` replays on planet maps and in the Combat Theatre; pinned-commander vitals and raid alerts | Forecasts in the targeting tooltip (forks of the local chain) |
-| The energy grid: reactors, substations, allocations, providers, infusions, connections | |
+| The energy grid, reactors, substations, allocations, providers, infusions and connections | Helion’s fictional crew, production clock, receipts, battles, outcomes and flight log |
 
 Galaxy coordinates are not on chain. They come from discovery order (see below). Writes are signed in the browser with your vault's keys (see *Signing*).
 
@@ -373,6 +379,8 @@ Not modelled, because the fight is between two fleets away from home: planetary 
 
 | | |
 |---|---|
+| [Live bridge](docs/HELION-FIELD.md) | Select a glowing **+** to preview a build or a hull to see its orders. Choose **Defend** and an ally or **Attack** and a target. Tap empty space or press <kbd>Esc</kbd> to step back. Each live order has a separate review. |
+| Helion | Select a ship or machine to inspect it. Drag to look around, scroll to zoom, <kbd>R</kbd> to recenter, <kbd>H</kbd> to hide controls, <kbd>1</kbd>–<kbd>4</kbd> for orders, <kbd>C</kbd> for crew, <kbd>L</kbd> for the flight log and <kbd>Esc</kbd> to go back. Search opens destinations only. |
 | Galaxy | drag to orbit, wheel to zoom, click a lit world for its card, click a feed row to fly there, <kbd>H</kbd> replays history, <kbd>Esc</kbd> deselects |
 | Battle | click a hull to select it (or <kbd>Tab</kbd>), <kbd>1</kbd>/<kbd>2</kbd> to arm a weapon then click a red-ringed target (on a touch screen the first tap shows the forecast and a second tap fires), <kbd>G</kbd> to guard, <kbd>D</kbd> to drift the Command Ship, <kbd>S</kbd> for stealth, <kbd>Space</kbd> to pause, <kbd>Esc</kbd> to cancel |
 | Battle, planet & combat boards | wheel (or pinch) zooms toward the cursor, double-click or <kbd>Z</kbd> frames the whole board again |
@@ -388,7 +396,7 @@ Orders follow the reference client's charge gating. If your battery can't cover 
 
 ```
 src/
-  main.ts              router (/galaxy, /planet/2-1, /player/1-1, /combat/<tx>, /grid, /sim, /sim/daily, /codex/9, /command, /ops, /forge, /guild, /economy, /intel, /comms, /academy), top bar, boot
+  main.ts              router (/helion, /galaxy, /planet/2-1, /player/1-1, /combat/<tx>, /grid, /sim, /sim/daily, /codex/9, /command, /ops, /forge, /guild, /economy, /intel, /comms, /academy), top bar, boot
   wallet/              keys, vault (sealed phrase), protobuf writer, Msg encoder + generated schema, tx build/sign/broadcast, the queue
   pow/                 the proof rules (work), one-block SHA-256 hasher, Web Worker, WebGPU engine, the proof engine (discovery, scheduling, submission)
   game/                empire (your players, live), actions (every verb), replicants (foundry + standing orders), advisor, alerts, targets, onboarding, service record, academy (lesson progress)

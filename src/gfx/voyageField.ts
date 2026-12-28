@@ -1,0 +1,310 @@
+/** The interactive field is a projection of real slots, including holes in
+ * the formation. The layer, unit identities and permitted orders belong to
+ * the caller. Resizing, hovering and aiming never change their order. */
+import * as THREE from 'three';
+import type { HelionBay, PortDetail } from './helionBay';
+import type { FramedUnit } from './voyageTactics';
+import { ice, ember } from './helionKit';
+
+export interface FieldPiece {
+  id:string; label:string; value:string; typeId?:number; health?:number;
+  built?:boolean; online?:boolean; hidden?:boolean;
+  side?:'own'|'ally'|'target';
+  state?:'open'|'blocked'|'selected'|'ready'|'locked'|'preview';
+  intercept?:boolean;
+}
+export interface FieldView {
+  kind:'planet'|'fleet'|'guard'|'attack';
+  planet:string;
+  lead?:FieldPiece;
+  pieces:FieldPiece[];
+}
+
+const {min,max,cos,sin} = Math;
+
+// A slot has a horizontal landing light and a camera-facing targeting
+// surface. Both are raycastable, including the centre of a hollow ring.
+function signal() {
+  return new THREE.ShaderMaterial({
+    transparent:true, depthWrite:false, side:THREE.DoubleSide,
+    uniforms:{
+      tint:{value:new THREE.Color()}, time:{value:0}, intensity:{value:0},
+      mode:{value:0}, focus:{value:0},
+    },
+    vertexShader:`
+      varying vec2 p;
+      void main(){
+        p = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+      }`,
+    fragmentShader:`
+      varying vec2 p;
+      uniform vec3 tint;
+      uniform float time, intensity, mode, focus;
+      void main(){
+        float r = length(p);
+        float w = max(.007,fwidth(r));
+        float a = atan(p.y,p.x+.000001);
+        float light, fill;
+        if (mode == 0.) {
+          // Floodlight and rotating docking guides on the deck.
+          float strip = abs(r-.84);
+          float teeth = smoothstep(-.25,.22,sin(32.*a));
+          float guides = smoothstep(-.42,-.26,cos(4.*a-time));
+          light = (1.-smoothstep(.017,.017+w,strip))*guides;
+          light += (1.-smoothstep(.012,.012+w,abs(r-.935)))*teeth*.65;
+          light += .38*exp(-strip*18.);
+          fill = .3*(1.-smoothstep(.5,1.,r));
+        } else if (mode == 1.) {
+          // Hollow diamonds tighten on approach. The plus always faces
+          // the viewer, even for a grazing camera on a small display.
+          vec2 q = abs(p);
+          float d = q.x+q.y;
+          float edge = abs(d-.85);
+          light = (1.-smoothstep(.016,.016+w*1.3,edge))*smoothstep(.07,.14,min(q.x,q.y));
+          light += .65*exp(-edge*9.);
+          float crosshair = max(min(q.x,q.y)-.065,max(q.x,q.y)-.335);
+          light += 2.6*(1.-smoothstep(0.,w,crosshair));
+          fill = .9*(1.-smoothstep(.56,.84,d));
+        } else {
+          float arc = smoothstep(.32,.45,cos(4.*a+3.14));
+          light = arc*(1.-smoothstep(.018,.018+w,abs(r-.9)));
+          fill = 0.;
+        }
+        float k = light * intensity;
+        vec3 col = mix(vec3(.009,.045,.097),tint*(1.5+focus*.8),min(1.,k));
+        gl_FragColor = vec4(col,clamp(fill+k,0.,1.));
+      }`,
+  });
+}
+
+type Model = { position:THREE.Vector3; root:THREE.Group; height:number };
+class Pad {
+  readonly lamp = new THREE.Mesh(new THREE.CircleGeometry(1,48),signal());
+  readonly icon = new THREE.Mesh(this.lamp.geometry,signal());
+  readonly label = new THREE.Object3D();
+  frame?:FramedUnit;
+  piece!:FieldPiece;
+  hull?:Model;
+  lit = 0;
+  floor = false;
+  place(piece:FieldPiece,hull:Model|undefined,floor:boolean) {
+    this.piece=piece;
+    this.hull=hull;
+    this.floor=floor;
+    this.lit=0;
+    const {state,side}=piece;
+    const enemy=side==='target';
+    const color=state==='blocked'?0x73859d : state==='preview'||state==='selected'?0xffbd6a : enemy?ember:ice;
+    for (const m of [this.lamp,this.icon]) m.material.uniforms.tint.value.set(color);
+    this.frame=hull && {id:piece.id,side:side || 'own',typeId:piece.typeId!,health:piece.health ?? 0,
+      root:hull.root,height:0,center:0,selected:state==='locked'};
+    this.icon.material.uniforms.mode.value=hull || state==='blocked'?2:1;
+    this.lamp.rotation.x=floor ? -Math.PI/2 : -1.25;
+  }
+  update(camera:THREE.Camera,hover:string,t:number,dt:number,still:boolean) {
+    const {piece,hull,lamp,icon}=this;
+    const hot=hover===piece.id;
+    const blocked=piece.state==='blocked';
+    const selected=['selected','preview','locked'].includes(piece.state || '');
+    const aim=hot || selected ? 1 : 0;
+    this.lit=still?aim:this.lit+(aim-this.lit)*(1-Math.exp(-dt*16));
+    const pulse=.5+.5*cos(2.8*t);
+    const idle=blocked ? .22 : !hull ? .82 : piece.state==='ready' ? .56 : this.floor ? .16 : .22;
+    lamp.material.uniforms.time.value=t*.75;
+    lamp.material.uniforms.intensity.value=idle+this.lit*.85+(!hull && !blocked ? .18*pulse : 0);
+    lamp.material.uniforms.focus.value=this.lit;
+    icon.quaternion.copy(camera.quaternion);
+    // A hostile lock gets a red reticle from the tactical overlay.
+    icon.material.uniforms.intensity.value=piece.side==='target' ? 0 : hull || blocked ? this.lit*.95 : .84+.24*pulse+this.lit;
+    icon.material.uniforms.focus.value=this.lit;
+    if (!hull) {
+      icon.scale.setScalar(lamp.scale.x*(.45+.047*pulse+.06*this.lit));
+      icon.position.y=lamp.position.y+lamp.scale.x*(.44+.04*pulse);
+    } else {
+      icon.position.copy(hull.root.position).y+=this.frame!.center;
+      icon.scale.setScalar(max(this.frame!.height,hull.root.scale.x)*(.68-.075*this.lit));
+    }
+  }
+  dispose() {
+    this.lamp.geometry.dispose();
+    this.lamp.material.dispose();
+    this.icon.material.dispose();
+  }
+}
+
+/** Sites are placed in world space once per layout, independent of any
+ * subsequent camera drag. A berth stays put as its blueprint changes. */
+export class VoyageField {
+  readonly root = new THREE.Group();
+  private slots:Pad[]=[];
+  private active=0;
+  hover='';
+  view?:FieldView;
+  pitch=.2;
+  width=12;
+  depth=0;
+  private layout='';
+  clear() {
+    this.root.removeFromParent();
+    this.root.clear();
+    this.active=0;
+    this.view=undefined;
+    this.layout='';
+    this.hover='';
+    for (const s of this.slots) s.frame=s.hull=undefined;
+  }
+  dispose() {
+    this.clear();
+    for (const s of this.slots) s.dispose();
+    this.slots=[];
+  }
+  add(piece:FieldPiece,hull?:Model) {
+    const i=this.active++;
+    const s=this.slots[i]??=new Pad();
+    s.place(piece,hull,!this.view || this.view.kind==='planet');
+    this.root.add(s.lamp,s.icon);
+    return s;
+  }
+  overview(piece:FieldPiece,x:number,z:number) {
+    const s=this.add(piece);
+    s.lamp.position.set(x,.035,z);
+    s.lamp.scale.setScalar(1.54);
+    s.icon.position.set(x,.7,z);
+    s.label.position.set(x,-.27,z+.76);
+    return s;
+  }
+
+  /** Project a grid onto the ground plane or the formation plane. Keep
+   * 40px beneath each model clear for its world-space control. The lead
+   * moves above its wing on portrait screens rather than shrinking the fleet. */
+  arrange(w:number,h:number,open:number,bay:HelionBay) {
+    const key=[w,h,open].join('/');
+    if (key===this.layout || !this.view) return;
+    this.layout=key;
+    const area=h*open, ratio=w/area;
+    const count=this.active;
+    if (!count) {
+      this.width=11; this.pitch=.27; this.depth=0;
+      if (this.view.kind==='planet') bay.arrange(0);
+      return;
+    }
+    const ground=this.view.kind==='planet';
+    const hasLead=!!this.view.lead && count>1;
+    const targets=this.view.kind==='guard'||this.view.kind==='attack';
+    const n=count-Number(hasLead);
+    const tall=ratio<1.08;
+    const wide=w>=count*122 && ratio>count*.54;
+    const cols=wide && !hasLead ? count : min(n,2);
+    const rows=Math.ceil(n/cols);
+    const strip=hasLead && tall && count>=3;
+    const length=hasLead ? strip?2:count===2?2.4:3.2 : max(cols,1.8);
+    const width=this.width=length*4.05;
+    const height=width/ratio, distance=height/open/.728;
+    const pitch=this.pitch=ground ? rows>1 ? .72 : .307 : .14;
+    const depth=this.depth=ground ? rows>1?max(2.6,height*.39):.56 : 0;
+    if (ground) bay.arrange(count);
+    for (let i=0;i<count;i++) {
+      const s=this.slots[i], {lamp,icon,hull,frame}=s;
+      const lead=hasLead && i===0;
+      const j=i-Number(hasLead);
+      let cw=1/cols,ch=1/rows, x=(j%cols+.5)*cw,y=(Math.floor(j/cols)+.5)*ch;
+      if (n===3 && !wide && j===2) x=.5;
+      if (lead) {
+        x=strip ? .5 : targets ? .188 : .5;
+        y=strip ? .18 : .5;
+        cw=strip ? .63 : count===2 ? .48 : .355;
+        ch=strip ? .36 : 1;
+        if (count===2) x=.245;
+      } else if (strip) {
+        y=.36+.64*y;
+        ch*=.64;
+      } else if (hasLead) {
+        if (count===2) {
+          x=.755;cw=.48;
+        } else if (targets) {
+          x=.36+x*.64;
+          cw*=.64;
+          if (n===2) {x=.72; y=.25+.5*j; ch=.5; cw=.48;}
+          if (n===3) {x=[.527,.824,.527][j]; y=[.244,.5,.756][j];}
+        } else {
+          x=j%2 ? .84 : .16;cw=.315;
+          if (n===3 && j===1) y=.5;
+        }
+      }
+      const tag=min(41,area*ch*.36);
+      const maxH=height*(ch-tag/area);
+      // Ground objects stand at the back of their label. Intersecting
+      // the planned screen ray with y=0 compensates for perspective.
+      const v=(y-.5)*height-tag*height/area*.46;
+      let scale=1, z=v*sin(pitch), level=-v*cos(pitch);
+      if (ground) {
+        const margin=min(cw*width*.17,maxH*.18);
+        scale=1/(1+(v+margin)/(distance*Math.tan(pitch)));
+        z=depth+(v+margin)*scale/sin(pitch);
+        level=.025;
+      }
+      const px=(x-.5)*width*scale*(ground ? .93 : 1);
+      const span=min(cw*width*.75,maxH*(ground?1.28:targets?1.32:1.84))*scale;
+      const radius=ground ? min(1.87,span*.503) : span*.488;
+      if (ground) bay.pad(i,px,z,radius/1.67);
+      const size=hull ? min(radius*(ground?1.67:1.9),maxH*scale*(ground ? .58 : .8)/hull.height) : 0;
+      const objH=hull ? hull.height*size : 0;
+      const middle=ground ? level+objH/2 : level;
+      if (hull && frame) {
+        frame.height=objH;
+        frame.center=frame.typeId>=14?objH/2:0;
+        hull.position.set(px,middle-frame.center,z);
+        hull.root.scale.setScalar(size);
+      }
+      const base=ground ? level : middle-(hull?min(maxH*.36,max(objH*.53,radius*.21)):radius*.39);
+      lamp.position.set(px,base,z);
+      lamp.scale.setScalar(radius);
+      icon.position.set(px,middle,z);
+      s.label.position.set(px,base-min(radius*(ground ? .49 : .37),maxH*.22),z);
+    }
+  }
+
+  link() {
+    const kind=this.view?.kind, lead=this.slots[0]?.frame;
+    if ((kind!=='attack' && kind!=='guard') || !this.view?.lead || !lead) return;
+    const cards=this.slots.slice(1,this.active).filter(s=>s.frame && s.piece.state!=='blocked');
+    const over=cards.find(s=>s.piece.id===this.hover);
+    const active=cards.filter(s=>s.piece.state==='locked'||s.piece.state==='selected');
+    if (over && !active.includes(over)) active.unshift(over);
+    const targets=active.map(s=>{ s.frame!.selected=true; return s.frame!; });
+    return {
+      frames:[lead,...targets],
+      mode:kind==='guard'?'defend' as const:'battle' as const,
+      intercept:active[0]?.piece.intercept===true,
+    };
+  }
+  update(camera:THREE.Camera,t:number,dt:number,still:boolean) {
+    for (let i=0;i<this.active;i++) this.slots[i].update(camera,this.hover,t,dt,still);
+  }
+}
+
+export const farWharf:PortDetail=(box,{steel,iron,beacon,lit,guide,graphite})=>{
+  // Louvered sun collector above the right terminal. Matching apertures
+  // in the scattering volume cast alternating light and shadow over the sea.
+  for (const z of [-11.6,-8.8,-6]) box([13.5,1.94,z],[.11,4.62,.12],steel);
+  for (const [bottom,top] of [[1.41,1.64],[1.96,2.28],[2.91,3.14],[3.35,3.84],[4.12,4.32]])
+    box([13.5,(bottom+top)/2,-8.8],[.27,top-bottom,5.7],iron);
+  for (const z of [-11.6,-6]) box([13.5,4.34,z],[.12,.11,.12],beacon);
+  // Two depth layers of service towers across the inlet.
+  for (const side of [-1,1]) {
+    box([side*12,-.76,-12.6],[12.3,.74,3.2],iron);
+    box([side*12,-.41,-11.04],[12.3,.13,.24],graphite);
+    for (let k=0;k<14;k++) box([side*(6.1+k*.83),-.61,-10.98],[.45,.058,.08],k%4?guide:lit);
+  }
+  for (let i=-13;i<=13;i++) {
+    const x=i*1.32;
+    if (Math.abs(x)<6.3) continue;
+    const h=.86+1.22*Math.pow(Math.sin(i*8.34),4), z=-12.5-(i%3)*.38;
+    box([x,h/2-.97,z],[1.15,h,.99],iron);
+    box([x,h-.91,z],[.62,.12,.62],graphite);
+    for (let row=0;row<3;row++) if (h-.28*row>.8)
+      box([x,h-1.12-row*.28,z+.5],[.67,.04,.035],row===1?lit:guide);
+    if (h>1.34) box([x+.17,h-.46,z],[.095,.88,.1],steel);
+  }
+};

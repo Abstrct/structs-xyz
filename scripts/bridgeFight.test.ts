@@ -1,0 +1,244 @@
+/** Offline bridge battle checks. No vault, socket or order submission. */
+import assert from 'node:assert/strict';
+import { lcd, type RawFleet, type RawPlanet, type RawPlayer, type StructFull } from '../src/chain/lcd';
+import { live, type LiveTx } from '../src/chain/live';
+import { fireBlock, fireKey, friendly, readArena, volleys, type Arena, type Salvo } from '../src/game/bridgeFight';
+import { empire, type PlayerState } from '../src/game/empire';
+import { asOwned } from '../src/screens/planetActions';
+import type { TxJob } from '../src/wallet/queue';
+import { wallet } from '../src/wallet/wallet';
+
+globalThis.fetch = async()=>{ throw Error('Unexpected network access'); };
+Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>null}});
+const world = {id:'2-40',owner:'1-1',status:'active',locationListStart:'9-201',locationListLast:'9-301',
+  locationListCount:'2',space:[],air:[],land:['5-1'],water:[]} as unknown as RawPlanet;
+const pilot = (id:string, guildId:string, fleetId:string, planetId:string) => ({id,guildId,fleetId,planetId} as RawPlayer);
+const pilots = [pilot('1-1','0-1','9-101',world.id),pilot('1-2','0-2','9-201','2-2'),pilot('1-3','','9-301','2-3')];
+const squad = (p:RawPlayer, commandStruct:string, space:string[], next='', previous='') => ({
+  id:p.fleetId, owner:p.id, locationType:'planet', locationId:world.id, commandStruct, space, land:[],air:[],water:[],
+  status:p.id === world.owner ? 'onStation':'away',locationListForward:previous,locationListBackward:next,
+} as RawFleet);
+const home = squad(pilots[0],'5-10',['5-11']);
+const first = squad(pilots[1],'5-20',['5-21'],'9-301');
+const last = squad(pilots[2],'5-30',[],'','9-201');
+function hull(id:string, type:number, at:RawPlanet|RawFleet, layer = 'space', guards:string[] = []):StructFull {
+  return {
+    Struct:{id,type:String(type),owner:at.owner,locationId:at.id,locationType:at===world?'planet':'fleet',
+      operatingAmbit:layer,slot:'0',creator:'',index:id.slice(2)},
+    structAttributes:{status:'7',health:'3',isBuilt:true,isOnline:true,isDestroyed:false,isHidden:false},
+    structDefenders:guards,
+  };
+}
+const units = [hull('5-1',14,world,'land'),hull('5-10',1,home),hull('5-11',4,home),hull('5-20',1,first,'space',['5-21']),
+  hull('5-21',3,first),hull('5-30',1,last)];
+const find = <T>(x:T|undefined) => {assert.ok(x);return structuredClone(x);};
+let missing = '';
+const reads:string[]=[];
+lcd.planet = async id=>{assert.equal(id,world.id); return {Planet:find(world),planetAttributes:{defensiveCannonQuantity:'0'}};};
+lcd.player = async id=>({Player:find(pilots.find(p=>p.id===id))});
+lcd.fleet = async id=>{ reads.push(id); return find([home,first,last].find(f=>f.id===id)); };
+lcd.struct = async id=>{
+  if (id===missing) throw Error('Unavailable');
+  return find(units.find(x=>x.Struct.id===id));
+};
+const controller = new AbortController();
+controller.abort();
+await assert.rejects(readArena(world.id,controller.signal),{name:'AbortError'});
+await assert.rejects(readArena('2-4/../player'),/Invalid/);
+const field = await readArena(world.id);
+assert.equal(field.issue,'');
+assert.deepEqual(field.fleets.map(f=>f.id),[home.id,first.id,last.id]);
+assert.equal(reads.includes('9-1'),false,'the owner record determines the fleet id');
+assert.deepEqual([...field.structs.keys()],units.map(x=>x.Struct.id),'slot order survives concurrent reads');
+
+const accounts = [{index:0,address:'local',playerId:world.owner}];
+Object.defineProperty(wallet,'accounts',{get:()=>accounts});
+live.state='live';
+live.height=110;
+live.lastBlockAt=Date.now();
+const p = {
+  playerId:world.owner, address:'local', account:0, guildId:'0-1', fleet:home, fleetId:home.id,
+  planetId:world.id, planet:{Planet:world}, readAt:Date.now(), readHeight:108, lastAction:100, online:true,
+  structs:new Map(units.filter(x=>x.Struct.owner===world.owner).map(x=>[x.Struct.id,asOwned(x)])),
+} as PlayerState;
+empire.players.set(p.playerId,p);
+const fire:Salvo={kind:'fire',id:'5-10',weapon:'primaryWeapon',targets:['5-20']};
+const why = (f:Arena = field, o:Salvo = fire, jobs:TxJob[] = []) => fireBlock(p,f,o,jobs);
+assert.equal(why(),'');
+assert.ok(fireBlock({...p},field,fire,[]),'a replaced snapshot cannot authorize a shot');
+assert.ok(fireBlock({...p,account:-1},field,fire,[]));
+assert.ok(why({...field,readAt:Date.now()-61_000}));
+assert.match(why({...field,lastActions:new Map([[p.playerId,110]])}),/charge/);
+assert.match(why(field,{...fire,targets:[]}),/target/);
+assert.match(why(field,{...fire,targets:['5-20','5-20']}),/distinct/);
+assert.match(why(field,{...fire,targets:['5-30']}),/reach/);
+assert.match(why(field,{...fire,id:'5-20'}),/your current/);
+assert.match(why(field,{...fire,weapon:'secondaryWeapon'}),/weapon/);
+assert.match(why(field,fire,[{playerId:p.playerId,status:'waiting',lane:'action',msgs:[]} as unknown as TxJob]),/previous/);
+assert.equal(why(field,fire,[{playerId:'1-3',status:'pending',lane:'action'} as TxJob]),'');
+p.lastAction=109;
+assert.match(why(),/charge/);
+p.lastAction=100;
+p.online=false;
+assert.match(why(),/grid offline/);
+p.online=true;
+assert.equal(friendly(p,field,'1-2'),false);
+assert.ok(friendly(p,field,'1-6'),'unverified identity is excluded');
+accounts.push({index:1,playerId:'1-2',address:'second'});
+assert.match(why(),/guild/,'never target the other pilot in the same vault');
+accounts.pop();
+const guild = structuredClone(field);
+guild.pilots.get('1-2')!.guildId=p.guildId;
+assert.match(why(guild),/guild/);
+const intercept = structuredClone(field);
+intercept.structs.get('5-20')!.structDefenders=['5-11'];
+assert.match(why(intercept),/friendly guard/);
+const moved = structuredClone(field);
+moved.structs.get('5-20')!.Struct.operatingAmbit='air';
+assert.match(why(moved),/range/);
+moved.structs.get('5-20')!.structAttributes!.isHidden=true;
+assert.match(why(moved,{...fire,id:'5-11'}),/stealth/);
+
+const key = fireKey(p,field,fire);
+live.height++;
+assert.equal(fireKey(p,await readArena(world.id),fire),key,'a later block alone does not invalidate combat facts');
+for (const mutate of [
+  (f:Arena)=>{f.structs.get('5-20')!.structAttributes!.health='1';},
+  (f:Arena)=>{f.structs.get('5-21')!.structAttributes!.isOnline=false;},
+  (f:Arena)=>{f.structs.get('5-20')!.structDefenders=[];},
+  (f:Arena)=>{f.fleets[1].locationListForward='9-301';},
+  (f:Arena)=>{f.attributes.defensiveCannonQuantity='1';},
+  (f:Arena)=>{f.pilots.get('1-2')!.guildId='0-3';},
+  (f:Arena)=>{f.structs.get('5-10')!.Struct.owner='1-9';},
+]) {
+  const changed=structuredClone(field);
+  mutate(changed);
+  assert.notEqual(fireKey(p,changed,fire),key);
+}
+assert.notEqual(fireKey(p,field,{...fire,targets:['5-21']}),key);
+missing='5-21';
+const partial=await readArena(world.id);
+assert.ok(partial.structs.has('5-20'));
+assert.match(why(partial),/5-21/,'a missing guard is not an opening');
+missing='';
+const abort = new AbortController();
+const available = lcd.struct;
+lcd.struct = (id,signal)=>{abort.abort(); return available(id,signal);};
+await assert.rejects(readArena(world.id,abort.signal),{name:'AbortError'});
+lcd.struct = available;
+last.locationListBackward=first.id;
+assert.ok(why(await readArena(world.id)),'a cyclic queue disables fire');
+last.locationListBackward='';
+last.locationListForward='9-999';
+assert.ok(why(await readArena(world.id)),'visitor links must agree in both directions');
+last.locationListForward=first.id;
+home.status='away';
+home.locationId='2-70';
+const vacant=await readArena(world.id);
+assert.equal(vacant.issue,'');
+assert.deepEqual(vacant.fleets.map(f=>f.id),[first.id,last.id]);
+assert.ok(!vacant.structs.has('5-10'),'the owner fleet is absent while away');
+
+// The extractor retains the registration when the frigate leaves. Only
+// physical presence makes it a combat guard. A failed lookup is not proof.
+const plant=units[0], frigate=units[2], visitor=units[3];
+plant.structDefenders=[frigate.Struct.id];
+frigate.structAttributes!.protectedStructIndex=plant.Struct.index;
+visitor.Struct.operatingAmbit='land';
+const awayScan=await readArena(world.id);
+assert.equal(awayScan.issue,'');
+assert.deepEqual(awayScan.structs.get(plant.Struct.id)?.structDefenders,[]);
+assert.deepEqual(awayScan.structs.get(visitor.Struct.id)?.structDefenders,['5-21'],'the active local guard stays in the scan');
+assert.deepEqual(plant.structDefenders,['5-11'],'the defense assignment itself remains on the world');
+accounts[0].playerId=first.owner;
+const attacker={...p,playerId:first.owner,fleet:first,fleetId:first.id,planetId:pilots[1].planetId,guildId:pilots[1].guildId,
+  structs:new Map([[visitor.Struct.id,asOwned(visitor)]])};
+empire.players.set(first.owner,attacker);
+const salvo:Salvo={kind:'fire',id:visitor.Struct.id,weapon:'primaryWeapon',targets:[plant.Struct.id]};
+assert.equal(fireBlock(attacker,awayScan,salvo,[]),'','the head visitor can fire on an undefended installation');
+const locked=fireKey(attacker,awayScan,salvo);
+missing=frigate.Struct.id;
+assert.ok((await readArena(world.id)).issue,'a missing remote hull is not proof of its location');
+missing='';
+frigate.structAttributes!.protectedStructIndex='999';
+assert.ok((await readArena(world.id)).issue,'the remote assignment must still point to this machine');
+frigate.structAttributes!.protectedStructIndex=plant.Struct.index;
+home.space[0]='';
+assert.ok((await readArena(world.id)).issue,'the remote hull must occupy its reported slot');
+home.space[0]=frigate.Struct.id;
+home.status='onStation';
+home.locationId=world.id;
+const back=await readArena(world.id);
+assert.equal(back.issue,'');
+assert.deepEqual(back.structs.get(plant.Struct.id)?.structDefenders,['5-11']);
+assert.notEqual(fireKey(attacker,back,salvo),locked,'a returning guard invalidates an earlier shot review');
+home.space[0]='';
+assert.ok((await readArena(world.id)).issue,'a local hull missing from the slots disables fire');
+home.space[0]=frigate.Struct.id;
+accounts[0].playerId=world.owner;
+empire.players.delete(first.owner);
+
+// A former visitor can also have registered to defend a machine here.
+const former=pilot('1-4','0-4','9-401','2-4');
+const departed=squad(former,'5-40',[]);
+departed.locationId=former.planetId;
+departed.status='onStation';
+const escort=hull('5-40',1,departed);
+escort.structAttributes!.protectedStructIndex=plant.Struct.index;
+pilots.push(former);
+units.push(escort);
+plant.structDefenders!.push(escort.Struct.id);
+const fleetRead=lcd.fleet;
+lcd.fleet=async id=>id===departed.id?find(departed):fleetRead(id);
+const oldLink=await readArena(world.id);
+assert.equal(oldLink.issue,'');
+assert.deepEqual(oldLink.structs.get(plant.Struct.id)?.structDefenders,['5-11']);
+assert.ok(!oldLink.pilots.has(former.id) && !oldLink.structs.has(escort.Struct.id));
+departed.locationId=world.id;
+departed.status='away';
+assert.ok((await readArena(world.id)).issue,'an unlisted fleet in this orbit requires a new scan');
+lcd.fleet=fleetRead;
+
+const shot={targetPlayerId:'1-1',targetStructId:'5-10',blocked:true,blockedByStructId:'5-11',damage:'2',
+  eventAttackDefenderCounterDetail:[{counterByStructId:'5-11',counterDamage:'1'}]};
+const attack={attackerPlayerId:'1-2',attackerStructId:'5-20',eventAttackShotDetail:[
+  shot,{targetPlayerId:'1-3',targetStructId:'5-30',evaded:true},
+]};
+const receipt:LiveTx={hash:'ab'.repeat(32),height:120,time:Date.now(),events:[
+  {type:'EventAttack',data:null},{type:'EventAttack',data:{eventAttackDetail:attack}},
+]};
+const rows=volleys(receipt,p.playerId);
+assert.deepEqual(rows.map(x=>[x.from,x.to]),[['5-11','5-20'],['5-20','5-11']]);
+assert.equal(rows[1].blocked,true);
+assert.match(rows[1].line,/2 damage/);
+assert.deepEqual(volleys(receipt,p.playerId),rows,'receipt identifiers survive duplicate delivery');
+assert.equal(volleys(receipt,'1-4').length,0);
+assert.match(volleys(receipt,'1-3')[0].line,/evaded/);
+assert.equal(volleys(receipt,'1-3')[0].miss,true);
+assert.equal(volleys(receipt,'1-2').length,3);
+assert.deepEqual(volleys({...receipt,hash:'bad'},p.playerId),[]);
+assert.deepEqual(volleys({...receipt,events:[{type:'MsgStructAttack',data:attack}]},p.playerId),[]);
+const stopped={...shot,eventAttackDefenderCounterDetail:[{counterByStructId:'5-11',counterDamage:'3',counterDestroyedAttacker:true}]};
+const final=volleys({...receipt,events:[{type:'EventAttack',data:{...attack,eventAttackShotDetail:[stopped]}}]},p.playerId);
+assert.equal(final.length,1,'a lethal guard counter cannot be followed by an invented impact');
+assert.match(final[0].line,/Destroyed/);
+const answered={...attack,recoilDamageToAttacker:true,recoilDamage:'1',
+  planetaryDefenseCannonDamageToAttacker:true,planetaryDefenseCannonDamage:'2',planetaryDefenseCannonDamageDestroyedAttacker:true,
+  eventAttackShotDetail:[{...shot,blocked:false,eventAttackDefenderCounterDetail:[]},
+    {...shot,blocked:false,eventAttackDefenderCounterDetail:[],targetCountered:true,targetCounteredDamage:'1'}]};
+const answer=(data:unknown)=>({type:'EventAttack',data});
+const after=volleys({...receipt,events:[answer(answered)]},'1-2');
+assert.equal(after.length,3,'two projectiles, one counter, no invented cannon shot');
+assert.equal(after.filter(r=>r.line.includes('recoil')).length,1);
+assert.match(after[2].line,/countered 5-20.*5-20 took 1 recoil \+ 2 cannon damage · Destroyed/);
+const fatal={...answered,recoilDamageDestroyedAttacker:true,planetaryDefenseCannonDamageToAttacker:false};
+const recoil=volleys({...receipt,events:[answer(fatal)]},'1-1');
+assert.match(recoil.at(-1)!.line,/5-20 took 1 recoil damage · Destroyed$/);
+const cannon=volleys({...receipt,events:[answer({...answered,recoilDamageToAttacker:false,
+  planetaryDefenseCannonDamageDestroyedAttacker:false})]},'1-1');
+assert.match(cannon.at(-1)!.line,/5-20 took 2 cannon damage$/);
+const other={...answered,attackerPlayerId:'1-3',eventAttackShotDetail:[{targetPlayerId:'1-4',targetStructId:'5-40'}]};
+assert.deepEqual(volleys({...receipt,events:[...receipt.events,answer(other)]},p.playerId),rows,
+  'a separate engagement in the same transaction cannot change an earlier report');
+assert.deepEqual(volleys({...receipt,events:[...receipt.events,answer({...answered,eventAttackShotDetail:[]})]},p.playerId),rows);
+console.log('ok   Bridge battlefield, fire review, incomplete scans, target filtering and confirmed volleys');

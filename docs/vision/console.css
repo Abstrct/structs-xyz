@@ -1,0 +1,145 @@
+/* The interactive shift preview lives inside the study, with no game shell. */
+.bridge{margin-top:12px;--cut:#334960}
+.bridge button{font:var(--pilot);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0;min-height:44px;border:none;background:none;color:var(--bright);text-transform:uppercase;letter-spacing:.02em}
+.bridge button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.bridge button:hover{color:var(--teal)}
+.mock,.instruments,.identity,.continuity,.gauge,.bands,.instruments nav,.designs,.thread-copy>div{display:flex;align-items:center}
+.mock{gap:16px;padding:2px 0 10px;color:var(--soft);font-size:13px}
+.mock b{color:var(--teal);font-weight:800}
+.mock button{margin-left:auto;font-size:14px}
+.instruments,.continuity{justify-content:space-between;gap:clamp(20px,3vw,56px);background:#101f34;border:1px solid var(--cut);padding:0 2%}
+.identity{gap:10px;font:var(--pilot);font-size:23px;text-transform:uppercase}
+.instruments nav{gap:18px;margin-right:auto}
+.instruments button{font-size:17px;min-height:78px;border-bottom:3px solid transparent;color:var(--soft)}
+.instruments button[aria-pressed=true]{color:var(--teal);border-color:currentColor}
+.instruments dl{margin:0;gap:1.5vw}
+.instruments dd{font-size:20px}
+.deck{display:grid;grid-template-columns:minmax(0,2.18fr) minmax(325px,1fr);min-height:clamp(430px,36vw,595px);background:#0e1b30}
+.apron{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(155deg,#01132b99 0%,transparent 35%),url(../../public/img/homeworld.webp) 76% 50%/100% 100% no-repeat}
+.world{position:absolute;left:4%;top:6%;text-transform:uppercase}
+.world span,.range-result,.logbook b,.thread-copy b{font:var(--pilot);letter-spacing:.05em;color:var(--teal);text-transform:uppercase;font-size:14px}
+.world h2{font-size:clamp(35px,4vw,68px);line-height:1;color:#fff}
+.bridge .piece{position:absolute;flex-direction:column;width:30%;bottom:6%;left:50%;transform:translateX(-50%)}
+.piece img{width:min(75%,13vw);filter:drop-shadow(0 4px 9px #05122166);margin-bottom:-10%}
+.piece span{border:1px solid #b7daf995;background:linear-gradient(#122540f5,#071629fa);box-shadow:0 5px 18px #06142766;display:grid;gap:4px;padding:8px 15px;border-radius:4px;font-size:clamp(15px,1.3vw,23px);position:relative}
+.piece small,.design small{font:500 13px/1.2 Rounded,sans-serif;color:#e1f0ff;text-transform:none;letter-spacing:0}
+.piece[aria-pressed=true] span,.piece:hover span{border-color:var(--teal);color:var(--teal);box-shadow:inset 0 -3px var(--teal),0 3px 16px #0d2137cc}
+.piece[aria-pressed=true] span::before{position:absolute;content:'';width:9px;height:9px;transform:rotate(45deg);top:-6px;left:calc(50% - 6px);background:#052137;border:2px solid currentColor}
+.bridge .mine{left:18%}
+.bridge .cannon{left:82%}
+.bridge .cannon img{width:min(59%,10vw)}
+.bridge .fleet{bottom:51%;width:36%}
+.bridge .fleet img{width:min(99%,20vw);margin-bottom:-24%}
+.bridge .contact{bottom:43%;left:83%;width:25%;background:none;aspect-ratio:auto;outline:0;border:0}
+.bridge .contact img{width:min(58%,9vw);filter:sepia(1) saturate(2.5);transform:scaleX(-1)}
+.bridge .contact span{color:var(--gold);border-color:var(--gold)}
+.inspection{padding:clamp(22px,2vw,36px);display:flex;flex-direction:column;justify-content:center;gap:18px;background:linear-gradient(140deg,#172d49,#0a1529);border-inline:1px solid var(--cut)}
+.inspection h2,.logbook h2{font-size:clamp(27px,2.5vw,45px);letter-spacing:-.015em;line-height:1.05;color:var(--bright)}
+.inspection h2:focus{outline:none}
+.inspection p{font-size:clamp(15px,1.09vw,18px);color:#e6f0ff}
+.inspection .eyebrow{font-size:14px;letter-spacing:.08em}
+.inspection .evidence{color:var(--gold);font-size:14px}
+.orders{display:grid;gap:10px}
+.orders button{min-height:48px;border-radius:4px;padding:10px;font-size:16px}
+.bridge .primary{background:linear-gradient(105deg,#ffab66,#ff8042);color:#151828}
+.bridge .primary:hover{background:#ffc88f;color:#101a27}
+.bridge .secondary{border:1px solid #89a7c995}
+.gauge{gap:6px}
+.gauge i{flex:1;height:15px;transform:skew(-10deg);background:var(--teal)}
+.gauge .open{background:transparent;border:1px dashed var(--gold)}
+.gauge b{font:var(--pilot);margin-left:10px}
+.continuity{padding:14px 2%}
+.bridge .ribbon{flex:1;border:1px solid #8cb4d663;background:#1e3550;justify-content:space-between;padding:14px 20px;gap:12px;font-size:16px}
+.ribbon span{color:var(--gold)}
+.trial,.thread-copy,.logbook{background:linear-gradient(130deg,#06132833,#06142799),url(../../public/img/observatory.webp) center/cover;padding:4% 6%}
+.trial,.thread-copy{display:flex;flex-direction:column;justify-content:center;gap:20px}
+.designs{gap:16px}
+.bridge .design{flex:1;display:grid;text-align:center;justify-items:center;padding:0 8px 18px;border:1px solid #556b8b;background:#0e2136c4;font-size:clamp(19px,1.5vw,24px)}
+.design img{width:min(100%,15vw);margin-bottom:-12px}
+.bands{gap:12px;justify-content:center}
+.bands span{color:var(--soft);font-size:14px;margin-right:8px}
+.bridge .band{flex:1;border:1px solid var(--cut);padding:10px}
+.bridge .design[aria-pressed=true],.bridge .band[aria-pressed=true]{color:var(--teal);border-color:var(--teal);box-shadow:inset 0 -3px}
+.range-result{color:var(--gold);text-align:center;font-size:17px}
+.range-result.yes{color:var(--teal)}
+.thread-copy>div{padding:16px 6px;gap:18px;border-top:1px solid var(--cut)}
+.thread-copy .face{flex:none;width:52px}
+.thread-copy b,.logbook b{display:block;margin-bottom:4px}
+.logbook h2{margin-bottom:22px}
+.logbook>div{display:grid;grid-template-columns:75px 1fr;gap:12px;padding:14px 0;border-top:1px solid var(--cut);font-size:15px}
+.logbook time{font-size:15px;font-family:var(--mono);color:var(--gold)}
+.bridge+.notes{border-top:none}
+@media(max-width:1040px){
+  .bridge .identity{font-size:17px}
+  .instruments nav{gap:13px}
+  .instruments button{font-size:15px}
+  .instruments dd{font-size:17px}
+  .instruments dl{gap:11px}
+  .instruments dl div{padding-left:9px}
+  .apron{background-size:cover}
+  .piece span{padding:8px 10px}
+  .bridge .fleet{bottom:54%}
+  .bridge .contact{bottom:47%}
+  .bridge .contact small,.bridge .fleet small{display:none}
+  .bridge .piece img{width:94%}
+  .bridge .contact img,.bridge .cannon img{width:70%}
+  .inspection{gap:13px}
+  .world span{font-size:12px}
+  .bridge .ribbon{font-size:14px}
+  .designs{gap:8px}
+}
+@media(max-width:870px){
+  .instruments{padding:12px 3%;gap:10px;display:grid;grid-template-columns:auto 1fr}
+  .instruments nav{grid-column:2;justify-self:end;margin:0}
+  .instruments button{min-height:44px}
+  .instruments dl{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);width:100%;padding-top:9px;border-top:1px solid var(--cut)}
+  .deck{display:block;min-height:0}
+  .apron{height:clamp(305px,52vw,442px)}
+  .bridge .piece img{width:72%}
+  .bridge .fleet img{width:96%}
+  .bridge .contact img,.bridge .cannon img{width:60%}
+  .bridge .design img{width:min(100%,27vw)}
+  .mock{font-size:12px;gap:10px}
+  .inspection{padding:20px}
+  .orders{grid-template-columns:1fr 1fr}
+  .orders button{font-size:14px}
+  .gauge{max-width:308px}
+  .continuity{display:block;padding:12px}
+  .bridge .ribbon{width:100%}
+  .bridge .more{margin:10px auto 0}
+  .thread-copy,.logbook,.trial{padding:22px}
+}
+@media(max-width:530px){
+  .bridge{margin-top:0}
+  .mock b{display:none}
+  .mock button{font-size:12px;white-space:nowrap}
+  .mock{padding:2px 0}
+  .instruments nav{gap:12px}
+  .instruments button{font-size:14px}
+  .identity{gap:5px}
+  .identity strong{font-size:15px}
+  .instruments dl{gap:4px}
+  .instruments dl div{padding-left:5px}
+  .instruments dd{font-size:16px}
+  .world span{font-size:11px}
+  .world h2{font-size:27px}
+  .bridge .piece{width:32%;bottom:5%}
+  .bridge .piece img{width:95%}
+  .bridge .fleet{left:48%;width:40%;bottom:52%}
+  .bridge .contact{bottom:48%}
+  .bridge .cannon img,.bridge .contact img{width:75%}
+  .bridge .mine{left:16%}
+  .bridge .cannon,.bridge .contact{left:84%}
+  .piece span{font-size:14px;padding:7px}
+  .piece small{font-size:12px}
+  .inspection,.thread-copy,.logbook,.trial{padding:16px}
+  .bridge .ribbon{font-size:13px;padding:8px;gap:6px}
+  .bridge .design{font-size:16px}
+  .design small{font-size:12px}
+  .bands{gap:7px}
+  .bands span{display:none}
+  .thread-copy>div{align-items:flex-start}
+  .thread-copy .face{width:42px}
+  .logbook>div{grid-template-columns:48px 1fr;font-size:14px}
+  .range-result{font-size:14px}
+}

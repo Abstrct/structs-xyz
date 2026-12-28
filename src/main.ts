@@ -3,7 +3,7 @@ import './styles/deck.css';
 import './styles/main.css';
 import './styles/screens.css';
 import { Engine, type Screen } from './core/engine';
-import { h, fade, portrait, toast, ui } from './core/dom';
+import { h, fade, holdNotices, portrait, toast, ui } from './core/dom';
 import { commander } from './chain/commander';
 import { audio } from './core/audio';
 import { live } from './chain/live';
@@ -79,10 +79,12 @@ try { engineOrNull = new Engine(document.getElementById('gl') as HTMLCanvasEleme
 const engine: Engine = engineOrNull;
 (window as unknown as { __structs: unknown }).__structs = { engine, notify, navigate: (p: string) => navigate(p), screens: () => screens, store, live, wallet, txq, empire, pow, replicants, step: (s: number) => engine.advance(s) };
 
-type RouteName = 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch' | 'war' | 'sunrise' | 'mastery';
+type RouteName = 'live' | 'helion' | 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch' | 'war' | 'sunrise' | 'mastery';
 const screens: Partial<Record<RouteName, Screen>> = {};
 /* Screens load on first visit (separate chunks), then stay alive. */
 const LOADERS: Record<RouteName, () => Promise<Screen>> = {
+  live: () => import('./screens/voyage').then(m => new m.VoyageScreen(engine, navigate)),
+  helion: () => import('./screens/helion').then(m => new m.HelionScreen(engine, navigate)),
   galaxy: () => import('./screens/galaxy').then((m) => new m.GalaxyScreen(engine, navigate)),
   planet: () => import('./screens/planet').then((m) => new m.PlanetScreen(engine, navigate)),
   turn: () => import('./screens/battle/turn').then(m => new m.TurnScreen(engine)),
@@ -125,6 +127,8 @@ let replaced: string | null = null;
 function parse(path: string): { name: RouteName; params: Record<string, string> } {
   const parts = normalizeRoute(path).slice(1).split('/').filter(Boolean);
   const [head, arg] = parts;
+  if (head === 'live') return { name:'live', params:arg ? { player:arg } : {} };
+  if (head === 'helion') return { name: 'helion', params: {} };
   if (head === 'planet' && arg) return { name: 'planet', params: { id: arg } };
   if (head === 'player' && arg) return { name: 'planet', params: { player: arg } };
   if (head === 'war') return { name: 'war', params: { op: arg || '', entry: parts[2] || '', hash: location.hash.slice(0, 49153) } };
@@ -150,7 +154,7 @@ function parse(path: string): { name: RouteName; params: Record<string, string> 
   if (head === 'grid') return { name: 'grid', params: {} };
   if (head === 'lobby') return { name: 'lobby', params: {} };
   // The commander's own screens: /command[/<playerId>], /ops[/<tab>], /forge[/<Msg>], /comms[/<room>], /intel[/<tab>[/<arg>]]
-  if (head === 'command') return { name: 'command', params: arg ? { player: arg } : {} };
+  if (head === 'command') return { name: 'command', params: arg ? { player: arg, ...(parts[2] ? { struct:parts[2] } : {}) } : {} };
   if (head === 'ops') return { name: 'ops', params: arg ? { tab: arg } : {} };
   if (head === 'forge') return { name: 'forge', params: arg ? { msg: arg } : {} };
   if (head === 'comms') return { name: 'comms', params: arg ? { room: decodeURIComponent(parts.slice(1).join('/')) } : {} };
@@ -185,12 +189,13 @@ async function route() {
       current.screen.exit();
       clearScreenUi();
     }
+    if (name === 'helion' || current?.name === 'helion') holdNotices(name === 'helion');
     const screen = await screenFor(name);
     engine.setScreen(screen);
     entering = screen;
     replaced = null;
-    // A link to the map from another screen goes directly there, even on the first visit.
-    await screen.enter(name === 'galaxy' && current ? { ...params, fromGame: '1' } : params);
+    // Leaving the opening for the main menu is distinct from a link to the map.
+    await screen.enter(name === 'galaxy' && current ? { ...params, fromGame: current.name } : params);
     entering = null;
     // The screen may have rewritten its URL while opening (codex entry, attack): that's the route now.
     // Only its own rewrite counts; a real navigation meanwhile is queued in pending and entered next.
@@ -203,7 +208,7 @@ async function route() {
     // The Academy counts screens seen; a screen opened for the first time explains itself.
     academy.visit(currentRoute());
     // (The Academy explains itself; its card is one ? away.)
-    if (!sameScreen && name !== 'academy' && name !== 'mastery') showGuide(name, currentRoute(), navigate);
+    if (!sameScreen && name !== 'academy' && name !== 'mastery' && name !== 'helion' && name !== 'live') showGuide(name, currentRoute(), navigate);
     // A screen loaded fine: a later chunk failure (a new deploy) may reload once again.
     try { sessionStorage.removeItem('structs.reloaded'); } catch { /* ignore */ }
   } catch (e) {
@@ -212,6 +217,7 @@ async function route() {
     // UI don't linger; then the next navigation starts clean.
     if (entering) { try { entering.exit(); } catch { /* best effort */ } entering = null; }
     clearScreenUi();
+    holdNotices(false);
     current = null;
     toast('Could not open that screen: ' + String((e as Error).message || e), 'enemy', 5000);
     await fade(false);
@@ -316,7 +322,7 @@ function buildTopbar() {
   window.addEventListener('keydown', (e) => { if ((e.target as HTMLElement)?.tagName !== 'INPUT' && plainKey(e) && (e.key === 'p' || e.key === 'P')) void snap(); });
   window.addEventListener('keydown', (e) => {
     if (isTyping(e)) return;
-    if (e.key === '?') toggleHelp();
+    if (e.key === '?' && current?.name !== 'helion') toggleHelp();
     if (e.key === 'Escape') {
       // Closing the manual is all this Escape does, when the manual is the window on top
       // (the screen behind keeps its selection; a window above the manual takes its own Escape).
@@ -364,9 +370,10 @@ function buildTopbar() {
   window.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); togglePalette(navigate); } }, true);
   window.addEventListener('keydown', (e) => {
     if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA' || !plainKey(e)) return;
-    if (e.key === 'q' || e.key === 'Q') opsDock().toggle();
-    if (e.key === 'c' || e.key === 'C') commsDock.toggle();
     if (e.key === '/' ) { e.preventDefault(); togglePalette(navigate); }
+    if (current?.name === 'helion') return;
+    if (current?.name !== 'live' && (e.key === 'q' || e.key === 'Q')) opsDock().toggle();
+    if (e.key === 'c' || e.key === 'C') commsDock.toggle();
     if (e.key === 'v' || e.key === 'V') openVault();
   });
   // Comms: the slide-out chat with its unread badge (C toggles it).
@@ -577,7 +584,19 @@ async function boot() {
   // A one-click vault opens itself; a signup the guild was still working on picks up again.
   await Promise.race([wallet.restore(), new Promise((r) => setTimeout(r, 5000))]).catch((e) => toast((e as Error).message, 'enemy', 9000, { label: 'Vault', run: () => openVault() }));
   wallet.onChange(resumeEnlist); resumeEnlist();
-  setBoot(0.45, 'Connecting to the galaxy', 3);
+  // Choose an opening only on a cold visit to the site root. Replace that history
+  // entry once, so Back, links to the map and explicit launch URLs stay predictable.
+  if (currentRoute() === '/') {
+    const { startIn } = loadSettings();
+    const opening = startIn === 'auto'
+      ? wallet.active?.playerId || commander.id ? 'live' : wallet.state === 'empty' ? 'helion' : ''
+      : startIn === 'helion' || startIn === 'live' ? startIn : '';
+    if (opening) history.replaceState(history.state, '', withBase('/' + opening) + location.search + location.hash);
+  }
+  const helion = currentRoute() === '/helion';
+  if (currentRoute() === '/live') bootTip.textContent = 'Your bridge follows the latest readings from your world.';
+  if (helion) bootTip.textContent = 'On Helion the clock only moves when you give an order.';
+  setBoot(0.45, helion ? 'Receiving the distress call' : 'Connecting to the galaxy', 3);
   if (wallet.state === 'locked' && txq.active.length) notify({ source: 'Orders', level: 'attention',
     text: 'Queued moves are waiting for your vault to unlock.', action: { label: 'Vault', run: () => openVault() } });
   void store.loadCore().catch((e) => { console.warn(e); notify({ source: 'System', level: 'attention', text: 'Could not reach the Structs testnet.', action: { label: 'Connection', run: () => navigate('/ops/health') } }); });
@@ -585,7 +604,7 @@ async function boot() {
   buildTopbar();
   ui();
   engine.start();
-  setBoot(0.6, 'Drawing the galaxy', 4);
+  setBoot(0.6, helion ? 'Approaching Helion' : 'Drawing the galaxy', 4);
   window.addEventListener('popstate', () => void route());
   window.addEventListener('structs:navigate', () => void route());
   // A screen rewrote its URL in place: that is now the route being shown.
@@ -600,16 +619,14 @@ async function boot() {
   // A real attack anywhere on the chain: offer to watch it (at most one offer every 20 s).
   let lastOffer = 0;
   store.onFeed((item) => {
-    if (item.kind !== 'attack' || item.replay || !item.hash || current?.name === 'combat' || Date.now() - lastOffer < 20000) return;
+    if (item.kind !== 'attack' || item.replay || !item.hash || current?.name === 'combat' || current?.name === 'helion' || current?.name === 'live' || Date.now() - lastOffer < 20000) return;
     lastOffer = Date.now();
     notify({ source: 'Intel', level: 'ambient', text: item.text, action: { label: 'Watch battle', run: () => navigate('/combat/' + item.hash) } });
   });
   await route();
   setBoot(1, 'Ready');
-  // Someone new: the welcome on the front door, a nudge toward it anywhere else (a shared link).
   wireTerms();
-  // (The galaxy's title is the front door, with its own Academy door; anywhere else gets a nudge.)
-  if (document.querySelector('.title-overlay')) markWelcomed();
+  if (current?.name === 'helion' || current?.name === 'live' || document.querySelector('.title-overlay')) markWelcomed();
   // (Elsewhere, a newcomer finds the welcome from the Structs mark, the hubs or More › Welcome.)
   // Only when the title stepped aside on the galaxy itself, not because the galaxy is being left.
   window.addEventListener('structs:title-closed', () => { if (!switching && current?.name === 'galaxy' && parse(currentRoute()).name === 'galaxy') showGuide('galaxy', currentRoute(), navigate); });

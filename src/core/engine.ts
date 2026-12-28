@@ -28,6 +28,8 @@ export function softwareGL(renderer: THREE.WebGLRenderer): boolean {
 export interface Screen {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
+  /** Positive camera-space distance to the selected subject. Omit to disable depth of field. */
+  readonly focalDepth?: number;
   /** Bloom for this screen; the engine eases toward it on switch. */
   readonly bloom?: { strength: number; radius: number; threshold: number };
   /** Anamorphic lens streak strength through hot highlights (default 0.22; 0 for none). */
@@ -172,6 +174,8 @@ export class Engine {
   private lightTarget: THREE.WebGLRenderTarget;
   private displayTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
   private sanitizePass = new ShaderPass(SanitizeShader);
+  private focusPass?: import('../gfx/helionFocus').HelionFocus;
+  private requestedFocus = false;
   private bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 1.0, 0.6, 0.2);
   private streakPass = new StreakPass();
   private streakTarget = 0.22;
@@ -275,6 +279,7 @@ export class Engine {
     this.lightTarget.dispose();
     this.displayTarget.dispose();
     this.sanitizePass.dispose();
+    this.focusPass?.dispose();
     this.streakPass.dispose();
     this.bloomPass.dispose();
     this.outputPass.dispose();
@@ -299,9 +304,22 @@ export class Engine {
     const low = this.quality === 'low' || this.perf.strained;
     this.compact = dc || this.soft || low || (coarse && this.quality === 'auto');
     const samples = low ? 0 : this.samples;
-    if (this.sceneTarget.samples !== samples) {
+    const optics = !this.compact && this.quality === 'high' && !!this.screen && 'focalDepth' in this.screen;
+    if (optics && !this.requestedFocus) {
+      this.requestedFocus = true;
+      void import('../gfx/helionFocus').then(({ HelionFocus }) => {
+        this.focusPass = new HelionFocus();
+        if (!this.lost && this.screen && 'focalDepth' in this.screen) this.resize();
+      }).catch(error => console.warn('Depth of field unavailable', error));
+    }
+    // Keep the attachment across selection changes. Three owns its disposal
+    // and resolves the matching DEPTH_COMPONENT24 MSAA buffer when requested.
+    const depth = optics && !!this.focusPass;
+    if (this.sceneTarget.samples !== samples || !!this.sceneTarget.depthTexture !== depth) {
       this.sceneTarget.dispose();
       this.sceneTarget.samples = samples;
+      this.sceneTarget.depthTexture = depth ? new THREE.DepthTexture(width, height) : null;
+      this.focusPass?.resetFocus();
     }
     this.sceneTarget.setSize(width, height);
     // Shrinking unused targets releases their storage. Three allocates only on first draw.
@@ -444,11 +462,15 @@ export class Engine {
 
   private draw(screen: Screen, dt: number) {
     const { renderer, sceneTarget, lightTarget, displayTarget } = this;
+    const lens = sceneTarget.depthTexture && this.focusPass?.prepare(
+      sceneTarget.depthTexture, screen.camera, screen.focalDepth, dt, this.reduceMotion);
+    sceneTarget.resolveDepthBuffer = !!lens;
     renderer.setRenderTarget(sceneTarget);
     renderer.render(screen.scene, screen.camera);
     let source = sceneTarget;
     if (this.bloomPass.enabled || !this.compact) {
-      this.sanitizePass.render(renderer, lightTarget, source, dt, false);
+      // Both passes read the resolved scene, writing to the separate light target.
+      (lens || this.sanitizePass).render(renderer, lightTarget, source, dt, false);
       source = lightTarget;
     }
     // Both light effects add into the sanitized image itself.

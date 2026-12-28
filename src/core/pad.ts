@@ -12,6 +12,7 @@
  * the first connected pad and stops when the last one leaves. */
 
 import { audio } from './audio';
+import { goTo } from './nav';
 
 type Btn = { key: string; shift?: boolean };
 const MAP: Record<number, Btn> = {
@@ -135,6 +136,9 @@ function poll() {
       if (name === 'MENU') {
         // A window on top: back out of it. Otherwise the hubs: the current screen's, or the first.
         if (document.querySelector('.modal-back')) { press('Escape'); return; }
+        // The story replaces the hub row. Back takes you to the title doors.
+        if (document.body.classList.contains('voyage-mode')) { document.querySelector<HTMLButtonElement>('.voyage-menu')?.click(); return; }
+        if (document.body.classList.contains('helion-mode')) { goTo('/galaxy'); return; }
         const hub = document.querySelector<HTMLElement>('.topbar .hub.active') || document.querySelector<HTMLElement>('.topbar .hub');
         if (hub) focus(hub);
         return;
