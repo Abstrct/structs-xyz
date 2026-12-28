@@ -20,6 +20,7 @@ export async function rushTrial({read,wait,check,w,h,still,tap,b}) {
     battle.queue.map(v=>v.height),scene.dock.textContent]`);
   assert.ok(guard[0] && guard[1]==='5-4','A later death cannot erase a guard in mid-interception');
   assert.ok(guard[2]<=3 && guard[4].includes('queued'),'Show the bounded backlog');
+  assert.doesNotMatch(guard[4],/#\d+/,'Keep block numbers out of the fight');
   assert.equal(guard[3][0],await read('trial.loss'),'Keep the fatal shot ahead of interchangeable misses');
   await step(1.56);
   await check('rush-impact');

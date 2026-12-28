@@ -1,0 +1,28 @@
+/* A narrow nav across the two formations. The remaining glass stays
+ * transparent to picks, including the space between the wing and nav. */
+.voyage .hr-strip { display:flex; width:fit-content; max-width:100%; margin:0 auto 8px; align-items:center;
+  gap:4px; pointer-events:auto; padding:3px; background:#04142bef; border:1px solid #9bd8ff61; border-radius:30px }
+.voyage .hr-strip button { min-width:0; justify-content:center; padding:6px 18px; font-size:14px; line-height:1.15;
+  border-radius:21px; min-height:36px; color:#b7d4ed; font-weight:700; font-variant-numeric:tabular-nums }
+.voyage .hr-strip button:is(:hover,:focus-visible) { color:white; background:#104265 }
+.voyage .hr-strip button[aria-pressed=true] { color:#ffd9a6; background:#743c30b3; box-shadow:inset 0 0 0 1px #ffb571ae }
+.voyage .hr-strip button.hf-icon { padding:0; width:36px; flex:0 0 36px }
+.voyage .hr-command .hf-info small { letter-spacing:.08em; overflow-wrap:anywhere }
+.voyage .hr-command .hf-info h2 { font-size:clamp(20px,1.74vw,29px) }
+.voyage .hr-command .hf-info { min-width:min(24vw,260px); max-width:46ch }
+.voyage .hr-command .hf-bar { flex-wrap:wrap }
+.voyage .hr-command .hf-bar button { min-width:0 }
+.voyage[data-field=raid] .hl-pin[data-kind=visitor] { color:#ffdebb }
+.voyage[data-field=raid] .hl-pin b { font-variant-numeric:tabular-nums }
+@media(max-width:780px) {
+  .voyage .hr-strip { gap:2px; margin-bottom:5px }
+  .voyage .hr-strip button { padding:5px 10px; font-size:12px }
+  .voyage .hr-command .hf-info small { font-size:10px; letter-spacing:.045em }
+  .voyage .hr-command .hf-bar .hf-key { flex:auto }
+}
+@media(max-height:480px) {
+  .voyage .hr-strip { margin-bottom:3px; padding:1px }
+  .voyage .hr-strip button { min-height:30px; padding-block:2px }
+  .voyage[data-field=raid] .hr-command .hf-info { max-width:37ch }
+  .voyage[data-field=raid] .hl-pin { min-height:28px; padding-block:2px; font-size:11px }
+}

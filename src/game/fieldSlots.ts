@@ -15,6 +15,7 @@ export interface Pad {
   slot:number;
   command:boolean;
   unit?:OwnedStruct;
+  starting?:number;
   types:number[];
   blocked?:string;
   loss?:string;
@@ -23,6 +24,22 @@ export interface Pad {
 const refresh='Position unconfirmed. Refresh the planet and fleet.';
 const reserved='Position reserved by a pending order.';
 const occupied='Waiting for the machine at this position.';
+
+// Keep the hologram on its pad while the crew prepares the site. An
+// order reserves space but never gives us a real machine to command.
+function reservation(p:PlayerState,pad:Pad,jobs:TxJob[]):Pad {
+  if (p.account>=0) for (const j of ordersFor(p,jobs)) {
+    if (j.account!==p.account || j.signer && j.signer!==p.address) continue;
+    for (const m of j.msgs) {
+      if (!m.typeUrl.endsWith('.MsgStructBuildInitiate') || m.value.operatingAmbit!==pad.ambit ||
+          Number(m.value.slot)!==pad.slot || m.value.playerId!==p.playerId) continue;
+      const t=STRUCT_TYPES.find(t=>t.id===Number(m.value.structTypeId));
+      if (t?.category===pad.yard && (t.id===COMMAND_SHIP_ID)===pad.command && (t.possibleAmbit & AMBIT_FLAG[pad.ambit]))
+        return {...pad,blocked:reserved,starting:t.id};
+    }
+  }
+  return {...pad,blocked:reserved};
+}
 
 function occupant(p:PlayerState,pad:Pad,id:string):Pad {
   const s=validId(id,'5-') && p.structs.get(id);
@@ -77,7 +94,7 @@ export function layerPads(p:PlayerState,yard:Yard,ambit:Ambit,jobs:TxJob[]):Pad[
     if (claims.has(slot)) return {...pad,blocked:refresh};
     if (example && !open.has(pad.id)) {
       publicSites??=new Set(yardSites(p,example,[]).map(s=>s.id));
-      return {...pad,blocked:publicSites.has(pad.id)?reserved:refresh};
+      return publicSites.has(pad.id)?reservation(p,pad,jobs):{...pad,blocked:refresh};
     }
     if (!types.length) return {...pad,blocked:'No compatible blueprints remaining in this layer.'};
     return {...pad,types:types.slice()};
@@ -95,7 +112,7 @@ export function flagshipPad(p:PlayerState,ambit:Ambit,jobs:TxJob[]):Pad|undefine
   for (const s of p.structs.values()) if (!s.destroyed && s.typeId===COMMAND_SHIP_ID) return {...pad,blocked:refresh};
   if (yardSites(p,COMMAND_SHIP_ID,jobs).some(s=>s.id===pad.id)) return {...pad,types:[COMMAND_SHIP_ID]};
   const free=yardSites(p,COMMAND_SHIP_ID,[]).some(s=>s.id===pad.id);
-  return {...pad,blocked:free?reserved:refresh};
+  return free?reservation(p,pad,jobs):{...pad,blocked:refresh};
 }
 
 export function defaultLayer(p:PlayerState,yard:Yard,jobs:TxJob[]):Ambit {

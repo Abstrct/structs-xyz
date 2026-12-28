@@ -48,7 +48,9 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
 .voyage .vy-location>span { display:flex; gap:6px; align-items:center }
 .voyage .vy-location .hl-tool { min-height:33px; min-width:0; background:#0d294497; border-color:#a0ddff42; font-size:13px; gap:6px; padding:0 10px }
 .voyage .vy-location .hl-tool svg { width:15px }
-.voyage .vy-location .vy-height { color:#a1bfd8; font-weight:600 }
+/* Acknowledge the tap during the last position check without covering the action. */
+.voyage .hl-dock[aria-busy=true] :is(.hf-key.prime,.ho-review button,.hl-choice) {
+  cursor:progress; filter:saturate(.45) brightness(.82) }
 .voyage .hl-pin { max-width:144px; gap:5px; padding:0 7px }
 .voyage .hl-pin i { flex-shrink:0 }
 .voyage .hl-pin b { font-size:12px }
@@ -69,7 +71,7 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
   .voyage .hl-dock { grid-template-columns:1fr; max-height:none }
 }
 @media (max-width:720px) {
-  .voyage .vy-eye,.voyage .vy-height,.voyage .vy-location .vy-height { display:none }
+  .voyage .vy-eye { display:none }
   .voyage .vy-name strong { font-size:18px }
   .voyage .vy-name span { font-size:9px; letter-spacing:.03em }
   .voyage .hl-head { gap:7px }
@@ -113,7 +115,7 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
   .voyage .vy-head nav { margin:1px 0 0; width:calc(100% - 170px) }
   .voyage .vy-head nav button { min-height:34px; font-size:13px; padding:0 8px; flex:1 }
   .voyage .vy-location { position:absolute; right:var(--gutter); bottom:0; gap:5px; font-size:12px }
-  .voyage .vy-location .vy-height,.voyage .vy-location:has(.vy-up)>span,.voyage .hl-choice small,.voyage .hl-face { display:none }
+  .voyage .vy-location:has(.vy-up)>span,.voyage .hl-choice small,.voyage .hl-face { display:none }
   .voyage .hl-choice { min-height:38px }
   .voyage .hl-dock { grid-template-columns:1.25fr 1fr; gap:2vw }
   .voyage .hl-head,.voyage .hl-head .hl-meters { gap:8px }

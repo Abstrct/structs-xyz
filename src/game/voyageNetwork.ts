@@ -106,7 +106,7 @@ function report(e: PulseEvent, guildName: string): VoyageSignal {
     'Check the latest positions before making a plan.';
   return { ...who, id:'crew:'+e.id, title:e.title, planetId, urgent:false,
     line:[subject, message].filter(Boolean).join(' · '), at:e.at, path, label,
-    source:e.height ? 'Guild Watch · Block '+e.height : 'Guild Watch' };
+    source:'Guild Watch' };
 }
 
 function dispatch(s: Signal): VoyageSignal {
@@ -124,7 +124,7 @@ function encounters(p: PlayerState, tx: LiveTx) {
   const rows: VoyageSignal[] = [];
   if (!Number.isSafeInteger(tx.height) || tx.height <= 0 || !/^[\da-f]{64}$/i.test(tx.hash)) return rows;
   const hash=tx.hash.toUpperCase(),height=tx.height;
-  const source = 'Receipt · Block '+height, at = tx.time;
+  const source = 'Encounter', at = tx.time;
   let index = 0;
   for (const {type,data} of tx.events) {
     if (type === 'EventAttack') {
@@ -221,7 +221,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
       line:replay?'This pilot fired in a recorded exchange. Review the original targets.' :
         row.kind === 'raid' ? 'Raid activity at '+planetId+'. Check the shield and the remaining fleets.' :
         'A fleet arrived at '+planetId+'. Check whether it is still there.',
-      source:(row.replay?'History':'Feed')+' · Block '+row.height,
+      source:row.replay?'History':'Live report',
       path:replay?'/combat/'+row.hash!.toUpperCase()+'/by/'+id:route(planetId!),label:replay?'Watch attack':'View planet'});
   }
 

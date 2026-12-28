@@ -395,8 +395,8 @@ async function run(base, view) {
       await tap('hw-recall');
       await wait("!!$('.confirm-back .ghost:focus')");
       const text = await read("$('.confirm-back').innerText");
-      assert.match(text, /9-123/);
-      assert.match(text, /2-44/);
+      assert.match(text, /give up its place in this raid/);
+      assert.doesNotMatch(text, /approval|\d+-\d+/i);
     };
     await review();
     await frame('review');

@@ -15,6 +15,7 @@ import { friendlyRoster } from './targets';
 export interface Arena extends Field {
   pilots: Map<string, RawPlayer>;
   attributes: PlanetAttributes;
+  storedOre?:string;
   lastActions: Map<string, number>;
   /** Start of the scan, so a delayed response cannot refresh old positions. */
   readAt: number;
@@ -60,6 +61,7 @@ export async function readArena(planetId:string, signal?:AbortSignal):Promise<Ar
       return;
     }
     field.pilots.set(id,p);
+    if (id===w.owner) field.storedOre=report.gridAttributes?.ore;
     const last = report.gridAttributes?.lastAction;
     if (last != null) field.lastActions.set(id,Number(last));
     return p;

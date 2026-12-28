@@ -262,7 +262,7 @@ export async function checkYard(p:PlayerState,o:YardOrder):Promise<void> {
     fresh.capacity=BigInt(g.capacity || '0');
     await refreshPower(fresh,o.kind==='build'?typeOf(o.typeId).buildDraw:o.kind==='on'?fresh.structs.get(o.id)!.type!.passiveDraw:0);
   }
-  if (yardKey(fresh,o)!==key || yardKey(p,o)!==key) throw Error('The position changed. Review the order again.');
+  if (yardKey(fresh,o)!==key || yardKey(p,o)!==key) throw Error('The position changed. Choose a new order.');
   const blocked=yardBlock(fresh,o,[]);
   if (blocked) throw Error(blocked);
 }

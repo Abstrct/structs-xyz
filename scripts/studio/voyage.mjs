@@ -81,17 +81,15 @@ async function run(site,w,h,mobile) {
     // A fresh read replaces the object even when the visible choices are unchanged.
     await patch('window.fixture.p={...p};empire.players.set(p.playerId,window.fixture.p)');
     await sleep(480);
-    await tap('step-5-14');
-    await click('.confirm-back button.ghost');
     assert.equal(await read('f.orders.length'),0);
-    await tap('step-5-14');
     await patch('window.fixture.change={progress:0}');
-    await click('.confirm-back button.solid');
+    await tap('step-5-14');
+    assert.equal(await read("!!$('.confirm-back')"),false);
     await sleep(350);
     assert.equal(await read('f.orders.length'),0,'new report blocks old decision');
     await patch('window.fixture.change={}');
     await tap('step-5-14');
-    await click('.confirm-back button.solid');
+    assert.equal(await read("!!$('.confirm-back')"),false,'Start mining issues directly');
     await wait('f.orders.length===1');
     assert.match(await read('f.orders[0].msgs[0].typeUrl'),/MsgStructActivate$/);
     assert.equal(await read('f.orders[0].msgs[0].value.structId'),'5-14');
@@ -125,6 +123,7 @@ async function run(site,w,h,mobile) {
     assert.equal(await read('f.orders.length'),1);
     await tap('Log');
     await wait("$('.hl-drawer')?.innerText.includes('Observation')");
+    assert.doesNotMatch(await read("$('.hl-drawer').innerText"),/\b(proofs?|blocks?|receipts?|transactions?)\b/i);
     await tap('Close');
     await tap('Bridge menu');
     await tap('Standing priority');

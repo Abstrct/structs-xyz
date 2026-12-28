@@ -1,6 +1,7 @@
 /** The live game reads the commander and order book. A choice is a place to
  * review an action. No choice advances the clock or changes the read model. */
 import { LCD_URL, type ProductionView } from '../chain/lcd';
+import { blocksToDuration } from '../core/util';
 import { AMBITS } from '../data/catalogue';
 import type { TxJob } from '../wallet/queue';
 import type { PlayerState } from './empire';
@@ -29,8 +30,14 @@ const grams = (n:bigint) => formatDecimal(n,6)+' g';
 const watts = (n:bigint) => formatDecimal(n,3)+' W';
 const choice = (path:string,label:string,hint:string): VoyageChoice => ({path,label,hint});
 const connection = choice('/ops/health','Check signal','View live connections');
-const queue = choice('/ops/queue','Track orders','Check status and receipts');
-const proofs = choice('/ops/proofs','Review proofs','Check work and submission');
+const queue = choice('/ops/queue','Track orders','See what’s underway');
+const work = choice('/ops/proofs','Check progress','See what’s ready to finish');
+
+// Earliest opportunity to finish, never a promise of success.
+export function workDelay(opens:string | undefined,height:number) {
+  const left=Number(opens)-height;
+  return positive(left) && positive(height)?'~'+blocksToDuration(left):'';
+}
 
 /** An unread planet is not an empty vein. A missing ship record is not a
  * destroyed ship. A commander without power can still have fleet cover. */
@@ -89,7 +96,7 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
         moving?'A planet order is pending. Wait for the home address to appear.'
           : 'No home planet is listed. A first claim gives the fleet a place to return to and the colony a vein to mine.',
         [['Commander',p.playerId],['Vault',grams(p.alpha)]],
-        mine ? [moving ? queue : choice('/command','Review landing','Open the claim screen'),connection] : [deck(),connection]);
+        mine ? [moving ? queue : choice('/command','Claim home','Settle your first planet'),connection] : [deck(),connection]);
     } else {
       add('sync','home',40,'Colony signal','Waiting for the colony',
         'The planet and fleet reports do not line up yet. Check the connection before acting.',
@@ -123,9 +130,9 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   const hull:[string,string] = ['Flagship',ship?.built && !ship.destroyed && count(ship.health) ?
     ship.health+' HP' : !ship && fleet.commandStruct ? 'Unknown' : ship?.destroyed ? 'Lost' : ship ? 'Building' : 'Absent'];
   if (pending.length) {
-    add('orders','home',moving?88:53,'Orders',moving?'Course under review':'Orders in progress',
-      'Check the receipt and the next colony report before repeating an order.',
-      [['Unsettled',String(pending.length)],['Read block',String(p.readHeight)]],[queue,map]);
+    add('orders','home',moving?88:53,'Orders',moving?'Plotting course':'Orders in progress',
+      moving?'Waiting for the fleet to report its position.':'Follow your crew’s progress in Orders.',
+      [['In progress',String(pending.length)],cargo],[queue,map]);
   }
   if (!p.online) {
     const short = load>supply ? 'Supply is short by '+watts(load-supply)+'. ' : 'Check the station share. ';
@@ -137,8 +144,8 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     const run = rigs.filter(r=>known(r) && ['held','ready','running'].includes(r.phase))
       .sort((a,b)=>(a.required-a.progress)-(b.required-b.progress))[0];
     const machine = run?.rig?.type?.defaultCosmeticName || (run?.kind==='mine' ? 'Extractor' : 'Refinery');
-    const delay = run ? machine+' at '+run.progress+'/'+run.required+'. Visitors must clear before submission. '+deadline(reset)+' to reset.'
-      : 'Visitors block daily submissions and personal depot trades. Inspect the front fleet before engaging.';
+    const delay = run ? machine+' at '+run.progress+'/'+run.required+'. Clear orbit to finish the step. '+deadline(reset)+' to reset.'
+      : 'Clear orbit to finish daily work and trade with the depot. Inspect the first fleet before engaging.';
     const actions = [map];
     if (away) actions.push(sortie);
     else if (!p.online) actions.push(trade);
@@ -152,16 +159,17 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     const at = fleet.locationId;
     const raid = p.raid?.planetId===at && p.raid.objectId===fleet.id ? p.raid : undefined;
     const active = raid?.status==='eligible' || raid?.status==='waiting';
-    const line = raid?.status==='eligible' ? 'The submission window is open. Check the raid proof before recalling the fleet.'
-      : raid?.status==='waiting' ? 'A raid clock is running. Watch for the first legal block.'
+    const wait=raid?.status==='waiting' && workDelay(raid.firstLegalHeight,p.readHeight);
+    const line = raid?.status==='eligible' ? 'The raid can finish now. Hold orbit until your fleet secures the haul.'
+      : raid?.status==='waiting' ? 'The raid clock is running. Hold orbit.'
       : raid?.status==='queued' ? 'Another fleet is ahead. Returning gives up this place in the queue.'
       : 'Check the defending flagship and the visitor queue before committing to a fight.';
     const actions = [choice('/planet/'+at,'Follow the fleet','Inspect '+at+' and its defenders')];
-    if (mine && active) actions.push(proofs);
+    if (mine && active) actions.push(work);
     actions.push(sortie);
     add('fleet','battle',active?88:77,'Away fleet',raid?.status==='queued'?'Waiting at '+at:'Fleet at '+at,
-      line+' '+hold,[hull,cargo,active && positive(Number(raid.firstLegalHeight)) ?
-        ['First block',raid.firstLegalHeight] : ['Raid',raid?.status || 'Unconfirmed']],actions,command);
+      line+' '+hold,[hull,cargo,wait ? ['Min. hold',wait] :
+        ['Raid',raid?.status==='eligible'?'Open':raid?.status==='queued'?'In line':raid?.status==='waiting'?'Holding':'Unconfirmed']],actions,command);
   } else if (!guarded) {
     const unknown = cover==='Unknown';
     const line = unknown ? 'No current hull report. Check the flagship before trusting the hold or planning a flight.'
@@ -202,7 +210,7 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
       add(id,id,priority,name,title,line,facts,actions,machine);
     if (run.phase==='ordered') offer(37,name+' order sent','Check the order before committing the machine again.',queue,station);
     else if (run.phase==='building') offer(44,name+' under construction',
-      'The building must finish before its first daily step.',station,mine?proofs:map);
+      'The building must finish before its first daily step.',station,mine?work:map);
     else if (run.phase==='missing' && unread) offer(23,'Checking the sites',
       'Waiting for a report from an occupied site. Check the colony before planning a build.',map,connection);
     else if (run.phase==='missing') {
@@ -234,22 +242,22 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
           '. Its full draw is '+watts(BigInt(draw))+'.',trade,station);
       } else offer(59,'Check the '+name.toLowerCase(),run.detail,station,trade);
     }
-    else if (run.phase==='blocked') offer(59,'Step on hold','Network report · '+run.detail+'. Review the rig before retrying.',station,map);
+    else if (run.phase==='blocked') offer(59,'Step on hold',run.detail+'. Check the rig before retrying.',station,map);
     else {
       const blocked = visitor || run.phase==='held';
       const active = run.phase==='running' || run.phase==='held';
-      const words = active ? 'This step is active.' : 'Review activation for step '+(run.progress+1)+' of '+run.required+'.';
-      const stakes = blocked ? 'Work can continue, but a visitor blocks submission.' : final ?
+      const words = active ? 'This step is active.' : 'Ready for step '+(run.progress+1)+' of '+run.required+'.';
+      const stakes = blocked ? 'Work can continue. Clear orbit to finish.' : final ?
         (mining?'Finish before reset to lift one ore into the hold.':'Finish before reset to turn one ore into 1 g of Alpha in the vault.')
         : run.progress ? 'Missing the deadline resets this run.' : 'Get the first credit before reset.';
       offer(final?84:active?50:68,final?'One step from '+output:active?name+' working':name+' ready',
-        words+' '+stakes,station,blocked?map:mine && active?proofs:deck(machine));
+        words+' '+stakes,station,blocked?map:mine && active?work:deck(machine));
     }
   }
   const building = units.find(s=>s.locationId===fleet.id && !s.built && s.materialized && s.id!==command);
   if (building) add('yard','yard',51,'Shipyard','A hull in the yard',
-    'Check the build proof before planning a sortie around this machine.',
-    [['Struct',building.id],['Fleet',fleet.id]],[deck(building.id),mine?proofs:map],building.id);
+    'Construction is underway. Give the crew time to finish before you sail.',
+    [['Ship',building.type?.defaultCosmeticName || building.id],['Layer',building.ambit]],[deck(building.id),mine?work:map],building.id);
   if (changes.length) {
     // The consequence uses the latest state. A stale refinery report must not
     // announce that submission is safe just because a fleet has left.
@@ -263,10 +271,10 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
       const site=ground(resume.kind,resume.rig!.id);
       add('arrival','home',86,'Home orbit','Orbit clear',
         machine+' at '+resume.progress+'/'+resume.required+'. '+(active?
-          'The visitor is gone. Check whether the proof can land before reset.':
+          'The visitor is gone. Finish this step before reset.':
           'The visitor is gone. Review the next step before reset.'),
         [['Reset',deadline(reset)],cargo,defence],
-        active && mine?[proofs,site,map]:[site,map],resume.rig!.id);
+        active && mine?[work,site,map]:[site,map],resume.rig!.id);
     } else if (turn?.returned && guarded)
       add('arrival','fleet',76,'Fleet','Back on station',flagship+' is home. '+hold+' Check the hulls before choosing another destination.',
         [hull,cargo,defence],[deck(command),map],command);

@@ -1,3 +1,4 @@
+import type { HelionRaid } from './helionRaid';
 import type { HelionField, FieldHost } from './helionField';
 import { defaultLayer, layerPads, type Yard } from '../game/fieldSlots';
 import type { HelionOrders, Selection, Station } from './helionOrders';
@@ -10,7 +11,7 @@ import { audio } from '../core/audio';
 import { dismissConfirms, h, portrait, toast, ui } from '../core/dom';
 import type { Engine, Screen } from '../core/engine';
 import { rigKind } from '../data/catalogue';
-import { BridgeLog, controls, currentReading, leadStory, priorities, readyStep, reviewStep, type Priority } from '../game/bridge';
+import { BridgeLog, controls, currentReading, leadStory, orderLabel, orderStatus, priorities, readyStep, reviewStep, type Priority } from '../game/bridge';
 import { formatDecimal } from '../game/economy';
 import { empire, type PlayerState, type OwnedStruct } from '../game/empire';
 import { recallFleet, recallReason } from '../game/homeworld';
@@ -31,7 +32,7 @@ const tabs = {
   now:['Now','target'], home:['Planet','planet'], fleet:['Fleet','ship'], guild:['Guild','flag'], sector:['Contacts','explore'],
 };
 type Tab = keyof typeof tabs;
-const drawers={ orders:'Orders & proofs',chart:'Scout a world', menu:'Bridge menu', log:'Ship log', scenes:'All reports', pilots:'Watch a player', goal:'Standing priority' };
+const drawers={ orders:'Orders',chart:'Scout a world', menu:'Bridge menu', log:'Ship log', scenes:'All reports', pilots:'Watch a player', goal:'Standing priority' };
 type Drawer = keyof typeof drawers;
 type Story=VoyageBeat|VoyageSignal;
 type Move={label:string;hint:string;run:()=>void;key:string};
@@ -85,7 +86,7 @@ export class VoyageScreen implements Screen {
   private head=h('div',{class:'vy-head'});
   private dock=h('section',{class:'hl-dock','aria-label':'Current report'});
   private station?:HelionOrders;
-  private field?:HelionField;
+  private field?:HelionField|HelionRaid;
   private hover='';
   private request=0;
   private latestOrder='';
@@ -127,7 +128,8 @@ export class VoyageScreen implements Screen {
   private lastDock='';
   private lastPins='';
   private lastLead='';
-  private pending=false;
+  private get pending() {return this.dock.ariaBusy==='true';}
+  private set pending(value:boolean) {this.dock.ariaBusy=value?'true':null;}
   private firing=false;
 
   enter(params:Record<string,string>) {
@@ -145,6 +147,7 @@ export class VoyageScreen implements Screen {
     const sync=()=>{this.read=true; this.dirty=true;};
     const visibility=()=>{
       if (document.hidden && this.world.battle?.active) this.skip();
+      if (document.hidden && this.field?.phase==='raid') this.field.finishExchange();
       sync();
     };
     const draw=()=>{this.dirty=true;};
@@ -275,19 +278,20 @@ export class VoyageScreen implements Screen {
       update:()=>{this.dirty=true;this.next=0;},
       lost:id=>!!this.world.battle?.fallen.has(id),
       volley:()=>{
-        // Invalidate both an open prompt and a review awaiting its scan.
-        // The next frame can arrive after a tap on the old Fire button.
+        // A volley can land between tapping Fire and the final scan.
         if (!this.firing) return;
         this.firing=false;
         this.request++;
-        dismissConfirms();
-        toast('Aim cleared by new fire. Check the targets again.','warn');
+        toast('Incoming fire · Aim again','warn');
       },
       orders:()=>this.open('orders'),chart:()=>this.open('chart'),close:this.close,vault:()=>this.vault(),
       step:(kind,id)=>this.review((p,active)=>reviewStep(p,kind,id,active)),
       recall:()=>this.review((p,active)=>recallFleet(p,active)),send:review=>this.issueOrder(review),
       inspect:s=>this.choose(s.locationType==='planet'?'home':'fleet','',s.id),
       station:this.start,fight:this.engage,
+      witnessed:hash=>{
+        if (!this.panel && !this.pending && this.p) dismissAttackBanner(this.p.playerId+':'+hash);
+      },
     };
   }
   private enterField=async(yard:Yard,id='',attack=false)=>{
@@ -309,17 +313,37 @@ export class VoyageScreen implements Screen {
   };
   private action(mode:Station) {
     const p=this.p;
+    if (!this.station && mode==='raid' && p?.fleet?.status==='away') return this.engage();
     if (!p?.planet || !p.fleet || mode==='raid' || this.station) return this.start(mode);
     if (mode==='build') return this.enterField(p.fleet.commandStruct?'planet':'fleet');
     if (mode==='defend') return this.enterField('fleet');
     return this.engage();
   }
-  private engage=()=>{
+  private engage=(id='',origin='')=>{
     const p=this.p;
+    if (p?.fleet?.status==='away') return this.deploy(id,origin);
     if (!p?.planet || !p.fleet) return this.start('battle');
     const lead=p.structs.get(p.fleet.commandStruct);
     if (lead?.built && lead.online && !lead.destroyed) return this.enterField('fleet',lead.id,true);
     return this.enterField('fleet');
+  };
+  private deploy=async(id:string,origin:string)=>{
+    if (!this.p || this.pending) return;
+    const req=++this.request, destination=this.p.fleet?.locationId;
+    const station=this.station, session=station?.exchange.planet;
+    try {
+      const {HelionRaid,deployed}=await import('./helionRaid');
+      if (req!==this.request || !this.active || !this.p || this.pending || this.panel ||
+          session!==station?.exchange.planet || !deployed(this.p,destination)) return;
+      this.park();
+      this.tab='fleet'; this.focus=this.selected='';
+      if (origin) this.latestOrder='';
+      this.field=new HelionRaid(this.host(),this.p,id,this.engine.reduceMotion?'':origin);
+      this.paint();
+    } catch (err) {
+      console.warn('Raid unavailable',err);
+      if (req===this.request) toast('Could not open orbit. Try Battle again.','warn');
+    }
   };
   private start=async(mode:Station,opt:Selection={})=>{
     if (!this.p || this.pending) return;
@@ -347,13 +371,13 @@ export class VoyageScreen implements Screen {
         const job=await issue(p,data,active);
         if (!job || !active()) return;
         this.latestOrder=job.id;
+        if (data.order.kind==='launch') station?.launched(job.id,p,data.order.target.planetId);
         field?.queued();
         audio.play('confirm');
-        if (!field) toast(job.label+' queued','player');
       } catch (err) {
         if (!active()) return;
         audio.play('deny',.5);
-        toast((err as Error).message || 'Review interrupted. Check the latest readings.','warn',4500);
+        toast((err as Error).message || 'Order interrupted. Try again.','warn',4500);
         station?.recheck();field?.recheck();
         void empire.refresh(p.playerId);
       } finally { if (req===this.request) this.firing=false; }
@@ -371,7 +395,7 @@ export class VoyageScreen implements Screen {
       onclick:()=>this.station?.mode===s?this.returnToBridge():this.action(s)},glyph(i),label);
     keepFocus(this.belt,()=>this.belt.replaceChildren(button('build','Build','build'),button('defend','Defend','shield'),
       button('raid','Raid','ship'),button('battle','Battle','battle'),
-      h('button',{'data-k':'play-orders',class:'vy-count','aria-label':'Orders and proofs',title:'Orders and proofs',onclick:()=>this.open('orders')},
+      h('button',{'data-k':'play-orders',class:'vy-count','aria-label':'Orders',title:'Orders',onclick:()=>this.open('orders')},
         glyph('queue'),count>0 && h('b',null,count))));
   }
   private go=(path:string)=>{
@@ -391,7 +415,7 @@ export class VoyageScreen implements Screen {
         void this.start(local?'battle':'raid',{planet:id});return;
       }
       if (route==='command') {
-        if (id==='raid') {void this.start('raid');return;}
+        if (id==='raid') {void this.action('raid');return;}
         if (id==='mine' || id==='refine') {
           const type=id==='mine'?14:15;
           const unit=[...p.structs.values()].find(s=>s.typeId===type && s.locationId===p.planetId && !s.destroyed);
@@ -400,7 +424,7 @@ export class VoyageScreen implements Screen {
           return;
         }
         if (id && pilots.test(id) && id!==this.id) this.navigate('/live/'+id);
-        else if (!p.planetId) this.issueOrder({order:{kind:'explore'},label:'Claim home',detail:'Claim a first planet for your fleet.'});
+        else if (!p.planetId) this.issueOrder({order:{kind:'explore'},label:'Claim home'});
         else if (!arg && !this.focus && !p.fleet?.commandStruct) void this.start('build',{type:1});
         else void this.start('defend',{unit:arg || this.focus || p.fleet?.commandStruct,manage:true});
         return;
@@ -410,6 +434,9 @@ export class VoyageScreen implements Screen {
     this.navigate(path);
   };
   private choose(tab:Tab, selected='', focus='', overview=false) {
+    if (!overview && tab==='fleet' && !selected && !focus && this.p?.fleet?.status==='away') {
+      void this.engage(); return;
+    }
     if (!overview && (tab==='home' || tab==='fleet') && !selected && !focus && this.p?.planet && this.p.fleet) {
       void this.enterField(tab==='home'?'planet':'fleet'); return;
     }
@@ -452,8 +479,9 @@ export class VoyageScreen implements Screen {
   private pin(id:string) {
     if (this.world.battle?.active) return;
     const pin=this.world.pins.find(x=>x.id===id), p=this.p;
-    if (!pin || !p || this.pending) return;
-    if (this.field) { this.field.pick(id); return; }
+    if (!p || this.pending) return;
+    if (this.field) {this.field.pick(id);return;}
+    if (!pin) return;
     if (pin.kind==='slot') {void this.enterField('planet',id);return;}
     if (this.station) {this.station.pin(id,p);return;}
     if (id===this.focus) { this.choose(this.tab); return; }
@@ -508,10 +536,10 @@ export class VoyageScreen implements Screen {
         this.highlight('');
         // A shot can arrive or finish between press and release. Never
         // interpret a tap against controls that appeared under the finger.
-        const beat=this.world.battle?.active, request=this.request, hidden=this.hud.hidden;
+        const beat=this.world.battle?.active, serial=this.field?.serial, request=this.request, hidden=this.hud.hidden;
         pointer={x:e.clientX,y:e.clientY,id:e.pointerId,drag:false,valid:()=>
           !this.panel && !this.pending && hidden===this.hud.hidden &&
-          request===this.request && beat===this.world.battle?.active};
+          request===this.request && serial===this.field?.serial && beat===this.world.battle?.active};
         layer.setPointerCapture(e.pointerId);
       },
       onpointermove:(e:PointerEvent)=>{
@@ -563,7 +591,7 @@ export class VoyageScreen implements Screen {
       this.lastLead=lead.id;
     } else {
       const lost=Date.now()-this.waited>9000 || live.state==='down';
-      b={id:'loading',priority:0,chapter:network+' · '+(this.id || 'Public worlds'),lens:'home',
+      b={id:'loading',priority:0,chapter:'Helion',lens:'home',
         title:lost?'Waiting for a signal':'Approaching orbit',
         line:lost?'No current planet or fleet report. Check the connection or choose another commander.':
           this.id?'Reading the planet, fleet and production reports for '+this.id+'.':'Looking for a public world to watch. Sign in to take command of your own.',
@@ -577,6 +605,13 @@ export class VoyageScreen implements Screen {
     const signals=lens==='guild'?this.net.crew:this.net.nearby;
     const worlds=[...new Set([('source' in b?b.planetId:''),...signals.map(s=>s.planetId),
       lens==='sector'?p?.fleet?.locationId:''].filter((x):x is string=>!!x))].slice(0,4);
+    if (p && this.field?.phase==='raid' && !this.field.here(p)) {
+      const result=this.field.result;
+      this.park();this.tab='now';
+      toast(result || 'Fleet position changed. Check the latest report.',result?'player':'warn',5500);
+      this.paint();return;
+    }
+    if (p && !this.pending && !this.panel) this.station?.follow(p);
     const operation=view && this.station?.frame(view);
     const field=view && this.field?.frame(view);
     if (battle?.active && p) {
@@ -584,7 +619,7 @@ export class VoyageScreen implements Screen {
     } else if (field && this.field) {
       this.root.dataset.field=this.field.phase;
       if (field.shot) this.world.tactics(field.shot);
-      else this.world.field(field.view);
+      else this.world.field(field.view,field.raid);
     } else if (operation && this.station) {
       this.root.dataset.operation=this.station.mode;
       this.world.tactics(operation.scene);
@@ -595,14 +630,14 @@ export class VoyageScreen implements Screen {
     }
     const connected=p && currentReading(p);
     this.world.observe(p,!!connected);
-    this.pins.hidden=!!battle?.active;
+    this.pins.hidden=!!battle?.active || !!field?.raid?.travelling || !!field?.raid?.beat;
     if (battle?.active) this.belt.hidden=true;
     else this.paintBelt(p);
     this.placePins();
     const urgent=!!lead && ('urgent' in lead?lead.urgent:lead.priority>=90);
     const status=!p?'Linking':p.account<0?'Watching':wallet.unlocked?'Command':'Locked';
     const meters=p?[String(p.ore),formatDecimal(p.alpha,6)+' g',empire.charge(p).toLocaleString('en-US')]:[];
-    const heading=JSON.stringify([!!field,operation?.title,status,connected,lens,p?.fleet?.locationId,p?.name,p?.planetId,p?.account,p?.readHeight,this.tab,meters,urgent,
+    const heading=JSON.stringify([!!field,operation?.title,status,connected,lens,p?.fleet?.locationId,p?.name,p?.planetId,p?.account,p?.planet?.Planet.name,p?.target?.Planet.name,this.tab,meters,urgent,
       this.net.crew.some(s=>!!s.at),this.net.nearby.length,this.focus,this.net.guild,!!this.changes.length]);
     if (this.lastHead!==heading) {
       this.lastHead=heading;
@@ -613,7 +648,7 @@ export class VoyageScreen implements Screen {
         h('header',{class:'hl-head'},
           tool('more','Bridge menu',()=>this.open('menu'),'voyage-menu',true),
           h('button',{class:'vy-name','data-k':'pilot',onclick:()=>this.open('pilots'),title:name+' · '+this.id},
-            h('strong',null,name),h('span',{class:connected?'':'is-stale'},status+' · '+(p && !connected?'Last read':network))),
+            h('strong',null,name),h('span',{class:connected?'':'is-stale'},status+(p && !connected?' · Last known position':''))),
           h('div',{class:'hl-meters'},p && [meter('ore',meters[0],'Ore'),meter('alpha',meters[1],'Alpha'),meter('charge',meters[2],'Charge')]),
           h('div',{class:'hl-tools'},tool('book','Log',()=>this.open('log'),this.changes.length?'vy-new':''),
             tool(p && p.account>=0?'queue':'key',p && p.account>=0?'Orders':'Sign in',
@@ -629,9 +664,8 @@ export class VoyageScreen implements Screen {
           tool('back','Bridge',this.returnToBridge,'vy-up'),h('span',null,operation.title),
           p && h('span',{class:'vy-charge'},glyph('charge',15),meters[2])):
         h('div',{class:'vy-location'},h('span',null,glyph(lens==='fleet'?'ship':lens==='guild'?'flag':'planet',16),
-          lens==='fleet'?p?.fleetId+'  /  '+(p?.fleet?.locationId || '—'):lens==='guild'?this.net.guild || 'Guild':
-            lens==='sector'?'Linked orbits':p?.planetId || 'Orbit'),
-          p && h('span',{class:'vy-height',title:'Last player reading'},'#'+p.readHeight.toLocaleString('en-US')),
+          lens==='fleet'?p?.fleet?.status==='away'?'Fleet · '+(p.target?.Planet.name || p.fleet.locationId):'Home fleet':lens==='guild'?this.net.guild || 'Guild':
+            lens==='sector'?'Linked orbits':p?.planet?.Planet.name || p?.planetId || 'Orbit'),
           this.focus && tool('back','Overview',()=>this.choose(this.tab),'vy-up'),
           p && tool('grid','Reports',()=>this.open('scenes'),'vy-list'))));
     }
@@ -657,7 +691,7 @@ export class VoyageScreen implements Screen {
     if (field && p && this.field) {
       const job=this.latestOrder && p.account>=0?txq.jobs.find(j=>j.id===this.latestOrder && j.playerId===p.playerId && j.account===p.account):undefined;
       const alert=!connected?'Last reading · Refresh':field.note ||
-        (job && Date.now()-job.updatedAt<12000?job.label+' · '+(job.unknown?'Unknown':job.status):'');
+        (job && !(field.raid && (job.status==='success' || field.raid.beat)) && Date.now()-job.updatedAt<12000?orderLabel(p,job)+' · '+orderStatus(job):'');
       const signature=JSON.stringify([this.field.serial,this.request,field.hud.outerHTML,field.version,alert]);
       if (signature!==this.lastDock) {
         this.lastDock=signature;
@@ -671,7 +705,7 @@ export class VoyageScreen implements Screen {
     if (operation && p) {
       const job=this.latestOrder && p.account>=0?txq.jobs.find(j=>j.id===this.latestOrder && j.playerId===p.playerId && j.account===p.account):undefined;
       const notify=!connected?'Last reading · Refresh':operation.note ||
-        (job && Date.now()-job.updatedAt<20000?job.label+' · '+(job.unknown?'Unknown':job.status):
+        (job && Date.now()-job.updatedAt<20000?orderLabel(p,job)+' · '+orderStatus(job):
           urgent && this.station?.mode!=='battle'?'Now · '+lead?.title:'');
       const key=JSON.stringify([operation.title,operation.left.outerHTML,operation.right.outerHTML,notify,this.station?.version]);
       if (key!==this.lastDock) {
@@ -744,12 +778,12 @@ export class VoyageScreen implements Screen {
     const unit=p && b.structId?p.structs.get(b.structId):undefined;
     const kind=rigKind(unit?.type);
     if (p && unit && kind && readyStep(p,kind,unit.id)) {
-      add('step-'+unit.id,wallet.unlocked?'Start step':'Unlock to start',unit.id+' · '+unit.type!.activateCharge+' charge · Review',
+      add('step-'+unit.id,wallet.unlocked?(kind==='mine'?'Start mining':'Start refining'):'Unlock to start',unit.type!.defaultCosmeticName+' · ⚡ '+unit.type!.activateCharge,
         ()=>this.review((current,active)=>reviewStep(current,kind,unit.id,active)));
     }
     if (p && p.account>=0 && b.id==='departure' && p.fleet?.status==='onStation' && p.online)
       add('explore','Explore new world','Leave the current colony behind',()=>this.issueOrder({order:{kind:'explore'},
-        label:'Explore new world',detail:'Abandon '+p.planetId+' and every machine, build and production run on it. The fleet, stored ore and Alpha carry over. This cannot be undone.'}));
+        label:'Explore new world'}));
     const recall=p && controls(p) && currentReading(p) && ['fleet','orbit'].includes(b.id) && !recallReason(p,txq.jobs);
     for (const c of b.choices) {
       if (visitor && c.path==='/planet/'+p?.planetId) {
@@ -757,7 +791,7 @@ export class VoyageScreen implements Screen {
       } else if (b.id==='orbit' && c.path.startsWith('/command/1-') && p) {
         add('engage','Battle stations','Target the fleet in orbit',p.fleet?.locationId===p.planetId?this.engage:()=>this.start('battle',{planet:p.planetId}));
       } else if (recall && c.path==='/command/raid') {
-        add('recall',wallet.unlocked?'Recall fleet':'Unlock for recall','Review return to '+p.planetId,
+        add('recall',wallet.unlocked?'Recall fleet':'Unlock for recall','Give up your place in this raid',
           ()=>this.review((current,active)=>recallFleet(current,active)));
       } else jump(c.path,c.label,c.hint);
     }
@@ -777,7 +811,7 @@ export class VoyageScreen implements Screen {
     const active=()=>this.active && this.scope===scope && this.id===id;
     this.pending=true;
     try { await action(this.p,active); }
-    finally { if (active()) { this.pending=false; this.read=this.dirty=true; } }
+    finally { if (active()) { this.pending=false; this.read=this.dirty=true; this.next=0; } }
   }
   private refresh() {
     this.close();
@@ -823,10 +857,10 @@ export class VoyageScreen implements Screen {
           mode==='build'?'Blueprints':mode==='defend'?'Defense systems':'Weapon controls','Choose from a list',()=>this.start(mode),'list-'+mode)));
       aside.append(tag('Destinations'),
         route('explore','Galaxy','Inspect the wider map','/galaxy'),route('team','Guild Watch','Scout and coordinate','/watch'),
-        route('chat','Comms','Open channels','/comms'),route('queue','Orders','Queue, receipts and proofs','/ops/queue'),
+        route('chat','Comms','Open channels','/comms'),route('queue','Orders','Track work and orders','/ops/queue'),
         row('find','All screens','Find a place to go',()=>{this.close(); togglePalette(this.navigate);}),
         route('play','Helion · The Last Hour','Local story campaign','/helion'),tag('View'),
-        row('refresh','Refresh',p?'Read at block '+p.readHeight:'Read the network again',()=>this.refresh()),
+        row('refresh','Refresh',p?'Last report '+age(p.readAt):'Request a new report',()=>this.refresh()),
         row('target','Center view','Drag to orbit · Pinch or scroll to zoom · R',()=>{this.close();this.world.center();}),
         row('eye','Hide controls','Tap the scene to return · H',()=>this.hide()),
         row('gear','Settings','Sound, picture and opening screen',()=>{this.close();window.dispatchEvent(new Event('structs:settings'));}),
@@ -876,13 +910,13 @@ export class VoyageScreen implements Screen {
         battle?.replay(item);
         this.paint();
       };
-      if (exchange) aside.append(row('play','Replay over harbor','Last home exchange · Block '+exchange.height,
+      if (exchange) aside.append(row('play','Replay over harbor','Last home exchange',
         ()=>replay(),'replay-harbor'));
-      if (p.account>=0) aside.append(route('queue','Track orders','View confirmations and failures','/ops/queue'));
+      if (p.account>=0) aside.append(route('queue','Track orders','Check progress and failures','/ops/queue'));
       const losses:HTMLElement[]=[],contacts:HTMLElement[]=[];
       for (const s of this.watch?.receipts || []) {
         const clip=battle?.recording(s.id);
-        const button=clip ? row('play',clip.headline,'Replay #'+clip.height+' · '+(s.urgent?'':s.name+' · ')+s.line,()=>replay(clip),s.id) :
+        const button=clip ? row('play',clip.headline,'Replay · '+(s.urgent?'':s.name+' · ')+s.line,()=>replay(clip),s.id) :
           route('battle',s.title+' · '+s.name,s.source+' · '+s.line,s.path);
         if (clip?.loss) {
           button.classList.add('vy-loss');
@@ -893,9 +927,9 @@ export class VoyageScreen implements Screen {
       if (contacts.length) aside.append(tag('Direct encounters'),...contacts);
       if (losses.length || contacts.length) aside.append(tag('History'));
       const entries=journal.entries(p,store.feed,txq.jobs);
-      if (!entries.length) aside.append(h('p',null,'Watching for changes since block '+p.readHeight+'.'));
+      if (!entries.length) aside.append(h('p',null,'Watching for changes around your planet.'));
       for (const e of entries) {
-        const caption=[e.source,age(e.at),e.height?'#'+e.height:''].filter(Boolean).join(' · ');
+        const caption=[e.source,age(e.at)].filter(Boolean).join(' · ');
         if (e.path) aside.append(route('news',e.text,caption,e.path));
         else aside.append(h('div',{class:'hl-row'},h('span',null,e.text,h('small',null,caption))));
       }
@@ -944,7 +978,7 @@ export class VoyageScreen implements Screen {
       class:'hl-pin'+(kind==='visitor'?' is-red':''),'data-state':state,'data-kind':kind,
       'aria-label':label+' · '+value+(kind==='slot'?'':' · '+id),
       onpointerenter:()=>this.highlight(id),onpointerleave:()=>this.highlight(''),
-      onfocus:()=>this.highlight(id),onblur:()=>this.highlight(''),'data-k':'pin-'+id,title:label+' · '+value+' · '+id,onclick:()=>this.pin(id)},
+      onfocus:()=>this.highlight(id),onblur:()=>this.highlight(''),'data-k':'pin-'+id,title:label+' · '+value,onclick:()=>this.pin(id)},
       state==='open'?glyph('build',14):h('i'),h('span',null,label),h('b',null,value))}));
     keepFocus(this.pins,()=>this.pins.replaceChildren(...this.markers.map(m=>m.el)));
   }
@@ -965,7 +999,7 @@ export class VoyageScreen implements Screen {
   }
   update(dt:number) {
     if (!this.active) return;
-    this.station?.tick(); this.field?.tick();
+    this.station?.tick(); this.field?.tick(dt);
     if (Date.now()>=this.next && (this.dirty || Date.now()>this.next+4000)) this.paint();
     const beat=this.world.battle?.active;
     const landed=this.world.battle?.landed;

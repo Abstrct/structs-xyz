@@ -171,9 +171,10 @@ export function narrateJobs() {
   };
   txq.onSettled((j) => {
     if (j.status !== 'failed' && j.status !== 'success') return;
+    const action = j.source === 'pow' ? j.label.replace(/ · proof.*$/, '').replace(/ 5-\d+$/, '') : j.label;
     if (j.status === 'failed') {
       if (audible()) audio.play('deny', 0.6);
-      return receipt((j.unknown ? 'Outcome unknown · ' : 'Order failed · ') + j.label, undefined, true);
+      return receipt((j.unknown ? 'Outcome unknown · ' : 'Order failed · ') + action, undefined, true);
     }
     const ev = j.events || [];
     const get = (type: string) => ev.filter((e) => e.type === type).map((e) => {
@@ -215,9 +216,9 @@ export function narrateJobs() {
     // A finished rig comes up switched off (v0.24): its first step waits for the player.
     if (hash?.category === 'build') {
       if (audible()) audio.play('shield', 0.5);
-      const label = j.label.replace(/ · proof.*$/, '').replace(/\bBuild /, '');
+      const label = action.replace(/\bBuild /, '');
       return receipt(label + (/Ore (Extractor|Refinery)\b/.test(label) ? ' built · Switch on for today’s step' : ' built'));
     }
-    receipt((j.source === 'pow' ? 'Proof accepted · ' : 'Confirmed · ') + j.label);
+    receipt((j.source === 'pow' ? 'Finished · ' : 'Confirmed · ') + action);
   });
 }

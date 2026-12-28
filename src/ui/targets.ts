@@ -29,7 +29,7 @@ const risk = (p: PlayerState, t: Scout, friendly = friendlyRoster()) => [
   p.planet?.Planet.locationListStart ? 'A visitor is already at your base.' : '',
   t.queued && !queueFull(t) ? 'Your fleet would join behind ' + t.visitors + ' visiting fleet' + (t.visitors > 1 ? 's.' : '.') : '',
   !t.ore ? 'There is no ore to take.' : '',
-  !t.firstBlock ? 'The raid puzzle cannot open at this shield level.' : '',
+  !t.firstBlock ? 'The shield is too strong to take ore.' : '',
   friendly(t.playerId, t.guildId) ? 'This target belongs to your guild or another of your commanders.' : '',
 ].filter(Boolean).join(' ');
 
@@ -46,9 +46,9 @@ function intel(t: Scout, p: PlayerState | undefined) {
       : cov.escorts ? cov.guns + ' in range. Fire on the flagship and watch for return fire.' : 'Only your flagship can reach it. Return fire can end your raid.'
     : openShield(t) ? 'The clock can start when you reach the front. A powered flagship returning home closes it.'
       : 'Check the planet before sailing. An active flagship at home blocks the raid clock.';
-  const proof = !pow.settings.enabled ? 'Enable puzzles in Ops to finish a raid.'
-    : !pow.settings.autoSubmit ? 'Auto-submit is off. Check the puzzle in Ops.'
-      : 'Keep the game open and vault unlocked. A solved puzzle submits automatically.';
+  const hold = !pow.settings.enabled ? 'Work is paused. Resume it in Orders to finish the raid.'
+    : !pow.settings.autoSubmit ? 'Finish the raid in Orders when your crew is ready.'
+      : 'Keep the game open and your commander unlocked while the fleet takes the ore.';
   return [
     h('div', { class: 'tg-world' }, h('img', { src: '/img/sortie.webp', alt: '', draggable: false }),
       h('div', null, h('small', null, [t.planetId, store.guildTag(t.guildId)].filter(Boolean).join(' · ')),
@@ -58,7 +58,7 @@ function intel(t: Scout, p: PlayerState | undefined) {
       metric('clock', t.firstBlock ? '~' + blocksToDuration(t.firstBlock) : '—', 'Min. wait')),
     line('target', def, [step, t.hidden ? 'Hidden outside its layer.' : '', t.guards ? t.guards + ' guard links.' : '',
       t.cannons ? t.cannons + ' defence cannon' + (t.cannons > 1 ? 's.' : '.') : ''].filter(Boolean).join(' ')),
-    line('clock', t.firstBlock ? 'At least ' + t.firstBlock + ' blocks from shield drop' : 'Puzzle unavailable', proof),
+    line('clock', t.firstBlock ? 'Hold orbit after the shield drops' : 'Shield too strong', hold),
     p ? line('base', 'Home risk', risk(p, t)) : line('ore', 'What you can win', 'A successful raid takes all the ore still stored there. Your fleet returns home automatically.'),
   ];
 }
@@ -285,9 +285,8 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
       if (!valid()) return;
       const warning = risk(p, t);
       panel.inert = true;
-      const answer = await confirmBox('Deploy fleet ' + p.fleetId + '?',
-        p.name + ' (' + p.playerId + ') will sail to ' + t.name + ' (' + t.planetId + '). ' +
-        'You can take up to ' + t.ore + ' stored ore if the raid succeeds. ' + warning, 'Send fleet', 'enemy');
+      const answer = await confirmBox('Send ' + p.name + '’s fleet to ' + t.name + '?',
+        (t.ore ? 'Up to ' + t.ore + ' stored ore in reach. ' : '') + warning, 'Send fleet', 'enemy');
       if (!answer || !valid()) return;
       foot.replaceChildren(status('Rechecking both fleets…'));
       const [latest, ore] = await Promise.all([readTarget(t.planetId), checkFleet(p)]);
@@ -300,7 +299,7 @@ export function openTargets(navigate: (hash: string) => void, planetId?: string,
       }
       act.fleetMove(p, t.planetId);
       audio.play('warp');
-      toast('Fleet move queued for ' + t.planetId, 'player');
+      toast('Course set for ' + t.name, 'player');
       go(p.playerId === wallet.active?.playerId ? '/command' : '/command/' + p.playerId);
     } catch (e) {
       if (back.isConnected) issue = (e as Error).message;

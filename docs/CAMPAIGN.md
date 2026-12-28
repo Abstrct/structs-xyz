@@ -30,7 +30,7 @@ At **Homeworld → Shipyard**, choose what you want to do with the ship.
 
 | Action | What happens |
 | --- | --- |
-| **Build ship** | Pick one of twelve designs and a compatible fleet slot. Review power and charge, then queue construction. The finished ship belongs to you. You can keep it even if the depot is closed. |
+| **Build ship** | Pick one of twelve designs and a compatible fleet slot. Check power and charge, then press **Build** to start construction directly. The finished ship belongs to you. You can keep it even if the depot is closed. |
 | **Buy ship** | Check your guild’s Fleet Depot for stock. A successful purchase spends guild tokens and places a powered ship in an empty compatible slot. |
 | **Sell to guild** | Check your guild’s bids. Build for the guild or select a ship you already own. A successful sale retires that ship, adds one to depot stock and pays you guild tokens. The ship must be powered and undamaged. Check for a funded bid again before selling. |
 
@@ -38,7 +38,7 @@ Building never commits a sale or reserves a price. **All depots** lets you compa
 
 1. Enter **Trade → Fleet Depot** at `/economy/depot`. Read **Dispatch**, choose a yard and inspect a design. Check whether the depot is powered and whether anyone is trading.
 2. **Test flight** gives you two prototypes and a Command Ship against a flagship and its picket. Your prototype has a shot at the flagship. A win under manual command with the original layout earns one of twelve local stars. Return to the shipyard or play again.
-3. Select a free slot and review the build. Finish the construction puzzle. If the hull comes online automatically, take it on patrol. Otherwise activate it when the grid can carry it. The **Sea trials** milestone recognizes an online hull of the tracked design.
+3. Select a free slot and press **Build** to start construction. Keep the game open while the crew works. If the hull comes online automatically, take it on patrol. Otherwise activate it when the grid can carry it. The **Sea trials** milestone recognizes an online hull of the tracked design.
 4. Review a fresh offer. Buy an online escort, sell a hull to an open bid or import stock into a second depot with the appropriate permission. Each order shows who pays and a maximum or minimum total. Selling retires the selected hull. The current sale screen requires proof-only output from the official v0.24 `structsd` client. No sale proof is generated in this browser flow.
 5. A successful Fleet Depot transaction in the commander's queue records the block and closes **First Shipment**. A closed market can keep this last step open. The ship, patrol and simulator remain useful.
 

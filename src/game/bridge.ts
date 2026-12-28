@@ -4,10 +4,12 @@ import { inactiveStep, stepStillReady } from '../wallet/orderReview';
 import { LCD_URL } from '../chain/lcd';
 import { live } from '../chain/live';
 import type { FeedItem } from '../chain/store';
-import { confirmBox, toast } from '../core/dom';
+import { toast } from '../core/dom';
+import { cap } from '../core/util';
+import { COMMAND_SHIP_ID, typeOf } from '../data/catalogue';
 import { txq, type TxJob } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
-import { act, formatDraw } from './actions';
+import { act } from './actions';
 import { empire, type PlayerState } from './empire';
 import { ordersFor, rigRun } from './landfall';
 import { stepMatches, type VoyageBeat } from './voyage';
@@ -27,6 +29,59 @@ export function leadStory(beats: VoyageBeat[], net: VoyageNetwork, goal: Priorit
   const contact=net.nearby.find(s=>s.urgent);
   if (first.priority < 68 && contact) return contact;
   return first;
+}
+
+/** Use the same names as the playfield, even when the queue's diagnostic
+ * label contains addresses or a unit that is no longer in the colony. */
+export function orderLabel(p:PlayerState,j:TxJob) {
+  if (j.msgs?.length!==1) return j.label;
+  const {typeUrl,value:v}=j.msgs[0];
+  const name=(id:unknown)=>p.structs.get(String(id))?.type?.defaultCosmeticName;
+  const unit=name(v.structId) || 'unit';
+  const site=(a:unknown,command:boolean)=>a?' · '+cap(String(a))+(command || v.slot==null?'':' '+(Number(v.slot)+1)):'';
+  switch (typeUrl.split('.').pop()) {
+    case 'MsgStructBuildInitiate': {
+      const type=typeOf(Number(v.structTypeId));
+      return 'Build '+(type?.defaultCosmeticName || 'unit')+site(v.operatingAmbit,type?.id===COMMAND_SHIP_ID);
+    }
+    case 'MsgStructBuildComplete': return 'Finish '+(name(v.structId) || 'construction');
+    case 'MsgStructBuildCancel': return 'Cancel '+(name(v.structId) || 'construction');
+    case 'MsgStructOreMinerComplete': return 'Finish mining step';
+    case 'MsgStructOreRefineryComplete': return 'Finish refining step';
+    case 'MsgPlanetRaidComplete': return 'Finish raid';
+    case 'MsgFleetMove': return j.review?.kind==='return' || v.destinationLocationId===p.planetId?'Recall fleet':'Launch raid';
+    case 'MsgStructAttack': return 'Fire from '+(name(v.operatingStructId) || 'fleet');
+    case 'MsgStructDefenseSet': return (name(v.defenderStructId) || 'Guard')+' protects '+(name(v.protectedStructId) || 'ally');
+    case 'MsgStructDefenseClear': return 'Stand down '+(name(v.defenderStructId) || 'guard');
+    case 'MsgStructMove': return 'Move '+unit+site(v.ambit,v.structId===p.fleet?.commandStruct);
+    case 'MsgStructActivate': return j.review?.kind==='mine'?'Start mining':j.review?.kind==='refine'?'Start refining':'Power up '+unit;
+    case 'MsgStructDeactivate': return 'Power down '+unit;
+    case 'MsgStructStealthActivate': return 'Hide '+unit;
+    case 'MsgStructStealthDeactivate': return 'Reveal '+unit;
+    default: return j.label;
+  }
+}
+
+export function orderStatus(j:TxJob) {
+  if (j.unknown) return 'Outcome unknown · Check before retrying';
+  if (j.status==='success' && (j.msgs?.[0]?.typeUrl.endsWith('.MsgStructBuildInitiate') ||
+      j.review?.kind==='mine' || j.review?.kind==='refine')) return 'Started';
+  if (j.status==='waiting') {
+    const why=j.waitReason || '';
+    if (/^charging \d+\/\d+$/.test(why)) return cap(why);
+    if (/wallet/.test(why)) return 'Unlock your commander';
+    if (/unreadable/.test(why)) return 'Paused · Check device storage';
+    return 'Waiting';
+  }
+  if (j.status==='failed') {
+    const why=j.error || '';
+    if (/power/i.test(why)) return 'Failed · Check power';
+    if (/charge/i.test(why)) return 'Failed · Let charge recover';
+    if (/expired|situation changed/i.test(why)) return 'Order expired · Check the situation';
+    if (/raider/i.test(why)) return 'Failed · Clear orbit first';
+    return 'Failed · Refresh before retrying';
+  }
+  return {queued:'Queued',signing:'Sending',pending:'Sent',success:'Complete',cancelled:'Cancelled'}[j.status];
 }
 
 type Entry = { at:number; height:number; text:string; source:string; path?:string };
@@ -59,14 +114,14 @@ export class BridgeLog {
     for (const item of feed) {
       if (item.playerId!==p.playerId && !planets.includes(item.planetId) && !planets.includes(item.toPlanetId)) continue;
       const id=item.planetId || item.toPlanetId;
-      rows.push({at:item.at,height:item.height,text:item.text,source:item.replay?'Recent history':'Network event',
+      rows.push({at:item.at,height:item.height,text:item.text,source:item.replay?'Recent history':'Live report',
         path:item.kind==='attack' && /^[a-f0-9]{64}$/i.test(item.hash || '') ? '/combat/'+item.hash :
           id && /^2-[1-9]\d*$/.test(id) ? '/planet/'+id : '/intel/activity'});
     }
     if (p.account>=0) for (const job of jobs) {
       if (job.playerId!==p.playerId || job.account!==p.account || job.signer && job.signer!==p.address) continue;
-      rows.push({at:job.updatedAt,height:job.height || 0,source:job.unknown?'Order · unknown':'Order · '+job.status,
-        text:job.label+(job.hash?' · '+job.hash.slice(0,10)+'…':''),path:'/ops/queue'});
+      rows.push({at:job.updatedAt,height:job.height || 0,source:'Order · '+orderStatus(job),
+        text:orderLabel(p,job),path:'/ops/queue'});
     }
     return rows.sort((a,b)=>b.at-a.at).slice(0,64);
   }
@@ -98,28 +153,22 @@ export function readyStep(p:PlayerState, kind:Rig, id:string) {
 
 export async function reviewStep(p:PlayerState, kind:Rig, id:string, active:()=>boolean) {
   const plan=readyStep(p,kind,id);
-  if (!plan || !active() || !wallet.unlocked) return;
-  const check=()=>{
-    const current=empire.commander;
-    if (!active() || document.hidden || !wallet.unlocked || !current || JSON.stringify(readyStep(current,kind,id))!==JSON.stringify(plan))
-      throw new Error('Commander, machine or window changed. Review the step again.');
-    return current;
-  };
+  if (!plan || !active() || document.hidden || !wallet.unlocked) return;
   try {
-    const yes=await confirmBox('Start '+(kind==='mine'?'mining':'refining')+' step '+(plan.progress+1)+' of '+plan.required+'?',
-      p.name+' ('+plan.player+') will activate '+id+' on '+plan.home+' for '+plan.charge+' charge and '+formatDraw(plan.draw)+
-      '. This queues a live order. Approval expires in two minutes. Keep the game open for the proof. Only an accepted submission earns credit.',
-      'Queue activation','player');
-    if (!yes || !active()) return;
-    check();
     const review={...plan,height:p.day!.height};
-    if (!await stepStillReady(review)) throw new Error('Production changed. Review the new report before retrying.');
-    const current=check();
+    const ready=await stepStillReady(review);
+    const current=empire.commander;
+    if (!active() || document.hidden || !wallet.unlocked) return;
+    if (!ready || !current || JSON.stringify(readyStep(current,kind,id))!==JSON.stringify(plan)) {
+      toast('Production changed. Check the machine before trying again.','warn');
+      void empire.refresh(plan.player);
+      return;
+    }
     act.activate(current,current.structs.get(id)!,'you',review);
-    toast('Activation queued. Follow the order in the log.','player');
-  } catch (err) {
+    toast((kind==='mine'?'Mining':'Refining')+' · Starting step '+(plan.progress+1)+' of '+plan.required,'player');
+  } catch {
     if (active()) {
-      toast((err as Error).message || 'Could not verify the machine. Try again.','warn');
+      toast('Couldn’t start the machine. Check Orders and try again.','warn');
       void empire.refresh(plan.player);
     }
   }

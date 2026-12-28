@@ -218,7 +218,7 @@ export function raidAssessment(p: PlayerState | null, t: Scout, moving: boolean,
   if (friendly) hold.push('Friendly planet. Check with your crew.');
   if (queueFull(t) && !here) hold.push('All visitor slots are occupied. Wait for a departure.');
   if (!t.ore) hold.push('No ore to take.');
-  if (!t.firstBlock) hold.push('The raid puzzle cannot open at this shield level.');
+  if (!t.firstBlock) hold.push('The shield is too strong to take ore.');
   if (visitors) hold.push('Visitors at home. Check your defenses.');
   if (p?.ore) hold.push(p.ore + ' ore exposed at home · ' + t.ore + ' at target. Refine before sailing.');
   if (confirmed && p.online && t.defence === 'armed' && !weapons.escorts.length) hold.push(weapons.guns.length ?

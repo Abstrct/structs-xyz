@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { TxResponse } from '../src/chain/combat';
+import type { RawPlayer, StructFull } from '../src/chain/lcd';
 import { txEvents, type LiveTx } from '../src/chain/live';
+import type { Arena } from '../src/game/bridgeFight';
 import type { OwnedStruct, PlayerState } from '../src/game/empire';
-import { harborBeats } from '../src/game/harborBattle';
+import { harborBeats, raidBeats } from '../src/game/harborBattle';
 
 // Real receipt. A cruiser fires at a bomber. A one-HP interceptor takes
 // the hit, two defenders counter and the untouched bomber fires back.
@@ -115,3 +117,68 @@ assert.equal(read(shot)[0].damage,2,'the receipt can name home explicitly even b
 assert.deepEqual(harborBeats(p,packet({...a,attackerPlayerId:'1-61'})),[]);
 assert.deepEqual(harborBeats({...p,planetId:'2-400'},packet(a)),[]);
 console.log('Harbor battle passed real interception, return fire, bursts, losses, planet defense and orbit isolation.');
+
+// Watch the very same interception from the cruiser's deck. The enemy
+// orbit, including the guard that was lost, was scanned before the shot.
+const raider=player('1-2136','9-2136');
+const orbit='2-51', defender='1-61', stationed='9-61';
+const fleet={...raider.fleet!,locationId:orbit,status:'away'};
+raider.fleet=fleet;
+const arena={
+  planet:{id:orbit,owner:defender,status:'active',locationListStart:fleet.id},
+  fleets:[fleet,{...fleet,id:stationed,owner:defender,status:'onStation'}],
+  pilots:new Map([
+    [fleet.owner,{id:fleet.owner,fleetId:fleet.id,planetId:raider.planetId} as RawPlayer],
+    [defender,{id:defender,fleetId:stationed,planetId:orbit} as RawPlayer],
+  ]),
+  structs:new Map<string,StructFull>(),issue:'',attributes:{},lastActions:new Map(),readAt:Date.now(),
+} as Arena;
+function place(id:string,type:string,locationId:string,operatingAmbit:string,slot:string) {
+  arena.structs.set(id,{Struct:{id,type,locationId,operatingAmbit,slot,index:id.slice(2),creator:'',
+    owner:locationId===fleet.id?fleet.owner:defender,locationType:locationId===orbit?'planet':'fleet'}});
+}
+place('5-292354','11',fleet.id,'water','2');
+place('5-306105','6',stationed,'air','3');
+place('5-362049','7',stationed,'air','0');
+place('5-259784','11',stationed,'water','3');
+place('5-262384','8',stationed,'land','2');
+place('5-14','14',orbit,'land','0');
+const away=raidBeats(arena,raider,tx);
+assert.deepEqual(away.map(b=>[b.kind,b.from.side,b.to.side,b.damage,b.to.after]),[
+  ['counter','visitor','home',1,2],['counter','visitor','home',0,2],
+  ['shot','home','visitor',1,undefined],['counter','visitor','home',1,1],
+]);
+assert.equal(away[2].guard?.side,'visitor');
+assert.equal(away[2].guard?.destroyed,true);
+assert.equal(away[2].guard?.after,0);
+assert.equal(away[2].mount,beats[2].mount);
+assert.deepEqual(tx,copy);
+assert.deepEqual(harborBeats(raider,tx),[]);
+const aim={targetStructId:'5-14',targetHealthBefore:'3',targetHealthAfter:'1',damage:'2'};
+const raid={attackerStructId:'5-292354',attackerHealthBefore:'3',eventAttackShotDetail:[aim],
+  recoilDamageToAttacker:true,recoilDamage:'1',planetaryDefenseCannonDamageToAttacker:true,
+  planetaryDefenseCannonDamage:'3',planetaryDefenseCannonDamageDestroyedAttacker:true};
+const raidDamage=raidBeats(arena,raider,packet(raid));
+assert.deepEqual(raidDamage.map(b=>[b.kind,b.from.id,b.from.side,b.to.after,b.damage]),[
+  ['shot','5-292354','home',1,2],['recoil','5-292354','home',2,1],['cannon',orbit,'visitor',0,2],
+],'omitted identity fields come from the arena, damage only from the receipt');
+assert.equal(raidDamage[2].to.destroyed,true);
+const incoming={attackerStructId:'5-259784',attackerPlayerId:defender,
+  eventAttackShotDetail:[{...aim,targetPlayerId:fleet.owner,targetStructId:'5-292354'}]};
+const homeAttack={...incoming,eventAttackShotDetail:[{...shot,targetPlayerId:fleet.owner,targetStructLocationId:planetId}]};
+const mixed=raidBeats(arena,raider,packet(homeAttack,incoming));
+assert.deepEqual(mixed.map(b=>[b.id,b.from.side,b.to.side]),[[tx.hash+':1:0','visitor','home']]);
+assert.deepEqual(raidBeats(arena,raider,packet({...incoming,eventAttackShotDetail:[aim]})),[],'third party exchange');
+for (const change of [{attackerPlayerId:'1-42'},{attackerStructTypeId:'4'},{attackerStructLocationId:stationed},
+  {attackerStructSlot:'0'},{attackerStructOperatingAmbit:'air'},{attackerStructLocationType:'planet'}])
+  assert.deepEqual(raidBeats(arena,raider,packet({...raid,...change})),[]);
+for (const change of [{targetStructId:'5-99'},{targetPlayerId:'1-42'},{targetStructLocationId:planetId},
+  {blocked:true,blockedByStructId:'5-99'},{blocked:true,blockedByStructId:'5-362049',blockedByStructLocationId:fleet.id},
+  {eventAttackDefenderCounterDetail:[{...counter,counterByStructId:'5-259784',counterByStructTypeId:'3'}]}])
+  assert.deepEqual(raidBeats(arena,raider,packet({...raid,eventAttackShotDetail:[{...aim,...change}]})),[]);
+for (const change of [{issue:'partial'},{fleets:arena.fleets.slice(1)},{pilots:new Map()},
+  {planet:{...arena.planet,id:planetId}},{planet:{...arena.planet,status:'complete'}}])
+  assert.deepEqual(raidBeats({...arena,...change},raider,tx),[]);
+for (const change of [{status:'onStation'},{locationId:planetId},{owner:defender}])
+  assert.deepEqual(raidBeats(arena,{...raider,fleet:{...fleet,...change}},tx),[]);
+console.log('Raid battle passed interception, pilot perspective, planetary fire and simultaneous orbit isolation.');

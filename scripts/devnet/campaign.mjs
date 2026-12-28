@@ -113,14 +113,13 @@ async function industry() {
   const submit = async expected => {
     await wait(`$('[data-k="depot:review"]')?.textContent === '${expected}'`, 180000);
     await action('depot:review');
-    await click('.confirm-back .solid');
   };
-  await submit('Review build');
+  await submit('Build Tank');
   await done(9);
   // A newly built escort can be online already. Only activate a dark hull.
   const online = '[...p.structs.values()].some(s=>s.typeId === 9 && s.built && s.online)';
-  await wait(`(${online}) || $('[data-k="depot:review"]')?.textContent === 'Activate'`, 240000);
-  if (!(await read(online))) await submit('Activate');
+  await wait(`(${online}) || $('[data-k="depot:review"]')?.textContent === 'Activate Tank'`, 240000);
+  if (!(await read(online))) await submit('Activate Tank');
   await wait(online);
   await action('depot:patrol');
   await wait(`!!$('.lf') && location.pathname.endsWith('/command/raid')`);

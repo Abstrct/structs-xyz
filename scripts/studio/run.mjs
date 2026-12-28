@@ -58,7 +58,12 @@ async function bundle() {
     const visit = (id) => {
       if (seen.has(id)) return;
       seen.add(id);
-      const chunk = manifest[id];
+      // Rolldown can reuse a named shared chunk as a lazy import when
+      // multiple screens import the same controls. Count that chunk too.
+      const name = id.split('/').pop().replace(/\.ts$/, '');
+      const shared = manifest[id] ? [] : Object.values(manifest).filter(c => c.name === name);
+      const chunk = manifest[id] || (shared.length === 1 && shared[0]);
+      if (!chunk) throw Error('Cannot identify bundle for ' + id);
       paths.add(chunk.file);
       for (const css of chunk.css || []) paths.add(css);
       for (const dep of chunk.imports || []) visit(dep);
@@ -83,6 +88,8 @@ async function bundle() {
     ['live operations', routeBytes('voyage','src/screens/helionOrders.ts'), b.operationsGzKB],
     ['interactive field', routeBytes('voyage','src/screens/helionField.ts',
       'src/gfx/voyageTactics.ts','src/gfx/helionWatch.ts'), b.fieldGzKB],
+    ['raid in orbit', routeBytes('voyage','src/screens/helionRaid.ts','src/gfx/voyageTactics.ts',
+      'src/gfx/helionWatch.ts','src/gfx/harborBattle.ts'), b.raidGzKB],
     ['harbor combat', routeBytes('voyage','src/gfx/helionWatch.ts','src/gfx/harborBattle.ts'), b.fieldGzKB],
     ['training', routeBytes('battle/battle'), b.trainingGzKB], ['turn', routeBytes('battle/turn'), b.turnGzKB],
     ['sunrise route', routeBytes('sunrise'), b.sunriseGzKB], ['all', totalGz, b.totalGzKB],

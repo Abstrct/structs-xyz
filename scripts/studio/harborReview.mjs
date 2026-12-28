@@ -1,5 +1,5 @@
-/* An attack receipt can arrive while a pilot is reading a Fire dialog.
- * Keep the LCD one reading behind until the dialog has been retired. */
+/* An attack can land while Fire is checking a target. A late scan of
+ * the undamaged hull must never revive the interrupted order. */
 import {strict as assert} from 'node:assert';
 
 export async function reviewTrial({read,wait,check,w,h,still,tap,b}) {
@@ -7,19 +7,35 @@ export async function reviewTrial({read,wait,check,w,h,still,tap,b}) {
   await read("p.structs.get('5-4').health=1,f.foes.get('5-90').health=2,f.touch()");
   const paint=()=>b.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   const held=async (mode,button,attack,lost)=>{
+    await wait(`!!$('[data-k=${button}]:enabled')`);
+    assert.deepEqual(await read('scene.field?.targets ?? scene.station?.picks'),['5-90'],mode+' targets the visitor');
+    // Hold only the final check of the locked visitor. Let subsequent
+    // readings through normally while the original response is in flight.
+    await read(`(()=>{
+      const fetch=window.fetch;
+      window.fetch=async(request,init)=>{
+        const response=fetch(request,init);
+        if (scene.pending && new URL(request.url || request,location.href).pathname==='/structs/struct/5-90') {
+          window.fetch=fetch;
+          await new Promise(resolve=>{trial.resumeScan=resolve;});
+          delete trial.resumeScan;
+        }
+        return response;
+      };
+    })()`);
     await tap(button);
-    await wait("scene.pending && !!$('.confirm-back button.danger')");
-    assert.ok(await read("$('.confirm-back').textContent.includes('5-90')"),mode+' targets the visitor');
-    await read("trial.dialog=$('.confirm-back'),trial.fire('away'),trial.fire('failed')");
+    await wait("scene.pending && (!!trial.resumeScan || !!$('.confirm-back'))");
+    assert.equal(await read("!!$('.confirm-back')"),false,mode+' Fire needs no confirmation');
+    await read("trial.fire('away'),trial.fire('failed')");
     await paint();
-    assert.ok(await read("scene.pending && trial.dialog===$('.confirm-back') && !active"),
-      mode+' review survives unrelated and failed transactions');
+    assert.ok(await read("scene.pending && scene.firing && !!trial.resumeScan && !active && !$('.confirm-back')"),
+      mode+' aim survives unrelated and failed transactions');
     await check('review-'+mode);
 
     // A fresh warning is required for each interruption, even if the first
-    // toast has not timed out. Never press the live confirmation button.
-    await read(`trial.prior=$('.toast'),trial.fire('${attack}')`);
-    await wait("!scene.pending && !$('.confirm-back') && !trial.dialog.isConnected");
+    // toast has not timed out. Resume the stale read in the same frame.
+    await read(`trial.prior=$('.toast'),trial.fire('${attack}'),trial.resumeScan()`);
+    await wait("!scene.pending && !trial.resumeScan && !$('.confirm-back')");
     await wait(`(()=>{
       const el=$('.toast');
       if (!el || el===trial.prior || !/aim/i.test(el.textContent)) return false;
@@ -89,5 +105,5 @@ export async function reviewTrial({read,wait,check,w,h,still,tap,b}) {
   await held('list','review-fire','finish','5-90');
   assert.equal(await read(`!!$('[data-k=target] option[value="5-90"]')`),false,
     'The old target cannot be selected again from the stale scan');
-  console.log(w+' × '+h+' · '+(still?'reduced motion, ':'')+'field and list Fire reviews, loss, delayed berth release and replacement preview passed, no orders');
+  console.log(w+' × '+h+' · '+(still?'reduced motion, ':'')+'field and list Fire interruptions, loss, delayed berth release and replacement preview passed, no orders');
 }

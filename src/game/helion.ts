@@ -107,11 +107,11 @@ function story(s: HelionState): Scene {
   const consequence = s.day === 1 ? CONSEQUENCE : LEGACY;
   const { pilot, fit, trialLayer } = s;
   const recap: Fact[] = [['Stored', s.ore + ' ore'], ['Vault', s.alpha + ' g Alpha'], ['Greybox', s.refine + '/6']];
-  const clock: Fact = ['To reset', s.minutes + ' min'];
+  const clock: Fact = ['To dawn', s.minutes + ' min'];
   switch (s.stage) {
     case 'wake':
       return scene('I · Helion', 'home', 'The last hour', 'Astrid',
-        'Mira, look up. That fleet just shut our refinery down. Five days of work, one stamp left. Clear the sky before reset or we start over.',
+        'Mira, look up. That fleet just shut our refinery down. Five days of work, one stamp left. Clear the sky before dawn or we start over.',
         [['Spearpoint', '2/6 hull'], ['Stored', '6 ore'], clock],
         order('trace', 'Track the visitor', 'Find their flag · 3 min', d =>
           go(d, 'contact', 'scan', 'Vesper’s flagship. Six hull lights against our two.', 3)),
@@ -128,15 +128,15 @@ function story(s: HelionState): Scene {
         order('free', 'Keep Gambit free', 'Decide on the first volley · 3 min', d =>
           go(d, 'proof', 'move', 'Gambit holds off the bow. Spearpoint has no escort assigned.', 3)));
     case 'proof':
-      return scene('III · The held proof', 'rig', 'Greybox is ready', 'Mira',
-        'The proof is here. Even a guarded hold can’t get a stamp through a blockade. One ore becomes a gram of Alpha if we clear orbit in time.',
-        [['Proof', 'Held · 5/6'], ['Booked', '500 W'], clock],
-        order('auto', 'Arm the helper', '4 min · relay as soon as orbit clears', d => {
+      return scene('III · The last stamp', 'rig', 'Greybox is ready', 'Mira',
+        'The furnace is still hot. Once the last visitor leaves, we can turn one ore into a gram of Alpha. Do I set Greybox to start on its own?',
+        [['Stamps', '5/6'], ['Power', '500 W'], clock],
+        order('auto', 'Set auto-start', '4 min · spend 1 ore when orbit clears', d => {
           d.auto = true;
-          go(d, 'call', 'scan', 'One order armed. Send this Greybox proof when the sky clears.', 4);
+          go(d, 'call', 'scan', 'Greybox will start as soon as the last visitor leaves.', 4);
         }),
-        order('manual', 'Keep the key', '4 min · review and send later yourself', d =>
-          go(d, 'call', 'scan', 'Manual relay. The proof will wait for your word.', 4)));
+        order('manual', 'Keep manual control', '4 min · decide later · 2 min to start', d =>
+          go(d, 'call', 'scan', 'Greybox will wait for your signal.', 4)));
     case 'call':
       return scene('IV · North Star', 'chart', 'Their home is open', 'Astrid',
         'The visitor owns Vesper. Four ore there at last light. Ana’s ready to fly. Sol is closer, with one ore of his own to leave behind.',
@@ -202,10 +202,10 @@ function story(s: HelionState): Scene {
       const empty = !s.ore;
       const anyLeft = s.minutes && !empty;
       return scene(consequence, 'fleet', empty ? (s.day === 1 ? 'They took all six' : 'The hold is empty') : 'A second Spearpoint', 'Ana',
-        empty ? 'The raid settled before the new hull was ready. Your Alpha is still in the vault.'
+        empty ? 'They emptied the hold before the new hull was ready. Your Alpha is still in the vault.'
           : 'The new ship has a new call sign. Gambit’s old orders died with the last one.' + (s.visitor ? ' The visitor still holds Greybox.' : ' Check the sky.'),
         [['New hull', '6/6'], ['Stored', s.ore + ' ore'], ['Vault', s.alpha + ' g']],
-        order('resume', anyLeft ? 'Take command' : 'Close the watch', anyLeft ? 'Check the new guard' : 'Close the books at reset', d => {
+        order('resume', anyLeft ? 'Take command' : 'Close the watch', anyLeft ? 'Check the new guard' : 'Stand down at dawn', d => {
           if (!anyLeft) miss(d, empty ? 'The new Spearpoint came online. No ore left for Greybox.' : 'The replacement came too late for Greybox.');
           else if (!d.visitor) clearSky(d, 'Guard restored.', 'scan');
           else go(d, 'fight', 'arrival', 'Guard restored. Vesper is still in front.');
@@ -214,33 +214,33 @@ function story(s: HelionState): Scene {
     case 'relief':
       return scene(CONSEQUENCE, 'orbit', 'Another shadow', 'Sol',
         'A second fleet just moved up. It’s passing over the far pole. Greybox still sees a visitor. I can track them to the edge.',
-        [['Queue', '1 remaining'], ['Spearpoint', 'On station'], clock],
-        order('follow', 'Watch them leave', 'Hold the proof · 5 min', d => {
+        [['Visitors', '1 fleet'], ['Spearpoint', 'On station'], clock],
+        order('follow', 'Watch them leave', 'Keep Greybox hot · 5 min', d => {
           go(d, 'relief', 'scan', '', 5);
-          clearSky(d, 'Last contact jumped away. Queue empty.', 'withdraw');
+          clearSky(d, 'The last fleet jumped away.', 'withdraw');
         }),
-        order('wait', 'Let the hour go', 'Keep the ore · lose this run', d => miss(d, 'Second fleet gone after reset. No credit.')));
+        order('wait', 'Let the hour go', 'Keep the ore · lose this run', d => miss(d, 'The second fleet left after dawn. Greybox went cold.')));
     case 'clear':
       return scene(consequence, 'rig', 'The sky is ours', 'Mira',
-        'No visitors. Same rig, same proof. I can spend one ore to finish Greybox or leave the hold untouched for the next watch.',
-        [['Proof', '5/6 · ready'], ['Stored', s.ore + ' ore'], clock],
-        order('send', 'Submit the proof', s.minutes <= 2 ? '2 min to relay · too late for reset' : 'Manual relay · 2 min', d => {
-          if (d.minutes <= 2) miss(d, 'The relay missed reset. No ore spent.');
-          else go(d, 'pending', 'scan', 'Mira signed. Waiting for inclusion.', 2);
+        'Clear skies. Greybox needs one ore for the last stamp. Do we finish the run or save the ore for the next watch?',
+        [['Stamps', '5/6'], ['Stored', s.ore + ' ore'], clock],
+        order('send', 'Start Greybox', s.minutes <= 2 ? '2 min to start · too late for dawn' : '1 ore → 1 g Alpha · 2 min', d => {
+          if (d.minutes <= 2) miss(d, 'Dawn caught us before startup. No ore spent.');
+          else go(d, 'pending', 'scan', 'Mira gave the signal. Greybox is humming again.', 2);
         }),
         order('skip', 'Keep the ore', 'Forfeit the five-day run', d => miss(d, 'Greybox stopped at five. Every ore stayed in the hold.')));
     case 'pending':
-      return scene(consequence, 'rig', 'Waiting for a stamp', 'Sol',
-        (s.auto ? 'Your helper sent it.' : 'I see your signature.') + ' The ore is still in your hold. Let’s read the block.',
-        [['Greybox', '5/6 · sent'], ['Stored', s.ore + ' ore'], ['Vault', s.alpha + ' g']],
-        order('confirm', 'Read the block', 'Check the debit and the vault', d => {
+      return scene(consequence, 'rig', 'The sixth stamp', 'Sol',
+        (s.auto ? 'Greybox started the instant the sky cleared.' : 'I can hear Greybox from orbit.') + ' See those five amber lights? When the sixth comes on, the Alpha is safe.',
+        [['Stamps', '5/6'], ['Stored', s.ore + ' ore'], ['Vault', s.alpha + ' g']],
+        order('confirm', 'Watch Greybox', 'Follow one ore into the vault', d => {
           d.ore--;
           d.alpha++;
           d.refine = 0;
           d.auto = false;
           if (d.day === 1) d.paid = true;
           else d.lastPaid = true;
-          go(d, 'receipt', 'payout', 'Greybox credited 6/6. One ore spent. One gram vaulted. 500 W free.');
+          go(d, 'receipt', 'payout', 'Six lights. One ore spent. One gram vaulted. 500 W free.');
         }));
     case 'receipt': {
       const first = s.day === 1;
@@ -265,7 +265,7 @@ function story(s: HelionState): Scene {
           if (d.launched && d.trialLayer === 'Land') {
             go(d, 'horizon', 'scan', '', 12);
             clearSky(d, d.pilot + ' was watching. Vesper broke away with four minutes left.', 'withdraw');
-          } else miss(d, 'Vesper stayed through reset. The hull and ore survived.');
+          } else miss(d, 'Vesper stayed through dawn. The hull and ore survived.');
         }));
     case 'leave':
       return scene(LEGACY, 'departure', 'Last look at Helion', 'Mira',
@@ -298,11 +298,11 @@ function story(s: HelionState): Scene {
         [['Buried', '5 ore'], ['Brought', s.ore + ' ore'], ['Grid', '500 W free']],
         ...(s.ore > 0 ? [order('greybox', 'Build Greybox', 'Run the first step on carried ore', d => {
           d.refine = 1;
-          finish(d, 'The first stamp', 'Greybox built. First credit on Rill. The drill can wait.');
+          finish(d, 'The first stamp', 'Greybox earned its first stamp on Rill. The drill can wait.');
         })] : []),
         order('extractor', 'Build an extractor', 'Earn the first of three mining steps', d => {
           d.mine = 1;
-          finish(d, 'The drill sings again', 'First mining credit. All five ore still underground.');
+          finish(d, 'The drill sings again', 'First cut complete. All five ore still underground.');
         }));
     case 'end':
       return scene(LEGACY, 'home', s.ending, 'Mira',
@@ -436,7 +436,7 @@ function resolvePass(s: HelionState, msg: Msg | undefined, pursuit: Layer | null
     settleCrew(s, false);
     clearSky(s, event + ' Vesper turned home.', 'withdraw');
   } else if (s.minutes === 0) {
-    miss(s, 'The blockade lasted past reset. The hold stayed guarded.');
+    miss(s, 'The blockade lasted past dawn. The hold stayed guarded.');
   } else if (s.turn >= 4) settleCrew(s, true);
 }
 
@@ -444,9 +444,9 @@ function breach(s: HelionState): Scene {
   const rescue = s.day === 1 && s.launched && !s.crewReport;
   const shot = s.escortHp && s.enemyLayer === 'Space' && s.enemyHp <= 2;
   return scene(s.day === 1 ? CONSEQUENCE : LEGACY, 'fleet', 'Spearpoint is down', 'Astrid',
-    'Their raid proof can land before we finish a replacement. Lookout only returns fire for buildings. Every loose ore is exposed.',
-    [['Exposed', s.ore + ' ore'], ['Wreck clears', '5 blocks'], ['Then build', '93+ blocks']],
-    ...(shot ? [order('last-shot', 'Fire Gambit', 'Finish them before the raid settles', d => {
+    'They can empty the hold before we get a new hull in the air. Lookout only covers buildings. We need to buy the shipyard time.',
+    [['Exposed', s.ore + ' ore'], ['Rebuild', '8 min'], ['Power', '50 W']],
+    ...(shot ? [order('last-shot', 'Fire Gambit', 'Finish them before they take the ore', d => {
       d.enemyHp = 0;
       d.visitor = false;
       settleCrew(d, true);
@@ -454,7 +454,7 @@ function breach(s: HelionState): Scene {
     })] : []),
     ...(rescue ? [order('press', 'Call ' + s.pilot, 'Risk their gun to buy a rebuild', d => {
       d.crewReport = d.pilot + ' lost the ' + d.fit + ' at Vesper. Zero ore.' + (d.pilot === 'Sol' ? ' Sol lost one.' : '');
-      rebuild(d, 'Their first proof failed. New Spearpoint online before the next.', 'build');
+      rebuild(d, 'The diversion worked. Spearpoint is back over the hold.', 'build');
     })] : []),
     ...(s.buried === 0 ? [order('escape', 'Prepare to leave', 'Expel the visitor by abandoning Helion', d => go(d, 'leave', 'scan', 'One course out.'))] : []),
     order('replace', 'Rebuild alone', '50 W · risk the entire hold', d => {
@@ -463,7 +463,7 @@ function breach(s: HelionState): Scene {
       const loss = d.ore;
       d.ore = 0;
       d.visitor = false;
-      rebuild(d, 'Raid settled. Vesper took ' + loss + ' ore. Replacement online.', 'theft');
+      rebuild(d, 'Vesper took ' + loss + ' ore. The new Spearpoint came too late.', 'theft');
     }));
 }
 
@@ -489,7 +489,7 @@ function settleCrew(s: HelionState, won: boolean) {
 }
 
 function clearSky(s: HelionState, event: string, effect: Effect) {
-  if (!s.minutes) return miss(s, event + ' Reset came first.');
+  if (!s.minutes) return miss(s, event + ' Dawn came first.');
   if (s.day === 1 && s.elapsed >= 42 && s.stage !== 'relief') {
     // A separate fleet joined the queue late in the watch.
     s.visitor = true;
@@ -497,7 +497,7 @@ function clearSky(s: HelionState, event: string, effect: Effect) {
     return;
   }
   s.visitor = false;
-  go(s, s.auto ? 'pending' : 'clear', effect, event + (s.auto ? ' Helper sent the proof.' : ' Orbit clear.'));
+  go(s, s.auto ? 'pending' : 'clear', effect, event + (s.auto ? ' Greybox started on its own.' : ' Orbit clear.'));
 }
 
 function miss(s: HelionState, message: string) {

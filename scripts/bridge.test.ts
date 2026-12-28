@@ -4,7 +4,7 @@ import { lcd, type ProductionView } from '../src/chain/lcd';
 import { live } from '../src/chain/live';
 import type { FeedItem } from '../src/chain/store';
 import { typeOf } from '../src/data/catalogue';
-import { BridgeLog, controls, currentReading, leadStory, readyStep, type Priority } from '../src/game/bridge';
+import { BridgeLog, controls, currentReading, leadStory, orderLabel, orderStatus, readyStep, type Priority } from '../src/game/bridge';
 import { empire, type OwnedStruct, type PlayerState } from '../src/game/empire';
 import type { VoyageBeat } from '../src/game/voyage';
 import type { VoyageNetwork, VoyageSignal } from '../src/game/voyageNetwork';
@@ -88,17 +88,28 @@ const feed=[event(1,{playerId}),event(2,{planetId}),event(3,{toPlanetId:away,rep
 const jobs=[order({signer:'another-key'}),order({account:1}),order({playerId:'1-7'}),order({unknown:true})];
 const entries=book.entries(p,feed,jobs);
 assert.deepEqual(entries.map(e=>e.at),[50,5,4,3,2,1]);
-assert.equal(entries[0].source,'Order · unknown');
+assert.match(entries[0].source,/Outcome unknown/);
+assert.equal(entries[0].text,'Power up '+rig.type!.defaultCosmeticName,'no protocol IDs or hashes in the ship log');
 assert.equal(entries[0].path,'/ops/queue');
 assert.equal(entries[1].path,'/planet/'+planetId);
 assert.equal(entries[2].path,'/combat/'+hash);
 assert.equal(entries[3].source,'Recent history');
 assert.equal(entries[3].path,'/planet/'+away);
-assert.equal(entries[4].source,'Network event');
+assert.equal(entries[4].source,'Live report');
 assert.equal(entries[5].path,'/intel/activity');
 assert.deepEqual(book.entries({...p,account:-1},[],jobs),[],'no private orders in a spectator log');
 const long=book.entries(p,Array.from({length:90},(_,i)=>event(i,{playerId})),[]);
 assert.deepEqual([long.length,long[0].at,long.at(-1)?.at],[64,89,26]);
+const build=order({status:'success',label:'Build Ore Bunker',msgs:[{
+  typeUrl:'/structs.structs.MsgStructBuildInitiate',value:{structTypeId:18,operatingAmbit:'land',slot:1}}]});
+assert.equal(orderLabel(p,build),'Build Hardshell · Land 2');
+assert.equal(orderStatus(build),'Started','starting work does not complete it');
+const finish=order({status:'success',label:'Mine 3/3 5-14 · proof',msgs:[{
+  typeUrl:'/structs.structs.MsgStructOreMinerComplete',value:{structId:id}}]});
+assert.equal(orderLabel(p,finish),'Finish mining step');
+assert.equal(orderStatus(finish),'Complete');
+assert.equal(orderStatus(order({status:'waiting',waitReason:'charging 2/5'})),'Charging 2/5');
+assert.doesNotMatch(orderStatus(order({status:'failed',error:'Proof already tried this block'})),/proof|block/i);
 
 Object.defineProperty(wallet,'active',{value:account,configurable:true});
 empire.players.set(playerId,p);
@@ -147,6 +158,8 @@ assert.equal(ready(),undefined);
 txq.jobs=[];
 assert.ok(ready());
 const job=order({signer:account.address,review:{...ready()!,height:'100'}});
+assert.equal(orderLabel(p,job),'Start mining');
+assert.equal(orderStatus({...job,status:'success'}),'Started');
 job.msgs[0].value.creator=account.address;
 lcd.production=async()=>({window:{...p.day!,height:'101'},production:step});
 assert.ok(await matchesReview(JSON.parse(JSON.stringify(job))));

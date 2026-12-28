@@ -268,6 +268,7 @@ export class VoyageWorld {
     this.pool.set(id,m);
     this.models.add(m.root);
     m.position.set(x,y,z);
+    m.root.visible=true;
     m.root.position.copy(m.position);
     m.root.rotation.set(0,heading,0,'YXZ');
     m.root.scale.setScalar(width);
@@ -512,7 +513,9 @@ export class VoyageWorld {
       const revision = this.revision;
       const { TacticalOverlay } = await import('./voyageTactics');
       if (this.revision!==revision) return;
-      this.overlay = new TacticalOverlay(this.makeGlow);
+      // The pointer can leave a label while the same aim is loading.
+      // Both promises must update a single overlay, or one stays at (0,0,0).
+      this.overlay ??= new TacticalOverlay(this.makeGlow);
     }
     this.overlay.set(view,units);
     this.scene.add(this.overlay.root);
@@ -623,10 +626,10 @@ export class VoyageWorld {
     this.picks.set(station.lamp,id);
   }
 
-  field(view:FieldView) {
+  field(view:FieldView,raid?:VoyageField['raid']) {
     const identity='field/'+view.kind+'/'+view.planet;
-    const picture=JSON.stringify(view);
-    if (identity===this.set && picture===this.picture) return;
+    const picture=JSON.stringify([view,raid?.travelling,raid?.beat?.id]);
+    if (identity===this.set && picture===this.picture && raid===this.board.raid) return;
     const fresh=this.set!==identity;
     if (fresh) { this.center(false); this.snap=true; }
     const hover=this.board.hover;
@@ -637,13 +640,17 @@ export class VoyageWorld {
     this.powered=true;
     this.standby=this.pool;
     this.pool=new Map();
-    this.board.view=view;
+    this.board.view=view; this.board.raid=raid;
     const ground=view.kind==='planet';
     this.bay.root.visible=ground;
     this.backdrop(ground?'homeworld':view.kind==='guard'?'last-light':'observatory');
-    if (!ground && isPlanet(view.planet) && view.kind!=='guard') this.world(null,view.planet,0,10.1,1,-13.84,-11);
+    if (raid) {
+      this.board.root.add(raid.root);
+      raid.globe=this.world(null,view.planet,0,1,0,0,-11);
+      if (raid.travelling) raid.departure=this.world(null,raid.origin,1,1,0,0,-11);
+    } else if (!ground && isPlanet(view.planet) && view.kind!=='guard') this.world(null,view.planet,0,10.1,1,-13.84,-11);
     const pieces=view.lead?[view.lead,...view.pieces]:view.pieces;
-    for (const piece of pieces.slice(0,ground?4:5)) {
+    for (const piece of pieces.slice(0,ground?4:raid?6:5)) {
       const {id,typeId,side}=piece;
       if (!id || this.marks.has(id)) continue;
       const enemy=side==='target';
@@ -781,13 +788,17 @@ export class VoyageWorld {
     this.hulls.length=0;
     const ground=this.bay.root.visible && !this.tactic;
     this.powered=!ground || !same || p.online;
-    if (!same || !ground && !this.inOrbit) return;
+    if (!same || !ground && !this.inOrbit && !this.board.raid) return;
     if (!this.loading && !this.fittings) {
       this.loading=true;
       void import('./helionWatch').then(mod=>{this.fittings=mod;})
         .catch(err=>console.warn('Harbor animation unavailable',err)).finally(()=>{this.loading=false;});
     }
     for (const [id,m] of this.pool) {
+      if (this.board.raid) {
+        if (current && !m.building) this.hulls.push(m);
+        continue;
+      }
       const s=p.structs.get(id);
       if (!s || s.typeId!==m.typeId) continue;
       // Follow a surviving hull into its own fleet or site inspection.
@@ -976,6 +987,7 @@ export class VoyageWorld {
   }
   project(id:string) { return this.marks.get(id)?.point ?? absent; }
   pick(x:number,y:number) {
+    if (this.board.raid?.travelling) return;
     this.pointer.set(x/this.width*2-1,1-y/this.height*2);
     this.ray.setFromCamera(this.pointer,this.camera);
     let distance=Infinity, result:string|undefined;
@@ -984,13 +996,15 @@ export class VoyageWorld {
       const hit = this.ray.intersectObject(root,true).find(h=>h.object.visible && h.object instanceof THREE.Mesh);
       if (hit && hit.distance<distance) { result=id; distance=hit.distance; }
     }
+    // Foreground hulls and their controls always win over the planet.
+    if (!result && this.board.raid?.overPlanet(this.ray.ray)) return this.board.view?.planet;
     return result;
   }
 
   update(dt:number,still:boolean) {
     this.battle?.resetPose();
     const ground=this.bay.root.visible && !this.tactic;
-    if (this.fittings && (ground || this.inOrbit)) {
+    if (this.fittings && (ground || this.inOrbit || this.board.raid)) {
       this.patrol??=new this.fittings.HelionPatrol(this.harbor);
       this.damage??=this.fittings.damageTrail(this.harbor);
       this.weather??=new this.fittings.HelionWatch(this.harbor);
@@ -1012,7 +1026,6 @@ export class VoyageWorld {
     this.incoming = still ? 0 : Math.max(0,this.incoming-dt);
     this.radar.scale.setScalar(1+.7*Math.sin(this.incoming*Math.PI));
     if (this.flight) this.flight.getPoint(.14+(t*.18)%.72,this.pulse.position);
-    for (const globe of this.worlds) if (globe.group.parent) globe.update(still?0:dt,t);
 
     // Give the ships more separation when the controls leave a wide
     // viewport, and more vertical separation on a portrait display.
@@ -1057,10 +1070,11 @@ export class VoyageWorld {
     const actors=this.battle?.active && this.battle.actors;
     if (actors && !this.battle!.replaying)
       for (const m of this.hulls) if (!actors.includes(m)) actors.push(m);
-    this.damage?.update(actors || this.hulls,freeze?0:t);
     this.compose(dt,still);
     this.weather?.update(this.scene.background as THREE.Texture,t,warning,ground);
     this.board.update(this.camera,t,dt,still);
+    this.damage?.update(actors || this.hulls,freeze?0:t);
+    for (const globe of this.worlds) if (globe.group.parent) globe.update(still?0:dt,t);
     if (this.overlay?.root.parent) this.overlay.update(this.camera,t,dt,still);
     this.projectPins();
   }

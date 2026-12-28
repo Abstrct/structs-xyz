@@ -11,16 +11,16 @@ Choose **Play live** on Helion, open **Base → Live bridge**, or visit `/live`.
 ## What happens when someone arrives
 
 1. An extractor needs its third daily credit. Select it on the pier to see the work remaining and the reset time.
-2. A fleet reaches the front of the home queue. **Now** identifies the pilot when the owner and position agree. The flagship can still guard the ore while the visitor blocks submission.
+2. A fleet reaches the front of the home queue. **Now** identifies the pilot when the owner and position agree. The flagship can still guard the ore while the visitor prevents your crew from finishing the step.
 3. Inspect the visitor. Follow their home world, check the ships in orbit, or open the relevant guild channel. A visiting ship’s intent is unknown. If a battle starts, [watch the exchange over the harbor](HELION-FIELD.md#a-battle-over-home). A guard may take the hit. Use **Log → Replay over harbor** if you missed it.
-4. The visitor leaves. When the queue and production readings agree, **Orbit clear** leads back to the machine or the running proof. The open window and current step determine which move is possible.
+4. The visitor leaves. When the queue and production readings agree, **Orbit clear** leads back to the machine or the current step. The open window and current step determine which move is possible.
 5. **Log** keeps observations separate from network events and orders. If the hold grows, the refinery becomes a consideration. A balance change alone cannot identify a miner, thief or sender.
 
 The inspection stays open if another event arrives. Use **Now** to follow the new priority, or **Reports** to see other machines and contacts, including units outside the camera. Drag to orbit, scroll to zoom, press **R** to center, **H** to hide controls and **L** for the log. **Esc** closes the current layer. Number keys select the displayed options.
 
 ## Playing from the bridge
 
-Open **Planet** or **Fleet**, then select a glowing **+** or a unit in the scene. You can also pick a visible pad or unit directly from **Now**. Choose a layer to see its other positions. Selecting a blueprint shows a hologram at the exact site. Select a ship, choose **Defend** or **Attack**, then pick its target. A separate review comes before each order. Guests can preview choices. Only the active commander can issue orders.
+Open **Planet** or **Fleet**, then select a glowing **+** or a unit in the scene. You can also pick a visible pad or unit directly from **Now**. Choose a layer to see its other positions. Selecting a blueprint shows a hologram at the exact site. Select a ship, choose **Defend** or **Attack**, then pick its target. The named action button issues the order immediately. Check the charge and power requirements on the preview. You can back out before pressing the button. Guests can preview choices. Only the active commander can issue orders.
 
 ![A Lasersword preview on land slot one in the isolated playthrough](helion-field-build.jpg)
 
@@ -28,10 +28,10 @@ Tap empty space or press **Esc** to step back. **Now** returns to current events
 
 | Station | Decision | Follow through |
 | --- | --- | --- |
-| **Build** | Choose a planet or fleet blueprint. Compare construction draw and operating load with free power. Pick a compatible slot or the dedicated command position. | Review the placement. Follow construction in **Orders**. The unfinished machine also appears under **Defend → Systems**, where you can cancel it. |
+| **Build** | Choose a planet or fleet blueprint. Compare construction draw and operating load with free power. Pick a compatible slot or the dedicated command position. | Tap **Build**. Follow construction in **Orders**. The unfinished machine also appears under **Defend → Systems**, where you can scrap it. |
 | **Defend** | Choose a guard and the machine to protect. A guard in a different layer can counter within range but cannot intercept. Sailing can leave a planetary machine without its assigned escort. | Assign or release the guard. Use **Move** to reposition a unit and **Systems** for power, stealth and production. |
-| **Raid** | Find a target by name or ID. Scan the world to check its flagship, stored ore, shield, visitor slots, earliest proof opportunity and the risk to your own hold. | Review the destination and launch. Look for **Fleet on site**. Check the raid clock and proof, enter battle or recall. Leaving an active visit gives up your place. |
-| **Battle** | Choose a shooter and weapon. Inspect an opponent, then lock the required targets using the markers or selector. Check guards, reach, charge, recoil and stealth before firing. | Review the shot. A lock draws a sight line. A confirmed attack drives the exchange, including misses, interceptions and counters. A new scan updates the surviving hulls. |
+| **Raid** | Find a target by name or ID. Scan the world to check its flagship, stored ore, shield, visitor slots, minimum time in orbit and the risk to your own hold. | Tap **Launch raid**. [Follow the fleet](HELION-FIELD.md#lead-a-raid), pick a ship and a target, then decide whether to hold orbit for the haul or recall. Leaving an active visit gives up your place. |
+| **Battle** | Choose a shooter and weapon. Inspect an opponent, then lock the required targets using the markers or selector. Check guards, reach, charge, recoil and stealth before firing. | A lock draws a sight line. Tap **Fire** to shoot. A confirmed attack drives the exchange, including misses, interceptions and counters. A new scan updates the surviving hulls. |
 
 ![Construction preview and legal planet slots in the isolated browser playthrough](helion-build.jpg)
 
@@ -39,14 +39,16 @@ Tap empty space or press **Esc** to step back. **Now** returns to current events
 
 ![A simulated receipt confirms a shot over Nova’s home planet](helion-firing.jpg)
 
-**Orders** shows the current commander’s queue and proof tasks, including failed orders. You can cancel an unsent order, resume a paused queue, enable proof work or submit a ready proof when automatic submission is off. Resuming the queue or proof engine affects other configured accounts on this device. Each change requires confirmation. Keep the game open for local proof work.
+**Orders** shows what your crew is building, mining, refining or raiding, including time estimates and failed orders. Keep Helion open while your crew works. If automatic completion is off, press **Finish** when a task is ready. You can cancel an unsent order here.
+
+Helion asks before you scrap an unfinished build, interrupt active production, abandon a raid or leave your colony. Resuming work for all commanders on a device also asks for confirmation.
 
 ## Decisions and evidence
 
 | View | What the commander can learn | Next move |
 | --- | --- | --- |
 | Now | What changed since the last reading, what is at risk, and which deadline or order matters | Review the highest priority decision or set a standing priority in the bridge menu |
-| Planet | Ore still buried, ore in reach, cover, load, supply, daily steps, guards and visitors | Review activation, open the machine, check a proof or plan the next colony |
+| Planet | Ore still buried, ore in reach, cover, load, supply, daily steps, guards and visitors | Start a step, open the machine, check progress or plan the next colony |
 | Fleet | Flagship health, assigned guards, location, home exposure, raid position and progress | Inspect the destination, review a recall or plan a sortie |
 | Guild | Guild Watch reports, saved or forwarded campaign calls, fleet positions and the roster | Open the source, review a replay or formation, follow a member or coordinate in chat |
 | Contacts | Pilots linked to the home queue, the fleet destination or recent encounters | Inspect orbit, follow a pilot or replay a confirmed shot |
@@ -57,9 +59,9 @@ Guild membership and a fleet’s location do not establish intent, distress or o
 
 - The bridge uses the [empire reader](../src/game/empire.ts), [situation rules](../src/game/voyage.ts) and [social sources](../src/game/voyageNetwork.ts). The [scene](../src/gfx/voyage.ts) renders a selection of the actual units. Movement, damage and production changes trigger visual feedback.
 - The [standing priority](../src/game/bridge.ts) affects what comes to the front. Emergencies retain priority. No setting issues orders.
-- A ready mining or refining step can queue `MsgStructActivate`. Activation starts work. Submission and credit still depend on the proof engine and the network. A return queues `MsgFleetMove` and gives up that visit. Each requires review. The [queue checks](../src/wallet/orderReview.ts) compare the window and attempt or the fleet’s origin, flagship and home before sending a reviewed order. Approval for signing expires after two minutes. Existing signed transactions follow the network’s normal confirmation and expiry rules.
-- [Bridge orders](../src/game/bridgeOrders.ts) use the existing game actions and transaction queue. The build, defense, raid, exploration and combat controls check the commander and fresh readings at confirmation and again before broadcast. The queue checks the exact message and the selected targets. A changed target, slot or destination requires a new review. An order can still fail on the network.
-- [The yard](../src/game/bridgeYard.ts) excludes occupied and reserved slots. [The battlefield](../src/game/bridgeFight.ts) reads the home fleet and visitor queue directly. Incomplete readings block fire. The 3D field pages through groups of up to four targets. List controls also let you select targets outside the camera. A receipt can describe a unit that has already left the scene.
+- Starting a daily step queues `MsgStructActivate`. Credit follows completion. Recalling the fleet queues `MsgFleetMove` after a short warning. The [queue checks](../src/wallet/orderReview.ts) verify the step or the fleet’s origin, flagship and home before sending.
+- [Bridge orders](../src/game/bridgeOrders.ts) use the existing game actions and transaction queue. The build, defense, raid, exploration and combat controls check the commander and fresh readings when you act and again before broadcast. The queue checks the exact message and the selected targets. A changed target, slot or destination requires a fresh decision. An order can still fail on the network.
+- [The yard](../src/game/bridgeYard.ts) excludes occupied and reserved slots. [The battlefield](../src/game/bridgeFight.ts) reads the home fleet and visitor queue directly. Incomplete readings block fire. The home field pages through up to four targets. The [raid controls](../src/screens/helionRaid.ts) show three units per side. The [orbital scene](../src/gfx/raidStage.ts) uses the verified fleet and planet to keep raid receipts separate from simultaneous fire at home. List controls also let you select targets outside the camera. A receipt can describe a unit that has already left the scene.
 - The bridge handles the core colony and fleet loop, including departure from a depleted world. The galaxy, guild tools, chat and full account management remain available separately. The previous command deck still works for direct links.
 - The bridge saves a previous reading, a priority and up to 32 observations per network and pilot in this browser. If storage is unavailable, history is limited to memory. Public activity depends on available feeds. **Log** keeps up to 12 recent combat and theft reports during a visit. Tap a home battle marked **Replay** to see that attack on the waterfront. A gap between two readings can hide intermediate events. A stale or disconnected view shows the last reading and offers refresh.
 - [The Last Hour](HELION.md) remains a separate local campaign. Its clock, characters, outcomes and inventory never enter the real network.
@@ -67,3 +69,5 @@ Guild membership and a fleet’s location do not establish intent, distress or o
 ## Verification
 
 `npm test` covers priority, observations, cross-account isolation, receipts, production, placement, combat and reviewed orders. `npm run test:live-bridge` covers the bridge, `npm run test:helion-orders` plays through the four stations and `npm run test:helion-field` picks pads and ships with a mouse or touch. The browser tests run at desktop, portrait, landscape and small phone sizes in isolated Chrome with local data, captured messages, disabled proof work and blocked external traffic. Set `STUDIO_VOYAGE_SHOTS`, `STUDIO_OPERATION_SHOTS` or `STUDIO_FIELD_SHOTS` to a directory to capture screenshots.
+
+Run `npm run test:helion-raid` for [the isolated raid playthrough](../scripts/studio/helionRaid.mjs). It checks fleet arrival, real mesh picking, defense scans, interrupted shots, counterfire, delayed damage, the raid clock, loot and recall. Set `STUDIO_HELION_RAID_SHOTS` to save screenshots.

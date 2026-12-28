@@ -1,7 +1,7 @@
 /** First Shipment. The convoy story is local. The guild stock, orders, owned
  * ships, construction and proof status all come from the network. */
 import '../../styles/depot.css';
-import { h, toast, confirmBox, portrait as droid } from '../../core/dom';
+import { h, toast, portrait as droid } from '../../core/dom';
 import { audio } from '../../core/audio';
 import { store } from '../../chain/store';
 import { txq } from '../../wallet/queue';
@@ -17,7 +17,7 @@ import { AMBITS, AMBIT_NAME, typeOf, type Ambit } from '../../data/catalogue';
 import { structPortrait } from '../../gfx/hull/portrait';
 import { icon } from '../icons';
 import { openVault } from '../vault';
-import { act, actorName, blank, field, powerText, select, spendable, type EcoCtx } from './kit';
+import { act, blank, field, powerText, select, spendable, type EcoCtx } from './kit';
 import { ambitOf, checkKey, loadDepots, reviewOrder, type Depot, type Listing, type Order } from './depotData';
 
 let cache: Depot[] | undefined, readAt = 0, error = '';
@@ -150,7 +150,7 @@ export function mountDepot(ctx: EcoCtx) {
     const building = player && [...player.structs.values()].some(s => s.typeId === row.typeId && s.locationId === player.fleetId && !s.built && !s.destroyed);
     line = stage.stage === 'ship' ? (row.take ? 'Sea trials passed. Review the bid before handover.' : 'Sea trials passed. Patrol while you wait for a buyer.')
       : stage.stage === 'online' ? 'Assembly complete. Bring your escort online.'
-      : building ? 'Assembly underway. Finish the build puzzle to begin trials.'
+      : building ? 'Assembly underway. Keep the game open while the crew works.'
       : row.take ? 'Kestrel found a buyer. Build a hull and check the bid again.'
       : row.sell ? 'No bids here. Buy an escort or choose another yard.'
       : closed ? 'Markets closed. Build and power up an escort for patrol.'
@@ -228,6 +228,8 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
   const t = typeOf(row.typeId), ambit = ambitOf(t.id), me = ctx.me;
   const hulls = p ? [...p.structs.values()].filter(s => s.typeId === t.id && s.locationId === p.fleetId && !s.destroyed) : [];
   const mode = ticket.mode || (hulls.some(s => s.online) && row.take ? 'Sell' : 'Build');
+  const building = mode === 'Build' && hulls.find(s => !s.built);
+  const offline = mode === 'Build' && !building && hulls.find(s => !s.online);
   const actions = h('div', { class: 'fd-actions' });
   const tabs = h('div', { class: 'fd-modes' }, ...modes.map(name =>
     h('button', { 'data-k': 'depot:mode:' + name, 'aria-pressed': String(name === mode),
@@ -244,6 +246,7 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     h('div', { class: 'fd-ticket' }, tabs, actions));
   const offer = mode === 'Sell'
     ? row.take ? `Depot pays ${row.bid} ${d.denom} · buying ${row.take}` : 'No open bid'
+    : offline ? `Activate · ${t.activateCharge} charge · ${powerText(BigInt(t.passiveDraw))}`
     : mode === 'Build' ? `Build · ${t.buildCharge} charge · ${powerText(BigInt(t.buildDraw))}`
     : row.sell ? `Price · ${row.ask} ${d.denom} · ${row.sell} available` : 'No stock for sale';
   actions.append(h('strong', { class: 'fd-offer' }, offer));
@@ -270,7 +273,7 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
   if (!row.take && hulls.some(s => s.built && s.online)) {
     actions.append(button('Take on patrol', 'patrol', () => ctx.navigate('/command/raid')));
   }
-  if (busy.has(pid) || pending(pid)) return blocked('Order in progress. Check your queue before placing another.', 'Queue', '/ops/queue');
+  if (busy.has(pid) || pending(pid)) return blocked('Fleet order in progress.', 'Orders', '/ops/queue');
   const confirmActor = () => {
     const a = wallet.account(me.account);
     if (!wallet.unlocked || !a || a.playerId !== pid || a.address !== me.address || !empire.commands(pid) || pending(pid))
@@ -291,8 +294,8 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
         else toast(readable(e), 'warn');
       } finally {
         busy.delete(pid);
-        btn.disabled = false;
-        if (!ctx.host.isConnected || pending(pid)) ctx.repaint();
+        btn.disabled = pending(pid);
+        if (!ctx.host.isConnected || btn.disabled) ctx.repaint();
       }
     }, danger ? 'danger' : 'solid');
     actions.append(msg, btn);
@@ -330,28 +333,25 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
   if (!p || !p.fleet || p.playerId !== pid || p.fleet.id !== p.fleetId || p.fleet.owner !== pid) return blocked('Waiting for a fleet you command.');
   const commandOrder = async (activate: OwnedStruct | undefined, slot: number) => {
     await checkKey(me, 1);
-    if (!ctx.host.isConnected) throw new Error('Fleet changed. Review again.');
-    const name = activate ? 'Activate' : 'Build';
-    const cost = activate ? t.activateCharge : t.buildCharge;
-    if (!await confirmBox(name + ' ' + t.type, `As ${actorName(me.account, pid)}, ${name.toLowerCase()} ${activate?.id || t.type} in ${ambit} slot ${slot + 1} for ${cost} charge. ${activate ? 'It will draw ' + powerText(BigInt(t.passiveDraw)) + '.' : 'The build needs a puzzle to finish. A buyer is not guaranteed.'}`, name, 'player')) return;
     confirmActor();
-    const live = empire.players.get(pid);
-    if (!live || live !== p || (!activate && (!slots(p, ambit).includes(slot) || buildBlock(p, t)))) throw new Error('Fleet changed. Review again.');
+    // The permission read can outlive this design, fleet or selected slot.
+    if (document.hidden || !manifest.isConnected || empire.players.get(pid) !== p ||
+        p.fleet?.id !== p.fleetId || p.fleet.owner !== pid || (activate
+          ? p.structs.get(activate.id) !== activate || p.fleet[ambit]?.[slot] !== activate.id || powerReason(p, activate)
+          : !slots(p, ambit).includes(slot) || buildBlock(p, t))) throw new Error('Fleet changed. Check the slot and try again.');
     const actor = { ...p, account: me.account, address: me.address };
     const job = activate ? command.activate(actor, activate) : command.build(actor, t, ambit, slot);
     trackShipment(pid, d.id, t.id);
-    toast('Queued · ' + job.label, 'player');
+    toast(job.label, 'player');
     audio.play('confirm');
   };
   if (mode === 'Build') {
-    const building = hulls.find(s => !s.built);
-    if (building) return blocked(`${building.id} under construction. Keep puzzles running to finish the hull.`, 'Puzzles', '/ops/proofs');
-    const offline = hulls.find(s => !s.online);
+    if (building) return blocked(`${t.type} under construction.`, 'Check progress', '/ops/proofs');
     if (offline) {
       const reason = powerReason(p, offline);
       if (reason) return blocked(reason);
-      actions.append(say(`${offline.id} built. Activate it before selling.`));
-      submit('Activate', () => commandOrder(offline, offline.slot));
+      actions.append(say(`${AMBIT_NAME[ambit]} · Slot ${offline.slot + 1} · Ready to power up.`));
+      submit('Activate ' + t.type, () => commandOrder(offline, offline.slot));
       return manifest;
     }
     const why = buildBlock(p, t);
@@ -370,9 +370,12 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     const slot = select(ctx, key + 'slot', free.map(i => [String(i), AMBIT_NAME[ambit] + ' · ' + (i + 1)]), { label: 'Fleet slot' });
     actions.append(slot.el);
     if (mode === 'Build') {
-      actions.append(say(row.take ? 'Build in your fleet, then activate the ship. Check the bid again before selling. Prices can change.'
-        : 'Build in your fleet. You can sell later if the depot opens a bid.'));
-      submit('Review build', () => commandOrder(undefined, Number(slot.sel.value)));
+      actions.append(say('Build in your fleet. No guild tokens spent.'));
+      submit('Build ' + t.type, async () => {
+        slot.sel.disabled = true;
+        try { await commandOrder(undefined, Number(slot.sel.value)); }
+        finally { slot.sel.disabled = pending(pid); }
+      });
     } else {
       const balance = spendable(me, d.denom).vault;
       if (!me.funds) return blocked('Vault unreadable. Refresh to retry.', 'Vault', '/economy/transfers');

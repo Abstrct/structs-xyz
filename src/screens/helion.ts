@@ -33,10 +33,11 @@ const tap = (name:string, symbol:string, go:()=>void, mini = false) => button('h
 function advice(s:HelionState, who:Speaker) {
   if (who === 'Mira') {
     if (s.world === 'Rill') return s.mine ? 'Five buried. At last, room to grow again.' : 'We brought ' + s.ore + ' ore. Every gram in the vault made the crossing.';
-    if (s.auto) return 'I’m watching Greybox. I’ll relay this proof the moment the last visitor goes.';
+    if (s.stage === 'pending') return 'Greybox is humming. Keep an eye on that sixth light.';
+    if (s.auto) return 'Greybox will start on its own when the last visitor leaves.';
     if (s.paid && s.day === 1) return 'That gram is safe. We can start the next run tomorrow.';
     if (s.stolen && !s.ore) return 'We lost the hold. They couldn’t touch the vault.';
-    return s.visitor ? 'I need a clear sky for Greybox. Keep the flagship alive to protect the hold.' : 'A stamp costs one ore. I only count it when I see the receipt.';
+    return s.visitor ? 'I need a clear sky for Greybox. Keep the flagship alive to protect the hold.' : 'One ore for the last stamp. Once that gram reaches the vault, no raider can touch it.';
   }
   if (who === 'Astrid') {
     if (s.crewReport) return s.crewReport;
@@ -57,12 +58,12 @@ function inspect(s:HelionState, id:Station): Omit<HelionBeat,'choices'|'lens'> {
   switch (id) {
     case 'mine': return {chapter,title:'Lasersword',speaker:'Mira',
       line: !s.buried ? 'We cut the last vein. We can stay to refine what’s left, or take it with the fleet.' :
-        'Three mining credits lift one ore. The drill and Greybox keep separate counts. A visitor holds up both.',
+        'Three daily cuts lift one ore. The drill and Greybox keep separate counts. A visitor holds up both.',
       facts:[['Underground',s.buried+' ore'],['Mining',s.mine+'/3'],['Orbit',blocked]]};
     case 'rig': return {chapter,title:'Greybox',speaker:'Mira',
-      line:s.stage==='pending' ? 'We sent the proof. The hold and the vault change when the receipt arrives.' :
-        'Six credits turn one stored ore into a gram of Alpha. A visitor stops today’s credit, even when the ore itself is guarded.',
-      facts:[['Refining',s.refine+'/6'],['Relay',s.auto?'Armed':'Manual'],['Orbit',blocked]]};
+      line:s.stage==='pending' ? 'The furnace is roaring. When that sixth light comes on, one ore leaves the hold and a gram of Alpha goes into the vault.' :
+        'Six daily stamps turn one ore into a gram of Alpha. A visitor stops today’s stamp, even when the ore itself is guarded.',
+      facts:[['Refining',s.refine+'/6'],['Start',s.auto?'Automatic':'Manual'],['Orbit',blocked]]};
     case 'cannon': return {chapter,title:'Lookout',speaker:'Ana',
       line:'This cannon protects buildings. It can’t guard Spearpoint. Keep Gambit close when the fleet takes fire.',
       facts:[['Battery','Planetary'],['Status',s.cannon?'Online':'Offline'],['Protection','Buildings']]};
@@ -277,7 +278,7 @@ export class HelionScreen implements Screen {
       h('div',{class:'hl-meters'},
         meter('ore',s.ore+'','Ore'), meter('alpha',s.alpha+' g','Alpha'),
         s.ending ? meter('check','End','') : s.stage === 'receipt' || s.world === 'Rill' ? meter('clock','Dawn','') :
-          meter('clock',s.minutes+'m','To reset')),
+          meter('clock',s.minutes+'m','To dawn')),
       h('div',{class:'hl-tools'},
         tap('Crew','team',()=>this.open('crew')),tap('Flight log','book',()=>this.open('log')),
         tap('Hide controls (H)','eye',()=>this.toggleHUD(),true)));

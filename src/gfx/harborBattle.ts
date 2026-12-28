@@ -109,7 +109,7 @@ export class HarborBattle {
   get label() {
     const c=this.current!;
     const mount=this.active?.mount;
-    return (this.replaying?'Replay':mount || 'Home orbit')+' · #'+c.height+(c.beats.length>1?' · '+(this.index+1)+' / '+c.beats.length:'')+
+    return (this.replaying?'Replay':mount || 'Home orbit')+(c.beats.length>1?' · '+(this.index+1)+' / '+c.beats.length:'')+
       (this.queue.length?' · '+this.queue.length+' queued':'');
   }
 

@@ -26,8 +26,9 @@ function meshPoint(id) {
 }
 
 async function run(site,w,h,mobile) {
-  const b=await openBrowser({w,h,mobile,dpr:1},{siteBase:site.base,reducedMotion:mobile,init:'('+offline+')();',
-    flags:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
+  const b=await openBrowser({w,h,mobile,dpr:1},{siteBase:site.base,reducedMotion:mobile,
+    init:'('+offline+')();localStorage.setItem("structs.muted","1");',
+    flags:['--mute-audio','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
   const read=code=>b.evaluate(`(()=>{const $=s=>document.querySelector(s), f=window.fixture; return (${code})})()`);
   const wait=async code=>{
     for(let i=0;i<100;i++) {
@@ -62,7 +63,8 @@ async function run(site,w,h,mobile) {
   let sent=0;
   const check=async ()=>{
     assert.equal(await read('location.pathname'),'/live','left live play');
-    assert.equal(await read('f.orders.length'),sent,'selection or a stale review sent an order');
+    assert.equal(await read("!!$('.confirm-back')"),false,'unexpected confirmation during field play');
+    assert.equal(await read('f.orders.length'),sent,'selection or a stale command sent an order');
   };
   const frame=async id=>{
     await sleep(420);
@@ -74,14 +76,10 @@ async function run(site,w,h,mobile) {
     }).map(el=>el.dataset.k)`);
     assert.deepEqual(clipped,[],w+' '+id+' outside viewport: '+clipped.join(', '));
   };
-  const review=async kind=>{
-    await tap('commit-'+kind);
-    await wait("!!$('.confirm-back button.danger')");
-    await check();
-  };
   const verify=async (kind,name,expected)=>{
-    await review(kind);
-    await click('.confirm-back button.danger');
+    await check();
+    await tap('commit-'+kind);
+    assert.equal(await read("!!$('.confirm-back')"),false,kind+' should take one tap');
     await wait('f.orders.length>='+String(++sent));
     await check();
     const job=await read('f.orders.at(-1)');
@@ -92,6 +90,11 @@ async function run(site,w,h,mobile) {
     assert.equal(job.msgs.length,1);
     assert.equal(job.msgs[0].typeUrl,'/structs.structs.Msg'+name);
     for (const [key,value] of Object.entries(expected)) assert.deepEqual(job.msgs[0].value[key],value,key);
+    if (kind==='build') {
+      await wait(`$('[data-k="pin-2-80:land:0"]')?.title.includes('Lasersword · Starting')`);
+      assert.equal(await read("!!$('[data-k=commit-build]')"),false,'pad no longer accepts a second order');
+      await frame('starting');
+    }
     await patch('f.clear()');
     await sleep(450);
   };
@@ -120,9 +123,10 @@ async function run(site,w,h,mobile) {
       if (!optics.compact) assert.ok(optics.lens,'the selection should focus the lens');
       if (!optics.software && optics.msaa) assert.ok(optics.mirror,'the water should have a reflection map');
     }
-    await review('build');
-    await click('.confirm-back button.ghost');
+    await tap('field-back');
+    await wait("!!$('[data-k=plan-14]') && !$('[data-k=commit-build]')");
     await check();
+    await tap('plan-14');
     await verify('build','StructBuildInitiate',{playerId:'1-340',structTypeId:14,operatingAmbit:'land',slot:0});
 
     await tap('tab-fleet');
@@ -159,14 +163,13 @@ async function run(site,w,h,mobile) {
     await frame('attack');
     await verify('fire','StructAttack',{operatingStructId:'5-1',targetStructId:['5-90'],weaponSystem:'primaryWeapon'});
 
-    // The world can change while a player is thinking. A changed shot must
-    // fail review. An occupied site must never silently move a pending build.
+    // Change the remote hull without telling the HUD. The fresh scan on Fire
+    // must reject the old lock. An occupied pad must never relocate a build.
     await tap('tab-home');
     await target();
-    await review('fire');
-    await patch("f.foes.get('5-90').health--");
-    await click('.confirm-back button.danger');
-    await sleep(500);
+    await read("f.foes.get('5-90').health--");
+    await tap('commit-fire');
+    await wait("!window.__structs.screens().live.pending && !$('[data-k=commit-fire]') && !!$('[data-k=pin-5-90]')");
     await check();
     await tap('tab-home');
     await tap('pin-2-80:land:0');

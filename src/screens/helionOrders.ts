@@ -1,21 +1,22 @@
 /** Live operations are a camera mode of the bridge. Picking a hull or a
- * planet changes the preview. Only the review button can issue an order. */
+ * planet changes the preview. Only the named action button can issue an order. */
 import { live, txEvents, type LiveTx } from '../chain/live';
 import { store } from '../chain/store';
 import { audio } from '../core/audio';
 import { h, toast } from '../core/dom';
-import { formatPower } from '../core/util';
+import { blocksToDuration, formatPower } from '../core/util';
 import { AMBIT_NAME, STRUCT_TYPES, WEAPON_SYSTEMS, hasWeapon, reachLabel, rigKind, roleOf, typeOf,
   weaponField, weaponLabel, type WeaponSystem } from '../data/catalogue';
 import { formatDraw } from '../game/actions';
-import { readyStep } from '../game/bridge';
+import { currentReading, readyStep } from '../game/bridge';
 import { friendly, readArena, volleys, type Arena, type Salvo } from '../game/bridgeFight';
 import { cost, operationBlock, type Review } from '../game/bridgeOrders';
 import { moveSites, wards, yardSites, type YardOrder } from '../game/bridgeYard';
 import { empire, type OwnedStruct, type PlayerState } from '../game/empire';
+import { ordersFor, type Site } from '../game/landfall';
 import { recallReason } from '../game/homeworld';
-import type { Site } from '../game/landfall';
 import { coverage, raidAssessment, rankTargets, scout, targets, type Scout, type Sort, type Target } from '../game/targets';
+import { workDelay } from '../game/voyage';
 import type { TacticalView } from '../gfx/voyage';
 import { icon } from '../ui/icons';
 import { txq } from '../wallet/queue';
@@ -37,7 +38,7 @@ export interface OrderHost {
   close:()=>void;
   vault:()=>void;
   recall:()=>void;
-  fight:()=>void;
+  fight:(id?:string,origin?:string)=>void;
   step:(kind:'mine'|'refine',id:string)=>void;
   send:(review:Review)=>void;
 }
@@ -95,6 +96,23 @@ export class HelionOrders {
   private loading=false;
   private request?:AbortController;
   private scanAt=0;
+  private passage?:{job:string;fleet:string;origin:string;destination:string;at:number};
+  launched(job:string,p:PlayerState,destination:string) {
+    this.passage={job,fleet:p.fleetId,origin:p.fleet!.locationId,destination,at:Date.now()};
+  }
+  follow(p:PlayerState) {
+    const trip=this.passage;
+    if (!trip) return;
+    const job=txq.jobs.find(x=>x.id===trip.job);
+    if (this.mode!=='raid' || this.planet!==trip.destination || p.fleetId!==trip.fleet ||
+        ['failed','cancelled'].includes(job?.status || '') || Date.now()-trip.at>120000) {
+      this.passage=undefined;
+    } else if (flight(p)===trip.destination && p.fleet?.owner===p.playerId && p.fleet.id===trip.fleet &&
+        p.fleet.locationType==='planet' && p.readAt>=trip.at && currentReading(p)) {
+      this.passage=undefined;
+      this.host.fight(undefined,trip.origin);
+    }
+  }
   get version() { return this.arena?.readAt || this.scanAt; }
   private actor='';
   private arena?:Arena;
@@ -118,7 +136,7 @@ export class HelionOrders {
   close() {
     this.request?.abort();
     this.unsubscribe?.(); this.unsubscribe=undefined;
-    this.session++;
+    this.session++; this.passage=undefined;
     this.shots=[]; this.report=''; this.failure=''; this.loading=false; this.scanAt=0;
     this.target=this.arena=undefined;
     this.planet=this.unit=this.ward=this.site=this.enemy='';
@@ -138,7 +156,7 @@ export class HelionOrders {
     if (mode==='raid' || mode==='battle') {
       const away=flight(p);
       this.planet=opt.planet || away || (mode==='battle'?p.planetId:'');
-      this.unsubscribe=live.onTx(tx=>this.received(tx));
+      if (mode==='battle') this.unsubscribe=live.onTx(tx=>this.received(tx));
       if (this.planet) void this.scan();
       if (opt.replay) void this.replay(opt.replay);
     }
@@ -178,6 +196,9 @@ export class HelionOrders {
     const t=typeOf(this.typeId), category=t.category, planet=category==='planet';
     const family=STRUCT_TYPES.filter(c=>c.category===category);
     const choices=yardSites(p,t.id,txq.jobs);
+    // Don't arm the next free slot under a double tap on the same plan.
+    const starting=p.account>=0 && ordersFor(p,txq.jobs).some(j=>j.account===p.account && j.msgs.some(m=>m.typeUrl.endsWith('.MsgStructBuildInitiate') &&
+      Number(m.value.structTypeId)===t.id));
     const {selected,chooser}=this.pickSite(choices,t.id===1);
     const count=units(p).filter(s=>s.typeId===t.id).length;
     const free=p.capacity+p.connectionCapacity-p.load-p.structsLoad;
@@ -194,8 +215,7 @@ export class HelionOrders {
         [['To build',draw],['Online',formatDraw(t.passiveDraw)],['Free',formatPower(free)]]),
       right:pane(group(categoryBtn(14,'Planet','planet',planet),categoryBtn(3,'Fleet','ship',!planet),this.queue()),
         group(option('blueprint','Blueprint',String(t.id),family.map(c=>[String(c.id),c.defaultCosmeticName+' · '+c.type]),id=>this.plan(Number(id))),chooser),
-        order?this.review(p,{order,label:'Build '+t.defaultCosmeticName,detail:'Construct '+t.type+' at '+p.planetId+' in the '+category+' position '+available+
-          '. Uses '+draw+' during construction. Keep the game open for the build proof.'}):
+        starting?hint('Starting '+t.defaultCosmeticName+'…'):order?this.review(p,{order,label:'Build '+t.defaultCosmeticName}):
         group(hint(reason),tap('existing','Manage',()=>this.change('defend',p,{unit:units(p).find(s=>s.typeId===t.id)?.id,manage:true}),'build')))};
   }
   private defend(p:PlayerState):Frame {
@@ -219,32 +239,31 @@ export class HelionOrders {
     const choose=option('unit','Machine',unit.id,options(roster),id=>this.select(id));
     const switchTool=(tool:'guard'|'manage'|'move',text:string,symbol:string)=>tap('tool-'+tool,text,()=>{this.tool=tool;this.host.update();},symbol,this.tool===tool?'on':'');
     const tabs=group(switchTool('guard','Guard','shield'),switchTool('manage','Systems','power'),switchTool('move','Move','target'));
-    const action=(kind:Exclude<YardOrder['kind'],'defend'|'build'|'move'>,title:string,detail:string)=>
-      this.review(p,{order:{kind,id:unit.id},label:title,detail:label(unit)+' ('+unit.id+') · '+detail});
+    const action=(kind:Exclude<YardOrder['kind'],'defend'|'build'|'move'>,title:string)=>
+      this.review(p,{order:{kind,id:unit.id},label:title});
     let line=roleOf(t), choices:HTMLElement, detail:HTMLElement|undefined;
     const extra:Pair=['Guarding',guard?label(guard):hasGuard?'Assigned':'None'];
     if (moving) {
       const {selected,chooser}=this.pickSite(moveSites(p,unit.id,txq.jobs),t.id===1);
       detail=chooser;
       line=t.id===1?'Moving the flagship changes its combat layer. Check your escorts before moving.':'Reposition this unit in a compatible, unoccupied slot.';
-      choices=selected?this.review(p,{order:{kind:'move',id:unit.id,ambit:selected.ambit,slot:selected.slot},label:'Move '+label(unit),
-        detail:'Move '+unit.id+' from '+unit.ambit+' to '+position(selected,t.id===1)+'. Check guard coverage in the new position.'}):
+      choices=selected?this.review(p,{order:{kind:'move',id:unit.id,ambit:selected.ambit,slot:selected.slot},label:'Move '+label(unit)}):
         group(hint('No open move for this machine.'),tap('manage','Systems',()=>{this.tool='manage';this.host.update();},'power'));
     } else if (managing) {
       const rig=rigKind(t);
       const step=p.steps.get(unit.id);
       if (!unit.built) {
-        const clock=p.builds.get(unit.id);
-        line=clock?'Construction · '+clock.status+' · First submission block '+clock.firstLegalHeight+'.':'Construction is underway. Check the build proof in Orders.';
-        choices=group(this.queue(),action('cancel','Cancel build','This destroys the unfinished machine and loses its progress.'));
+        const wait=workDelay(p.builds.get(unit.id)?.firstLegalHeight,live.height);
+        line=wait?'Under construction · At least '+wait+' to go.':'Under construction. Follow progress in Orders.';
+        choices=group(this.queue(),action('cancel','Scrap build'));
       } else {
-        if (step) line=step.progress+'/'+step.required+' daily credits. '+(step.solvedToday?'Complete for today.':step.underRaid?'Visitors block submission.':line);
-        const on=unit.online?action('off','Switch off',rig?'Abandon the active production attempt.':
-          'Stop operation and release '+formatDraw(t.passiveDraw)+' of power.'+(unit.typeId===1?' The hold will lose fleet cover.':'')):
-          !rig?action('on','Switch on','Use '+formatDraw(t.passiveDraw)+' of grid power.'):
-          readyStep(this.host.reading(),rig,unit.id)?tap('start-step','Start step',()=>this.host.step(rig,unit.id),'power','primary'):
+        if (step) line=step.progress+'/'+step.required+' steps. '+(step.solvedToday?'Complete for today.':step.underRaid?'Clear orbit to finish.':line);
+        if (unit.typeId===1 && unit.online) line='Switching off leaves your hold without fleet cover.';
+        const on=unit.online?action('off','Switch off'):
+          !rig?action('on','Switch on'):
+          readyStep(this.host.reading(),rig,unit.id)?tap('start-step',(rig==='mine'?'Mine':'Refine')+' · ⚡ '+t.activateCharge,()=>this.host.step(rig,unit.id),'power','primary'):
           hint(step?.activationBlocker?.replaceAll('_',' ') || 'Check today’s production report.');
-        choices=group(on,t.stealthSystems && p.account>=0 && wallet.unlocked && (unit.hidden?action('unstealth','Reveal','Leave stealth.'):action('stealth','Hide','Conceal this unit from weapons in other layers.')),
+        choices=group(on,t.stealthSystems && p.account>=0 && wallet.unlocked && (unit.hidden?action('unstealth','Reveal'):action('stealth','Hide')),
           canFire(unit)?tap('weapon','Battle',()=>this.current(p,{unit:unit.id,planet:fleetUnit(unit)?flight(p)||p.planetId:p.planetId}),'battle'):this.queue());
       }
     } else {
@@ -261,9 +280,8 @@ export class HelionOrders {
         line=ward?(cover || 'Intercept attacks on '+label(ward)+' in the '+unit.ambit+' layer.')+
           (hasGuard?' Replaces the current assignment.':''):'Choose a co-located machine to protect, or build another escort.';
         detail=ward && option('ward','Protect',ward.id,options(friends),id=>{this.ward=id;this.host.update();});
-        choices=group(ward?this.review(p,{order:{kind:'defend',id:unit.id,ward:ward.id},label:'Assign guard',
-          detail:label(unit)+' ('+unit.id+') will guard '+label(ward)+' ('+ward.id+'). '+cover+(hasGuard?' This replaces its old assignment.':'')}):hint('No new ward in reach.'),
-          hasGuard && (!ward || p.account>=0 && wallet.unlocked) && action('clear','Stand down','Remove the current guard assignment.'));
+        choices=group(ward?this.review(p,{order:{kind:'defend',id:unit.id,ward:ward.id},label:'Assign guard'}):hint('No new ward in reach.'),
+          hasGuard && (!ward || p.account>=0 && wallet.unlocked) && action('clear','Stand down'));
       }
     }
     return {title:managing?'Unit systems':moving?'Reposition':'Defense detail',scene,
@@ -358,10 +376,10 @@ export class HelionOrders {
       if (session!==this.session) return;
       if (!result || result.code || !result.events) throw Error('Receipt unavailable.');
       this.received({...txEvents(result),height:result.height,hash,time:Date.now()},true);
-      if (!this.shots.length) this.report='No confirmed shots involving this commander in the receipt.';
+      if (!this.shots.length) this.report='No shots involving this commander.';
     } catch {
       if (session!==this.session) return;
-      this.report='No battle receipt available yet.';
+      this.report='No battle report yet.';
     }
     this.shotAt=Date.now();
     this.host.update();
@@ -415,29 +433,28 @@ export class HelionOrders {
         'Choose a planet to scout. Sailing leaves the hold without fleet cover. An online enemy flagship keeps the raid clock from starting.'),
       [['Home ore',String(p.ore)],['Flagship',ship?state(ship):'Absent'],['Ships',String(units(p).filter(s=>fleetUnit(s) && s.online).length)]]),
       right:pane(chart,group(this.planet?this.retry():tap('equip','Review fleet',()=>this.change('defend',p,{unit:ship?.id,manage:true}),'ship'),
-        away?recall:this.queue()),here && tap('fight','Enter battle',this.host.fight,'battle','primary'))};
+        away?recall:this.queue()),here && tap('fight','Enter battle',()=>this.host.fight(),'battle','primary'))};
     const own=p.playerId===target.playerId || !!p.guildId && target.guildId===p.guildId;
     const analysis=raidAssessment(p,target,false,own);
     const combat=target.defence==='armed';
-    const shield=target.shield+' · '+target.cannons+' guns';
-    const report=combat?'Flagship '+target.health+' HP in '+target.layer+(target.hidden?' · Hidden':'')+' · '+target.guards+' guards. ':
+    const shield=target.shield+' · '+target.cannons+(target.cannons===1?' gun':' guns');
+    const report=combat?'Flagship '+target.health+' HP in '+target.layer+(target.hidden?' · Hidden':'')+' · '+target.guards+(target.guards===1?' guard. ':' guards. '):
       'Flagship '+target.defence+'. ';
     const guns=coverage(p,target.layer,target.hidden);
     const risk=analysis.hold.filter(v=>!v.includes('already here')).slice(0,2);
     const warning=analysis.leaving?'Leaving '+analysis.leaving+' forfeits your current visit. ':'';
     const raid=p.raid?.planetId===this.planet?p.raid:null;
-    const clock=raid?.status==='eligible'?'Proof window open.':raid?.status==='waiting'?'First legal block '+raid.firstLegalHeight+'.':
-      raid?.status==='queued'?'Another fleet is ahead.':combat?'Disable the flagship to start the raid clock.':'Check the raid proof in Orders.';
+    const hold=workDelay(raid?.firstLegalHeight,live.height);
+    const clock=raid?.status==='eligible'?'Hold orbit until the ore is secure.':raid?.status==='waiting' && hold?'Earliest breach in '+hold+'.':
+      raid?.status==='queued'?'Another fleet is ahead.':combat?'Disable the flagship to start the raid clock.':'Check raid progress in Orders.';
     const reason=here?clock:risk.join(' ') || (combat?'Prepare to fight on arrival.':'Inspect defenses before committing.');
-    const wait=target.firstBlock?'At least '+target.firstBlock+' blocks after shield drop.':'Raid proof unavailable.';
-    const action=here?tap('fight','Enter battle',this.host.fight,'battle','primary'):
-      this.review(p,{order:{kind:'launch',target},label:'Launch raid',detail:'Move '+p.fleetId+' from '+p.fleet?.locationId+' to '+
-        target.name+' ('+target.planetId+'). '+report+target.ore+' ore · '+target.visitors+'/'+target.capacity+' visitor slots occupied. '+
-        wait+' '+warning+p.ore+' ore loses fleet cover at home.'+(analysis.visitors?' A visiting fleet is at home.':'')});
+    const wait=target.firstBlock?'Earliest breach ~'+blocksToDuration(target.firstBlock)+' after shield drop.':'Shield prevents looting.';
+    const action=this.passage && !here?hint('Preparing to depart…'):here?tap('fight','Enter battle',()=>this.host.fight(),'battle','primary'):
+      this.review(p,{order:{kind:'launch',target},label:'Launch raid'});
     return {title,scene,
       left:summary(target.name+' · '+target.planetId,here?'Fleet on site':target.ore+' ore stored',report+warning+reason,
         [['Shield',shield],['Queue',target.visitors+'/'+target.capacity],['Home',p.ore+' ore']]),
-      right:pane(group(chart,this.retry()),group(hint(here?'Raid · '+(raid?.status || 'Reading'):
+      right:pane(group(chart,this.retry()),group(hint(here?'Fleet in orbit':
         (combat?guns.guns+' of '+guns.ships+' ships in range. ':'')+wait),recall || this.queue()),action)};
   }
   private toggle(id:string,limit:number) {
@@ -529,8 +546,6 @@ export class HelionOrders {
     const recoil=Number(weaponField(t,weapon,'RecoilDamage') || 0);
     const selected=this.picks.map(id=>label(asOwned(f.structs.get(id)!))+' '+id);
     const risk=(shooter.hidden?' Firing reveals your ship.':'')+(recoil?' Recoil '+recoil+'.':'');
-    const detail=shooter.id+' will use '+weaponLabel(t,weapon)+' against '+selected.join(', ')+' at '+this.planet+'. '+
-      shots+' × '+weaponField(t,weapon,'Damage')+' potential damage.'+risk+' Guards and counterattacks may change the outcome.';
     const caption=f.issue || this.failure || (!shooter.online?'Switch on your ship before firing.':blocked ||
       (this.picks.length===needed?'Locked on '+selected.join(', ')+'.':needed>1?'Select '+needed+' distinct targets.':'Tap an enemy marker to lock on.')+risk);
     const chooseTarget=target && option('target','Inspect',target.Struct.id,sorted.map(e=>[e.Struct.id,(this.picks.includes(e.Struct.id)?'✓ ':'')+
@@ -543,6 +558,6 @@ export class HelionOrders {
       right:pane(group(choose,weaponSelect),target?group(chooseTarget,lock):controls,
         !shooter.online?tap('wake','Power up',()=>this.change('defend',p,{manage:true,unit:shooter.id}),'power','primary'):
         !target?this.queue():shot?hint(shot.line):this.picks.length<needed?group(hint(this.picks.length+' / '+needed+' locked'+(selected.length?' · '+selected.join(', '):'')),this.retry()):
-        this.review(p,{order,arena:f,label:'Fire '+weaponLabel(t,weapon),detail}))};
+        this.review(p,{order,arena:f,label:'Fire '+weaponLabel(t,weapon)}))};
   }
 }

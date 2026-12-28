@@ -8,7 +8,8 @@ import {installLife} from './lifeFixture.mjs';
 import {installBattle} from './harborFixture.mjs';
 
 const check=process.argv.includes('--check');
-const html=readFileSync('dist/index.html','utf8')
+// A rebuild changes the asset hashes while the local viewer is still open.
+const html=()=>readFileSync('dist/index.html','utf8')
   .replace(/<link rel="preconnect"[^>]+>/g,'')
   .replace('<head>','<head><script src="/watch.js"></script><link rel="stylesheet" href="/watch.css">');
 const watch=readFileSync(new URL('harborPreview.js',import.meta.url),'utf8');
@@ -27,7 +28,7 @@ const server=await preview({
       const send=(mime,body)=>{res.setHeader('Content-Type',mime+'; charset=utf-8');res.end(body);};
       if (path==='/watch.js') return send('text/javascript',script);
       if (path==='/watch.css') return send('text/css',style);
-      if (path==='/' || req.headers.accept?.includes('text/html')) return send('text/html',html);
+      if (path==='/' || req.headers.accept?.includes('text/html')) return send('text/html',html());
       next();
     });
   }}],

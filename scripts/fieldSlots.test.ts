@@ -63,6 +63,17 @@ const build=(structTypeId:number,operatingAmbit:Ambit,slot:number)=>job('StructB
   assert.ok(!open.types.includes(14) && open.types.includes(15));
   assert.match(reserved.blocked!,/reserved/);
   assert.deepEqual(reserved.types,[]);
+  const bunker=build(18,'land',1);
+  bunker.account=p.account;
+  bunker.msgs[0].value.playerId=owner;
+  const pad=()=>layerPads(p,'planet','land',[bunker])[1];
+  assert.equal(pad().starting,18,'the Hardshell plan stays on Land 2 until the site reports in');
+  assert.equal(pad().unit,undefined);
+  assert.equal(layerPads(p,'fleet','land',[bunker])[1].starting,undefined);
+  assert.equal(layerPads({...p,account:-1},'planet','land',[bunker])[1].starting,undefined);
+  bunker.status='failed';
+  assert.equal(pad().starting,undefined);
+  assert.ok(pad().types.includes(18));
   assert.ok(!layerPads(p,'planet','water',[held])[0].types.includes(14),'a pending rig consumes the limit across layers');
   assert.ok(layerPads({...p,account:-1},'planet','land',[held])[1].types.includes(14),'spectators cannot see private orders');
   assert.ok(layerPads(p,'planet','land',[{...held,playerId:'1-2'}])[1].types.includes(14));

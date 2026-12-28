@@ -1,5 +1,6 @@
 /* Run with node scripts/studio/shipment.mjs. Private build, fresh profiles,
- * synthetic v0.24 reads, no signing keys. Every review ends on Cancel. */
+ * synthetic v0.24 reads, no signing keys. Capture fleet orders locally
+ * and cancel each depot quote before any trade can be placed. */
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { openBrowser, serveSite, sleep } from './cdp.mjs';
@@ -25,7 +26,7 @@ function fixture() {
         askQuantity: i === 6 || ['5', '9'].includes(typeId) ? '2' : '0' })),
     };
   };
-  window.shipmentFixture = { writes: 0, blocked: '', closed: false, online: true };
+  window.shipmentFixture = { writes: 0, orders: [], blocked: '', closed: false, online: true };
   window.WebSocket = class {
     constructor() { setTimeout(() => this.onopen?.(), 20); }
     send() {}
@@ -61,7 +62,7 @@ function fixture() {
       structAttributes: { status: online ? '7' : '3', health: '3', isBuilt: true, isOnline: online } });
     }
     if (path === '/structs/vault/1-1') return json({ ownerId: player.id, address: 'structs1vault', provisioned: true });
-    if (path === '/structs/address/structs1fixture') return json({ address: player.primaryAddress, playerId: player.id, permissions: '17' });
+    if (path === '/structs/address/structs1fixture') return json({ address: player.primaryAddress, playerId: player.id, permissions: window.shipmentFixture.permissions ?? '17' });
     if (path.includes('/spendable_balances/')) return json({ balances: [{ denom: 'uguild.0-5', amount: '84000' }] });
     if (path === '/structs/guild') return json({ Guild: [{ id: '0-5', owner: '1-2' }, { id: '0-6', owner: player.id }] });
     if (path === '/structs/guild/0-6') return json({ Guild: { id: '0-6', owner: player.id } });
@@ -126,6 +127,40 @@ async function check(site, view) {
     await tap('.confirm-back .btn.ghost');
     await until(`!$('.confirm-back')`);
   };
+  let sent = 0;
+  const command = async (name, watts, build) => {
+    const label = build ? 'Build ' : 'Activate ';
+    const cost = build ? 1 : 2;
+    if (!await read(`$('[data-k="depot:mode:Build"]')?.getAttribute('aria-pressed') === 'true'`)) await press('mode:Build');
+    await until(`$('[data-k="depot:review"]')?.textContent === '${label + name}'`);
+    assert.equal(await read(`$('.fd-offer').textContent`), `${label}· ${cost} charge · ${watts} W`);
+    if (build) {
+      assert.equal(await read(`Number($('.fd-actions select').value)`), build.slot);
+      assert.match(await read(`$('.fd-actions').textContent`), /No guild tokens spent/);
+    } else assert.match(await read(`$('.fd-actions').textContent`), /Land · Slot 1/);
+    if (!sent) {
+      await read('window.shipmentFixture.permissions = "16"');
+      await press('review');
+      await until(`$('.fd-problem')?.textContent.includes('Play permission')`);
+      assert.equal(await read(`!!$('.confirm-back') || !!$('.fd-actions select:disabled')`), false);
+      await read('window.shipmentFixture.permissions = "17"');
+    }
+    assert.equal(await read('window.shipmentFixture.orders.length'), sent, 'navigation and previews cannot order');
+    await press('review');
+    assert.equal(await read(`!!$('.confirm-back')`), false, label + 'opened another prompt');
+    await until(`window.shipmentFixture.orders.length > ${sent} && !!$('[data-k="depot:blocked"]')`);
+    assert.equal(await read('window.shipmentFixture.orders.length'), ++sent, 'one order per tap');
+    const job = await read('window.shipmentFixture.orders.at(-1)');
+    assert.equal(job.account, 0);
+    assert.equal(job.playerId, '1-1');
+    assert.equal(job.chargeCost, cost);
+    assert.deepEqual(job.msgs, [build
+      ? { typeUrl: '/structs.structs.MsgStructBuildInitiate', value: { playerId:'1-1', ...build } }
+      : { typeUrl: '/structs.structs.MsgStructActivate', value: { structId:'5-9' } }]);
+    // Release the synthetic reservation before testing another design.
+    await read('(window.__structs.txq.jobs = [], window.__structs.empire.emit())');
+    await until(`!!$('[data-k="depot:review"]:enabled')`);
+  };
   try {
     await b.send('Network.setBlockedURLs', { urls: ['https://*', 'wss://*'] });
     await b.send('Page.navigate', { url: site.base + '/economy/depot/12-5' });
@@ -153,7 +188,18 @@ async function check(site, view) {
       const {wallet, txq} = window.__structs;
       Object.defineProperties(wallet, { accounts: {value:[{label:'Pilot',index:0,address:'structs1fixture',playerId:'1-1'}]},
         unlocked: {value:true}, state: {value:'unlocked'} });
-      txq.enqueue = () => { window.shipmentFixture.writes++; throw Error('Shipment test cannot queue'); };
+      txq.paused = true;
+      txq.enqueue = (msg, opts) => {
+        if (!txq.paused || !/^\\/structs\\.structs\\.MsgStruct(BuildInitiate|Activate)$/.test(msg.typeUrl)) {
+          window.shipmentFixture.writes++;
+          throw Error('Unexpected shipment order');
+        }
+        const orders = window.shipmentFixture.orders;
+        const job = { ...opts, id: String(orders.length), status: 'waiting', msgs: [msg], updatedAt: Date.now() };
+        orders.push(job);
+        txq.jobs.push(job);
+        return job;
+      };
       wallet.emit();
     })()`);
     await until(`!!$('.fd-card') && !!window.__structs.empire.players.get('1-1')?.structs.get('5-9')`);
@@ -161,7 +207,8 @@ async function check(site, view) {
     await press('ship:9');
     await until(`!!$('.fd-detail') && !!$('[data-k="depot:review"]')`);
     // Land slot 1 holds the owned Tank. New units must go into a different slot.
-    await review('Build', /land slot 2 for 1 charge/i);
+    const tank = { structTypeId: 9, operatingAmbit: 'land', slot: 1 };
+    await command('Tank', 75, tank);
     await review('Buy', /land slot 2.*at most 40000 uguild\.0-5/i);
     await review('Import', /12-5 to 12-6.*receiving depot.*40000 uguild\.0-5/i);
     await review('Sell', /retire Tank 5-9.*at least 32000 uguild\.0-5/i);
@@ -209,7 +256,7 @@ async function check(site, view) {
     assert.equal(await read(`!!$('[data-k="depot:review"]')`), false, 'offered to sell an unowned ship');
     await press('build-design');
     await selected('mode:Build');
-    await review('Build', /build Mobile Artillery in land slot 2/i);
+    await command('Mobile Artillery', 75, { structTypeId: 8, operatingAmbit: 'land', slot: 1 });
     await visit('12-5-sell-8');
     await selected('mode:Sell');
     assert.equal(await read(`$('.fd-plan h3').textContent`), 'Mobile Artillery');
@@ -229,7 +276,7 @@ async function check(site, view) {
     await selected('mode:Sell');
     await press('build-design');
     await selected('mode:Build');
-    await review('Build', /build Starfighter in space slot 1/i);
+    await command('Starfighter', 100, { structTypeId: 3, operatingAmbit: 'space', slot: 0 });
     await visit('12-7-sell');
     await until(`$('.dct-blank')?.textContent.includes('Depot unavailable')`);
     assert.equal(await read(`!!$('.fd-yard')`), false, 'substituted a missing depot');
@@ -244,10 +291,9 @@ async function check(site, view) {
     await until(`!!$('[data-k="depot:ship:9"] .fd-build')`);
     assert.match(await read(`$('[data-k="depot:ship:9"] .fd-build').innerText`), /75 W/);
     await press('ship:9');
-    await review('Build', /land slot 2 for 1 charge/i);
+    await command('Tank', 75, tank);
     await read(`(window.shipmentFixture.online=false, window.__structs.empire.refresh('1-1'))`);
-    await until(`$('[data-k="depot:review"]')?.textContent === 'Activate'`);
-    await review('Build', /activate 5-9 in land slot 1/i);
+    await command('Tank', 75);
     await read(`(window.shipmentFixture.online=true, window.__structs.empire.refresh('1-1'))`);
     await until(`!!$('[data-k="depot:patrol"]')`);
     assert.match(await read(`$('.fd-head').textContent`), /Sea trials passed/);
@@ -263,8 +309,9 @@ async function check(site, view) {
     await until(`$('.fd-detail')?.textContent.includes('SAM Launcher')`);
     assert.equal(await read("!!$('.confirm-back')"), false);
     assert.equal(await read('window.shipmentFixture.writes'), 0);
+    assert.equal(await read('window.shipmentFixture.orders.length'), sent);
     assert.deepEqual(b.problems, []);
-    console.log('First Shipment · ' + view.w + '×' + view.h + ' · guild buy and supply, four order types, closed-market build, activation, patrol, no writes');
+    console.log('First Shipment · ' + view.w + '×' + view.h + ' · direct builds and activation, guild quotes, patrol, no network writes');
   } finally { await b.close(); }
 }
 

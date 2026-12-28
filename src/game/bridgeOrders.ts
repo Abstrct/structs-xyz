@@ -2,7 +2,7 @@
  * Only the existing game verbs construct protocol messages. */
 import { lcd } from '../chain/lcd';
 import { confirmBox } from '../core/dom';
-import { typeOf, weaponField } from '../data/catalogue';
+import { rigKind, typeOf, weaponField } from '../data/catalogue';
 import type { TacticalReview } from '../wallet/orderReview';
 import { wallet } from '../wallet/wallet';
 import { txq, type TxJob } from '../wallet/queue';
@@ -17,7 +17,7 @@ import { ordersFor } from './landfall';
 import { checkFleet, friendlyRoster, raidBlock, sameRaid, scout, type Scout } from './targets';
 
 export type Operation = YardOrder | (Salvo & {planet:string}) | {kind:'launch';target:Scout} | {kind:'explore'};
-export interface Review { order:Operation; label:string; detail:string; arena?:Arena }
+export interface Review { order:Operation; label:string; arena?:Arena }
 
 export function cost(p:PlayerState,o:Operation) {
   if (o.kind==='build') return typeOf(o.typeId).buildCharge;
@@ -74,10 +74,10 @@ function evidence(p:PlayerState,o:Operation,arena?:Arena) {
   return JSON.stringify([actor,o,data]);
 }
 
-const changed='Situation changed. Check the latest report and review again.';
+const changed='Conditions changed. Check your orders and try again.';
 function validate(r:TacticalReview,arena?:Arena,skip?:string) {
   const p=empire.commander;
-  if (!p || !wallet.unlocked || !controls(p) || p.playerId!==r.player) throw Error('Unlock the same commander and review again.');
+  if (!p || !wallet.unlocked || !controls(p) || p.playerId!==r.player) throw Error('Unlock the same commander and try again.');
   const why=operationBlock(p,r.order,arena,skip?txq.jobs.filter(j=>j.id!==skip):txq.jobs);
   if (why) throw Error(why);
   if (evidence(p,r.order,arena)!==r.key) throw Error(changed);
@@ -155,15 +155,25 @@ function dispatch(p:PlayerState,r:TacticalReview) {
   }
 }
 
-export async function issue(p:PlayerState,review:Review,active:()=>boolean) {
-  const {order:o,arena,label,detail}=review;
-  if (!active() || !wallet.unlocked) return;
+// The named action is the player's decision. Ask again only when it
+// abandons existing work, a visit or the colony itself.
+function loss(p:PlayerState,o:Operation) {
+  if (o.kind==='explore' && p.planetId)
+    return 'Leave every machine and unfinished build behind for good. Your fleet, stored ore and Alpha travel with you.';
+  if (o.kind==='launch' && p.fleet?.status==='away')
+    return 'Leave this raid and give up your place to attack '+o.target.name+'?';
+  if (o.kind==='cancel') return 'Scrap the unfinished '+p.structs.get(o.id)!.type!.defaultCosmeticName+' and lose all build progress?';
+  if (o.kind==='off' && rigKind(p.structs.get(o.id)?.type)) return 'Switching off now loses the work on this step.';
+}
+
+export async function issue(p:PlayerState,{order:o,arena,label}:Review,active:()=>boolean) {
+  if (!active() || document.hidden || !wallet.unlocked) return;
   const blocked=operationBlock(p,o,arena);
   if (blocked) throw Error(blocked);
   const r:TacticalReview={kind:'operation',player:p.playerId,order:structuredClone(o),key:evidence(p,o,arena)};
-  const approve=await confirmBox(label+'?',p.name+' ('+p.playerId+') · '+cost(p,o)+' charge. '+detail+
-    ' This sends a live order. Approval expires in two minutes.',label);
-  if (!approve || !active() || document.hidden) return;
+  const warning=loss(p,o);
+  if (warning && !await confirmBox(label+'?',warning,label)) return;
+  if (!active() || document.hidden) return;
   validate(r,arena);
   const latest=await verify(r);
   if (!active() || document.hidden) return;

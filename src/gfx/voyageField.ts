@@ -2,6 +2,7 @@
  * the formation. The layer, unit identities and permitted orders belong to
  * the caller. Resizing, hovering and aiming never change their order. */
 import * as THREE from 'three';
+import type { RaidStage } from './raidStage';
 import type { HelionBay, PortDetail } from './helionBay';
 import type { FramedUnit } from './voyageTactics';
 import { ice, ember } from './helionKit';
@@ -11,10 +12,10 @@ export interface FieldPiece {
   built?:boolean; online?:boolean; hidden?:boolean;
   side?:'own'|'ally'|'target';
   state?:'open'|'blocked'|'selected'|'ready'|'locked'|'preview';
-  intercept?:boolean;
+  intercept?:boolean; guards?:string[];
 }
 export interface FieldView {
-  kind:'planet'|'fleet'|'guard'|'attack';
+  kind:'planet'|'fleet'|'guard'|'attack'|'raid';
   planet:string;
   lead?:FieldPiece;
   pieces:FieldPiece[];
@@ -79,7 +80,7 @@ function signal() {
 }
 
 type Model = { position:THREE.Vector3; root:THREE.Group; height:number };
-class Pad {
+export class Pad {
   readonly lamp = new THREE.Mesh(new THREE.CircleGeometry(1,48),signal());
   readonly icon = new THREE.Mesh(this.lamp.geometry,signal());
   readonly label = new THREE.Object3D();
@@ -141,6 +142,7 @@ export class VoyageField {
   private active=0;
   hover='';
   view?:FieldView;
+  raid?:RaidStage;
   pitch=.2;
   width=12;
   depth=0;
@@ -149,7 +151,7 @@ export class VoyageField {
     this.root.removeFromParent();
     this.root.clear();
     this.active=0;
-    this.view=undefined;
+    this.view=this.raid=undefined;
     this.layout='';
     this.hover='';
     for (const s of this.slots) s.frame=s.hull=undefined;
@@ -182,6 +184,11 @@ export class VoyageField {
     const key=[w,h,open].join('/');
     if (key===this.layout || !this.view) return;
     this.layout=key;
+    if (this.raid) {
+      this.pitch=.16; this.depth=0;
+      this.width=this.raid.arrange(this.slots.slice(0,this.active),w,h,open,this.pitch);
+      return;
+    }
     const area=h*open, ratio=w/area;
     const count=this.active;
     if (!count) {
@@ -266,6 +273,7 @@ export class VoyageField {
   }
 
   link() {
+    if (this.raid) return this.raid.link(this.hover);
     const kind=this.view?.kind, lead=this.slots[0]?.frame;
     if ((kind!=='attack' && kind!=='guard') || !this.view?.lead || !lead) return;
     const cards=this.slots.slice(1,this.active).filter(s=>s.frame && s.piece.state!=='blocked');
@@ -280,6 +288,7 @@ export class VoyageField {
     };
   }
   update(camera:THREE.Camera,t:number,dt:number,still:boolean) {
+    this.raid?.draw(t,still);
     for (let i=0;i<this.active;i++) this.slots[i].update(camera,this.hover,t,dt,still);
   }
 }

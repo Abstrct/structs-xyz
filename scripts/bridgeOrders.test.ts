@@ -1,4 +1,4 @@
-/** Exercise the bridge confirmation, real verb builders and the queue's
+/** Exercise direct bridge actions, real verb builders and the queue's
  * final review together. Import the queue before installing a DOM so its
  * signing loop never starts. There are no keys or network connections. */
 import assert from 'node:assert/strict';
@@ -70,7 +70,7 @@ function decide(approve:boolean) {
   choice.dispatchEvent(new Event('click'));
 }
 const request=(order:Operation,arena?:Arena,active=()=>true)=>
-  issue(p,{order,arena,label:'Review '+order.kind,detail:'Offline test.'},active);
+  issue(p,{order,arena,label:order.kind},active);
 function review(job:TxJob):TacticalReview {
   assert.ok(job.review?.kind==='operation');
   return job.review;
@@ -79,7 +79,8 @@ async function checked(order:Operation,name:string,value:Record<string,unknown>,
   assert.equal(txq.jobs.length,0);
   assert.equal(operationBlock(p,order,arena),'');
   const result=request(order,arena);
-  decide(true);
+  if (order.kind==='cancel' || order.kind==='explore') decide(true);
+  else assert.equal(buttons.length,0,order.kind+' should run without a confirmation');
   const job=await result;
   assert.ok(job);
   assert.equal(txq.jobs.length,1);
@@ -100,23 +101,18 @@ async function checked(order:Operation,name:string,value:Record<string,unknown>,
 }
 
 const build:Operation={kind:'build',typeId:14,ambit:'land',slot:0};
-const cancel=request(build);
-decide(false);
-assert.equal(await cancel,undefined);
+assert.equal(await request(build,undefined,()=>false),undefined);
 let active=true;
 const closed=request(build,undefined,()=>active);
 active=false;
-decide(true);
 assert.equal(await closed,undefined);
 const hidden=request(build);
 page.hidden=true;
-decide(true);
 assert.equal(await hidden,undefined);
 page.hidden=false;
-assert.equal(txq.jobs.length,0,'cancel, navigation and a hidden tab cannot leave a live job');
+assert.equal(txq.jobs.length,0,'navigation and a hidden tab cannot leave a live job');
 const detached=request(build);
 home(false);
-decide(true);
 await assert.rejects(detached,/changed/);
 assert.equal(txq.jobs.length,0);
 home();
@@ -161,6 +157,10 @@ await checked({kind:'stealth',id:'5-6'},'MsgStructStealthActivate',{structId:'5-
 Object.assign(p.structs.get('5-6')!,{hidden:true,status:23});
 await checked({kind:'unstealth',id:'5-6'},'MsgStructStealthDeactivate',{structId:'5-6'});
 unit(3,{ambit:'space',slot:1,built:false,materialized:true,status:1,blockStartBuild:990});
+const scrap=request({kind:'cancel',id:'5-3'});
+decide(false);
+assert.equal(await scrap,undefined);
+assert.equal(txq.jobs.length,0,'declining to scrap a build sends nothing');
 await checked({kind:'cancel',id:'5-3'},'MsgStructBuildCancel',{structId:'5-3'});
 
 const arena=await readArena(p.planetId);
@@ -193,4 +193,4 @@ const different=act.build(p,typeOf(4),'space',2,'you',review(approved));
 assert.equal(await matchesReview(different),false,'a different build cannot borrow an existing approval');
 assert.equal(await verifyQueued(different,review(different)),false);
 assert.equal(network,0);
-console.log('ok   Bridge confirmation, exact protocol payloads, queue handoff and stale reviews');
+console.log('ok   Direct orders, loss warnings, exact protocol payloads, queue handoff and stale reviews');

@@ -59,7 +59,9 @@
     "test:helion-field": "node scripts/studio/helionField.mjs",
     "test:helion-life": "node scripts/studio/helionLife.mjs",
     "reel:helion-life": "node scripts/studio/helionLifeReel.mjs",
+    "test:helion-raid": "node scripts/studio/helionRaid.mjs",
     "test:harbor-battle": "node scripts/studio/harborBattle.mjs",
+    "preview:helion-raid": "node scripts/studio/raidPreview.mjs",
     "preview:harbor-battle": "node scripts/studio/harborPreview.mjs",
     "reel:harbor-battle": "node scripts/studio/helionLifeReel.mjs --battle"
   },

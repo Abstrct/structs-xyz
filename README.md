@@ -4,7 +4,7 @@
 
 ![Spearpoint banks over the mineral port in Helion, The Last Hour](docs/helion-title.jpg)
 
-**[Live bridge](docs/LIVE-BRIDGE.md)** at `/live` puts the commander’s actual machines at the center of play. [Pick a pad to build or a ship to give orders](docs/HELION-FIELD.md). Scout a raid, fight in orbit, track proofs and follow your guild without leaving the bridge. Open **Bridge menu → [Watch harbor](docs/HELION-FIELD.md#watch-the-harbor)** to see production, patrols and incoming fleets with the controls hidden. [Watch a guard take a hit](docs/HELION-FIELD.md#a-battle-over-home) or replay the last exchange from **Log**. **Play live** on the title screen opens the bridge. Guests can follow public commanders.
+**[Live bridge](docs/LIVE-BRIDGE.md)** at `/live` puts the commander’s actual machines at the center of play. [Pick a pad to build or a ship to give orders](docs/HELION-FIELD.md). [Follow your fleet to an enemy planet](docs/HELION-FIELD.md#lead-a-raid), fight in orbit, track construction and follow your guild without leaving the bridge. Open **Bridge menu → [Watch harbor](docs/HELION-FIELD.md#watch-the-harbor)** to see production, patrols and incoming fleets with the controls hidden. [Watch a guard take a hit](docs/HELION-FIELD.md#a-battle-over-home) or replay the last exchange from **Log**. **Play live** on the title screen opens the bridge. Guests can follow public commanders.
 
 **[Helion · The Last Hour](docs/HELION.md)** opens for new guests. Play as Mira, a machine commander with six ore in the hold and two hull lights left. Inspect the port, call your crew and try to break the blockade before five days of refinery work slip away. Your decisions save in this browser. No account required.
 
@@ -379,7 +379,7 @@ Not modelled, because the fight is between two fleets away from home: planetary 
 
 | | |
 |---|---|
-| [Live bridge](docs/HELION-FIELD.md) | Select a glowing **+** to preview a build or a hull to see its orders. Choose **Defend** and an ally or **Attack** and a target. Tap empty space or press <kbd>Esc</kbd> to step back. Each live order has a separate review. |
+| [Live bridge](docs/HELION-FIELD.md) | Select a glowing **+** to preview a build or a hull to see its orders. Choose **Defend** and an ally or **Attack** and a target. Tap empty space or press <kbd>Esc</kbd> to step back. The named action button issues the order directly. Helion warns before you abandon progress. |
 | Helion | Select a ship or machine to inspect it. Drag to look around, scroll to zoom, <kbd>R</kbd> to recenter, <kbd>H</kbd> to hide controls, <kbd>1</kbd>–<kbd>4</kbd> for orders, <kbd>C</kbd> for crew, <kbd>L</kbd> for the flight log and <kbd>Esc</kbd> to go back. Search opens destinations only. |
 | Galaxy | drag to orbit, wheel to zoom, click a lit world for its card, click a feed row to fly there, <kbd>H</kbd> replays history, <kbd>Esc</kbd> deselects |
 | Battle | click a hull to select it (or <kbd>Tab</kbd>), <kbd>1</kbd>/<kbd>2</kbd> to arm a weapon then click a red-ringed target (on a touch screen the first tap shows the forecast and a second tap fires), <kbd>G</kbd> to guard, <kbd>D</kbd> to drift the Command Ship, <kbd>S</kbd> for stealth, <kbd>Space</kbd> to pause, <kbd>Esc</kbd> to cancel |

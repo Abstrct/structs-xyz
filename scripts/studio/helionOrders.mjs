@@ -9,8 +9,9 @@ import {installTactics} from './bridgeFixture.mjs';
 const shots=process.env.STUDIO_OPERATION_SHOTS;
 if (shots) mkdirSync(shots,{recursive:true});
 async function run(site,w,h,mobile) {
-  const b=await openBrowser({w,h,mobile,dpr:1},{siteBase:site.base,reducedMotion:mobile,init:'('+offline+')();',
-    flags:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
+  const b=await openBrowser({w,h,mobile,dpr:1},{siteBase:site.base,reducedMotion:mobile,
+    init:'('+offline+')();localStorage.setItem("structs.muted","1");',
+    flags:['--mute-audio','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
   const read=code=>b.evaluate(`(()=>{const $=s=>document.querySelector(s), x=window.__structs, f=window.fixture; return (${code})})()`);
   const wait=async code=>{
     for(let i=0;i<100;i++){const v=await read(code); if(v)return v; await sleep(80);}
@@ -27,8 +28,14 @@ async function run(site,w,h,mobile) {
     await sleep(160);
   };
   const tap=key=>click('[data-k="'+key+'"]');
+  let sent=0;
+  const check=async ()=>{
+    assert.equal(await read("!!$('.confirm-back')"),false,'unexpected confirmation during play');
+    assert.equal(await read('f.orders.length'),sent,'selection or a stale command sent an order');
+  };
   const frame=async id=>{
     await sleep(id==='exchange'?300:420);
+    await check();
     if (shots) writeFileSync(shots+'/ho-'+id+'-'+w+'.jpg',await b.shot('jpeg',91));
     assert.ok(await read("location.pathname.endsWith('/live')"),'left live scene');
     const clipped=await read(`[...document.querySelectorAll('.voyage :is(.ho-tap,.ho-select,.ho-summary,.vy-belt button,.hl-choice,.hl-text,.hl-head button,nav button,.hl-facts,.hl-event,.hl-pin)')].filter(el=>{const r=el.getBoundingClientRect();return r.width && (r.right>innerWidth+1||r.x< -1||r.top< -1||r.bottom>innerHeight+1)}).map(el=>el.textContent)`);
@@ -41,11 +48,13 @@ async function run(site,w,h,mobile) {
     await b.evaluate(`(${setup})(${JSON.stringify(types)}); (${installTactics})(); window.__structs.navigate('/live')`);
     await wait("!!$('.voyage[data-mode=command] [data-k=play-build]')");
     const verify=async (kind,name,expected)=>{
-      const before=await read('f.orders.length');
+      await check();
       await tap('review-'+kind);
-      await click('.confirm-back button.danger');
-      await wait('f.orders.length==='+String(before+1));
+      assert.equal(await read("!!$('.confirm-back')"),false,kind+' should take one tap');
+      await wait('f.orders.length>='+String(++sent));
+      await check();
       const job=await read('f.orders.at(-1)');
+      assert.equal(job.msgs.length,1);
       assert.ok(job.msgs[0].typeUrl.endsWith('.Msg'+name));
       assert.equal(job.review.kind,'operation');
       assert.equal(job.review.order.kind,kind);
@@ -64,9 +73,6 @@ async function run(site,w,h,mobile) {
     await tap('list-build');
     await wait("!!$('[data-k=review-build]')");
     await frame('build');
-    await tap('review-build');
-    await click('.confirm-back button.ghost');
-    assert.equal(await read('f.orders.length'),0);
     await verify('build','StructBuildInitiate',{structTypeId:14,operatingAmbit:'land',slot:0});
     await tap('group-3');
     await wait("!!$('[data-k=site]')");
@@ -100,8 +106,8 @@ async function run(site,w,h,mobile) {
     await frame('raid');
     await verify('launch','FleetMove',{fleetId:'9-123',destinationLocationId:'2-89'});
     await patch('f.away()');
-    await wait("!!$('[data-k=fight]')");
-    await tap('fight');
+    await wait("!!$('.voyage[data-field=raid]')");
+    if (await read("!!$('[data-k=fight]')")) await tap('fight');
     await wait("!!$('[data-k=pin-5-89]')");
     await tap('Bridge menu');
     await tap('list-battle');
@@ -110,17 +116,19 @@ async function run(site,w,h,mobile) {
     await tap('lock');
     await wait("!!$('[data-k=review-fire]')");
     await frame('away');
-    const before=await read('f.orders.length');
+    // Keep the player’s original lock while changing the target under it.
+    // Only the fresh read triggered by Fire sees the new health.
+    await read("f.foes.get('5-89').health--");
     await tap('review-fire');
-    await patch("f.foes.get('5-89').health--");
-    await click('.confirm-back button.danger');
-    await sleep(500);
-    assert.equal(await read('f.orders.length'),before,'refuse a changed target');
+    await wait("!x.screens().live.pending && !$('[data-k=review-fire]') && !!$('[data-k=lock]')");
+    await check();
     await tap('play-battle');
     await wait("!!$('[data-k=pin-5-1]')");
     await tap('Orders');
     await wait("$('.hl-drawer')?.textContent.toLowerCase().includes('recent orders')");
+    assert.doesNotMatch(await read("$('.hl-drawer').innerText"),/\b(proofs?|blocks?|receipts?|transactions?|hashing|signing)\b/i);
     await tap('Close');
+    await check();
     assert.ok(await read("location.pathname.endsWith('/live')"));
     assert.deepEqual(b.problems,[]);
     console.log(w+' × '+h+' · build planet and fleet, defend, power, fire at home, launch, changed target and orders passed');

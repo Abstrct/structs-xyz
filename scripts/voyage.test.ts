@@ -63,7 +63,7 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   assert.deepEqual(p,before);
   assert.equal(scenes[0].id,'orbit','a report from the rig alone can hold a submission');
   assert.match(scenes[0].line,/guards 6 ore.*5\/6.*56 min/);
-  assert.match(find(p,'rig').line,/activation.*visitor blocks submission/);
+  assert.match(find(p,'rig').line,/Ready for step.*Clear orbit to finish/);
   assert.ok(paths(p).includes('/command/1-1/5-1'));
   assert.ok(paths(p).includes('/command/refine'));
   step.online=true;
@@ -125,13 +125,14 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   assert.match(find(p,'fleet').line,/raid clock.*without fleet cover/);
   assert.ok(paths(p).includes('/planet/'+target));
   assert.ok(paths(p).includes('/ops/proofs'));
+  assert.deepEqual(find(p,'fleet').facts.at(-1),['Min. hold','~54s']);
   assert.ok(paths(p,[order('FleetMove',{playerId:'1-11'})]).includes('/command/raid'));
   assert.ok(!paths(p,[order('FleetMove')]).includes('/command/raid'));
   p.raid.status='queued';
   assert.ok(!paths(p).includes('/ops/proofs'));
   assert.match(find(p,'fleet').line,/place in the queue/);
   p.raid.status='eligible';
-  assert.deepEqual(find(p,'fleet').facts.at(-1),['First block','134']);
+  assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Open']);
   p.raid.planetId='2-9';
   assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Unconfirmed']);
   visitor(p);

@@ -2,9 +2,11 @@
 
 Open **Play live** or `/live`. Imagine you have enough power for one more extractor. You pick a pad on the pier, see the extractor take shape and check the power left over. Then a visitor reaches the front of the queue. Do you send your escort to protect the extractor, cover your flagship, or risk a shot at the visitor?
 
+Tap **Build** once to start. The hologram stays on its pad while the crew prepares the site. Tap it to see **Orders**. Once construction is underway, the machine shows **Building**.
+
 This example uses an isolated test commander. In play, the fleet, ore, visitors, weapons and available actions come from the current world. A visiting pilot might never attack.
 
-![The exact pad holds the chosen extractor. The other three sites remain open.](helion-field-build.jpg)
+![Hardshell under construction on the chosen pad with three other sites available](helion-hardshell.jpg)
 
 ## Watch the harbor
 
@@ -54,9 +56,9 @@ Follow **Now**, watch the harbor or aim at a ship in home orbit. When a confirme
 
 **Replace a lost guard.** A fallen escort leaves the patrol and its flagship’s guard count drops. In **Fleet**, the berth can still carry the escort’s name and **Lost** while you wait for the next fleet reading. Once a **+** appears, tap the opening to preview a replacement. A replay of the earlier loss will still show the original ship.
 
-**Resume controls** or **Esc** returns to play immediately. Rig inspections and blueprint choices keep their focus. If a new exchange interrupts a **Fire** review, the prompt closes without sending the order. Check which targets and guards survived, then aim again. **Reduce motion** shows a still pose for each beat.
+**Resume controls** or **Esc** returns to play immediately. Rig inspections and blueprint choices keep their focus. If a new exchange interrupts the final targeting check after you tap **Fire**, Helion clears your aim and holds the shot. Check which targets and guards survived, then aim again. **Reduce motion** shows a still pose for each beat.
 
-**Catch up after a barrage.** The number beside the block tells you how many exchanges are waiting. The camera can shorten a long sequence or skip routine shots to keep up. Open **Log → Replay over harbor** for the latest home exchange. If that attack destroyed a hull, you can also tap the loss notice in the orbit view. Under **Confirmed losses**, choose a ship or machine to see the shot that destroyed it. **Direct encounters** holds other recent events. Entries marked **Replay** play that attack over the harbor, even when several attacks shared a block.
+**Catch up after a barrage.** The queued count tells you how many exchanges are waiting. The camera can shorten a long sequence or skip routine shots to keep up. Open **Log → Replay over harbor** for the latest home exchange. If that attack destroyed a hull, you can also tap the loss notice in the orbit view. Under **Confirmed losses**, choose a ship or machine to see the shot that destroyed it. **Direct encounters** holds other recent events. Entries marked **Replay** play that attack over the harbor, even when several attacks landed together.
 
 The [attack record](../src/game/harborBattle.ts) determines the participants, interceptions, counterfire, damage and losses. The camera supplies the flight paths and timing. Neither watching nor replaying changes health, issues orders or pauses live play. A visiting fleet can leave without firing a shot.
 
@@ -75,25 +77,41 @@ To see the player’s view, run `STUDIO_DIST=dist npm run reel:harbor-battle -- 
 | `-- --surface` | [Land, sea and coastal attacks](../scripts/studio/harborSurface.mjs) |
 | `-- --pier` | [Damaged, lost and replaced installations](../scripts/studio/harborPier.mjs) |
 | `-- --rush` | [Overlapping volleys, missed shots, replays and resuming play](../scripts/studio/harborRush.mjs) |
-| `-- --review` | [Interrupted Fire reviews, lost guards and delayed openings on both boards](../scripts/studio/harborReview.mjs) |
+| `-- --review` | [Interrupted shots, lost guards and delayed openings on both boards](../scripts/studio/harborReview.mjs) |
+
+## Lead a raid
+
+In **Raid**, scout a world and compare the ore there with what your fleet would leave unguarded at home. Tap **Launch raid** to send the fleet. When your fleet reports the destination, the camera follows your flagship and its wing into orbit. The flight is a short cinematic. **Skip flight** takes command immediately and reduced motion skips it automatically. If you leave, **Fleet** rejoins the encounter.
+
+![A frigate on Rill crosses the line of fire to protect its flagship during an isolated raid](helion-raid.jpg)
+
+**Read the defenses.** Tap the planet to switch between ships and installations, or use **Orbit** and **Surface**. Select an enemy first to inspect it. An amber line shows a guard assignment between visible units. Tap the active group again to page through larger formations. **Wing** rotates through your own ships. If another visitor is ahead of you, check **Visitors** for the fleets within reach.
+
+**Take the shot.** Pick your ship, choose a weapon and tap a target. Try the battleship’s Mass Accelerator against a cannon or its Plasma Missile against an orbital shield. A lock only sets your aim. Tap **Fire** to send the order. A guard may intercept, a gun may answer and a damaged ship may keep fighting. You can skip the exchange with **Resume command**. If the world scan trails a confirmed hit, wait for it to catch up or tap the scan arrow.
+
+**Decide when to leave.** At the head of the queue, disable the defending flagship to start the raid clock. If it comes back online, check the clock again. **Orders** shows raid progress. The timer estimates the earliest breach. Hold orbit until your crew reports the haul. To withdraw earlier, clear your aim and select **Recall**. Helion checks that you want to give up your place.
+
+### Try the offline raid
+
+Run `npm run build` and `npm run preview:helion-raid`. Open [the practice raid](http://127.0.0.1:5198/) in a fresh browser profile. Launch against Rill, select Skylight and target the flagship. Watch its frigate intercept, then try a different target or keep pressing the flagship. **Restart** resets the exercise. This local scenario uses simulated receipts, a shorter wait in orbit and a temporary commander without keys. It cannot send orders to the network.
 
 ## Reading the scene
 
-| What you select | What changes | What to check before committing | Reviewed message |
+| What you select | What changes | What to check before committing | Game message |
 | --- | --- | --- | --- |
 | **Planet** or **Fleet** → a cyan **+** | Compatible blueprints appear. A hologram occupies the chosen pad while you compare them. | The layer, slot, construction draw, operating load and available power. The flagship has a dedicated command position. | `MsgStructBuildInitiate` |
 | A ship → **Defend** → an ally | A line connects them. A shield previews same-layer interception. | A guard on another layer can only counter within range. Moving the fleet can separate it from its assignment. | `MsgStructDefenseSet` or `MsgStructDefenseClear` |
 | A movable flagship → **Move** → a layer | Open destinations surround the ship. | Which ships can reach the new layer and which allies would lose interception. | `MsgStructMove` |
-| **Fleet** → **Raid** → a world | A scan shows its defenders, ore and visitor queue. **Enter battle** opens targeting on arrival. | Whether there is room in orbit and what you leave exposed at home. | `MsgFleetMove` |
+| **Fleet** → **Raid** → a world | A scan shows its defenders, ore and visitor queue. The camera follows the confirmed move into orbit. | Whether there is room in orbit and what you leave exposed at home. | `MsgFleetMove` |
 | A ship → **Attack** → weapon → opposing hulls | A red lock and a sight line show the aim. Select a dimmed contact to learn why you cannot fire at it. | Layer, guards, charge, number of targets, recoil and whether firing will reveal you. | `MsgStructAttack` |
 
 ![An escort can intercept for the flagship. The air unit occupies another layer.](helion-field-guard.jpg)
 
-**Tap the model or its label.** Drag to orbit. Tap empty space or press **Esc** to back out one step. Use the arrows to see additional positions. On a short screen, scroll within the blueprint choices to see the rest. **Bridge menu → List controls** also offers selectors for building, defense and weapons. **Systems** holds power, stealth and construction controls. Use **Orders** to follow proofs and **Log** to check outcomes.
+**Tap the model or its label.** Drag to orbit. Tap empty space or press **Esc** to back out one step. Use the arrows to see additional positions. On a short screen, scroll within the blueprint choices to see the rest. **Bridge menu → List controls** also offers selectors for building, defense and weapons. **Systems** holds power, stealth and construction controls. Use **Orders** to follow progress and **Log** to check outcomes.
 
-**A lock is a prediction.** You can change targets or back out without issuing an order. The commander reviews the exact IDs before queuing. A changed slot or changed combat evidence can invalidate the choice. A confirmed exchange shows what happened, including misses and interceptions.
+**Preview freely.** Choosing a pad, blueprint, ship or target only changes the preview. Tap **Build**, **Assign guard**, **Move ship** or **Fire** to act immediately. Helion checks the selected units and positions in the background. A change can stop the order. A confirmed exchange shows what happened, including misses and interceptions.
 
-![A locked shot against Lyra’s flagship before review](helion-field-attack.jpg)
+![A locked shot against Lyra’s flagship before firing](helion-field-attack.jpg)
 
 ## Making the choice easy to see
 
@@ -112,7 +130,7 @@ For the full lens effect, use **Settings → Picture quality → High** with **D
 The [Game Dev Cheat Sheet](https://gamedev-cheatsheet.com/) is useful for deciding which techniques belong in a live strategy game. These are the decisions behind this field.
 
 - **Pointing** uses a ray through the camera, generous pick surfaces including the center of hollow rings, and camera-facing symbols. A small movement allowance separates tapping from dragging. Labels give a second route to the same object.
-- **Feedback** follows selection, review and resolution. Lights ease toward the pointer using elapsed time. Preview hulls and shields can be dismissed. Damage belongs to a receipt. Freezing the scene, buffering a shot for later or granting temporary immunity would give misleading feedback about a live exchange.
+- **Feedback** follows selection, command and resolution. Lights ease toward the pointer using elapsed time. Preview hulls and shields can be dismissed. Damage belongs to a receipt. Freezing the scene, buffering a shot for later or granting temporary immunity would give misleading feedback about a live exchange.
 - **Rendering** reuses a small pool of pad meshes, batches the distant wharf, limits the mist to the channel and filters a shared mipmapped finish at distance. The focus shader replaces an existing pass when active. Each field shows at most four choices plus a lead so targets stay large.
 - **Simulation** stays with the game rules. The arrangement illustrates layers and legal assignments. Distances between models do not define weapon reach. Navigation meshes, pathfinding, projectile collision and platforming grace periods would make sense for a different interaction.
 

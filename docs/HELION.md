@@ -24,7 +24,7 @@ Only orders advance the story clock. Take a look around before choosing.
 | Defend or move | Spearpoint shields your stored ore while it survives. Gambit can intercept an attack in Space. Moving away can break the enemy’s lock and leave your escort exposed. |
 | Wait or send help | Even a guarded hold cannot earn its last refinery stamp during a blockade. A crew raid on Vesper can draw the visitor home. Its last berth can fill while you test equipment. |
 | Fit a SAM or a Tank | Both fire from Land. Check what happens when the target leaves Space before your second shot. The report you send can change who comes back with a gun. |
-| Arm the helper or keep the key | The helper can relay this one proof as soon as the final visitor leaves. A manual relay takes two more minutes. Check the receipt before counting a gram. |
+| Set auto-start or keep manual control | Greybox can start the moment the last visitor leaves. Starting it yourself costs two more minutes. Watch for the sixth amber light before counting a gram. |
 | Defend Helion or leave | One month later the vein is empty. Damage and crew decisions carry over. Moving saves the surviving fleet, loose ore and Alpha. The machines and their unfinished work stay behind. |
 
 ![Gambit screens Mira’s damaged flagship as Spearpoint counters](helion-intercept.jpg)
@@ -39,7 +39,7 @@ For a short comparison, reach the first pass with Gambit free. Try firing Spearp
 
 ## What runs locally
 
-The crew, clock, queue, receipts, raid outcomes and jump to the next world are fictional. The [campaign](../src/game/helion.ts) uses XYZ’s [Chain simulator](../src/sim/chain.ts) for the tactical passes. The [3D scene](../src/gfx/helion.ts) follows its attack events, including the order of counters and which hull absorbed a hit. Reduced motion skips the shot sequence and keeps the outcome text.
+The crew, clock, queue, refinery payouts, raid outcomes and jump to the next world are fictional. The [campaign](../src/game/helion.ts) uses XYZ’s [Chain simulator](../src/sim/chain.ts) for the tactical passes. The [3D scene](../src/gfx/helion.ts) follows its attack events, including the order of counters and which hull absorbed a hit. Reduced motion skips the shot sequence and keeps the outcome text.
 
 The [flight log](../src/game/helionLog.ts) stores order IDs under `structs.helion.log.v1` and reconstructs the legal sequence on load. Clearing site data removes it. If storage is unavailable the current session still works.
 

@@ -48,6 +48,7 @@
   font-size:13px; line-height:1.05; background:#031630df; box-shadow:0 3px 12px #000a2080; border-radius:5px }
 .voyage .hl-pin[data-state] i { display:none }
 .voyage .hl-pin[data-state=open] { color:var(--ice); border-color:#8bfdf5af; background:#032b40df; border-style:dashed }
+.voyage[data-field=browse] .hl-pin[data-state=blocked] { flex-direction:column; gap:1px }
 .voyage .hl-pin[data-state=ready] { border-color:var(--ice) }
 .voyage .hl-pin[data-kind=visitor] { --signal:#ffb37b; border-color:var(--signal); background:#431f2eda }
 .voyage .hl-pin[data-state=blocked] { --signal:#b3c5d2; color:#c6d6e3; background:#102037d9; border-color:#607a99 }

@@ -3,6 +3,7 @@
 import type { RawAttack, RawCounter, RawShot } from '../chain/combat';
 import type { LiveTx } from '../chain/live';
 import { typeOf } from '../data/catalogue';
+import type { Arena } from './bridgeFight';
 import { validId } from './depotId';
 import type { PlayerState } from './empire';
 
@@ -32,21 +33,38 @@ function armament(from:HarborActor,system?:string,control?:string,active?:string
 }
 
 // The same four identity fields appear under different prefixes on the wire.
-// An own slot can fill in omitted fields. A destroyed hull may already have
-// vanished from that slot, so a complete receipt can also stand on its own.
-function actor(p:PlayerState,home:boolean,row:object,prefix:'attackerStruct'|'targetStruct'|'blockedByStruct'|'counterByStruct'):HarborActor|undefined {
+// Use the arena's pre-hit slots for raids. At home, a complete receipt
+// can still identify a destroyed hull that has already left its slot.
+type Role='attackerStruct'|'targetStruct'|'blockedByStruct'|'counterByStruct';
+function actor(p:PlayerState,home:boolean,row:object,prefix:Role,raid?:Arena):HarborActor|undefined {
   const field=(name:string)=>(row as Record<string,unknown>)[prefix+name];
   const id=field('Id');
   if (!validId(id,'5-')) return;
   const own=p.structs.get(id);
-  const typeId=amount(field('TypeId') ?? own?.typeId);
-  const location=field('LocationId') ?? own?.locationId;
+  const known=raid?.structs.get(id)?.Struct;
+  const typeId=amount(field('TypeId') ?? known?.type ?? own?.typeId);
+  const location=field('LocationId') ?? known?.locationId ?? own?.locationId;
   if (!typeId || !validId(location,'9-') && !validId(location,'2-')) return;
   const category=typeOf(typeId)?.category;
   if (category!==(location.startsWith('2-')?'planet':'fleet') ||
       (field('LocationType')!=null && field('LocationType')!==category) ||
       (own && (!home || own.typeId!==typeId || own.locationId!==location))) return;
-  if (home) {
+  if (raid) {
+    // A pilot can be fighting in two orbits at once. Bind even a fully
+    // specified receipt to a participant in this scan, including guards.
+    if (!known || known.id!==id || !validId(known.owner,'1-') || known.locationId!==location || known.locationType!==category ||
+        amount(known.type)!==typeId || (known.owner===p.playerId)!==home ||
+        (field('OperatingAmbit')!=null && field('OperatingAmbit')!==known.operatingAmbit) ||
+        (field('Slot')!=null && amount(field('Slot'))!==amount(known.slot))) return;
+    if (category==='planet') {
+      if (location!==raid.planet.id || known.owner!==raid.planet.owner) return;
+    } else {
+      const fleet=raid.fleets.find(f=>f.id===location);
+      if (!fleet || fleet.owner!==known.owner || fleet.locationType!=='planet' || fleet.locationId!==raid.planet.id ||
+          fleet.status!==(fleet.owner===raid.planet.owner?'onStation':'away') ||
+          (home && location!==p.fleetId)) return;
+    }
+  } else if (home) {
     const f=p.fleet;
     if (location!==p.planetId && !(location===p.fleetId && f?.id===location && f.owner===p.playerId &&
         f.status==='onStation' && f.locationId===p.planetId && (!f.locationType || f.locationType==='planet'))) return;
@@ -70,19 +88,46 @@ type Shot=RawShot & {
 type Counter=RawCounter & {counterByStructWeaponSystem?:string;counterByStructWeaponControl?:string;counterByStructActiveWeaponry?:string};
 
 export function harborBeats(p:PlayerState,tx:LiveTx):HarborBeat[] {
-  const out:HarborBeat[]=[], planet=p.planet?.Planet;
+  const planet=p.planet?.Planet;
   if (!planet || planet.id!==p.planetId || planet.owner!==p.playerId ||
-      (planet.status && !['active','0'].includes(planet.status)) ||
-      !validId(p.planetId,'2-') || !validId(p.playerId,'1-') || !Array.isArray(tx.events) ||
+      (planet.status && !['active','0'].includes(planet.status))) return [];
+  return exchange(p,tx);
+}
+
+/** Sides follow the camera's pilot. In a raid, home means the pilot's
+ * expedition and visitor includes the defending planet and its guns. */
+export function raidBeats(f:Arena,p:PlayerState,tx:LiveTx):HarborBeat[] {
+  const w=f.planet, me=f.pilots.get(p.playerId);
+  if (f.issue || !validId(w.id,'2-') || !validId(w.owner,'1-') || !['active','0'].includes(w.status) ||
+      w.id===p.planetId || w.owner===p.playerId || !validId(p.fleetId,'9-') ||
+      !me || me.id!==p.playerId || me.fleetId!==p.fleetId || me.planetId!==p.planetId ||
+      (p.target && (p.target.Planet.id!==w.id || p.target.Planet.owner!==w.owner))) return [];
+  for (const fleet of [p.fleet,f.fleets.find(x=>x.id===p.fleetId)]) {
+    if (!fleet || fleet.id!==p.fleetId || fleet.owner!==p.playerId || fleet.status!=='away' ||
+        fleet.locationType!=='planet' || fleet.locationId!==w.id) return [];
+  }
+  return exchange(p,tx,f);
+}
+
+function exchange(p:PlayerState,tx:LiveTx,raid?:Arena):HarborBeat[] {
+  const out:HarborBeat[]=[], planet=raid?.planet ?? p.planet?.Planet;
+  if (!planet || !validId(p.planetId,'2-') || !validId(p.playerId,'1-') || !Array.isArray(tx.events) ||
       !Number.isSafeInteger(tx.height) || tx.height<=0 || typeof tx.hash!=='string' || !/^[\da-f]{64}$/i.test(tx.hash)) return out;
+  const owner=(id:string,reported:string)=>{
+    if (!raid) return reported;
+    const pilot=raid.structs.get(id)?.Struct.owner;
+    return reported==null || reported===pilot ? pilot : undefined;
+  };
   let event=0;
   for (const e of tx.events) {
     if (e?.type!=='EventAttack') continue;
     const prefix=tx.hash.toUpperCase()+':'+(event++)+':', start=out.length;
     const a=(e.data?.eventAttackDetail ?? e.data) as RawAttack;
-    if (!validId(a?.attackerPlayerId,'1-') || !Array.isArray(a.eventAttackShotDetail)) continue;
-    const incoming=a.attackerPlayerId!==p.playerId;
-    const shooter=actor(p,!incoming,a,'attackerStruct');
+    if (!Array.isArray(a?.eventAttackShotDetail)) continue;
+    const attacker=owner(a.attackerStructId,a.attackerPlayerId);
+    if (!validId(attacker,'1-')) continue;
+    const incoming=attacker!==p.playerId;
+    const shooter=actor(p,!incoming,a,'attackerStruct',raid);
     if (!shooter) continue;
     shooter.before=amount(a.attackerHealthBefore) || undefined;
     const id=()=>prefix+(out.length-start);
@@ -104,19 +149,29 @@ export function harborBeats(p:PlayerState,tx:LiveTx):HarborBeat[] {
       while (shots[i+1] && shots[i+1].targetStructId===shots[i]?.targetStructId &&
         shots[i+1].targetPlayerId===shots[i]?.targetPlayerId) i++;
       const s=shots[i];
-      if (!validId(s?.targetPlayerId,'1-') || (s.targetPlayerId===p.playerId)!==incoming ||
+      const pilot=owner(s?.targetStructId,s?.targetPlayerId);
+      if (!validId(pilot,'1-') || (pilot===p.playerId)!==incoming ||
           [s.blocked,s.evaded,s.evadedByPlanetaryDefenses].some(v=>v!=null && typeof v!=='boolean')) continue;
-      const target=actor(p,incoming,s,'targetStruct');
+      const target=actor(p,incoming,s,'targetStruct',raid);
       if (!target || target.id===shooter.id) continue;
+      if (raid && i>first && shots.slice(first,i).some(row=>!actor(p,incoming,row,'targetStruct',raid))) continue;
       const visitor=incoming?shooter:target;
       // Fleet vs fleet has no planet ID. Only the front of the local queue
       // can engage a stationed fleet. A direct hit on this pier is explicit.
-      if ((incoming?target:shooter).location!==p.planetId && visitor.location!==planet.locationListStart) continue;
-      const defender=(unit?:HarborActor)=>unit && unit.id!==target.id && unit.id!==shooter.id &&
-        (incoming || unit.location===visitor.location) ? unit : undefined;
-      const guard=s.blocked===true ? defender(actor(p,incoming,s,'blockedByStruct')) : undefined;
+      if (!raid && (incoming?target:shooter).location!==p.planetId && visitor.location!==planet.locationListStart) continue;
+      const defender=(unit?:HarborActor)=>{
+        if (!unit || unit.id===target.id || unit.id===shooter.id) return;
+        if (!raid) return incoming || unit.location===visitor.location ? unit : undefined;
+        // A docked fleet can cover the planet, but two separate fleets
+        // cannot cover each other even when sharing the same orbit.
+        if (unit.location===target.location || unit.location===planet.id || target.location===planet.id) return unit;
+      };
+      const guard=s.blocked===true ? defender(actor(p,incoming,s,'blockedByStruct',raid)) : undefined;
       const miss=s.evadedByPlanetaryDefenses===true?'planet':s.evaded===true?'evade':undefined;
       if (s.blocked && (!guard || miss)) continue;
+      const counters=Array.isArray(s.eventAttackDefenderCounterDetail) ?
+        (s.eventAttackDefenderCounterDetail as Counter[]).map(c=>({c,source:c && defender(actor(p,incoming,c,'counterByStruct',raid))})) : [];
+      if (raid && counters.some(x=>!x.source)) continue;
       target.before=amount(s.targetHealthBefore) || undefined;
       if (guard) guard.before=amount(s.blockerHealthBefore) || undefined;
       const result=guard ? hit(guard,s.damage,s.blockerDestroyed,amount(s.blockerHealthAfter)) :
@@ -126,8 +181,7 @@ export function harborBeats(p:PlayerState,tx:LiveTx):HarborBeat[] {
       // Evasion resolves before the guards answer. A lethal counter can
       // cancel a pending hit, but cannot erase an already recorded dodge.
       if (miss) fire();
-      if (Array.isArray(s.eventAttackDefenderCounterDetail)) for (const c of s.eventAttackDefenderCounterDetail as Counter[]) {
-        const source=c && defender(actor(p,incoming,c,'counterByStruct'));
+      for (const {c,source} of counters) {
         if (source) answer('counter',source,c.counterDamage,c.counterDestroyedAttacker,
           c.counterByStructWeaponSystem,c.counterByStructWeaponControl,c.counterByStructActiveWeaponry);
         if (c?.counterDestroyedAttacker===true) { stopped=true; break; }
@@ -145,8 +199,8 @@ export function harborBeats(p:PlayerState,tx:LiveTx):HarborBeat[] {
     if (out.length===start) continue;
     if (a.recoilDamageToAttacker===true && amount(a.recoilDamage))
       answer('recoil',shooter,a.recoilDamage,a.recoilDamageDestroyedAttacker);
-    if (incoming && a.planetaryDefenseCannonDamageToAttacker===true && amount(a.planetaryDefenseCannonDamage))
-      answer('cannon',{id:p.planetId,typeId:0,side:'home',location:p.planetId},
+    if ((raid ? !incoming : incoming) && a.planetaryDefenseCannonDamageToAttacker===true && amount(a.planetaryDefenseCannonDamage))
+      answer('cannon',{id:planet.id,typeId:0,side:raid?'visitor':'home',location:planet.id},
         a.planetaryDefenseCannonDamage,a.planetaryDefenseCannonDamageDestroyedAttacker);
     // Some older receipts omit the attacker's opening HP. Its final reading
     // belongs only to the last impact on that hull.
