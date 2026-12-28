@@ -246,3 +246,30 @@ body .screen.helion {
   .helion .hl-foot:has(button:nth-child(3)) .hl-link { font-size:12px; gap:4px }
   .helion .hl-foot:has(button:nth-child(3)) .hl-glyph { display:none }
 }
+
+/* Riptide reuses the campaign instruments. Keep exit and identity visible
+   on touch, even where the usual instrument labels collapse into icons. */
+.helion .hl-onboarding { display:flex; align-items:center; gap:12px; margin:14px 0 0 4px; color:#effcff; font-size:14px; text-shadow:0 1px 5px #001229 }
+.helion .hl-onboarding button { font-weight:800; color:var(--ice); gap:6px; min-height:44px }
+.helion .hl-onboarding .hl-link { border-left:1px solid var(--edge); padding-left:14px }
+.helion .hl-training .hl-tool { width:auto; padding:0 12px }
+.helion .hl-training .hl-tool>span:not(.hl-glyph), .helion .hl-training .hl-tools button:last-child { display:flex }
+.helion[data-mode=practice] .hl-face { display:flex; align-items:center; color:var(--ice) }
+.helion[data-mode=practice] .hl-choice>.hl-glyph:not(:last-child) { display:flex; margin:0; color:inherit }
+.helion[data-mode=practice][data-stage=choose] .hl-choice { background:linear-gradient(100deg,#173b61,#102447); color:white; border-color:#7bb2ff57; box-shadow:none }
+.helion[data-mode=practice][data-stage=choose] .hl-choices { grid-template-columns:1fr 1fr }
+.helion[data-mode=practice][data-stage=choose] .hl-choice>.hl-glyph:last-child { display:none }
+.helion[data-mode=practice] h2:focus { outline:none }
+@media(max-width:760px) {
+  .helion .hl-training { gap:6px }
+  .helion .hl-training .hl-tool { padding:0 10px; font-size:13px }
+  .helion .hl-training .hl-tool .hl-glyph { display:none }
+  .helion .hl-training .hl-tag { font-size:11px; letter-spacing:.04em }
+  .helion .hl-onboarding { font-size:13px; gap:8px }
+  .helion .hl-onboarding .hl-link { font-size:13px; padding-left:8px }
+}
+@media(max-width:380px), (max-height:540px) {
+  .helion .hl-onboarding { margin-top:5px; font-size:12px }
+  .helion .hl-onboarding .hl-glyph, .helion[data-mode=practice] .hl-face { display:none }
+  .helion .hl-training .hl-tool { padding:0 7px }
+}

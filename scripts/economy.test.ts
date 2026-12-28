@@ -5,7 +5,7 @@ import {
   parseDecimal, formatDecimal, parseAlpha, parsePower, decOf, decPct, gridHealth, connectionShare, cascadeOrder, brownout, pausePlan, whatIf,
   infusionYield, alphaForPower, defusions, convertQuote, redeemQuote, convertTokenQuote, guardFor, slippageBps, ratio, agreementCost,
   durationIncreaseCost, rescaledDuration, resizeRefund, substationUsable, blocksPerDay, ratePerKwDay, agreementProblems, termsOf, guildOfDenom, alphaLadder, ceilDiv,
-  decimalProblem, capacityChangeProblems, extendProblems,
+  decimalProblem, capacityChangeProblems, extendProblems, stationFlow, feedNeeded, cancellation,
   type BankPool, type DrawItem,
 } from '../src/game/economy';
 
@@ -90,6 +90,28 @@ eq(connectionShare(1_000n, 0n, 2n, 300n), 300n, 'the owner’s ceiling per conne
 eq(connectionShare(1_000n, 0n, 10n, 300n), 100n, 'a ceiling is not a floor');
 eq(connectionShare(10n, 20n, 3n), 0n, 'over-allocated substation shares nothing');
 eq(connectionShare(10n, 0n, 0n), 0n, 'no connections');
+// Greybox needs 500 W, with 300 W spare. A paid, disconnected rental
+// adds nothing. Once connected the station shares 900 W across four players.
+const small = { raw: 0n, connections: 4n, max: 0n, load: 0n, share: 0n };
+eq(stationFlow(small, 0n)?.change, 0n, 'purchase alone cannot start the rig');
+const topup = stationFlow(small, 1_000_000n)!;
+eq(topup.share, 225_000n, 'one kW reaches four players as 225 W each');
+eq(300_000n + topup.change - 500_000n, 25_000n, 'margin after starting');
+eq(topup.next, 180_000n, 'a fifth connection leaves the rig 20 W short');
+eq(stationFlow({ ...small, raw: 1_000_000n, share: topup.share }, -1_000_000n)?.change, -225_000n, 'early cancellation removes the feed');
+eq(stationFlow({ ...small, raw: 1_000_000n, share: topup.share }, 0n, 100_000n)?.change, -25_000n, 'seller shares fall with outgoing load');
+eq(stationFlow({ ...small, max: 120_000n }, 1_000_000n)?.share, 120_000n, 'destination cap');
+eq(feedNeeded({ ...small, max: 120_000n }, 200_000n), null, 'cap blocks full recovery');
+eq(feedNeeded(small, 200_000n), 888_889n, 'round up across 90 percent loss');
+eq(feedNeeded(small, 200_000n, 250_000n), 1_000_000n, 'round up again to billable step');
+eq(feedNeeded({ ...small, connections: 5n }, 200_000n, 250_000n), 1_250_000n, 'fifth player changes the order');
+eq(feedNeeded({ ...small, connections: 0n }, 1n), null, 'no connected recipient');
+eq(stationFlow({ ...small, incomplete: true }, 1000n), null, 'unread input is not zero');
+eq(stationFlow({ ...small, share: 1n }, 1000n), null, 'mixed snapshot is not a quote');
+eq(stationFlow({ ...small, raw: 2n, load: 1n }, -2n), null, 'do not guess a cascade');
+eq(cancellation(15n, decOf('0.1')).fee, 2n, 'charge ceil on early exit');
+eq(cancellation(15n, decOf('0.1')).refund, 13n, 'return unused collateral less fee');
+
 const edge = gridHealth({ capacity: 1_000_000n, load: 0n, structsLoad: 1_000_000n, connectionCapacity: 0n });
 check(edge.online && edge.headroom === 0n, 'exactly at capacity is still online (≤)');
 eq(edge.state, 'thin', 'zero headroom is thin');

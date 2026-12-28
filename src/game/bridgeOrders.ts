@@ -2,7 +2,7 @@
  * Only the existing game verbs construct protocol messages. */
 import { lcd } from '../chain/lcd';
 import { confirmBox } from '../core/dom';
-import { rigKind, typeOf, weaponField } from '../data/catalogue';
+import { AMBITS, rigKind, typeOf, weaponField } from '../data/catalogue';
 import type { TacticalReview } from '../wallet/orderReview';
 import { wallet } from '../wallet/wallet';
 import { txq, type TxJob } from '../wallet/queue';
@@ -45,6 +45,7 @@ export function operationBlock(p:PlayerState,o:Operation,arena?:Arena,jobs=txq.j
     if (!homePosition(p) || p.fleet?.status!=='onStation') return 'Bring the fleet home before exploring.';
     if (!p.online) return 'Restore power before exploring.';
     if (pending.length) return 'Wait for the orders on this world to settle.';
+    if (AMBITS.some(a=>p.planet?.Planet[a]?.some(id=>id && !p.structs.has(id)))) return 'Waiting for a count of the machines on this planet.';
     if (p.planet?.Planet.status!=='complete' && p.planet?.gridAttributes?.ore!=='0') return 'The current vein is not confirmed empty.';
     return '';
   }
@@ -69,7 +70,8 @@ function evidence(p:PlayerState,o:Operation,arena?:Arena) {
   const actor=[p.playerId,p.account,p.address,p.guildId,p.planetId,p.fleetId,p.fleet?.locationId,p.fleet?.commandStruct];
   const data=o.kind==='launch' || o.kind==='explore' ?
     [p.ore,p.online,p.planet?.Planet.locationListStart,p.planet?.Planet.locationListCount,
-      ...[...p.structs.values()].filter(s=>!s.destroyed).map(s=>[s.id,s.health,s.online,s.hidden,s.ambit,s.defenders]).sort()] :
+      ...[...p.structs.values()].filter(s=>!s.destroyed).map(s=>[s.id,s.health,s.online,s.hidden,s.ambit,s.defenders,s.built,s.locationId,s.typeId]).sort(),
+      o.kind==='explore'?departureCost(p):null] :
     o.kind==='fire' ? fireKey(p,arena!,o) : yardKey(p,o);
   return JSON.stringify([actor,o,data]);
 }
@@ -95,11 +97,14 @@ async function verify(r:TacticalReview,skip?:string) {
     const [ore,target]=await Promise.all([checkFleet(p),scout(o.target.planetId)]);
     if (ore!==p.ore || !sameRaid(target,o.target)) throw Error('The target or your home changed. Scan again before launch.');
   } else if (o.kind==='explore') {
-    const {Player}=await lcd.player(p.playerId);
+    const {Player,gridAttributes:load}=await lcd.player(p.playerId);
     if (Player.id!==p.playerId || (Player.planetId || '')!==(p.planetId || '')) throw Error(changed);
     if (p.planetId) {
       const [{Planet:w,gridAttributes:g},f]=await Promise.all([lcd.planet(p.planetId),lcd.fleet(p.fleetId)]);
       if (w.id!==p.planetId || w.owner!==p.playerId || (w.status!=='complete' && g?.ore!=='0') ||
+          Player.fleetId!==p.fleetId || !load || (load.ore || '0')!==String(p.ore) ||
+          AMBITS.some(a=>!Array.isArray(w[a]) || JSON.stringify(w[a])!==JSON.stringify(p.planet?.Planet[a])) ||
+          (w.locationListStart || '')!==(p.planet?.Planet.locationListStart || '') || f.commandStruct!==p.fleet?.commandStruct ||
           f.owner!==p.playerId || f.id!==p.fleetId || f.status!=='onStation' || f.locationId!==p.planetId) throw Error(changed);
     }
   } else await checkYard(p,o);
@@ -155,11 +160,24 @@ function dispatch(p:PlayerState,r:TacticalReview) {
   }
 }
 
+export function departureCost(p:PlayerState) {
+  const sites=[...p.structs.values()].filter(s=>!s.destroyed && s.locationId===p.planetId);
+  const names=sites.map(s=>{
+    const step=p.steps.get(s.id);
+    const detail=!s.built?' (unfinished)':step && step.structId===s.id && step.planetId===p.planetId &&
+      step.playerId===p.playerId && !p.retainedSteps?.has(s.id) && step.progress?' ('+step.progress+'/'+step.required+')':'';
+    return (s.type?.defaultCosmeticName || s.id)+detail;
+  }).sort();
+  const which=names.length?' '+names.slice(0,6).join(', ')+(names.length>6?' and '+(names.length-6)+' more':'')+'.':'';
+  return 'Leave '+(p.planet?.Planet.name || p.planetId)+' for good? '+names.length+' site'+(names.length===1?'':'s')+' lost.'+
+    which+' All work here ends. Your fleet, '+p.ore+' stored ore and Alpha travel with you.';
+}
+
 // The named action is the player's decision. Ask again only when it
 // abandons existing work, a visit or the colony itself.
 function loss(p:PlayerState,o:Operation) {
   if (o.kind==='explore' && p.planetId)
-    return 'Leave every machine and unfinished build behind for good. Your fleet, stored ore and Alpha travel with you.';
+    return departureCost(p);
   if (o.kind==='launch' && p.fleet?.status==='away')
     return 'Leave this raid and give up your place to attack '+o.target.name+'?';
   if (o.kind==='cancel') return 'Scrap the unfinished '+p.structs.get(o.id)!.type!.defaultCosmeticName+' and lose all build progress?';

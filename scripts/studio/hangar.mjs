@@ -11,6 +11,7 @@ const shots = process.env.STUDIO_HANGAR_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 
 function offline() {
+  window.WebSocket = class extends EventTarget { close() {} };
   const rows = ['Ember Fleet', 'Perseus Holding Company', 'Rogue'].map((name, i) => ({
     id: '0-' + (10 + i), index: String(10 + i), name, endpoint: 'https://guild' + i + '.invalid/guild.json',
     joinInfusionMinimum: '5000000',
@@ -79,7 +80,8 @@ function installDoubles() {
 async function run(site, mobile) {
   const w = mobile ? 390 : 1440, h = mobile ? 844 : 900;
   const init = '(' + offline + ')();' + (mobile ? '' : PAD_STUB);
-  const b = await openBrowser({ w, h, mobile, dpr: 1 }, { siteBase: site.base, init });
+  const b = await openBrowser({ w, h, mobile, dpr: 1 }, { siteBase: site.base, init,
+    flags: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });
   const read = expr => b.evaluate(`(() => { const $ = sel => document.querySelector(sel), f = window.fixture; return (${expr}); })()`);
   const until = async expr => {
     for (const end = Date.now() + 30000; Date.now() < end; await sleep(80)) {
@@ -193,11 +195,13 @@ async function run(site, mobile) {
     await check('landed');
     assert.deepEqual(await read('f.requests[1]'), request);
     assert.deepEqual(await read('f.jobs.map(j=>j.typeUrl)'), mobile ? [] : ['/structs.structs.MsgPlanetExplore']);
-    await tap(next);
-    await until(`location.pathname.endsWith('/command') && !!$('.screen.command')`);
+    const destination = mobile ? '/live' : '/command';
+    await tap(mobile ? '.su-arrival [data-act="bridge"]' : next);
+    await until(`location.pathname.endsWith('${destination}') && !!$('.screen.${mobile ? 'voyage' : 'command'}')`);
+    assert.equal(await read('f.requests.length'), 2, 'opening the bridge must not resubmit enlistment');
     assert.equal(await read(`sessionStorage.getItem('structs.lobby.draft')`), null);
     assert.deepEqual(b.problems, []);
-    console.log('Hangar', w, mobile ? 'touch' : 'mouse + pad', 'passed through /command');
+    console.log('Hangar', w, mobile ? 'touch' : 'mouse + pad', 'passed through ' + destination);
   } finally { await b.close(); }
 }
 

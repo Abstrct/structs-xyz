@@ -36,7 +36,7 @@ export async function guildCall<T = unknown>(guildId: string, path: string, init
 }
 
 /** Sign up account `index` with guild `guildId` under `username`; resolves with the new player id. */
-export async function joinGuild(index: number, guildId: string, username: string, onStep: (s: string) => void = () => {}, pfp?: Record<string, number>): Promise<string> {
+export async function joinGuild(index: number, guildId: string, username: string, onStep: (s: string) => void = () => {}, pfp?: Record<string, number>, newOnly=false): Promise<string> {
   const acct = wallet.account(index);
   if (!acct) throw new Error('No such account');
   // A replacement vault can reuse the same account index during a slow signup.
@@ -46,6 +46,8 @@ export async function joinGuild(index: number, guildId: string, username: string
   onStep('Checking the game');
   const known = await lcd.address(acct.address).catch(() => null);
   checkAddress();
+  if (newOnly && (!known || known.address!==acct.address || known.playerId && known.playerId!=='1-0' ||
+      known.proofNonce && known.proofNonce!=='0')) throw Error('The helper key is not new. Check Accounts.');
   if (known?.playerId && known.playerId !== '1-0') { wallet.setAccount(index, { playerId: known.playerId }); return known.playerId; }
   // A fresh address has proxyNonce 0; the chain checks the nonce it holds.
   const message = joinProxyProofInput(guildId, acct.address);
@@ -57,6 +59,7 @@ export async function joinGuild(index: number, guildId: string, username: string
     // commander's droid exists from its first block.
     body: JSON.stringify({ primary_address: sig.address, signature: sig.signature, pubkey: sig.pubkey, guild_id: guildId, username, ...(pfp ? { pfp_client_render_attributes: JSON.stringify(pfp) } : {}) }),
   });
+  if (newOnly && /exist/i.test(Object.values(r.errors).join(' '))) throw Error('This player was already registered. Check Accounts.');
   if (!(r.status === 202 || r.success || /exist/i.test(Object.values(r.errors).join(' ')))) {
     throw new Error('The guild refused the signup: ' + (Object.values(r.errors).join('; ') || `HTTP ${r.status}`));
   }

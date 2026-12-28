@@ -32,7 +32,7 @@ export async function serveSite() {
   if (process.env.STUDIO_URL) return { base: process.env.STUDIO_URL.replace(/\/$/, ''), close: async () => {} };
   // A build made earlier in the same pipeline run: serve it as it is.
   if (process.env.STUDIO_DIST) {
-    const server = await preview({ build: { outDir: process.env.STUDIO_DIST }, preview: { port: 0 }, logLevel: 'silent' });
+    const server = await preview({ build: { outDir: process.env.STUDIO_DIST }, preview: { host: '127.0.0.1', port: 0 }, logLevel: 'silent' });
     return { base: server.resolvedUrls.local[0].replace(/\/$/, ''), close: async () => { await server.close(); } };
   }
   const outDir = mkdtempSync(join(tmpdir(), 'structs-studio-dist-'));

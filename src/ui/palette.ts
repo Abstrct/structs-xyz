@@ -217,14 +217,15 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
     }
   }
   if (verb === 'replicate') for (const r of ['productive', 'bait', 'raider'] as Role[]) if (!arg || r.startsWith(arg)) V(`replicate ${r}`, `Spawn a ${r} replicant`, async () => {
-    if (!(await confirmBox('Replicate', `Birth a ${r} replicant? It derives the next key from your phrase, signs up with your guild, claims a planet and runs on standing orders.`, 'Replicate', 'player'))) return;
-    nav('/ops/replicants'); await replicants.replicate(r);
+    if (await (await import('./replicantReview')).reviewBirth(r)) nav('/ops/replicants');
   });
-  if (verb === 'rally') V(`rally ${arg || '<planet>'}`, 'Raiders sail here (empty: home)', () => { replicants.set({ rally: /^2-\d+$/.test(arg) ? arg : '' }); toast(arg ? `Raiders rally at ${arg}` : 'Raiders hold at home', 'player'); });
+  if (verb === 'rally') V(`rally ${arg || '<planet>'}`, 'Raiders sail here (empty: home)', async () => {
+    await (await import('./replicantReview')).reviewRules({ rally: arg });
+  });
   if (verb === 'say' && arg) V(`say ${arg}`, 'Draft it in comms (you press send)', () => { mountCommsDock().draft(text.slice(4)); }, 'Comms');
   if (('comms'.startsWith(verb) || 'chat'.startsWith(verb)) && verb.length > 1 && !arg) V('chat', 'Open the comms dock', () => { mountCommsDock().open(); }, 'Comms');
   if (('targets'.startsWith(verb) && verb.length > 1) || (verb === 'raid' && !arg)) V('targets', 'Raid planner · Scout planets and check your fleet', async () => { (await import('./targets')).openTargets(nav); }, 'War');
-  if (verb === 'autopilot') V(`autopilot ${replicants.doctrine.commanderAutopilot ? 'off' : 'on'}`, 'Commander autopilot', () => replicants.set({ commanderAutopilot: !replicants.doctrine.commanderAutopilot }));
+  if (verb === 'autopilot') V(`autopilot ${replicants.doctrine.commanderAutopilot ? 'off' : 'on'}`, 'Commander autopilot', async () => { await (await import('./replicantReview')).reviewRules({ commanderAutopilot: !replicants.doctrine.commanderAutopilot }); });
   if ((verb === 'pow' || verb === 'hash')) V(pow.settings.enabled ? 'pow pause' : 'pow resume', pow.settings.enabled ? 'Pause the hashers' : 'Resume hashing', () => pow.save({ enabled: !pow.settings.enabled }), 'Engine');
   if (verb === 'lock') V('lock', 'Lock the vault now', () => wallet.lock(), 'Vault');
   if (('vault'.startsWith(verb) || 'unlock'.startsWith(verb) || 'wallet'.startsWith(verb)) && verb) V('vault', 'Open the vault', () => openVault(), 'Vault');

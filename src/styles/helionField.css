@@ -126,7 +126,11 @@
   .voyage .hf-key:not(.hf-icon) .hl-glyph { display:none }
 }
 .voyage[data-field] .hf-key[data-k=field-raid] { min-width:44px; white-space:nowrap }
-.voyage[data-field] .hl-pin[data-state=preview] b { display:none }
+.voyage[data-field] .hl-pin[data-ambit]:not([data-state=open]) b { display:flex; align-items:center; gap:3px }
+@media (max-width:600px) {
+  .voyage[data-field] .hl-pin[data-ambit]:not([data-state=open]) { padding-inline:3px }
+  .voyage[data-field] .hl-pin[data-ambit]:not([data-state=open]) b { font-size:10px; letter-spacing:-.015em }
+}
 @media (min-width:601px) {
   .voyage[data-field] .hl-pin:not([data-state=open]) { flex-direction:column; padding:4px 7px; gap:2px }
   .voyage[data-field] .hl-pin i { display:none }

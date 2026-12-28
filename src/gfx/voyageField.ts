@@ -2,17 +2,18 @@
  * the formation. The layer, unit identities and permitted orders belong to
  * the caller. Resizing, hovering and aiming never change their order. */
 import * as THREE from 'three';
+import { AMBITS } from '../data/catalogue';
 import type { RaidStage } from './raidStage';
 import type { HelionBay, PortDetail } from './helionBay';
 import type { FramedUnit } from './voyageTactics';
 import { ice, ember } from './helionKit';
 
 export interface FieldPiece {
-  id:string; label:string; value:string; typeId?:number; health?:number;
+  id:string; label:string; value:string; typeId?:number; health?:number; ambit?:string;
   built?:boolean; online?:boolean; hidden?:boolean;
   side?:'own'|'ally'|'target';
   state?:'open'|'blocked'|'selected'|'ready'|'locked'|'preview';
-  intercept?:boolean; guards?:string[];
+  intercept?:boolean; guards?:string[]; counters?:string[];
 }
 export interface FieldView {
   kind:'planet'|'fleet'|'guard'|'attack'|'raid';
@@ -30,7 +31,7 @@ function signal() {
     transparent:true, depthWrite:false, side:THREE.DoubleSide,
     uniforms:{
       tint:{value:new THREE.Color()}, time:{value:0}, intensity:{value:0},
-      mode:{value:0}, focus:{value:0},
+      mode:{value:0}, focus:{value:0}, layer:{value:0},
     },
     vertexShader:`
       varying vec2 p;
@@ -41,21 +42,44 @@ function signal() {
     fragmentShader:`
       varying vec2 p;
       uniform vec3 tint;
-      uniform float time, intensity, mode, focus;
+      uniform float time, intensity, mode, focus, layer;
       void main(){
         float r = length(p);
         float w = max(.007,fwidth(r));
         float a = atan(p.y,p.x+.000001);
         float light, fill;
         if (mode == 0.) {
-          // Floodlight and rotating docking guides on the deck.
-          float strip = abs(r-.84);
-          float teeth = smoothstep(-.25,.22,sin(32.*a));
-          float guides = smoothstep(-.42,-.26,cos(4.*a-time));
-          light = (1.-smoothstep(.017,.017+w,strip))*guides;
-          light += (1.-smoothstep(.012,.012+w,abs(r-.935)))*teeth*.65;
-          light += .38*exp(-strip*18.);
           fill = .3*(1.-smoothstep(.5,1.,r));
+          if (layer == 1.) {
+            // A single satellite coasts along the tilted orbit.
+            float d = length(vec2(p.x,1.7*p.y-.48*p.x));
+            vec2 sat = .85*vec2(cos(time),sin(time));
+            sat.y = (sat.y+.48*sat.x)/1.7;
+            light = 1.-smoothstep(.01,.018+w,abs(d-.85));
+            light += 2.*exp(-length(p-sat)*19.);
+          } else if (layer == 2.) {
+            // Split contrails over a soft contact shadow.
+            vec2 q = abs(p);
+            light = (1.-smoothstep(.027,.027+w,abs(q.x-.46+.18*p.y)))*
+              (.7+.3*cos(11.*p.y-time*6.))*(1.-smoothstep(.64,.96,r));
+            fill += .4*exp(-r*r*6.);
+          } else if (layer == 3.) {
+            // Fixed square foundations, with road markings at either end.
+            vec2 q=abs(p);
+            float d=max(q.x,q.y);
+            light=(1.-smoothstep(.022,.022+w,abs(d-.68)))*1.3;
+            light+=step(.49,q.y)*step(q.y,.6)*step(q.x,.58)*step(0.,sin(31.*p.x));
+            fill+=.36*step(d,.68);
+          } else if (layer == 4.) {
+            // A broken waterline and the widening bow wake.
+            float d=r+.035*sin(5.*a+time*2.);
+            light=(1.-smoothstep(.024,.024+w,abs(d-.81)))*(.7+.3*sin(14.*a-time));
+            light+=.95*pow(max(0.,cos(23.*d-time*5.)),6.)*(1.-r);
+            fill+=.2*(1.-r);
+          } else {
+            light=1.-smoothstep(.017,.017+w,abs(r-.84));
+          }
+          light += .28*exp(-abs(r-.84)*18.);
         } else if (mode == 1.) {
           // Hollow diamonds tighten on approach. The plus always faces
           // the viewer, even for a grazing camera on a small display.
@@ -101,7 +125,8 @@ export class Pad {
     this.frame=hull && {id:piece.id,side:side || 'own',typeId:piece.typeId!,health:piece.health ?? 0,
       root:hull.root,height:0,center:0,selected:state==='locked'};
     this.icon.material.uniforms.mode.value=hull || state==='blocked'?2:1;
-    this.lamp.rotation.x=floor ? -Math.PI/2 : -1.25;
+    this.lamp.material.uniforms.layer.value=1+AMBITS.findIndex(a=>a===piece.ambit);
+    this.lamp.rotation.x=floor ? -Math.PI/2 : piece.ambit==='space' ? -.69 : piece.ambit==='water' ? -1.36 : -1.12;
   }
   update(camera:THREE.Camera,hover:string,t:number,dt:number,still:boolean) {
     const {piece,hull,lamp,icon}=this;
@@ -111,7 +136,7 @@ export class Pad {
     const aim=hot || selected ? 1 : 0;
     this.lit=still?aim:this.lit+(aim-this.lit)*(1-Math.exp(-dt*16));
     const pulse=.5+.5*cos(2.8*t);
-    const idle=blocked ? .22 : !hull ? .82 : piece.state==='ready' ? .56 : this.floor ? .16 : .22;
+    const idle=blocked ? .24 : !hull ? .82 : piece.state==='ready' ? .56 : this.floor ? .34 : .47;
     lamp.material.uniforms.time.value=t*.75;
     lamp.material.uniforms.intensity.value=idle+this.lit*.85+(!hull && !blocked ? .18*pulse : 0);
     lamp.material.uniforms.focus.value=this.lit;

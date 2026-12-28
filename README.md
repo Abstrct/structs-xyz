@@ -26,6 +26,10 @@ Read the [design and network notes](docs/XYZ.md) for the relationship to `struct
 
 **Design study** · [The worlds we leave](docs/vision/README.md) follows a colony from first landing to its last ore. The [gameplay and Desktop review](docs/vision/SECOND-READ.md) adds a playable eight-day opening. The study includes branching storyboards, a console prototype and a map of player decisions across the current client.
 
+**[Helion 2027 · Proposed roadmap](docs/vision/ROADMAP.md)** · [Explore the year](docs/vision/roadmap.html), try the same crisis from six perspectives and test what changes when a flagship dives or a depot joins the grid. Open the HTML file locally to use the interactive examples.
+
+**[Play the offline shift](docs/HELION-STUDIO.md#play-the-shift)** · Follow Greybox from a blockade to a second landing in the built client. The [studio handoff](docs/HELION-STUDIO.md) tracks local changes, team briefs and the playtests still needed for release.
+
 ## Look and feel
 
 XYZ keeps the quick start, readable silhouettes and controller layout of a Dreamcast game.

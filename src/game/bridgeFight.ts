@@ -308,20 +308,23 @@ export function fireKey(p:PlayerState,f:Field,o:Salvo):string {
   ]);
 }
 
-export type Volley = { id:string; from:string; to:string; blocked?:boolean; miss?:boolean; line:string };
+export type Volley = { id:string; from:string; to:string; fromLayer?:string; toLayer?:string; blocked?:boolean; miss?:boolean; line:string };
 
 /** EventAttack rows are receipts, including misses, guard interceptions
  * and counters. No shot, impact or damage is inferred from a queued order. */
-export function volleys(tx:LiveTx, playerId:string):Volley[] {
+export function volleys(tx:LiveTx, playerId:string, onlyEvent?:number):Volley[] {
   const rows:Volley[] = [];
   if (!pilot(playerId) || !/^[\da-f]{64}$/i.test(tx.hash) || !Array.isArray(tx.events)) return rows;
   let index = 0;
   for (const event of tx.events) {
     if (event.type !== 'EventAttack') continue;
-    const key = tx.hash.toUpperCase()+':'+index++;
+    const n=index++;
+    if (onlyEvent!==undefined && n!==onlyEvent) continue;
+    const key = tx.hash.toUpperCase()+':'+n;
     const a = (event.data?.eventAttackDetail ?? event.data) as RawAttack | null;
     if (!a || !pilot(a.attackerPlayerId) || !ship(a.attackerStructId) || !Array.isArray(a.eventAttackShotDetail)) continue;
     const from = a.attackerStructId, start = rows.length;
+    const fromLayer=AMBITS.find(x=>x===a.attackerStructOperatingAmbit);
     a.eventAttackShotDetail.forEach((shot:RawShot,i)=>{
       if (!pilot(shot?.targetPlayerId) || !ship(shot.targetStructId) ||
           (a.attackerPlayerId !== playerId && shot.targetPlayerId !== playerId)) return;
@@ -333,22 +336,25 @@ export function volleys(tx:LiveTx, playerId:string):Volley[] {
         shot.eventAttackDefenderCounterDetail.forEach((c,j)=>{
           if (!ship(c?.counterByStructId)) return;
           stopped ||= c.counterDestroyedAttacker === true;
-          rows.push({id:id+':guard:'+j,from:c.counterByStructId,to:from,
+          rows.push({id:id+':guard:'+j,from:c.counterByStructId,to:from,fromLayer:AMBITS.find(x=>x===c.counterByStructOperatingAmbit),toLayer:fromLayer,
             line:c.counterByStructId+' countered '+from+outcome(c.counterDamage,c.counterDestroyedAttacker)});
         });
       }
       if (stopped) return;
       const blocked = shot.blocked === true;
       const to = blocked ? shot.blockedByStructId : shot.targetStructId;
+      const wardLayer=AMBITS.find(x=>x===shot.targetStructOperatingAmbit);
+      const toLayer=blocked?AMBITS.find(x=>x===shot.blockedByStructOperatingAmbit):wardLayer;
       if (!ship(to)) return;
       const miss = shot.evadedByPlanetaryDefenses === true || shot.evaded === true;
       const line = shot.evadedByPlanetaryDefenses === true ? 'Planetary defenses stopped fire from '+from :
         miss ? to+' evaded fire from '+from : (blocked ? to+' intercepted fire from '+from : from+' fired on '+to)
         +outcome(shot.damage,blocked ? shot.blockerDestroyed : shot.targetDestroyed);
-      rows.push({id,from,to,blocked,miss,line});
+      rows.push({id,from,to,fromLayer,toLayer,blocked,miss,line});
       if (shot.targetCountered === true) rows.push({id:id+':counter',from:shot.targetStructId,to:from,
+        fromLayer:wardLayer,toLayer:fromLayer,
         line:shot.targetStructId+' countered '+from+outcome(shot.targetCounteredDamage,shot.targetCounterDestroyedAttacker)});
-      if (shot.postDestructionDamageToAttacker === true) rows.push({id:id+':blast',from:to,to:from,
+      if (shot.postDestructionDamageToAttacker === true) rows.push({id:id+':blast',from:to,to:from,fromLayer:toLayer,toLayer:fromLayer,
         line:'Destruction of '+to+' damaged '+from+outcome(shot.postDestructionDamage,false)});
     });
     // Recoil and planetary fire resolve once per attack, after all projectiles.

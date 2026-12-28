@@ -5,17 +5,20 @@ import * as THREE from 'three';
 import type { ProductionView, RawFleet } from '../chain/lcd';
 import { live } from '../chain/live';
 import { store } from '../chain/store';
+import { audio } from '../core/audio';
 import { asset } from '../core/base';
 import { hash32, rngFor } from '../core/util';
 import { typeOf } from '../data/catalogue';
 import { validId } from '../game/depotId';
+import { gridHealth } from '../game/economy';
 import type { OwnedStruct, PlayerState } from '../game/empire';
-import { harborAlert, onPatrol, rigMode, rigReading, type RigMode } from '../game/helionLife';
+import { airborne, harborAlert, onPatrol, rigMode, rigReading, type RigMode } from '../game/helionLife';
 import type { HelionWatch, HelionIndustry, HelionPatrol } from './helionWatch';
 import type { HarborBattle } from './harborBattle';
 import { firstVisitor } from '../game/voyageNetwork';
 import { WORLD_PALETTES } from '../screens/battle/env';
-import { HelionBay } from './helionBay';
+import { creditRack, HelionBay } from './helionBay';
+import { shoreline, worldLook } from './helionShore';
 import { ember, glow, ice, lamps, lights, makeHull, ring, type Hull } from './helionKit';
 import { Planet } from './planet';
 import { VoyageField, farWharf, type FieldPiece, type FieldView } from './voyageField';
@@ -26,6 +29,7 @@ export type { TacticalView } from './voyageTactics';
 export type VoyageLens = 'home' | 'fleet' | 'guild' | 'sector';
 export interface VoyagePin {
   id: string;
+  ambit?:string;
   kind: 'struct' | 'fleet' | 'visitor' | 'planet' | 'slot' | 'blocked';
   state?:FieldPiece['state']|'critical';
   label: string;
@@ -33,14 +37,14 @@ export interface VoyagePin {
 }
 type Point = { x:number; y:number; visible:boolean };
 type Mark = { pin: VoyagePin; root: THREE.Object3D; offset:number; point:Point };
-type HullStatus = Pick<OwnedStruct,'health'|'online'|'built'|'hidden'>;
+type HullStatus = Pick<OwnedStruct,'health'|'online'|'built'|'hidden'> & {ambit?:string};
 export type Craft = Hull & {
   paint:boolean|'neutral';
   typeId:number; jets:THREE.Object3D[]; mode:RigMode; industry?:HelionIndustry;
   flag?:string;
   active:boolean; joints?:ReturnType<typeof import('./helionIndustry').bearings>;
-  meter?:(n:number)=>void; progress?:number; credited?:boolean;
-  position:THREE.Vector3; air:boolean; phase:number; health?:number;
+  meter?:(n:number,required?:number)=>void; progress?:number; credited?:boolean;
+  position:THREE.Vector3; air:boolean; phase:number; health?:number; ambit?:string;
   arrive:number; flash:number; building:boolean;
 };
 
@@ -100,6 +104,10 @@ export class VoyageWorld {
   private marks = new Map<string,Mark>();
   private picks = new Map<THREE.Object3D,string>();
   private bay = new HelionBay(true,farWharf);
+  private shoreId='';
+  private heard='';
+  private surf?:ReturnType<typeof shoreline>['surf'];
+  private daylight=0xffc486;
   private board = new VoyageField();
   private models = group();
   private signals = group();
@@ -186,6 +194,7 @@ export class VoyageWorld {
     this.backdrop('observatory');
   }
 
+  private horizon?:string;
   private backdrop(name:string) {
     let texture = this.sky.get(name);
     if (!texture) {
@@ -233,27 +242,7 @@ export class VoyageWorld {
       }
     }
     if (typeId===1 && !paint) craft.meter = lamps(craft,ice,1);
-    if (typeId===14 || typeId===15) {
-      const mine = typeId===14;
-      const indicators = group();
-      root.add(indicators);
-      indicators.rotation.y = mine ? -.4 : .48;
-      // Add a lamp for each credited step, up to the physical space on a pad.
-      craft.meter = count=>{
-        const n = Math.min(count,12);
-        while (indicators.children.length<n) {
-          const cell = new THREE.Mesh(new THREE.BoxGeometry(.075,.026,.045),
-            new THREE.MeshBasicMaterial({color:new THREE.Color(gold).multiplyScalar(3)}));
-          indicators.add(cell);
-        }
-        indicators.children.forEach((light,i)=>{
-          const angle = (i-(n-1)*.5)*.215;
-          light.position.set(.524*Math.sin(angle),.036,.524*Math.cos(angle));
-          light.rotation.y = angle;
-          light.visible = i<n;
-        });
-      };
-    }
+    if (typeId===14 || typeId===15) craft.meter=creditRack(root,typeId===14);
     return craft;
   }
 
@@ -273,6 +262,7 @@ export class VoyageWorld {
     m.root.rotation.set(0,heading,0,'YXZ');
     m.root.scale.setScalar(width);
     m.air = air;
+    m.ambit=unit?.ambit;
     m.mode='off';
     m.active=false;
     m.phase = hash32(id)%77;
@@ -293,7 +283,7 @@ export class VoyageWorld {
     m.progress = step?.progress;
     m.credited = step?.solvedToday;
     m.health = unit?.health;
-    m.meter?.(typeId===1 ? m.health ?? 0 : m.progress ?? 0);
+    m.meter?.(typeId===1 ? m.health ?? 0 : m.progress ?? 0,step?.required);
     for (const jet of m.jets) jet.visible = air && (!unit || unit.online && unit.built);
     return m;
   }
@@ -303,12 +293,22 @@ export class VoyageWorld {
     const known = readStep(p,s);
     const yaw = s.typeId===14 ? .4 : s.typeId===19 ? -2.65 : -.48;
     const m = this.put(s.id,s.typeId,width,x,y,z,yaw,flying,fresh,s,known);
-    this.mark({id:s.id,kind:'struct',label:short(machine.defaultCosmeticName),...hullStatus(s,known)},m.root,
+    this.mark({id:s.id,ambit:s.ambit,kind:'struct',label:short(machine.defaultCosmeticName),...hullStatus(s,known)},m.root,
       flying ? -(m.height*.48+.075)*width : -.12);
+  }
+
+  private coast(id='') {
+    if (this.shoreId===id) return;
+    this.shoreId=id;
+    const shore=id ? shoreline(worldLook(id,WORLD_PALETTES)) : undefined;
+    this.bay.setShore(shore);
+    this.daylight=shore?.sun.getHex() ?? 0xffc486;
+    this.surf=shore?.surf;
   }
 
   private surface(p:PlayerState, units:OwnedStruct[], ships:OwnedStruct[], fresh:boolean, f?:RawFleet, open:FieldPiece[] = []) {
     const planet = p.planet!.Planet;
+    this.coast(planet.id);
     const pads = arrange(units,this.selected || this.battle?.installation || '');
     const count = Number(planet.locationListCount);
     const blocked = Math.max(Number.isSafeInteger(count) ? count : 0,planet.locationListStart ? 1 : 0);
@@ -328,19 +328,24 @@ export class VoyageWorld {
 
     const home = p.fleet?.locationId===p.planetId && p.fleet.status==='onStation';
     const flyers=ships.filter(s=>onPatrol(p,s));
-    const lead = flyers[0] || ships.find(s=>s.typeId<8 && !s.hidden);
+    const lead = flyers[0] || ships.find(s=>airborne(s) && !s.hidden);
     if (home && lead) {
       const m = this.put(lead.id,lead.typeId,2.5,-3.2,4.15,-3.2,-.38,true,fresh,lead);
-      this.mark({id:lead.id,kind:'struct',label:short(typeOf(lead.typeId).defaultCosmeticName),
+      this.mark({id:lead.id,ambit:lead.ambit,kind:'struct',label:short(typeOf(lead.typeId).defaultCosmeticName),
         ...hullStatus(lead)},m.root,-.78);
       const escort = flyers[1];
       if (escort) {
         const wing = this.put(escort.id,escort.typeId,1.43,-5.62,3.52,-4.3,-.48,true,fresh,escort);
-        this.mark({id:escort.id,kind:'struct',label:short(typeOf(escort.typeId).defaultCosmeticName),
+        this.mark({id:escort.id,ambit:escort.ambit,kind:'struct',label:short(typeOf(escort.typeId).defaultCosmeticName),
           ...hullStatus(escort)},wing.root,-.42);
       }
     }
 
+    const moored=home && ships.find(s=>s.typeId===1 && !s.hidden && (s.ambit==='land' || s.ambit==='water'));
+    if (moored) {
+      const sea=moored.ambit==='water';
+      this.owned(p,moored,-3.2,sea?-.73:.32,sea?-6.88:4.42,2.5,false,fresh);
+    }
     if (!blocked) {
       this.visitor = '';
       this.incoming = 0;
@@ -381,8 +386,8 @@ export class VoyageWorld {
       const y = i===0 ? .3 : i<3 ? 1.93 : -1.42;
       const z = i===0 ? .5 : i<3 ? -1.1 : 0;
       const width = i===0 ? 3.82 : 2.37;
-      this.owned(p,ship,x,y,z,width,true,fresh);
-      if (ship.typeId>=8) {
+      this.owned(p,ship,x,y,z,width,airborne(ship),fresh);
+      if (!airborne(ship)) {
         const base = ring(width*.53,ice,.017);
         base.position.set(x,y-this.pool.get(ship.id)!.height*width*.52,z);
         base.material.opacity = .52;
@@ -394,9 +399,8 @@ export class VoyageWorld {
   /** Match the seed and palette seen in the planet dossier. A chart has
    * five small discs, so use fewer silhouette triangles per atmosphere. */
   private world(p:PlayerState|null, id:string, index:number, radius:number, x:number, y:number, z:number) {
-    const seed = hash32(id);
-    const world = {seed:(seed%1000)/37, palette:WORLD_PALETTES[seed%WORLD_PALETTES.length],
-      spent:spent(p,id)};
+    const {seed,palette}=worldLook(id,WORLD_PALETTES);
+    const world = {seed,palette,spent:spent(p,id)};
     let globe = this.worlds[index];
     if (!globe) {
       globe = new Planet({ ...world, radius:1, detail:index===0?192:128,
@@ -486,6 +490,7 @@ export class VoyageWorld {
       root.clear();
     }
     this.globeRig.clear();
+    this.horizon=undefined;
     this.bay.root.visible = this.reticle.visible = false;
     this.wing.length=0;
     this.hulls.length=0;
@@ -498,6 +503,7 @@ export class VoyageWorld {
       m.root.traverse(node=>{
         if (node instanceof THREE.Mesh || node instanceof THREE.Sprite) {
           // The hull recipe and sprite geometry are shared with other scenes.
+          if (node instanceof THREE.InstancedMesh) node.dispose();
           if (node instanceof THREE.Mesh && node!==m.body) node.geometry.dispose();
           node.material.dispose();
         }
@@ -563,9 +569,9 @@ export class VoyageWorld {
       const {id,typeId,health} = unit;
       const target = unit.side==='target', surface = typeId>=14;
       const heading = target ? Math.PI+.46 : surface ? .42 : -.46;
-      const status = {health:build ? 0 : health,built:!build && unit.built!==false,
+      const status = {ambit:unit.ambit,health:build ? 0 : health,built:!build && unit.built!==false,
         hidden:!!unit.hidden,online:unit.online!==false};
-      const m = this.put(id,typeId,width,x,y,z,heading,!build && typeId<8,true,status,undefined,target);
+      const m = this.put(id,typeId,width,x,y,z,heading,!build && airborne(unit),true,status,undefined,target);
       width = Math.min(width,maxHeight/m.height);
       const height = m.height*width, center = surface ? height/2 : 0;
       m.root.scale.setScalar(width);
@@ -575,10 +581,10 @@ export class VoyageWorld {
       const machine = typeOf(typeId);
       const value = build ? 'Preview' : !status.built ? 'Building' : !status.online ? 'Off' :
         Number.isSafeInteger(health) && health>=0 ? health+'/'+machine.maxHealth : '—';
-      const margin = !build && typeId<8 ? width*.104 : .17;
-      this.mark({id,kind:target?'visitor':'struct',label:short(unit.label || machine.defaultCosmeticName),value},m.root,center-height/2-margin);
+      const margin = m.air ? width*.104 : .17;
+      this.mark({id,ambit:unit.ambit,kind:target?'visitor':'struct',label:short(unit.label || machine.defaultCosmeticName),value},m.root,center-height/2-margin);
       framed.push({...unit,root:m.root,height,center});
-      if (!build && typeId>=8) {
+      if (!build && !m.air) {
         const foot = ring(width*.55,target ? ember : ice,.019);
         foot.position.set(x,y-height/2-.05,z);
         stage(foot.position,row);
@@ -587,6 +593,7 @@ export class VoyageWorld {
       }
     };
     if (build) {
+      this.coast(destination);
       this.bay.root.visible = true;
       this.reticle.visible = true;
       this.reticle.position.set(0,.08,1.1);
@@ -620,7 +627,7 @@ export class VoyageWorld {
   private place(piece:FieldPiece,station:ReturnType<VoyageField['add']>) {
     const {id,label,value,state,side}=piece;
     this.scene.add(this.board.root);
-    this.mark({id,label,value,state,kind:state==='blocked'?'blocked':
+    this.mark({id,ambit:piece.ambit,label,value,state,kind:state==='blocked'?'blocked':
       !station.hull || state==='preview'?'slot':side==='target'?'visitor':'struct'},station.label,0);
     this.picks.set(station.hull?.root || station.icon,id);
     this.picks.set(station.lamp,id);
@@ -642,24 +649,30 @@ export class VoyageWorld {
     this.pool=new Map();
     this.board.view=view; this.board.raid=raid;
     const ground=view.kind==='planet';
+    const pieces=view.lead?[view.lead,...view.pieces]:view.pieces;
+    const layer=pieces[0]?.ambit;
+    // Keep mixed targets in the orbital overview. A single formation
+    // gets a horizon at its operating height, independent of ownership.
+    if ((view.kind==='guard' || view.kind==='fleet') && layer!=='space' &&
+        pieces.every(s=>s.ambit===layer)) this.horizon=layer;
+    if (ground) this.coast(view.planet);
     this.bay.root.visible=ground;
-    this.backdrop(ground?'homeworld':view.kind==='guard'?'last-light':'observatory');
+    this.backdrop(ground || this.horizon?'homeworld':view.kind==='guard'?'last-light':'observatory');
     if (raid) {
       this.board.root.add(raid.root);
       raid.globe=this.world(null,view.planet,0,1,0,0,-11);
       if (raid.travelling) raid.departure=this.world(null,raid.origin,1,1,0,0,-11);
-    } else if (!ground && isPlanet(view.planet) && view.kind!=='guard') this.world(null,view.planet,0,10.1,1,-13.84,-11);
-    const pieces=view.lead?[view.lead,...view.pieces]:view.pieces;
+    } else if (!ground && !this.horizon && isPlanet(view.planet) && view.kind!=='guard') this.world(null,view.planet,0,10.1,1,-13.84,-11);
     for (const piece of pieces.slice(0,ground?4:raid?6:5)) {
       const {id,typeId,side}=piece;
       if (!id || this.marks.has(id)) continue;
       const enemy=side==='target';
-      const state={health:piece.health??0,built:piece.built!==false && piece.state!=='preview',
+      const state={ambit:piece.ambit,health:piece.health??0,built:piece.built!==false && piece.state!=='preview',
         hidden:!!piece.hidden,online:piece.online!==false};
       const yaw=enemy ? Math.PI+.46 : typeId===19 ? -2.65 : typeId===15 ? -.48 :
         typeId && typeId>=14 ? .42 : -.46;
       const hull=typeId && typeOf(typeId) ? this.put(id,typeId,1,0,0,0,yaw,
-        typeId<8,!this.standby.has(id) || fresh,state,undefined,enemy) : undefined;
+        airborne({typeId,ambit:piece.ambit}),!this.standby.has(id) || fresh,state,undefined,enemy) : undefined;
       this.place(piece,this.board.add(piece,hull));
     }
     if (!fresh && this.marks.has(hover)) this.board.hover=hover;
@@ -716,7 +729,7 @@ export class VoyageWorld {
       fleet?.id,fleet?.status,fleet?.commandStruct,f && [f.id,f.owner,store.playerName(f.owner),f.commandStruct],
       all.map(s=>{
         const step = readStep(p!,s);
-        return [s.id,s.typeId,s.locationId,s.slot,s.built,s.online,s.hidden,s.health,
+        return [s.id,s.typeId,s.locationId,s.ambit,s.slot,s.built,s.online,s.hidden,s.health,
           step && [step.required,step.progress,step.online,step.underRaid,step.solvedToday,step.submissionBlocker]];
       }),
       locations.map(id=>{
@@ -788,6 +801,13 @@ export class VoyageWorld {
     this.hulls.length=0;
     const ground=this.bay.root.visible && !this.tactic;
     this.powered=!ground || !same || p.online;
+    // A single wash of surf on approach. A build preview, a replay and a
+    // refresh of the same reading should never announce a new landing.
+    if (!this.bay.root.visible) this.heard='';
+    if (ground && same && current && !this.board.view && this.heard!==this.shoreId) {
+      this.heard=this.shoreId;
+      if (this.surf && !this.alert && !this.battle?.active && !document.hidden) audio.shore(this.surf);
+    }
     if (!same || !ground && !this.inOrbit && !this.board.raid) return;
     if (!this.loading && !this.fittings) {
       this.loading=true;
@@ -813,7 +833,10 @@ export class VoyageWorld {
       if (m.typeId===14 || m.typeId===15) {
         const step=current?rigReading(p,s,now):undefined;
         m.mode=rigMode(s,step,this.powered,this.alert);
-        m.meter?.(step?.progress ?? 0);
+        // A clear order window alone cannot power the ready pilot light.
+        if (m.mode==='idle' && gridHealth(p).headroom<BigInt(s.type?.passiveDraw || 0)) m.mode='off';
+        if (m.mode==='off') m.body.material.emissiveIntensity=0;
+        m.meter?.(step?.progress ?? 0,step?.required);
       }
     }
   }
@@ -823,6 +846,8 @@ export class VoyageWorld {
     this.battle?.dispose(); this.battle=undefined;
     this.clear();
     this.board.dispose();
+    this.coast();
+    this.heard='';
     this.bay.releaseMirror();
     this.patrol?.dispose(); this.patrol=undefined;
     this.damage?.dispose(); this.damage=undefined;
@@ -859,6 +884,14 @@ export class VoyageWorld {
     // retains its own bearing when we return to it.
     if (this.priorView?.set===this.set) this.priorView.set='';
   }
+  bearing():[number,number,number] {return [this.yaw,this.tilt,this.zoom];}
+  restoreBearing([yaw,tilt,zoom]:[number,number,number]) {
+    this.steer();
+    this.yaw=clamp(yaw,-1.2,1.2);
+    this.tilt=clamp(tilt,-.31,.68);
+    this.zoom=clamp(zoom,.63,1.38);
+    this.snap=true;
+  }
   center(manual=true) {
     if (manual) this.steer();
     this.yaw=this.tilt=0; this.zoom=1;
@@ -873,9 +906,11 @@ export class VoyageWorld {
   private compose(dt:number, still:boolean) {
     const w = this.width, h = this.height, aspect=w/h, surface=this.bay.root.visible;
     const map = this.scene.background as THREE.Texture;
-    const crop = surface && aspect>1 ? .78 : 1;
+    const deck=this.horizon;
+    const crop = deck==='water' ? .32 : deck==='land' ? .49 : deck==='air' ? .67 : surface && aspect>1 ? .78 : 1;
     map.repeat.set(Math.min(1,aspect/1.78*crop),Math.min(crop,1.78/aspect));
-    map.offset.set((1-map.repeat.x)*.97,(1-map.repeat.y)*.13);
+    map.offset.set((1-map.repeat.x)*(deck==='water' ? .72 : deck ? .37 : .97),
+      deck==='water' ? .244 : deck==='air' ? .33 : deck ? 0 : (1-map.repeat.y)*.13);
 
     const target = this.towards;
     const focus = this.marks.get(this.selected);
@@ -947,7 +982,7 @@ export class VoyageWorld {
   }
 
   private projectPins() {
-    const half = this.board.view ? this.width<600?44:57 : this.width<600?52:72;
+    const half = this.board.view ? this.width<600?44:57 : this.width<=360?44:this.width<600?52:72;
     const top = (1-this.open)*this.height*.5-this.lift;
     const bottom = top+this.open*this.height;
     const seen:Point[] = [];
@@ -1013,7 +1048,7 @@ export class VoyageWorld {
     this.watchTime=freeze?Number(this.alert):clamp(this.watchTime+dt*(this.alert?1/1.45:-1/2.6),0,1);
     this.alarm=THREE.MathUtils.smoothstep(this.watchTime,0,1);
     const warning=ground || this.inOrbit ? this.alarm : 0;
-    this.sun.color.setHex(0xffc486).lerp(redSun,warning);
+    this.sun.color.setHex(this.bay.root.visible ? this.daylight : 0xffc486).lerp(redSun,warning);
     this.fill.color.setHex(0xc8e5ff).lerp(watchFill,warning);
     this.sun.intensity=3.5+1.55*warning;
     this.fill.intensity=2.3-.82*warning;
@@ -1048,9 +1083,13 @@ export class VoyageWorld {
       if (m.air) {
         m.root.position.y += .097*Math.sin(time*1.3);
         m.root.position.x += (m.position.x>0 ? 1 : -1)*10*m.arrive**3;
-        m.root.rotation.x = (m.typeId<8 ? .31 : .04)+.045*Math.sin(time*.9);
-        m.root.rotation.z = m.typeId<8 ? .046+.036*Math.sin(time*.78) : 0;
+        const bank=m.ambit==='air'?.17:.046;
+        m.root.rotation.x = .31+.045*Math.sin(time*.9);
+        m.root.rotation.z = bank*(1+.75*Math.sin(time*.78));
         for (const jet of m.jets) if (jet instanceof THREE.Mesh) jet.scale.y=.59+.12*Math.sin(time*22);
+      } else if (m.typeId<14 && m.ambit==='water' && !freeze) {
+        m.root.position.y+=.04*Math.sin(time*1.7);
+        m.root.rotation.z=.028*Math.sin(time*1.23);
       }
       if (ground && !m.building && this.fittings && (m.typeId===14 || m.typeId===15))
         m.industry??=new this.fittings.HelionIndustry(m.body,m.typeId);

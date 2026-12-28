@@ -4,6 +4,7 @@ import { h, ui } from '../core/dom';
 import { PFP_PARTS, layerUrl } from '../data/portrait';
 import { icon } from '../ui/icons';
 import { helionBeat, type HelionBeat, type HelionState } from '../game/helion';
+import type { Rehearsal } from '../game/riptide';
 import { FlightLog, latest, type Voyage } from '../game/helionLog';
 import { HelionWorld, type Anchor, type View } from '../gfx/helion';
 import '../styles/helion.css';
@@ -91,6 +92,7 @@ export class HelionScreen implements Screen {
   private log = new FlightLog();
   private root = h('div',{class:'screen helion'});
   private cover = true;
+  private practice?:Rehearsal;
   private station?:Station;
   private panel?:Panel;
   private playback?:{ run:Voyage; i:number };
@@ -108,12 +110,13 @@ export class HelionScreen implements Screen {
   private pinHeight = 40;
   private get state() { return this.playback ? this.playback.run.states[this.playback.i] : latest(this.log.current); }
 
-  constructor(private engine:Engine, private navigate:(path:string)=>void) {}
+  constructor(private engine:Engine, private navigate:(path:string)=>void, private hasCommander=()=>false) {}
 
   enter() {
     document.body.classList.add('helion-mode');
     ui().append(this.root);
     this.cover = true;
+    this.practice = undefined;
     this.station = this.panel = this.playback = undefined;
     this.clean = false;
     this.pass = undefined;
@@ -173,6 +176,14 @@ export class HelionScreen implements Screen {
     this.paint();
   }
   private back = () => {
+    if (this.practice) {
+      if (this.practice.step==='preview') return this.order('change');
+      if (this.practice.step==='blueprint') return this.order('plans');
+      this.practice=undefined;
+      this.paint();
+      this.root.querySelector<HTMLButtonElement>('.hl-drill')?.focus();
+      return;
+    }
     if (this.panel) return this.open();
     if (this.clean) this.clean = false;
     else if (this.station) this.station = undefined;
@@ -197,6 +208,7 @@ export class HelionScreen implements Screen {
         if (onButton) run = ()=>focus.click();
         else run = ()=>this.root.querySelector<HTMLButtonElement>('.hl-start,.hl-next,.hl-choice')?.click();
       } else if (/^[1-4]$/.test(e.key)) run = ()=>this.root.querySelectorAll<HTMLButtonElement>('.hl-choice')[+e.key-1]?.click();
+      else if (this.practice) return;
       else if (e.key === 'h' || e.key === 'H') run = ()=>this.toggleHUD();
       else if (e.key === 'l' || e.key === 'L') run = ()=>this.open('log');
       else if (e.key === 'c' || e.key === 'C') run = ()=>this.open('crew');
@@ -218,6 +230,14 @@ export class HelionScreen implements Screen {
     this.paint();
   }
   private order(id:string) {
+    if (this.practice) {
+      const next=this.practice.order(id);
+      if (next===this.practice) return;
+      this.practice=next;
+      audio.play(next.step==='result'?next.state.hp?'evade':'impact':next.step==='finish'?'charge':'select');
+      this.paint(next.step==='preview'||next.step==='finish'||next.step==='result'&&!next.state.hp);
+      return;
+    }
     const before = this.state;
     if (!this.log.order(id)) return;
     this.station = undefined;
@@ -252,6 +272,20 @@ export class HelionScreen implements Screen {
   }
   private title() {
     const next = this.log.current.ids.length && !this.state.ending;
+    const live=this.hasCommander();
+    const drill=button('hl-galaxy hl-drill','Practice',async()=>{
+      drill.disabled=true;
+      try {
+        const {Rehearsal}=await import('../game/riptide');
+        if (!drill.isConnected) return;
+        this.practice=new Rehearsal();
+        audio.play('alert',.45);
+        this.paint();
+      } catch {
+        drill.disabled=false;
+        drill.querySelector('span:last-child')!.textContent='Retry practice';
+      }
+    },'target');
     return h('div',{class:'hl-cover'},
       h('header',{class:'hl-top'},h('img',{src:'/img/structs-xyz.svg',alt:'Structs XYZ'}),
         h('div',{class:'hl-tools'},...this.utilities())),
@@ -262,14 +296,25 @@ export class HelionScreen implements Screen {
         h('div',{class:'hl-synopsis'}, next ? helionBeat(this.state).chapter+' · '+helionBeat(this.state).title :
           'One hour to break the blockade. Six ore in the hold. Two hull lights left.'),
         h('div',{class:'hl-actions'},
-          button('hl-start hl-live','Play live',()=>this.navigate('/live'),'ship'),
+          button('hl-start hl-live',live?'My bridge':'Watch live',()=>this.navigate('/live'),live?'ship':'eye'),
           button('hl-galaxy hl-story-start',next ? 'Continue' : this.state.ending ? 'Fly again' : 'Begin story',()=>this.start(),'play'),
-        )),
+        ),
+        h('div',{class:'hl-onboarding'},drill,h('span',null,'Save Spearpoint · 30 s'),
+          !live && button('hl-link','Enlist',()=>this.navigate('/lobby'),'join'))),
       h('footer',{class:'hl-foot'},button('hl-link hl-galaxy','Main menu',()=>this.navigate('/galaxy'),'explore'), button('hl-link','Live console',()=>this.navigate('/ops/health'),'terminal'),
         !!this.log.current.ids.length && button('hl-link','Flight log',()=>this.open('log'),'book'),
         h('span',null,this.log.saved ? 'Local story  /  Autosave' : 'Session only')));
   }
   private instruments(s:HelionState) {
+    if (this.practice) {
+      const live=this.hasCommander();
+      return h('header',{class:'hl-head hl-training'},
+        tap(this.practice.step==='finish'?'Done':'Skip','back',()=>{this.practice=undefined;this.paint();}),
+        tag('Practice · Mira'),
+        h('div',{class:'hl-tools'},
+          tap(live?'My bridge':'Watch',live?'ship':'eye',()=>this.navigate('/live')),
+          !live && tap('Enlist','join',()=>this.navigate('/lobby'))));
+    }
     const meter = (key:string, value:string, unit:string) => h('div',{class:'hl-meter hl-'+key},glyph(key),
       h('b',null,value),h('small',null,unit));
     return h('header',{class:'hl-head'},
@@ -292,6 +337,15 @@ export class HelionScreen implements Screen {
   }
   private markers(view:View,s:HelionState) {
     if ((this.station && this.station !== 'here') || this.clean) return [];
+    if (this.practice) {
+      if (view==='berth') {
+        const step=this.practice.step;
+        return [step==='pad'||step==='plan'?this.label('fleet','Flagship',step==='pad'?'+ Build':'Here',
+          step==='pad'?()=>this.order('pad'):undefined):this.label('fleet','Spearpoint',step==='finish'?'Built':'Preview')];
+      }
+      return [this.label('fleet',s.layer,s.hp?'Spearpoint':'Lost'),this.label('fit','Land','SAM',undefined,true),
+        ...this.practice.twin?[this.label('sub','Water','Leviathan',undefined,true)]:[]];
+    }
     const pins:HTMLElement[] = [];
     const pin = (id:Station,name:string,status:string,warn=false) =>
       pins.push(this.label(id,name,status,()=>this.look(id),warn));
@@ -319,7 +373,7 @@ export class HelionScreen implements Screen {
     };
     return h('button',{ class:'hl-choice','data-order':id, onclick:go,
       onpointerenter:()=>highlight(true),onpointerleave:()=>highlight(false),onfocus:()=>highlight(true),onblur:()=>highlight(false) },
-      h('kbd',null,i+1),h('span',null,h('b',null,label),h('small',null,hint)),glyph('play',14));
+      h('kbd',null,i+1),this.practice?.step==='choose' && glyph(id),h('span',null,h('b',null,label),h('small',null,hint)),glyph('play',14));
   }
   private dock(s:HelionState, beat:HelionBeat) {
     const info = this.station ? inspect(s,this.station) : beat;
@@ -343,6 +397,11 @@ export class HelionScreen implements Screen {
       if (i > 0) choices.push(this.choice(choices.length,'Previous scene','Rewind one decision',()=>this.revisit(run,i-1),'previous'));
       if (!s.ending) choices.push(this.choice(choices.length,'Play from here','Start a new branch',()=>this.open('branch'),'branch'));
       choices.push(this.choice(choices.length,'Flight log','Close replay',this.back,'close'));
+    } else if (this.practice?.step==='finish') {
+      const live=this.hasCommander();
+      choices.push(this.choice(0,live?'My bridge':'Enlist',live?'Return to your fleet':'Start your own fleet',()=>this.navigate(live?'/live':'/lobby'),'bridge'));
+      if (!live) choices.push(this.choice(1,'Watch live','View another fleet',()=>this.navigate('/live'),'watch'));
+      beat.choices.forEach(({label,hint,id})=>choices.push(this.choice(choices.length,label,hint,()=>this.order(id),id)));
     } else if (s.ending) {
       choices.push(this.choice(0,'Review the flight','Replay or change a decision',()=>this.open('log'),'log'),
         this.choice(1,'Fly again','Begin a new watch',()=>this.start(true),'again'),
@@ -354,12 +413,13 @@ export class HelionScreen implements Screen {
     return h('section',{class:'hl-dock','aria-label':'Orders'},
       h('div',{class:'hl-comms','aria-live':'polite'},
         h('div',{class:'hl-story'},
-          h('button',{class:'hl-face',onclick:()=>this.open('crew'),'aria-label':'View crew'},portrait(speaker),h('b',null,speaker)),
+          this.practice?h('div',{class:'hl-face'},portrait('Mira'),h('b',null,'Mira')):
+            h('button',{class:'hl-face',onclick:()=>this.open('crew'),'aria-label':'View crew'},portrait(speaker),h('b',null,speaker)),
           h('div',{class:'hl-text'},tag(status+chapter+(s.stage==='fight' ? ' · '+s.charge+' charge' : '')),h('h2',null,title),h('p',null,line))),
         h('div',{class:'hl-facts'},facts.map(([k,v])=>h('div',null,h('span',null,k),h('b',null,v))))),
       h('div',{class:'hl-choices','data-count':choices.length},choices),
       !this.station && h('div',{class:'hl-event','aria-live':'polite'},glyph(s.stage==='wake'?'clock':s.effect==='payout'?'alpha':'news',16),
-        s.stage==='wake' ? 'You are Mira. Inspect any machine or ship. Only orders advance time.' : s.event));
+        s.stage==='wake' && !this.practice ? 'You are Mira. Inspect any machine or ship. Only orders advance time.' : s.event));
   }
 
   private revisit(run:Voyage, i:number) {
@@ -434,13 +494,14 @@ export class HelionScreen implements Screen {
     this.observer.disconnect();
     this.pins = [];
     this.touch = undefined;
-    const s = this.state, beat = helionBeat(s);
-    const title = this.cover && !this.playback;
-    const view:View = title ? 'title' : this.station === 'here' ? 'home' : this.station === 'there' ? 'chart' : this.station || beat.lens;
-    this.root.dataset.stage = title ? 'title' : s.stage;
+    const s = this.practice?.state ?? this.state, beat = this.practice?.beat ?? helionBeat(s);
+    const title = this.cover && !this.playback && !this.practice;
+    const view:View = this.practice?.view ?? (title ? 'title' : this.station === 'here' ? 'home' : this.station === 'there' ? 'chart' : this.station || beat.lens);
+    this.root.dataset.stage = this.practice?.step ?? (title ? 'title' : s.stage);
+    this.root.dataset.mode = this.practice?'practice':title?'title':this.playback?'replay':'story';
     this.root.dataset.lens = view;
     this.root.classList.toggle('hl-still',this.engine.reduceMotion);
-    this.world.show(view,s,animate);
+    this.world.show(view,s,animate,undefined,this.practice);
     audio.setIntensity(view === 'battle' ? .84 : title ? .2 : .44);
     const layer = h('div',{class:'hl-world',
       onpointerdown:(e:PointerEvent)=>{
@@ -469,9 +530,14 @@ export class HelionScreen implements Screen {
     else if (title) display.append(this.title());
     else {
       display.append(this.instruments(s),...this.markers(view,s),this.dock(s,beat));
-      if (!this.log.saved) display.append(h('span',{class:'hl-unsaved'},'Session only'));
+      if (!this.log.saved && !this.practice) display.append(h('span',{class:'hl-unsaved'},'Session only'));
     }
     this.root.replaceChildren(display);
+    if (this.practice) {
+      const heading=display.querySelector('h2')!;
+      heading.tabIndex=-1;
+      heading.focus({preventScroll:true});
+    }
     if (this.panel) {
       const drawer = this.drawer();
       this.root.append(drawer);

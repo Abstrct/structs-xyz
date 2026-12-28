@@ -1,0 +1,42 @@
+/** A bookmark is a view, never a pending action. Only this tab and this commander
+ * can recall it. A new attempt can still be inspected but can't inherit a click. */
+import { LCD_URL } from '../chain/lcd';
+import type { PlayerState, OwnedStruct } from './empire';
+
+export type Bearing = [number,number,number];
+export interface Shift {
+  pilot:string; account:number; address:string; planet:string; machine:string; type:number;
+  day?:string; attempt?:string; deadline?:string; at:number; height:number; view:Bearing;
+}
+const key='structs.shift:'+LCD_URL;
+let memory:Shift|undefined;
+export function rememberShift(p:PlayerState,s:OwnedStruct|undefined,view:Bearing) {
+  if (p.account<0 || !p.planetId || !p.address) return;
+  const rig=s && !s.destroyed && s.locationId===p.planetId && p.structs.get(s.id)===s?s:undefined;
+  const data:Shift={pilot:p.playerId,account:p.account,address:p.address,planet:p.planetId,machine:rig?.id || '',
+    type:rig?.typeId || 0,day:p.day?.day,attempt:rig && p.steps.get(rig.id)?.attempt,deadline:p.day?.deadline,
+    at:Date.now(),height:p.readHeight,view};
+  memory=data;
+  try {sessionStorage.setItem(key,JSON.stringify(data));} catch { /* Tab memory remains available. */ }
+  return data;
+}
+export function forgetShift() {
+  memory=undefined;
+  try {sessionStorage.removeItem(key);} catch { /* Storage is optional. */ }
+}
+export function savedShift() {
+  let data=memory;
+  if (!data) try {data=JSON.parse(sessionStorage.getItem(key) || 'null');} catch { return; }
+  if (!data || !Number.isSafeInteger(data.at) || data.at>Date.now()+1000 || Date.now()-data.at>86400000 ||
+    !Array.isArray(data.view) || data.view.length!==3 || !data.view.every(Number.isFinite)) return;
+  return data;
+}
+export function resumeShift(p:PlayerState,data?:Shift) {
+  if (!data || data.at>Date.now()+1000 || Date.now()-data.at>86400000 || p.account<0 || p.playerId!==data.pilot || p.address!==data.address || p.account!==data.account ||
+    p.planetId!==data.planet || p.planet?.Planet.owner!==p.playerId || p.planet.Planet.id!==p.planetId ||
+    !(p.readHeight>=data.height) || !data.machine) return;
+  const s=p.structs.get(data.machine);
+  if (!s || s.destroyed || s.locationId!==data.planet || s.typeId!==data.type || s.id!==data.machine) return;
+  return {unit:s,changed:p.day?.day!==data.day || p.day?.deadline!==data.deadline ||
+    data.attempt!==p.steps.get(s.id)?.attempt || !!p.retainedSteps?.has(s.id)};
+}

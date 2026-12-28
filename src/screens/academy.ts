@@ -21,7 +21,7 @@ import { glossaryList } from '../ui/guide';
 import { icon } from '../ui/icons';
 import { replaceRoute } from '../core/nav';
 import { keepFocus } from '../ui/keepFocus';
-import { togglePalette } from '../ui/palette';
+import { togglePalette } from '../ui/reference';
 import { dailyScenario } from '../sim/fleets';
 import { matchupQuestion, priceQuestion, codeQuestion, type MatchupQuestion, type PriceQuestion, type CodeQuestion } from '../game/practice';
 import { dailyBest, dailyStreak } from './battle/record';

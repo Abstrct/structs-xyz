@@ -194,6 +194,8 @@ async function run(site,w,h,mobile) {
       await tap('fight');
     } else assert.equal(await read('stage.travelling'),false,'reduce motion skips flight');
     await wait("!!$('.hr-strip') && !!$('[data-k=pin-5-88]') && !!$('[data-k=pin-5-89]')");
+    assert.match(await read("$('.hr-strip').textContent"),/Defending fleet.*Installations/);
+    assert.equal(await read("$('[data-k=pin-5-89]').dataset.ambit"),'space');
     assert.match(await read('hud'),/Rill.+8 ore.+Shield 75.+Guns 1/);
     assert.match(await read('hud'),/flagship/i);
     await frame('orbit');
@@ -202,7 +204,7 @@ async function run(site,w,h,mobile) {
     await wait("field.source==='5-4'");
     await pick('5-89');
     await wait("!!$('[data-k=commit-fire]:enabled')");
-    assert.match(await read('hud'),/Vela.*1 guard/);
+    assert.match(await read('hud'),/Vela.*1 can intercept · 2 can counter/);
     await frame('lock');
     await send('commit-fire','fire','StructAttack',{operatingStructId:'5-4',targetStructId:['5-89'],weaponSystem:'primaryWeapon'});
     assert.equal(await read('trial.rows.length'),0,'no fire on enqueue');
@@ -215,6 +217,8 @@ async function run(site,w,h,mobile) {
     await wait("$('[data-k=pin-5-88]')?.title.includes('1 HP')");
     await pick('2-89');
     await wait("!!$('[data-k=pin-5-96]') && !!$('[data-k=pin-5-97]') && !!$('[data-k=pin-5-99]')");
+    assert.equal(await read("$('[data-k=pin-5-96]').dataset.ambit"),'space','a planetary shield operates in Space');
+    assert.equal(await read("$('[data-k=pin-5-99]').dataset.ambit"),'land');
     await tap('pin-5-2');
     await tap('pin-5-99');
     await frame('defenses');
@@ -227,6 +231,7 @@ async function run(site,w,h,mobile) {
     await check();
     await tap('raid-surface');
     await wait("!!$('[data-k=pin-5-94]') && !!$('[data-k=pin-5-95]')");
+    assert.equal(await read("$('[data-k=pin-5-95]').dataset.ambit"),'water');
     await tap('pin-5-94');
     await frame('industry');
     await send('commit-fire','fire','StructAttack',{operatingStructId:'5-2',targetStructId:['5-94'],weaponSystem:'primaryWeapon'});

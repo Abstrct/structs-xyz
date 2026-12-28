@@ -2,6 +2,8 @@
 
 **A planet runs out of ore. What will the next crew know because you were here?**
 
+**[Proposed 2027 production plan](ROADMAP.md)** · [Twelve monthly builds](roadmap.html) · [Six roles](roadmap.html#crew) · [Break the lock](roadmap.html#layers) · [The missing 200 W](roadmap.html#power)
+
 The first playable story from this study is now in XYZ. Open **Base → Helion** or visit `/helion`. The [play guide](../HELION.md) explains what carries forward, what the simulator resolves and how to branch a replay.
 
 For the live version, open **Play live** or visit `/live`. The [3D controls](../HELION-FIELD.md) connect the choice of a pad, guard or target to its order. The [live bridge guide](../LIVE-BRIDGE.md) explains how the visitor queue, production windows and confirmed exchanges shape the story.

@@ -4,6 +4,12 @@ How Structs is made: one art bible, a set of gates every build passes, and the t
 
 ## Campaign checks
 
+Run `npm run test:helion-layers` for the [five-second recognition exercise](HELION-STUDIO.md#five-seconds-over-the-harbor). The Helion CI job includes the page and its eight captures under `layers/` in the reports artifact. Open `index.html` beside its images. Each frame uses the same flagship. Operators preview the guard and stop before issuing an order.
+
+Run `pnpm studio --only=helion` for the [six Helion perspectives](vision/ROADMAP.md#who-is-playing). This builds once, checks the route budgets and serves that build on loopback. Every browser uses a temporary profile. The fixtures supply colony data, intercept orders and simulate signup without real keys. The checks cover practice, enlistment and recovery, an accelerated first week, a quiet bridge, harbor combat, field and raid controls, a power shortage, guild access, a helper pause, delivery, the depot and a second landing.
+
+Open `studio/reports/helion.json` for the status of each role and the evidence from each completed check. A shared check runs once. A failure blocks every role that depends on it. Pending roles still need a result. The CI job uploads these results as `helion-reports`. The automated runs use Chrome with simulated inputs and viewport sizes. The roadmap’s human playtests, real-calendar cohort, reference devices and opt-in release still require separate verification.
+
 Run `npm run test:turn` for [Turning Point](TURNING-POINT.md). It plays three drills, generates a challenge from a training victory, opens the shared turn in another profile, tests a fake guild lobby, predicts an archived volley and returns from Battle Stations to Homeworld. Set `STUDIO_TURN_SHOTS`, `STUDIO_CALL_SHOTS` and `STUDIO_STATION_SHOTS` to screenshot directories. Run `npm run cert -- /turn` for the opening shot at three sizes.
 
 Run `STUDIO_TURN_STRESS=1 node --import tsx scripts/turning.test.ts` to play 60 seeded battles across four presets. The test checks each alternative and rebuilds the chosen exchange from its orders. It times the selection of a playable moment separately from the battle and rendering.
@@ -56,6 +62,7 @@ Run `npm run test:campaign` for the droid bay and guild retry, colony days and c
 | parity | `pnpm test:parity` | the combat port drifting from the original simulator |
 | soak | `pnpm soak` (`scripts/studio/soak.test.ts`) | an exception or broken invariant (health, charge, destroyed units acting, slots, guards), nondeterminism (replay and refight must match exactly), or an unfinished battle in about 400 seeded AI-vs-AI battles |
 | build | `vite build` | a build error, or a bundle over `studio/budgets.json` › `bundle` |
+| helion | `pnpm studio --only=helion` | any failed Helion browser fixture across the six roles. Skipped by `--quick` |
 | cert | `pnpm cert` (`scripts/studio/cert.mjs`) | an exception or console error, a screen that never mounts (it waits out the boot screen first, so a loaded machine doesn't measure NOW LOADING), a blank 3D view, or anything running past the right edge, on any screen at TV (640×480), desktop or phone. Also over budget on words, tiny targets, unnamed controls, triangles or text size: these are listed in `budgets.json › enforce` and fail. FPS only warns, since CI draws on a software GPU. |
 | padtour | `pnpm padtour` (`scripts/studio/padtour.mjs`) | the playtest's virtual-controller bot, using only the d-pad, A and Back, failing to reach any hub tile from the title, or a tile landing anywhere but the screen its link names |
 | playtest | `pnpm playtest` (`scripts/studio/playtest.mjs`) | the bot, holding a virtual controller, failing to get from the title to a finished battle: PRESS START, Battle door, Start, then A until the debrief. On the phone it then puts the pad down and plays by touch (tap Again, then a weapon, whose first tap must also aim and pin a card with Fire; tap another enemy, whose card must open; then the card's Fire): the shot must go in. |

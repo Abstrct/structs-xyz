@@ -8,7 +8,9 @@
 
 Open **Base → Helion**, pick **The Last Hour** on the illustrated menu, or visit `/helion`. For local development run `npm run dev` and append `/helion` to the address Vite prints.
 
-Choose **Begin story** or **Continue** for the local campaign. **Play live** opens the [live bridge](LIVE-BRIDGE.md) on the current account or a public world.
+Choose **Begin story** or **Continue** for the local campaign. **My bridge** and **Watch live** open the [live bridge](LIVE-BRIDGE.md) on the current account or a public world.
+
+For a thirty-second rehearsal, choose **Practice**. Move Spearpoint out of the SAM’s reach. Then add Leviathan and see which layer still works. Try replacing a lost flagship on its command pad. Skip or retry without changing Mira’s story. **Enlist** takes you to signup. Your first fleet comes with a flagship, so your first build can be a mine.
 
 Only orders advance the story clock. Take a look around before choosing.
 

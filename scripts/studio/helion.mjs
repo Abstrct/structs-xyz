@@ -10,6 +10,7 @@ if (dir) mkdirSync(dir, { recursive:true });
 const order = id => '[data-order="' + id + '"]';
 async function fly(view) {
   const b = await openBrowser(view, { siteBase:site.base, reducedMotion:!!view.mobile,
+    flags:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
     init:`{ const Socket=WebSocket; (${offline})(); const Offline=WebSocket;
       window.WebSocket=class extends Socket {
         constructor(url,...args) { if(new URL(url).host!==location.host) return new Offline(); super(url,...args); }
@@ -38,6 +39,9 @@ async function fly(view) {
   }
   async function frame(name) {
     await until("!$('#boot') && $('.helion') && !$('.hl-pass')");
+    // Pins start at (0, 0). Wait for the renderer's first projection,
+    // which can take several frames on a software GPU.
+    await until("[...document.querySelectorAll('.hl-display .hl-pin')].every(el=>el.style.transform)");
     await sleep(dir ? 930 : view.mobile ? 75 : 340);
     const issues = await read(`[...document.querySelectorAll('.hl-display button:not([hidden]),.hl-dock,.hl-sub,.hl-synopsis')].flatMap(e=>{
       const r=e.getBoundingClientRect();
@@ -59,6 +63,39 @@ async function fly(view) {
     await b.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
     await load();
     await frame('title');
+    await press('.hl-drill');
+    await until("$('.helion').dataset.mode==='practice'");
+    await frame('practice');
+    await play('space');
+    await frame('preview');
+    await play('move');
+    assert.match(await read("$('.hl-dock h2').textContent"),/lost/);
+    await play('retry water move');
+    assert.match(await read("$('.hl-dock h2').textContent"),/saved/);
+    await frame('saved');
+    await play('twin water');
+    assert.match(await read("$('.hl-dock p').textContent"),/Leviathan/);
+    await frame('leviathan');
+    await play('change land move yard');
+    await frame('berth');
+    await press('[data-anchor="fleet"]');
+    await play('plan-1');
+    await frame('blueprint');
+    await play('commit-build');
+    await frame('built');
+    assert.equal(await read("localStorage.getItem('structs.helion.log.v1')"),null);
+    await press('[aria-label="Done"]');
+    if (view.w===320) {
+      await press('.hl-drill');
+      await until("$('.helion').dataset.mode==='practice'");
+      await press('[aria-label="Skip"]');
+      await press('.hl-drill');
+      await until("$('.helion').dataset.mode==='practice'");
+      await press('[aria-label="Enlist"]');
+      await until("!!$('.su-droid')");
+      assert.deepEqual(b.problems,[]);
+      return;
+    }
     if (view.mobile) await press('.hl-story-start');
     else await b.evaluate("document.querySelector('.hl-story-start').focus()");
     if (!view.mobile) for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
@@ -109,7 +146,7 @@ async function fly(view) {
   }
 }
 try {
-  for (const view of [{w:844,h:390,mobile:true},{w:390,h:844,mobile:true},{w:1366,h:820}]) {
+  for (const view of [{w:320,h:568,mobile:true},{w:844,h:390,mobile:true},{w:390,h:844,mobile:true},{w:1366,h:820}]) {
     await fly(view);
     console.log('Helion passed at '+view.w+' × '+view.h);
   }

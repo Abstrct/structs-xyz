@@ -5,7 +5,7 @@ import { store } from '../chain/store';
 import { audio } from '../core/audio';
 import { h, toast } from '../core/dom';
 import { blocksToDuration, formatPower } from '../core/util';
-import { AMBIT_NAME, STRUCT_TYPES, WEAPON_SYSTEMS, hasWeapon, reachLabel, rigKind, roleOf, typeOf,
+import { AMBITS, AMBIT_NAME, STRUCT_TYPES, WEAPON_SYSTEMS, canTargetAmbit, hasWeapon, reachLabel, rigKind, roleOf, typeOf, type Ambit,
   weaponField, weaponLabel, type WeaponSystem } from '../data/catalogue';
 import { formatDraw } from '../game/actions';
 import { currentReading, readyStep } from '../game/bridge';
@@ -22,11 +22,11 @@ import { icon } from '../ui/icons';
 import { txq } from '../wallet/queue';
 import { getTx } from '../wallet/tx';
 import { wallet } from '../wallet/wallet';
-import { attackBlock, asOwned } from './planetActions';
+import { attackBlock, asOwned, defenses } from './planetActions';
 import '../styles/helionOrders.css';
 
 export type Station='build'|'defend'|'raid'|'battle';
-export interface Selection { unit?:string; type?:number; planet?:string; replay?:string; manage?:boolean }
+export interface Selection { unit?:string; type?:number; planet?:string; replay?:string; event?:number; manage?:boolean }
 export interface OrderHost {
   /** The actual commander reading, before hiding confirmed casualties. */
   reading:()=>PlayerState;
@@ -53,7 +53,24 @@ const tap=(key:string,text:string,run:Click,symbol='',style='',block='')=>h('but
 const label=(s:OwnedStruct)=>s.type?.defaultCosmeticName || s.id;
 const state=(s:OwnedStruct)=>!s.built?'Building':!s.online?'Off':s.hidden?'Hidden':s.health+' HP';
 const unitName=(s:OwnedStruct)=>[label(s),s.id,s.ambit,state(s)].join(' · ');
-const model=(s:OwnedStruct,side:Unit['side']='own',selected=false):Unit=>({id:s.id,typeId:s.typeId,health:s.health,built:s.built,online:s.online,hidden:s.hidden,side,selected});
+const model=(s:OwnedStruct,side:Unit['side']='own',selected=false):Unit=>({id:s.id,ambit:s.ambit,typeId:s.typeId,health:s.health,built:s.built,online:s.online,hidden:s.hidden,side,selected});
+export function moveLine(p:PlayerState,s:OwnedStruct,site:Site) {
+  if (s.typeId!==1) return 'Move to '+position(site)+'.';
+  const cover=(ambit:string)=>s.defenders.filter(id=>{
+    const d=p.structs.get(id);
+    return d?.type?.canDefend && d.built && d.online && !d.destroyed && d.ambit===ambit &&
+      (d.locationId===s.locationId || d.locationId===p.fleet?.locationId);
+  }).length;
+  return 'Fires in '+AMBIT_NAME[site.ambit]+' · '+(s.defenders.some(id=>!p.structs.has(id))?'Cover uncertain':
+    'Interceptors '+cover(s.ambit)+' → '+cover(site.ambit));
+}
+export function guardLine(unit:OwnedStruct,ward:OwnedStruct) {
+  const t=unit.type!, from=unit.ambit as Ambit;
+  const reach=AMBITS.filter(a=>(a===from?t.counterAttackSameAmbit:t.counterAttack)>0 &&
+    WEAPON_SYSTEMS.some(w=>canTargetAmbit(t,w,from,a))).map(a=>AMBIT_NAME[a]);
+  const action=from===ward.ambit?'Can intercept in '+AMBIT_NAME[from]:'Different layers. Cannot intercept';
+  return action+' · '+(reach.length?'Counters '+reach.join(', '):'No counterfire')+'.';
+}
 const units=(p:PlayerState)=>[...p.structs.values()].filter(s=>!!s.type && !s.destroyed &&
   (s.locationId===p.planetId || s.locationId===p.fleetId));
 const highlight=(s:string)=>h('span',{class:'hl-tag'},s);
@@ -114,6 +131,7 @@ export class HelionOrders {
     }
   }
   get version() { return this.arena?.readAt || this.scanAt; }
+  get inspectedId() { return this.unit; }
   private actor='';
   private arena?:Arena;
   private weapon?:WeaponSystem;
@@ -158,7 +176,7 @@ export class HelionOrders {
       this.planet=opt.planet || away || (mode==='battle'?p.planetId:'');
       if (mode==='battle') this.unsubscribe=live.onTx(tx=>this.received(tx));
       if (this.planet) void this.scan();
-      if (opt.replay) void this.replay(opt.replay);
+      if (opt.replay) void this.replay(opt.replay,opt.event);
     }
   }
   private select(id:string) {
@@ -202,7 +220,7 @@ export class HelionOrders {
     const {selected,chooser}=this.pickSite(choices,t.id===1);
     const count=units(p).filter(s=>s.typeId===t.id).length;
     const free=p.capacity+p.connectionCapacity-p.load-p.structsLoad;
-    const item:Unit={id:'plan-'+t.id,typeId:t.id,health:t.maxHealth,side:'own',label:t.defaultCosmeticName};
+    const item:Unit={id:'plan-'+t.id,ambit:selected?.ambit,typeId:t.id,health:t.maxHealth,side:'own',label:t.defaultCosmeticName};
     const order=selected && {kind:'build' as const,typeId:t.id,ambit:selected.ambit,slot:selected.slot};
     const categoryBtn=(id:number,name:string,symbol:string,on:boolean)=>tap('group-'+id,name,()=>this.plan(id),symbol,on?'on':'');
     const reason=t.buildLimit && count>=t.buildLimit?'Build limit reached. Inspect the existing machine.':
@@ -246,7 +264,7 @@ export class HelionOrders {
     if (moving) {
       const {selected,chooser}=this.pickSite(moveSites(p,unit.id,txq.jobs),t.id===1);
       detail=chooser;
-      line=t.id===1?'Moving the flagship changes its combat layer. Check your escorts before moving.':'Reposition this unit in a compatible, unoccupied slot.';
+      line=selected?moveLine(p,unit,selected):'No open position.';
       choices=selected?this.review(p,{order:{kind:'move',id:unit.id,ambit:selected.ambit,slot:selected.slot},label:'Move '+label(unit)}):
         group(hint('No open move for this machine.'),tap('manage','Systems',()=>{this.tool='manage';this.host.update();},'power'));
     } else if (managing) {
@@ -276,8 +294,7 @@ export class HelionOrders {
         choices=defender?tap('reverse','Use '+label(defender)+' as guard',()=>{this.ward=unit.id; this.selectGuard(defender.id);},'shield','primary'):
           group(hint('No available guard in this location.'),tap('reinforce','Build escort',()=>this.change('build',p,{type:3}),'build'));
       } else {
-        const cover=ward && !sameLayer?'Different layers. This guard can counter in range but cannot take a hit for '+label(ward)+'.':'';
-        line=ward?(cover || 'Intercept attacks on '+label(ward)+' in the '+unit.ambit+' layer.')+
+        line=ward?guardLine(unit,ward)+
           (hasGuard?' Replaces the current assignment.':''):'Choose a co-located machine to protect, or build another escort.';
         detail=ward && option('ward','Protect',ward.id,options(friends),id=>{this.ward=id;this.host.update();});
         choices=group(ward?this.review(p,{order:{kind:'defend',id:unit.id,ward:ward.id},label:'Assign guard'}):hint('No new ward in reach.'),
@@ -332,7 +349,7 @@ export class HelionOrders {
   }
   private presentShot() {
     const hit=this.shots[0];
-    this.report=(this.replaying?'Replay · ':'')+hit.line;
+    this.report=(this.replaying?'Replay · ':'')+hit.line+' · '+(hit.toLayer || 'Layer unknown');
     if (!this.replaying && !hit.miss && !document.hidden && this.planet!==empire.players.get(this.actor)?.planetId)
       audio.play(hit.blocked?'shield':'impact',.5);
   }
@@ -350,8 +367,8 @@ export class HelionOrders {
     if (!this.shots.length && this.planet && !this.loading && !this.failure &&
         now-this.scanAt>(this.mode==='raid'?45_000:25_000)) void this.scan(true);
   }
-  private received(tx:LiveTx,replay=false) {
-    const hits=volleys(tx,this.actor);
+  private received(tx:LiveTx,replay=false,event?:number) {
+    const hits=volleys(tx,this.actor,event);
     if (!hits.length) return;
     if (!replay) {
       const hash=tx.hash.toUpperCase();
@@ -368,14 +385,14 @@ export class HelionOrders {
     this.picks=[];
     this.host.update();
   }
-  private async replay(hash:string) {
+  private async replay(hash:string,event?:number) {
     const session=this.session;
     if (!/^[0-9a-f]{64}$/i.test(hash)) return;
     try {
       const result=await getTx(hash);
       if (session!==this.session) return;
       if (!result || result.code || !result.events) throw Error('Receipt unavailable.');
-      this.received({...txEvents(result),height:result.height,hash,time:Date.now()},true);
+      this.received({...txEvents(result),height:result.height,hash,time:Date.now()},true,event);
       if (!this.shots.length) this.report='No shots involving this commander.';
     } catch {
       if (session!==this.session) return;
@@ -530,7 +547,8 @@ export class HelionOrders {
     if (shot) {
       const a=f.structs.get(shot.from),b=f.structs.get(shot.to);
       if (a && b && typeOf(a.Struct.type) && typeOf(b.Struct.type)) {
-        scene.units=[a,b].map(s=>model(asOwned(s),s.Struct.owner===p.playerId?'own':'target',s===b));
+        scene.units=[a,b].map(s=>({...model(asOwned(s),s.Struct.owner===p.playerId?'own':'target',s===b),
+          ambit:s===a?shot.fromLayer:shot.toLayer}));
         scene.shot=shot;
       }
     }
@@ -542,7 +560,7 @@ export class HelionOrders {
     const opponent=target && asOwned(target);
     const pilot=target && f.pilots.get(target.Struct.owner);
     const blocked=target && (friendly(p,f,target.Struct.owner)?'Friendly or unverified pilot.':attackBlock(f,shooter.id,target.Struct.id,weapon));
-    const threat=opponent?opponent.health+' HP · '+opponent.ambit+' · '+opponent.defenders.length+' guards. ':'';
+    const threat=opponent?opponent.health+' HP · '+opponent.ambit+' · '+defenses(f,opponent,shooter,weapon).line+'. ':'';
     const recoil=Number(weaponField(t,weapon,'RecoilDamage') || 0);
     const selected=this.picks.map(id=>label(asOwned(f.structs.get(id)!))+' '+id);
     const risk=(shooter.hidden?' Firing reveals your ship.':'')+(recoil?' Recoil '+recoil+'.':'');

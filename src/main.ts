@@ -15,6 +15,7 @@ import { applySettings, loadSettings, openSettings, setExpert } from './core/set
 import { wallet } from './wallet/wallet';
 import { txq } from './wallet/queue';
 import { empire } from './game/empire';
+import { savedShift } from './game/helionShift';
 import { pow } from './pow/pow';
 import { replicants } from './game/replicants';
 import { noticeBell } from './ui/noticeBell';
@@ -27,7 +28,7 @@ import { startMissions } from './game/missions';
 import { openVault } from './ui/vault';
 import { resumeEnlist } from './game/enlist';
 import { opsDock, narrateJobs, kids, fmtRate } from './ui/opsDock';
-import { togglePalette } from './ui/palette';
+import { togglePalette, toggleManual } from './ui/reference';
 import { session } from './guild/session';
 import { grass } from './grass/grass';
 import { mountCommsDock } from './ui/comms/dock';
@@ -43,7 +44,6 @@ import { academy } from './game/academy';
 import { buildHubNav, type HubNav } from './ui/hubs';
 import { showGuide, closeGuide, tipsOn, setTips, wireTerms } from './ui/guide';
 import { showWelcome, markWelcomed } from './ui/welcome';
-import { toggleManual } from './ui/manual';
 import { icon, MARK } from './ui/icons';
 import { startPad } from './core/pad';
 import { startPeek } from './ui/peek';
@@ -84,7 +84,7 @@ const screens: Partial<Record<RouteName, Screen>> = {};
 /* Screens load on first visit (separate chunks), then stay alive. */
 const LOADERS: Record<RouteName, () => Promise<Screen>> = {
   live: () => import('./screens/voyage').then(m => new m.VoyageScreen(engine, navigate)),
-  helion: () => import('./screens/helion').then(m => new m.HelionScreen(engine, navigate)),
+  helion: () => import('./screens/helion').then(m => new m.HelionScreen(engine, navigate, () => !!wallet.active?.playerId)),
   galaxy: () => import('./screens/galaxy').then((m) => new m.GalaxyScreen(engine, navigate)),
   planet: () => import('./screens/planet').then((m) => new m.PlanetScreen(engine, navigate)),
   turn: () => import('./screens/battle/turn').then(m => new m.TurnScreen(engine)),
@@ -127,7 +127,7 @@ let replaced: string | null = null;
 function parse(path: string): { name: RouteName; params: Record<string, string> } {
   const parts = normalizeRoute(path).slice(1).split('/').filter(Boolean);
   const [head, arg] = parts;
-  if (head === 'live') return { name:'live', params:arg ? { player:arg } : {} };
+  if (head === 'live') return { name:'live', params:arg ? { player:arg,...(parts[2]?{unit:parts[2]}:{}) } : {} };
   if (head === 'helion') return { name: 'helion', params: {} };
   if (head === 'planet' && arg) return { name: 'planet', params: { id: arg } };
   if (head === 'player' && arg) return { name: 'planet', params: { player: arg } };
@@ -243,6 +243,19 @@ let refitTopbar = () => {};
 function buildTopbar() {
   const mark = h('div', { class: 'brand-mark', html: MARK });
   const brand = h('a', { class: 'brand', href: '/galaxy', title: 'Structs: the galaxy map' }, mark, h('span', { class: 'brand-name' }, 'STRUCTS'));
+  // A detour from the harbor keeps its return in the existing header slot.
+  const paintReturn=()=>{
+    const a=wallet.active, shift=savedShift();
+    const back=shift && a && a.playerId===shift.pilot && a.index===shift.account && a.address===shift.address &&
+      !/^\/(live|galaxy|helion)(\/|$)/.test(currentRoute());
+    brand.setAttribute('href',withBase(back?'/live':'/galaxy'));
+    brand.title=back?'Return to Helion':'Structs: the galaxy map';
+    brand.lastElementChild!.textContent=back?'‹ Helion':'STRUCTS';
+  };
+  wallet.onChange(paintReturn);
+  window.addEventListener('structs:navigate',paintReturn);
+  window.addEventListener('popstate',paintReturn);
+  paintReturn();
   // The home planet's view is My Base's own, so it lights the Base hub.
   const homePlanet = () => { const pid = wallet.active?.playerId; return (pid && empire.players.get(pid)?.planetId) || null; };
   hubNav = buildHubNav(() => togglePalette(navigate), homePlanet);

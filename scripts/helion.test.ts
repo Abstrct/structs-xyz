@@ -1,6 +1,30 @@
 import { deepEqual, equal, match, notEqual, ok } from 'node:assert/strict';
 import { advanceHelion, beginHelion, helionBeat, type HelionState } from '../src/game/helion';
 import { FlightLog, latest, trace } from '../src/game/helionLog';
+import { Rehearsal, riptide } from '../src/game/riptide';
+
+// A destination is a preview. The rehearsal only resolves on the named
+// order, and even its build button has no meaning to a campaign save.
+for (const twin of [false,true]) {
+  deepEqual(riptide('air',twin),{layer:'air',cover:false,locks:[10],hp:0});
+  deepEqual(riptide('space',twin),{layer:'space',cover:false,locks:twin?[10,13]:[10],hp:0});
+  deepEqual(riptide('land',twin),{layer:'land',cover:true,locks:[],hp:2});
+  deepEqual(riptide('water',twin),{layer:'water',cover:false,locks:twin?[13]:[],hp:twin?0:2});
+}
+const rehearsal = new Rehearsal();
+equal(rehearsal.order('commit-build'),rehearsal);
+const danger=rehearsal.order('space');
+equal(danger.state.hp,2);
+equal(danger.order('move').state.hp,0);
+const saved=danger.order('change').order('water').order('move');
+equal(saved.state.hp,2);
+equal(saved.order('twin').order('water').order('move').state.hp,0);
+const blueprint=saved.order('yard').order('pad').order('plan-1');
+equal(blueprint.state.hp,0);
+equal(blueprint.order('plans').step,'plan');
+equal(blueprint.order('commit-build').state.hp,6);
+equal(blueprint.order('commit-build').beat.line.includes('preview a mine'),true);
+deepEqual(latest(trace(['pad','plan-1','commit-build'])),beginHelion());
 
 const stages = new Set<string>();
 const chapters = new Set<string>();

@@ -19,7 +19,7 @@ export interface Coin { denom: string; amount: string }
 export interface Validator { address: string; moniker: string; status: string; jailed: boolean; tokens: bigint; commission: bigint; website: string }
 export interface ReactorRow { id: string; validator: string; guildId: string; owner: string; defaultCommission: bigint; fuel: bigint; capacity: bigint; val: Validator | null }
 /** `closing`: a large deletion is draining it (v0.22 deletion_pending): it takes no new connections. */
-export interface SubRow { id: string; owner: string; name: string; capacity: bigint; load: bigint; connections: bigint; share: bigint; closing: boolean;
+export interface SubRow { id: string; owner: string; name: string; capacity: bigint; load: bigint; connections: bigint; share: bigint; closing: boolean; incomplete: boolean;
   /** Power allocated in; `capacity` is the 90% of it the substation can use. */
   raw: bigint;
   /** The most one connection may draw (0: no limit). */
@@ -53,12 +53,13 @@ export interface Mine {
   playerId: string; account: number; address: string; label: string;
   player: RawPlayer; grid: GridIn; raw: Grid; balances: Coin[]; defusions: Defusion[]; loadedAt: number;
   primaryAddress: string;
+  powerVerified: boolean;
   /** The vault read, or null when it couldn't be read: unknown, never zero. */
   funds: Funds | null;
   vault: Coin[];
 }
 
-async function getJson<T>(path: string, timeoutMs = 20000): Promise<T> {
+export async function getJson<T>(path: string, timeoutMs = 20000): Promise<T> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -87,12 +88,14 @@ export const amountOf = (coins: Coin[] | undefined, denom: string) => big0(coins
 
 /** Seconds per block over the last 1,000 blocks (≈1.6 s on this testnet); that if unreadable. */
 async function measureBlockTime(): Promise<{ seconds: number; height: number }> {
+  let height=live.height || 0;
   try {
     const top = await lcd.latestHeight();
+    if (Number.isSafeInteger(top.height)) height=Math.max(height,top.height);
     const back = await getJson<{ block: { header: { time: string } } }>(`/cosmos/base/tendermint/v1beta1/blocks/${top.height - 1000}`);
     const s = (Date.parse(top.time) - Date.parse(back.block.header.time)) / 1000 / 1000;
     return { seconds: s > 0.3 && s < 60 ? s : 1.6, height: top.height };
-  } catch { return { seconds: 1.6, height: live.height || 0 }; }
+  } catch { return { seconds: 1.6, height }; }
 }
 
 /** A guild bank's name, tag and token unit: from the guild's own guild.json when it is known, else the chain's. */
@@ -147,11 +150,7 @@ async function loadGalaxy(): Promise<Galaxy> {
     gridsOf('provider', providers, ['load']),
   ]);
 
-  const subMap = new Map<string, SubRow>();
-  subs.forEach((s, i) => {
-    const g = sGrids[i];
-    subMap.set(s.id, { id: s.id, owner: s.owner, name: s.name, raw: big0(g.capacity), capacity: substationUsable(big0(g.capacity)), load: big0(g.load), connections: big0(g.connectionCount), share: big0(g.connectionCapacity), max: big0(g.connectionCapacityMaximum), closing: !!s.deletion_pending });
-  });
+  const subMap = new Map(subs.map((s, i) => [s.id, stationRow(s, sGrids[i])]));
 
   const guildMap = new Map<string, RawGuild>(guildList.map((g) => [g.id, g]));
   const supplies = await pooled(bankAddrs, 4, async (b) => {
@@ -201,15 +200,28 @@ async function loadMine(playerId: string, account: number, address: string, labe
   const holders = [...new Set([...(funds ? [funds.vault.address] : []), primaryAddress, ...keys, ...infusions.filter((i) => infusionOwner(i) === playerId).map((i) => i.address)])];
   // The chain's online test adds the substation's per-connection share (capacitySecondary), not
   // the player's own connectionCapacity record (which stays 0): read it from the substation.
-  const [sub, unb] = await Promise.all([
+  const [sub, unb, d] = await Promise.all([
     pf.Player.substationId ? gridOf('substation', pf.Player.substationId) : Promise.resolve({} as Grid),
     Promise.all(holders.map((a) => lcd.unbonding(a).then((r) => defusions(r, a)).catch(() => [] as Defusion[]))),
+    big0(g.capacity) > 0n ? lcd.diversity(playerId).catch(() => null) : null,
   ]);
+  // Stored power can include a reactor bonus the player can no longer spend.
+  const usable = d?.infusionInventoryComplete && d.stored?.ownerId === playerId &&
+    d.storedCapacity === g.capacity && /^\d+$/.test(d.usablePrimaryCapacity) ? d.usablePrimaryCapacity : undefined;
   return {
     playerId, account, address, label, player: pf.Player, raw: g, balances: bals, loadedAt: Date.now(), primaryAddress, funds, vault: funds?.coins ?? [],
     defusions: unb.flat().sort((a, b) => a.completionTime.localeCompare(b.completionTime)),
-    grid: { capacity: big0(g.capacity), load: big0(g.load), structsLoad: big0(g.structsLoad), connectionCapacity: big0(sub.connectionCapacity) },
+    powerVerified: (usable != null || g.capacity === '0') && g.load != null && g.structsLoad != null &&
+      (!pf.Player.substationId || sub.connectionCapacity != null),
+    grid: { capacity: big0(usable ?? g.capacity), load: big0(g.load), structsLoad: big0(g.structsLoad), connectionCapacity: big0(sub.connectionCapacity) },
   };
+}
+
+export function stationRow(s: RawSubstation, g: Grid): SubRow {
+  return { id: s.id, owner: s.owner, name: s.name, raw: big0(g.capacity), capacity: substationUsable(big0(g.capacity)),
+    load: big0(g.load), connections: big0(g.connectionCount), share: big0(g.connectionCapacity),
+    max: big0(g.connectionCapacityMaximum), closing: !!s.deletion_pending,
+    incomplete: [g.capacity, g.load, g.connectionCount, g.connectionCapacity, g.connectionCapacityMaximum].some(v => v == null || !/^\d+$/.test(v)) };
 }
 
 type Fn = () => void;

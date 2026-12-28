@@ -310,7 +310,18 @@ class TxQueue {
     this.set(j, { status: 'signing', waitReason: undefined, attempts: j.attempts + 1 });
     let sent = false;
     try {
+      const review = j.review ? await import('./orderReview') : null;
+      const approved = () => leader.isLeader && !this.paused && wallet.unlocked &&
+        (!review || (review.reviewActor(j,wallet.account(j.account),wallet.active,wallet.primary) &&
+          Number.isSafeInteger(j.createdAt) && j.createdAt<=Date.now()+1000 && Date.now()-j.createdAt<=120_000));
+      const changed = () => new ChainTxError(-5, 'client', 'Order review expired or the situation changed. Review the move again.');
+      if (review && !approved()) throw changed();
       const key = wallet.key(j.account);
+      const checkKey = () => {
+        if (wallet.account(j.account)?.address !== key.address || (j.signer && j.signer !== key.address))
+          throw new ChainTxError(-3, 'client', 'The signing key changed before sending: not sent');
+      };
+      checkKey();
       const cid = await chainId();
       let s = this.seq.get(j.account);
       if (!s) {
@@ -325,6 +336,8 @@ class TxQueue {
       // an expiry computed from it would already be past.
       const tip = live.height && Date.now() - live.lastBlockAt < 15_000 ? live.height : (await lcd.latestHeight()).height;
       const timeoutHeight = BigInt(tip + TX_LIFETIME_BLOCKS);
+      checkKey();
+      if (review && !approved()) throw changed();
       // Proofs are judged at the inclusion height, but simulation runs a block behind and would
       // refuse a proof that is valid next block. Their gas is small and fixed; skip the dry run.
       if (!j.msgs.some((m) => PROOF_MSGS.has(msgName(m.typeUrl)))) try {
@@ -337,20 +350,13 @@ class TxQueue {
         // The ante handler or the message itself refused: the same reason the real tx would fail with.
         throw new ChainTxError(-2, 'simulate', stripCosmosTail(msg.replace(/^.*?message index: \d+: /, '').replace(/: unknown request$/, '')));
       }
-      if (j.review) {
-        const { matchesReview } = await import('./orderReview');
-        const unchanged = await matchesReview(j);
-        const a = wallet.active;
-        if (!unchanged || !leader.isLeader || this.paused || !wallet.unlocked || a?.index !== j.account ||
-            a.playerId !== j.playerId || a.address !== j.signer || Date.now() - j.createdAt > 120_000)
-          throw new ChainTxError(-5, 'client', 'Order review expired or the situation changed. Review the move again.');
-      }
+      if (review && (!await review.matchesReview(j) || !approved())) throw changed();
+      checkKey();
       const bytes = signTx(key, j.msgs, { chainId: cid, ...s, timeoutHeight }, { ...fee0, gas }, j.memo);
       const hash = toHex(sha256(bytes)).toUpperCase();
       // The broadcasting marker. Before it, a refusal leaves the move provably unsent; so check here
       // that the vault still holds this job's key (it may have been forgotten or replaced meanwhile).
-      const still = wallet.account(j.account);
-      if (!still || still.address !== key.address || (j.signer && j.signer !== key.address)) throw new ChainTxError(-3, 'client', 'The signing key changed before sending: not sent');
+      checkKey();
       this.set(j, { hash, signedSeq: s.sequence.toString(), chainId: cid, accountNumber: s.accountNumber.toString(), timeoutHeight: timeoutHeight.toString(), txBytes: toB64(bytes), checkAfter: undefined, checkFails: 0 });
       // The marker must be on disk before the bytes leave, or a reload would sign this move again.
       if (!this.saved && storageWorks()) throw new ChainTxError(-4, 'client', 'Couldn’t save the transaction before sending (storage full?): not sent');

@@ -105,6 +105,17 @@ class AudioEngine {
     return true;
   }
 
+  /** Surf below the quay. Steep coves carry a quicker echo. */
+  shore({steepness,brightness}:{steepness:number;brightness:number}) {
+    if (!this.ctx || this.muted || this.ctx.state!=='running') return;
+    const now=performance.now();
+    if (now-(this.lastPlayed.get('shore') ?? -Infinity)<1800) return;
+    this.lastPlayed.set('shore',now);
+    const wash=430+brightness*1560;
+    this.noiseBurst(1.42,.088,'lowpass',wash,130);
+    this.noiseBurst(.92,.047,'bandpass',wash*1.6,320,.43-.32*steepness,2);
+  }
+
   play(name: Sfx, intensity = 1) {
     if (!this.ctx || this.muted) return;
     // Rate-limit identical cues so volleys don't stack into mush.

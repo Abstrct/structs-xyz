@@ -16,9 +16,12 @@
 .voyage[data-field=raid] .hl-pin b { font-variant-numeric:tabular-nums }
 @media(max-width:780px) {
   .voyage .hr-strip { gap:2px; margin-bottom:5px }
-  .voyage .hr-strip button { padding:5px 10px; font-size:12px }
+  .voyage .hr-strip button { padding:5px 7px; font-size:12px; text-align:center }
   .voyage .hr-command .hf-info small { font-size:10px; letter-spacing:.045em }
   .voyage .hr-command .hf-bar .hf-key { flex:auto }
+}
+@media(max-width:480px) {
+  .voyage .hr-strip button { padding-inline:4px; font-size:11px; overflow-wrap:anywhere }
 }
 @media(max-height:480px) {
   .voyage .hr-strip { margin-bottom:3px; padding:1px }

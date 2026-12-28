@@ -3,6 +3,7 @@
 import '../../styles/depot.css';
 import { h, toast, portrait as droid } from '../../core/dom';
 import { audio } from '../../core/audio';
+import { lcd } from '../../chain/lcd';
 import { store } from '../../chain/store';
 import { txq } from '../../wallet/queue';
 import { wallet } from '../../wallet/wallet';
@@ -18,7 +19,7 @@ import { structPortrait } from '../../gfx/hull/portrait';
 import { icon } from '../icons';
 import { openVault } from '../vault';
 import { act, blank, field, powerText, select, spendable, type EcoCtx } from './kit';
-import { ambitOf, checkKey, loadDepots, reviewOrder, type Depot, type Listing, type Order } from './depotData';
+import { ambitOf, checkKey, loadDepots, QUOTE_MS, reviewOrder, saleReview, verifySaleHull, type Depot, type Listing, type Order } from './depotData';
 
 let cache: Depot[] | undefined, readAt = 0, error = '';
 let loading: Promise<void> | undefined;
@@ -300,23 +301,46 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     }, danger ? 'danger' : 'solid');
     actions.append(msg, btn);
   };
+  const loss = (hull: OwnedStruct) => {
+    const ward = hull.protectedStructIndex ? '5-' + hull.protectedStructIndex : '';
+    const name = (id: string) => p?.structs.get(id)?.type?.defaultCosmeticName || id;
+    return (ward ? name(ward) + ' loses this guard. ' : 'No guard duty. ') +
+      (hull.defenders.length ? 'Released guards · ' + hull.defenders.map(name).join(', ') + '. ' : '') +
+      'Frees ' + powerText(BigInt(t.passiveDraw)) + ' and ' + AMBIT_NAME[ambit] + ' slot ' + (hull.slot + 1) + '.';
+  };
   const review = async (order: Order) => {
-    const { msg: tx, total, power, height } = await reviewOrder(me, d, row, order);
+    const hull = order.kind === 'sell' ? hulls.find(s => s.id === order.structId) : undefined;
+    const quote = async () => {
+      const q = await reviewOrder(me, d, row, order);
+      if (order.kind === 'sell') {
+        if (!hull) throw Error('Choose a ship again.');
+        verifySaleHull(pid, hull, await lcd.struct(hull.id));
+      }
+      return q;
+    };
+    const offer = await quote();
+    const { msg: tx, total, power, height } = offer;
     confirmActor();
     const at = Date.now();
+    const reviewed = order.kind === 'sell' && hull ? saleReview(me, d, order, hull, offer, at) : undefined;
     if (!ctx.host.isConnected) throw new Error('Listing refreshed. Please review the current price.');
     const sell = order.kind === 'sell', importing = order.kind === 'import';
     const label = sell ? 'Sell ' + order.structId : importing ? 'Import ' + order.quantity + ' × ' + t.type : 'Buy ' + t.type;
     const cost = total + ' ' + d.denom;
     const text = sell
-      ? `Permanently retire ${t.type} ${order.structId} and clear its defense links. Depot ${d.id} pays your vault at least ${cost}.`
+      ? `Permanently retire ${t.type} ${order.structId}. ${loss(hull!)} Depot ${d.id} pays your vault at least ${cost}.`
       : importing ? `Move ${order.quantity} × ${t.type} from ${d.id} to ${order.receiver.id}. The receiving depot’s vault pays at most ${cost} total.`
       : `Buy one online ${t.type} from ${d.id} into ${ambit} slot ${order.slot + 1}. Your vault pays at most ${cost}.`;
-    await act(ctx, { title: label, text: text + ` Quote #${height} · ${powerText(power)} required. Stock is not reserved.`,
+    await act(ctx, { title: label, text: text + ` ${powerText(power)} required. Stock is not reserved.`,
       ok: sell ? 'Retire and sell' : importing ? 'Approve import' : 'Approve purchase', tone: sell ? 'enemy' : 'player',
-      label, msgs: [tx], beforeQueue: () => {
+      label, msgs: [tx], beforeQueue: async () => {
         confirmActor();
-        if (Date.now() - at > 45_000) throw new Error('Request a fresh quote before ordering.');
+        if (Date.now() - at > QUOTE_MS) throw new Error('Request a fresh quote before ordering.');
+        const fresh = await quote();
+        if (fresh.height < height || fresh.power !== power || fresh.total !== total) throw Error('Listing changed. Request a fresh quote.');
+        confirmActor();
+        if (Date.now() - at > QUOTE_MS) throw new Error('Request a fresh quote before ordering.');
+        if (reviewed) return { ...reviewed, height: String(fresh.height) };
       } });
   };
   // Freight moves between depot vaults. No deployed fleet is needed.
@@ -358,6 +382,9 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     if (why) return blocked(why);
     if (t.buildLimit && hulls.length >= t.buildLimit) return blocked('You have reached this type’s build limit.');
   } else {
+    if (mode === 'Sell' && row.take) {
+      actions.append(say(`Depot · ${row.stock}/${row.maximum} stored · needs ${powerText(4n * BigInt(t.passiveDraw))} of ${powerText(d.supply - d.draw)} spare.`));
+    }
     if (!d.powered || !(mode === 'Sell' ? row.take : row.sell)) {
       actions.append(say(!d.powered ? 'This depot is offline. Your fleet builds independently.' : 'Check another ship or depot for offers.'));
       return manifest;
@@ -370,7 +397,8 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     const slot = select(ctx, key + 'slot', free.map(i => [String(i), AMBIT_NAME[ambit] + ' · ' + (i + 1)]), { label: 'Fleet slot' });
     actions.append(slot.el);
     if (mode === 'Build') {
-      actions.append(say('Build in your fleet. No guild tokens spent.'));
+      actions.append(say('Build in your fleet. No guild tokens spent.' + (row.take ?
+        ` Current bid · ${row.bid} ${d.denom}. Recheck after construction.` : ' No open bid. Keep the ship on patrol.')));
       submit('Build ' + t.type, async () => {
         slot.sel.disabled = true;
         try { await commandOrder(undefined, Number(slot.sel.value)); }
@@ -392,7 +420,9 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     const ref = field(ctx, prefix + ':block', { label: 'Reference block', mode: 'numeric' });
     const proof = field(ctx, prefix + ':proof', { label: 'Sale proof', mode: 'text' });
     const nonce = field(ctx, prefix + ':nonce', { label: 'Nonce', mode: 'numeric' });
-    actions.append(pick.el, say('Selling removes this ship from your fleet and adds one to depot stock. Paste sale work from structsd.'),
+    actions.append(pick.el, say(loss(eligible.find(s => s.id === ship)!)),
+      button('Keep on patrol', 'keep', () => ctx.navigate('/live/' + pid + '/' + ship)),
+      say('Sale removes the ship permanently. Prepare the sale in structsd.'),
       h('code', null, 'structsd tx structs fleet-depot-sell-compute --proof-only -- ' + ship), ref.el, proof.el, nonce.el);
     submit('Quote sale', () => review({ kind: 'sell', structId: ship, referenceHeight: ref.input.value.trim(), nonce: nonce.input.value.trim(), proof: proof.input.value.trim() }), true);
   }

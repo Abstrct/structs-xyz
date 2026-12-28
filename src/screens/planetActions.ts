@@ -69,7 +69,7 @@ export function attackBlock(f: Field, shooterId: string, targetId: string, ws: W
   if (isDestroyed(b)) return 'already destroyed';
   if (!flags(b).isBuilt) return 'still under construction — it can’t be targeted yet';
   const from = a.Struct.operatingAmbit as Ambit, to = b.Struct.operatingAmbit as Ambit;
-  if (!canTargetAmbit(t, ws, from, to)) return `out of range — reaches ${reachLabel(t, ws)}, it flies in ${AMBIT_NAME[to] || to}`;
+  if (!canTargetAmbit(t, ws, from, to)) return `out of range — reaches ${reachLabel(t, ws)}, target in ${AMBIT_NAME[to] || to}`;
   if (flags(b).isHidden && to !== from) return `stealthed — only structs in ${AMBIT_NAME[to] || to} can see it`;
   if (!reachable(f, a, b)) return 'out of reach — not next to this fleet in the planet’s queue';
   return null;
@@ -121,6 +121,33 @@ function protecting(f: Field, d: StructFull, w: StructFull): boolean {
   if (dl.locationType === 'fleet' && wl.locationType === 'planet') return fleetById(f, dl.locationId)?.locationId === wl.locationId;
   if (dl.locationType === 'planet' && wl.locationType === 'fleet') return fleetById(f, wl.locationId)?.locationId === dl.locationId;
   return false;
+}
+
+/** A guard link is an assignment. A block needs a ready guard in the
+ * ward's layer. A counter needs a weapon that reaches the attacker instead.
+ * Show possible responses, never promise which ship will actually fire. */
+export function defenses(f:Field, ward:OwnedStruct, shooter?:OwnedStruct, weapon?:WeaponSystem) {
+  const guards:string[]=[], counters:string[]=[];
+  const target=f.structs.get(ward.id), attacker=shooter && f.structs.get(shooter.id);
+  const blockable=!weapon || !shooter || weaponField(shooter.type!,weapon,'Blockable');
+  const counterable=weapon && shooter?.type?.attackCounterable && weaponField(shooter.type,weapon,'Counterable');
+  let missing=false;
+  for (const id of new Set([ward.id,...ward.defenders])) {
+    const s=f.structs.get(id), type=s && typeOf(s.Struct.type);
+    if (!s || !type || !target) {missing=true;continue;}
+    if (s===attacker || !canAct(s)) continue;
+    const from=s.Struct.operatingAmbit as Ambit;
+    if (s!==target) {
+      if (!type.canDefend || !protecting(f,s,target)) continue;
+      if (blockable && from===ward.ambit) guards.push(id);
+    }
+    if (!counterable || !attacker || !reachable(f,s,attacker)) continue;
+    const to=attacker.Struct.operatingAmbit as Ambit;
+    if ((from===to?type.counterAttackSameAmbit:type.counterAttack)>0 &&
+        WEAPON_SYSTEMS.some(w=>canTargetAmbit(type,w,from,to))) counters.push(id);
+  }
+  const line=missing?'Cover uncertain':guards.length+' can intercept · '+counters.length+' can counter';
+  return {guards,counters,line};
 }
 
 /** Why `defenderId` cannot guard `wardId`, or null. Wards are the defender's own structs (the

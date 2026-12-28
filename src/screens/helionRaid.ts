@@ -3,7 +3,7 @@
 import { live, type LiveTx } from '../chain/live';
 import { audio } from '../core/audio';
 import { h } from '../core/dom';
-import { reachLabel, roleOf, weaponField, weaponLabel, type WeaponSystem } from '../data/catalogue';
+import { AMBIT_NAME, reachLabel, roleOf, weaponField, weaponLabel, type WeaponSystem } from '../data/catalogue';
 import { currentReading } from '../game/bridge';
 import { fireKey, friendly, readArena, type Arena } from '../game/bridgeFight';
 import { validId } from '../game/depotId';
@@ -14,7 +14,7 @@ import { workDelay } from '../game/voyage';
 import { RaidStage, approach } from '../gfx/raidStage';
 import type { FieldPiece } from '../gfx/voyage';
 import { txq } from '../wallet/queue';
-import { asOwned, attackBlock } from './planetActions';
+import { asOwned, attackBlock, defenses } from './planetActions';
 import { bar, check, info, key, nameOf, unit, weapons, type FieldHost, type Picture } from './helionField';
 import '../styles/helionRaid.css';
 
@@ -49,6 +49,7 @@ function objective(p:PlayerState,f:Arena,flag?:OwnedStruct) {
 
 export class HelionRaid {
   readonly phase='raid';
+  get inspectedId() {return this.source;}
   readonly stage:RaidStage;
   readonly planet:string;
   private fleet:string;
@@ -237,10 +238,11 @@ export class HelionRaid {
     const visitors=rivals.filter(s=>s.locationType==='fleet' && f.structs.get(s.id)!.Struct.owner!==f.planet.owner);
     // The first view should explain who can intercept for the flagship,
     // even when that defender is in a later slot.
-    const priority=(s:OwnedStruct)=>s===flag?0:flag?.defenders.includes(s.id)?1:2;
+    const escorts=flag && defenses(f,flag).guards;
+    const priority=(s:OwnedStruct)=>s===flag?0:escorts?.includes(s.id)?1:2;
     orbit.sort((a,b)=>priority(a)-priority(b));
     const lines={orbit,surface,visitors};
-    const labels={orbit:'Orbit',surface:'Surface',visitors:'Visitors'};
+    const labels={orbit:'Defending fleet',surface:'Installations',visitors:'Visitors'};
     const queued=f.planet.locationListStart!==p.fleetId;
     const defended=flag && ready(flag);
     if (!this.line || !lines[this.line].length && rivals.length) {
@@ -289,10 +291,12 @@ export class HelionRaid {
       const ally=friendly(p,f,f.structs.get(s.id)!.Struct.owner);
       const piece:FieldPiece=unit(s,ally?'ally':'target',this.inspected===s.id?'selected':ally || why?'blocked':locked?'locked':w?'ready':undefined);
       if (s.locationType==='planet' || s.id===command) piece.label=role(s);
-      piece.guards=s.defenders.filter(id=>ships.some(x=>x.id===id && ready(x)));
+      const cover=defenses(f,s,actor,w);
+      piece.guards=cover.guards.filter(id=>!this.dead.has(id));
+      if (locked) piece.counters=cover.counters;
       if (ally) piece.value='Ally';
-      else if (why) piece.value='Out · '+s.ambit;
-      else if (s.built && s.online) piece.value=s.health+' HP'+(piece.guards.length?' · ◇ '+piece.guards.length:'');
+      else if (why) piece.value='Out';
+      else if (s.built && s.online) piece.value=s.health+' HP';
       pieces.push(piece);
       if (!b) this.entries.set(s.id,()=>{
         if (waiting) {this.say(waiting);return;}
@@ -317,7 +321,7 @@ export class HelionRaid {
         b.kind==='blast'?'Destruction blast':b.kind==='recoil'?'Recoil':b.miss?'Evasion':b.from.side==='home'?'Salvo':'Incoming fire';
       const impact=b.miss==='planet'?'Stopped by planetary defenses':b.miss?'Evaded':
         (hit.destroyed?'Destroyed':b.damage+' damage'+(hit.after!=null?' · '+hit.after+' HP':''));
-      return simple(title,caption(b.from.id)+' → '+caption(hit.id)+(raid.time>=raid.impact?' · '+impact:''),name+' / '+planet,
+      return simple(title,caption(b.from.id)+' → '+caption(hit.id)+(raid.time>=raid.impact?' · '+impact:''),name+' / '+(hit.ambit?AMBIT_NAME[hit.ambit]:'Layer unknown'),
         key('raid-resume','Resume command','play',this.finishExchange));
     }
     const chosen=this.targets.map(id=>rivals.find(s=>s.id===id)!);
@@ -339,7 +343,7 @@ export class HelionRaid {
     const detail=focus && (friendly(p,f,f.structs.get(focus.id)!.Struct.owner)?'Friendly pilot':
       w?blocked(focus,w):focus.id===command?text:roleOf(focus.type!));
     const pilot=owner?f.pilots.get(owner):undefined;
-    const hint=target?[pilot?.name?.slice(0,22) || owner,target.ambit,target.defenders.length+(target.defenders.length===1?' guard':' guards'),
+    const hint=target?[pilot?.name?.slice(0,22) || owner,target.ambit,defenses(f,target,actor,w).line,
       limit>1?chosen.length+'/'+limit+' locked':warning].filter(Boolean).join(' · '):
       focus?focus.ambit+' · '+detail:
       w && (defended || queued)?enemyLine.some(s=>!blocked(s,w))?'Select '+(limit>1?limit+' targets':'a target')+' in range':'No target in range here':text;

@@ -18,8 +18,12 @@ const guild={id:'crew',urgent:false} as VoyageSignal;
 const contact={id:'nearby',urgent:true} as VoyageSignal;
 const net:VoyageNetwork={guild:'Guild',memberCount:2,crew:[guild],nearby:[contact]};
 const work=beat('mine',68), fleet=beat('fleet',26);
+for (const specialist of ['power','replicants'] as const) {
+  const station=beat(specialist,1);
+  assert.equal(leadStory([work,fleet,station],net,specialist),station);
+}
 for (const critical of [beat('orbit',90),beat('power',99),beat('landing',70),beat('sync',40),beat('orders',88)]) {
-  for (const goal of ['auto','colony','guild','fleet'] as Priority[]) {
+  for (const goal of ['auto','colony','guild','fleet','replicants','power'] as Priority[]) {
     assert.equal(leadStory([critical,fleet],net,goal),critical,critical.id+' takes precedence over '+goal);
   }
 }

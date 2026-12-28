@@ -1,6 +1,6 @@
 # Playing in the 3D world
 
-Open **Play live** or `/live`. Imagine you have enough power for one more extractor. You pick a pad on the pier, see the extractor take shape and check the power left over. Then a visitor reaches the front of the queue. Do you send your escort to protect the extractor, cover your flagship, or risk a shot at the visitor?
+Open **My bridge**, **Watch live** or `/live`. Imagine you have enough power for one more extractor. You pick a pad on the pier, see the extractor take shape and check the power left over. Then a visitor reaches the front of the queue. Do you send your escort to protect the extractor, cover your flagship, or risk a shot at the visitor?
 
 Tap **Build** once to start. The hologram stays on its pad while the crew prepares the site. Tap it to see **Orders**. Once construction is underway, the machine shows **Building**.
 
@@ -9,6 +9,8 @@ This example uses an isolated test commander. In play, the fleet, ore, visitors,
 ![Hardshell under construction on the chosen pad with three other sites available](helion-hardshell.jpg)
 
 ## Watch the harbor
+
+In **Fleet**, compare the same flagship on Water, Land, Air and Space. A single-layer formation gets a matching horizon. The waterline breaks into ripples, the quay has painted footings, paired trails hang over the cloud deck and an orbit ring tracks Space. Mixed formations keep a wide overview. Read the marker on each hull to check its own layer. A ship and its guard can occupy different layers, which can cost you the interception. Try the [five-second exercise](HELION-STUDIO.md#five-seconds-over-the-harbor).
 
 On an active planet, open **Bridge menu → Watch harbor**. Drag to orbit, pinch or scroll to zoom and press **R** to recenter. Tap once, press **H** or press **Esc** to bring back the controls. You can then select a passing ship or a machine. Hovering over a hull slows the patrol for picking.
 

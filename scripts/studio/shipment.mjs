@@ -1,6 +1,6 @@
 /* Run with node scripts/studio/shipment.mjs. Private build, fresh profiles,
  * synthetic v0.24 reads, no signing keys. Capture fleet orders locally
- * and cancel each depot quote before any trade can be placed. */
+ * and cancel or invalidate each depot quote before any trade can be placed. */
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { openBrowser, serveSite, sleep } from './cdp.mjs';
@@ -59,7 +59,8 @@ function fixture() {
       const online = type === '1' || window.shipmentFixture.online;
       return json({ Struct: { id: '5-' + type, index: type, type, owner: player.id, locationType: 'fleet',
         locationId: fleet.id, slot: '0', operatingAmbit: type === '9' ? 'land' : 'space' },
-      structAttributes: { status: online ? '7' : '3', health: '3', isBuilt: true, isOnline: online } });
+      structAttributes: { status: online ? '7' : '3', health: '3', isBuilt: true, isOnline: online,
+        protectedStructIndex: type === '9' && !window.shipmentFixture.reassigned ? '1' : '0' } });
     }
     if (path === '/structs/vault/1-1') return json({ ownerId: player.id, address: 'structs1vault', provisioned: true });
     if (path === '/structs/address/structs1fixture') return json({ address: player.primaryAddress, playerId: player.id, permissions: window.shipmentFixture.permissions ?? '17' });
@@ -85,10 +86,14 @@ async function check(site, view) {
     throw new Error('Timed out waiting for ' + expr + '\n' + await read('document.body.innerText.slice(-750)'));
   };
   const tap = async selector => {
-    const at = await until(`(() => {
+    const at = await until(`(async () => {
       const el = $(${JSON.stringify(selector)});
       if (!el || el.disabled) return null;
       el.scrollIntoView({ block:'center', inline:'nearest', behavior:'instant' });
+      // The depot repaints after a wallet switch. On a slow GPU the layout
+      // can still be moving under a scrolled control as the next tap arrives.
+      await new Promise(requestAnimationFrame);
+      if (!el.isConnected || el.disabled) return null;
       const box = el.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
       return el.contains(document.elementFromPoint(x,y)) ? {x,y} : null;
     })()`);
@@ -124,7 +129,16 @@ async function check(site, view) {
     await press('review');
     const confirm = await until(`$('.confirm-back')?.innerText`);
     assert.match(confirm, expected, 'review terms');
-    await tap('.confirm-back .btn.ghost');
+    if (mode === 'Sell') {
+      // The bid is still good, but a reassignment changes the cost to the fleet.
+      assert.match(confirm, /Spearpoint loses this guard/);
+      await read('window.shipmentFixture.reassigned = true');
+      await tap('.confirm-back .btn.danger');
+      await until("document.body.textContent.includes('guard assignment changed')");
+      assert.equal(await read('window.shipmentFixture.orders.length'), sent);
+      assert.equal(await read('window.shipmentFixture.writes'), 0);
+      await read('window.shipmentFixture.reassigned = false');
+    } else await tap('.confirm-back .btn.ghost');
     await until(`!$('.confirm-back')`);
   };
   let sent = 0;
@@ -141,7 +155,9 @@ async function check(site, view) {
     if (!sent) {
       await read('window.shipmentFixture.permissions = "16"');
       await press('review');
-      await until(`$('.fd-problem')?.textContent.includes('Play permission')`);
+      // A refresh during the key read delivers the same refusal as a toast.
+      await until(`[...document.querySelectorAll('.fd-problem,.toast')].some(el=>el.textContent.includes('Play permission'))`);
+      assert.equal(await read('window.shipmentFixture.orders.length'), 0);
       assert.equal(await read(`!!$('.confirm-back') || !!$('.fd-actions select:disabled')`), false);
       await read('window.shipmentFixture.permissions = "17"');
     }
@@ -202,7 +218,10 @@ async function check(site, view) {
       };
       wallet.emit();
     })()`);
-    await until(`!!$('.fd-card') && !!window.__structs.empire.players.get('1-1')?.structs.get('5-9')`);
+    // The empire read can finish before Trade paints the signed-in
+    // commander's drafts. Selecting Land on the guest sheet loses that pick.
+    await until(`!!$('.fd-card') && $('.fd-head')?.textContent.includes('your guild') &&
+      !!window.__structs.empire.players.get('1-1')?.structs.get('5-9')`);
     await press('group:land');
     await press('ship:9');
     await until(`!!$('.fd-detail') && !!$('[data-k="depot:review"]')`);
@@ -311,7 +330,7 @@ async function check(site, view) {
     assert.equal(await read('window.shipmentFixture.writes'), 0);
     assert.equal(await read('window.shipmentFixture.orders.length'), sent);
     assert.deepEqual(b.problems, []);
-    console.log('First Shipment · ' + view.w + '×' + view.h + ' · direct builds and activation, guild quotes, patrol, no network writes');
+    console.log('First Shipment · ' + view.w + '×' + view.h + ' · build, activate, guild quotes, guard reassignment, patrol, no network writes');
   } finally { await b.close(); }
 }
 

@@ -10,6 +10,7 @@ import { icon } from '../icons';
 import { formatPower } from '../../core/util';
 import { decimalProblem, formatDecimal } from '../../game/economy';
 import type { Mine } from './data';
+import type { OwnedStruct } from '../../game/empire';
 import { coinAmount, describePlan, funded } from '../../chain/vault';
 
 export interface EcoCtx {
@@ -18,6 +19,9 @@ export interface EcoCtx {
   me: Mine | null;
   /** Route argument after the tab (a player, provider or guild id). */
   arg?: string;
+  rig?: OwnedStruct;
+  /** A long recheck may outlive the selected player or the entire visit. */
+  current?: () => boolean;
   navigate: (hash: string) => void;
   /** Re-render the current tab from the snapshot. */
   repaint: () => void;
@@ -117,10 +121,11 @@ export function preview(inputs: (HTMLInputElement | HTMLSelectElement)[], comput
 }
 
 type Msg = { typeUrl: string; value: Record<string, unknown> };
+type TradeReview=import('./deliveryReview').DeliveryReview | import('./depotData').DepotReview;
 export interface Act {
   title: string; text: string; ok?: string; tone?: 'player' | 'enemy'; label: string; msgs: Msg[];
   /** Final validation after the commander reviews a time-sensitive quote. */
-  beforeQueue?: () => void;
+  beforeQueue?: () => Promise<void | TradeReview>;
   /** Sign as another wallet account than the screen's acting player. */
   as?: { account: number; playerId?: string };
   /** One transaction per signer instead of `msgs` (each player signing for itself). */
@@ -141,11 +146,23 @@ export async function act(ctx: EcoCtx, a: Act): Promise<boolean> {
   const me = a.as ? { account: a.as.account, playerId: a.as.playerId } : ctx.me;
   const jobs = a.each ?? (me ? [{ as: me, label: a.label, msgs: a.msgs }] : []);
   if (!jobs.length || jobs.some((j) => j.as.account < 0)) { toast('Enlist a commander first: your vault joins you to a guild', 'warn', 4200); openVault('join'); return false; }
+  const operator=wallet.active?.address;
   const who = jobs.length === 1 ? `As ${actorName(jobs[0].as.account, jobs[0].as.playerId)}: ` : `As each player's own account, ${jobs.map((j) => actorName(j.as.account, j.as.playerId)).join('; ')}: `;
   if (!(await confirmBox(a.title, who + a.text, a.ok || 'Queue it', a.tone || 'player'))) return false;
   try {
-    a.beforeQueue?.();
-    for (const j of jobs) txq.enqueue(j.msgs.map((m) => ({ typeUrl: m.typeUrl, value: { ...m.value } })), { account: j.as.account, playerId: j.as.playerId, label: j.label, source: 'you' });
+    let review:(TradeReview & {operator:string}) | undefined;
+    if (a.beforeQueue) {
+      const terms=await a.beforeQueue();
+      if (terms) {
+        if (!operator || operator!==wallet.active?.address || jobs.length!==1 || terms.address!==ctx.me?.address ||
+            terms.player!==ctx.me.playerId) throw Error('Commander changed. Review the order again.');
+        review={...terms,operator};
+      }
+      if (ctx.current?.() === false || !ctx.me || !wallet.accounts.some(x =>
+        x.index === ctx.me!.account && x.address === ctx.me!.address && x.playerId === ctx.me!.playerId))
+        throw new Error('Commander changed. Review the order again.');
+    }
+    for (const j of jobs) txq.enqueue(j.msgs.map((m) => ({ typeUrl: m.typeUrl, value: { ...m.value } })), { account: j.as.account, playerId: j.as.playerId, label: j.label, source: 'you', ...(review ? {review} : {}) });
     audio.play('confirm');
     if (!wallet.unlocked) toast(`Queued: ${a.label}. Unlock the vault to sign it.`, 'warn', 6000, { label: 'Unlock', run: () => openVault() });
     else toast(`Queued: ${a.label}`, 'player');

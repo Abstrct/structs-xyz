@@ -27,3 +27,17 @@
 .perm { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .perm input { accent-color: var(--accent-primary); }
 .ops-card { min-width: 0; } .ops-card .cd-big { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ops-card .t-tiny { overflow-wrap: anywhere; }
+/* Comparable columns on a workstation. Keep the job and all its controls
+ * together when the narrow display turns each helper into one card. */
+.rep.rep-helper { display: grid; grid-template-columns: minmax(180px, 1fr) 1fr 1.35fr minmax(130px, .7fr); gap: 12px; padding: 12px; line-height: 1.4; }
+.rep-helper > *, .rep-helper .col, .screen.ops .foundry > .col { min-width: 0; overflow-wrap: anywhere; }
+.rep-helper .col, .screen.ops .foundry > .col { gap: 6px; }
+.rep-helper .btn[aria-pressed] { min-width: 58px; }
+.rep-helper .btn[aria-pressed=true] { border-color: var(--accent-primary); }
+@media (max-width: 840px) {
+  .rep.rep-helper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .rep.rep-helper { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .screen.ops .ops-orders .dc-order { flex-wrap: wrap; }
+}

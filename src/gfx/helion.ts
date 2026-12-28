@@ -4,9 +4,10 @@ import { HelionBay } from './helionBay';
 import { ice, ember, glow, ring, lights, makeHull, lamps, type Hull } from './helionKit';
 import { Planet } from './planet';
 import type { HelionState, Lens } from '../game/helion';
+import type { Rehearsal } from '../game/riptide';
 
-export type View = Lens | 'title';
-export type Anchor = 'mine'|'rig'|'cannon'|'fleet'|'orbit'|'here'|'there'|'escort'|'fit';
+export type View = Lens | 'title' | Rehearsal['view'];
+export type Anchor = 'mine'|'rig'|'cannon'|'fleet'|'orbit'|'here'|'there'|'escort'|'fit'|'sub';
 const V = THREE.Vector3;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const levels = { Space: 3.6, Air: 2.1, Land: 0.65, Water: -0.6 };
@@ -26,6 +27,8 @@ export class HelionWorld {
   private wing = makeHull(3, 1.75);
   private sam = makeHull(10, 2.48);
   private tank = makeHull(9, 2.48);
+  private sub?:Hull;
+  private practice?:Rehearsal;
   private hullLights = lamps(this.flag,ice,1);
   private rivalLights = lamps(this.rival,ember,-1);
   private credits = lamps(this.rig,0xffaa28,0);
@@ -104,7 +107,7 @@ export class HelionWorld {
     this.specks = new THREE.Points(points, new THREE.PointsMaterial({ color: 0xbaf7ff, size: .022, opacity: .66, transparent:true, depthWrite:false }));
     this.scene.add(this.specks);
     this.anchors = { mine:this.mine.root, rig:this.rig.root, cannon:this.cannon.root, fleet:this.flag.root,
-      escort:this.wing.root, orbit:this.rival.root, here:this.chart, there:this.chart, fit:this.sam.root };
+      escort:this.wing.root, orbit:this.rival.root, here:this.chart, there:this.chart, fit:this.sam.root, sub:new THREE.Group() };
     this.sky('homeworld');
   }
 
@@ -175,12 +178,22 @@ export class HelionWorld {
     return result === 'escort' ? 'fleet' : result;
   }
 
-  show(view:View, state:HelionState, animate = false, previous?:HelionState) {
+  show(view:View, state:HelionState, animate = false, previous?:HelionState, practice?:Rehearsal) {
     const inSpace = (v:View) => ['chart','battle','departure','orbit','fleet'].includes(v);
     if (view !== this.current || animate) this.center();
     this.snap ||= inSpace(view) !== inSpace(this.current) || view === 'chart' || this.current === 'chart';
     this.current = view;
     this.previous = previous;
+    this.practice = practice;
+    if (view==='riptide' && practice?.twin && !this.sub) {
+      this.sub=makeHull(13,2.55,true);
+      this.anchors.sub=this.sub.root;
+      this.sub.root.position.set(-2.82,-.99,-5.75);
+      this.sub.root.rotation.y=-.4;
+      this.ground.add(this.sub.root);
+    }
+    if (this.sub) this.sub.root.visible=view==='riptide' && !!practice?.twin;
+    this.tank.root.position.x=view==='riptide'?4:-4;
     this.preview = undefined;
     this.state = state;
     this.effect = animate ? state.effect : 'none';
@@ -221,6 +234,18 @@ export class HelionWorld {
         eye.set(0,2.7,10.8);
         span = 8.3;
         break;
+      case 'riptide':
+        // The extra row of actions on a short phone would push the waterline
+        // below the dock. Keep both boats above their projected labels.
+        if (this.state.layer==='Water') {
+          look.set(0,-.42,-4.45);
+          eye.set(0,6,-15);
+        } else {
+          look.set(0,1.3,-2.2);
+          eye.set(0,4.9,-13);
+        }
+        span=13; break;
+      case 'berth': look.set(0,1.15,1.1); eye.set(.75,2.7,7); span=6.7; break;
       case 'fleet': case 'orbit':
         look.copy(this.anchors[view].position);
         eye.set(view === 'fleet' ? 2.1 : -2.1,1.65,6.5);
@@ -283,14 +308,28 @@ export class HelionWorld {
       a.position.set(view === 'departure' ? .5 : -2.96,view === 'departure' ? 2.4+bob : layer+bob,0);
       b.position.set(2.96+flyIn,enemy-bob,-.45);
       c.position.set(s.guard || old?.guard ? -.95 : -4.1,4.86-bob,-.85);
+    } else if (this.practice) {
+      b.visible=c.visible=false;
+      if (view==='berth') {
+        a.visible=['blueprint','finish'].includes(this.practice.step);
+        a.position.set(0,1.26+bob,1.1);
+      } else {
+        const water=s.layer==='Water', land=s.layer==='Land';
+        const y=water?-.85:land?.68:levels[s.layer]+.92;
+        const k=this.practice.step==='preview'?smoothstep(this.age,0,.58):1;
+        a.position.set(lerp(2.35,land?0:2.35,k),lerp(3.02,y,k)+(land?0:bob),lerp(-.8,water?-5.75:land?1.1:-.8,k));
+        a.visible=true;
+        this.flag.fx.uHolo.value=s.hp?(this.practice.step==='preview'?.46:0):.9;
+      }
     } else {
       a.position.set(-3.2,4.12+bob,-3.1);
       b.position.set(yard ? -.55 : 3.1+flyIn,yard ? s.trialLayer === 'Land' ? 1.15 : 3.48-bob : 4-bob,yard && s.trialLayer==='Land' ? 1.95 : -2);
       c.position.set(-5.65,3.55-bob,-4);
     }
-    a.scale.setScalar(intro ? (narrow ? 1.15 : 1.55) : space ? 1 : .72);
+    a.scale.setScalar(intro ? (narrow ? 1.15 : 1.55) : space || view==='berth' ? 1 : .72);
     b.scale.setScalar(space || yard ? 1 : .72);
     a.rotation.set(.32+.07*Math.sin(t),intro ? -.46 : -.34,.06+.04*Math.sin(t*.74),'YXZ');
+    if (view==='riptide') a.rotation.y+=Math.PI;
     b.rotation.set(-.25,Math.PI+.48,-.06+.04*Math.sin(t),'YXZ');
     c.rotation.set(.36,-.5,.07-.09*Math.sin(t*.77),'YXZ');
     for (const cone of this.boost) cone.scale.y = .65 + .18*Math.sin(t*22);
@@ -309,9 +348,10 @@ export class HelionWorld {
     const i = this.shotIndex;
     const shot = this.previous && s.volley[Math.min(i,s.volley.length-1)];
     const age = shot ? this.age-.1-Math.min(i,s.volley.length-1)*.43 : this.age;
-    const fired = !!shot || (this.current==='yard' && this.effect==='shot');
-    const source = shot ? ship(shot.from) : s.fit === 'SAM' ? this.sam : this.tank;
-    const target = shot ? ship(shot.to) : this.rival;
+    const hit=this.current==='riptide' && this.effect==='hit';
+    const fired = hit || !!shot || (this.current==='yard' && this.effect==='shot');
+    const source = shot ? ship(shot.from) : hit && s.layer==='Water' && this.sub ? this.sub : s.fit === 'SAM' ? this.sam : this.tank;
+    const target = shot ? ship(shot.to) : hit ? this.flag : this.rival;
     const a = this.temp.copy(source.root.position), b = target.root.position;
     if (!shot) a.y += source.height*.8;
     this.ray.visible = fired && age < .27;
@@ -320,7 +360,7 @@ export class HelionWorld {
       this.ray.scale.y = a.distanceTo(b);
       this.ray.quaternion.setFromUnitVectors(this.up, this.temp.subVectors(b,a).normalize());
       this.ray.material.opacity = 1-age/.27;
-      this.ray.material.color.set(source === this.rival ? ember : ice).multiplyScalar(3);
+      this.ray.material.color.set(hit || source === this.rival ? ember : ice).multiplyScalar(3);
     }
     this.flash.visible = fired && age < .85 && !this.chart.visible;
     if (this.flash.visible) {
@@ -339,7 +379,7 @@ export class HelionWorld {
     if (!this.state) return;
     const t = still ? 0 : (this.time += dt);
     this.age = still ? 10 : this.age + dt;
-    const s = this.state, intro = this.current === 'title', yard = this.current === 'yard';
+    const s = this.state, intro = this.current === 'title', yard = this.current === 'yard' || !!this.practice;
     this.specks.position.set(Math.sin(t*.6),Math.cos(t*.46),Math.sin(t*.52));
     if (this.ground.visible) {
       const fresh = !intro && s.world === 'Rill';
@@ -357,8 +397,9 @@ export class HelionWorld {
         this.gram.rotation.y = 1.5*t;
         this.gram.scale.setScalar(smoothstep(this.age,0,.58));
       }
-      this.sam.root.visible = yard && (this.preview ?? s.fit) === 'SAM';
-      this.tank.root.visible = yard && !this.sam.root.visible;
+      this.sam.root.visible = this.current==='riptide' || this.current==='yard' && (this.preview ?? s.fit) === 'SAM';
+      this.tank.root.visible = this.current==='riptide' || this.current==='yard' && !this.sam.root.visible;
+      if (this.practice) this.charge.visible=this.current==='berth';
       this.mine.fx.uShade.value = this.rig.fx.uShade.value = .55 + energy*.4;
       this.beam.material.opacity = s.buried || intro ? energy*(.75+.2*Math.sin(t*8)) : 0;
       this.charge.material.opacity = energy*(.6+.3*Math.cos(t*3));

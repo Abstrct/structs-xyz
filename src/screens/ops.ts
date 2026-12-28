@@ -8,14 +8,18 @@ import '../styles/command.css';
 import '../styles/ops.css';
 import '../styles/dc-lab.css';
 import type { Engine } from '../core/engine';
-import { h, toast, portrait, confirmBox } from '../core/dom';
+import { h, toast, portrait } from '../core/dom';
 import { audio } from '../core/audio';
 import { PanelScreen } from './panelScreen';
 import { txq, type JobStatus } from '../wallet/queue';
 import { pow } from '../pow/pow';
 import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
-import { replicants, LOADOUTS, type Role } from '../game/replicants';
+import { replicants, LOADOUTS, sameAccount, type HelperResult, type Role } from '../game/replicants';
+import { job, loadout, operator, recurring, review, reviewBirth, reviewRole, reviewRules } from '../ui/replicantReview';
+import { powerChoice, preview } from '../game/replicantPlan';
+import { currentReading } from '../game/bridge';
+import { formatDecimal, parseAlpha } from '../game/economy';
 import { act } from '../game/actions';
 import { record, RANKS, xpFor } from '../game/record';
 import { MISSIONS } from '../game/missions';
@@ -24,7 +28,7 @@ import { live } from '../chain/live';
 import { jobRow, taskRow, kids, fmtRate } from '../ui/opsDock';
 import { openVault } from '../ui/vault';
 import { formatAlpha, formatInt } from '../core/util';
-import { rigKind, typeOf } from '../data/catalogue';
+import { typeOf } from '../data/catalogue';
 import { store } from '../chain/store';
 import { LCD_URL } from '../chain/lcd';
 import { grass } from '../grass/grass';
@@ -85,7 +89,7 @@ export class OpsScreen extends PanelScreen {
     // The proof engine chatters; only its own tab follows it, at most once a second.
     let powTimer = 0;
     const powPaint = () => { if (this.tab === 'proofs' && !powTimer) powTimer = window.setTimeout(() => { powTimer = 0; this.paint(); }, 1000); };
-    this.cleanup.push(galaxy.onChange(paint), session.onChange(paint), txq.onChange(paint), pow.onChange(powPaint), wallet.onChange(paint), empire.onChange(paint), replicants.onChange(paint), live.onBlock(paint), () => clearTimeout(powTimer));
+    this.cleanup.push(live.onState(paint), galaxy.onChange(paint), session.onChange(paint), txq.onChange(paint), pow.onChange(powPaint), wallet.onChange(paint), empire.onChange(paint), replicants.onChange(paint), live.onBlock(paint), () => clearTimeout(powTimer));
     this.paint();
   }
   protected unmount() { clearTimeout(this.timer); this.timer = 0; }
@@ -215,58 +219,118 @@ export class OpsScreen extends PanelScreen {
       tasks.length ? h('div', { class: 'ops-grid' }, ...tasks.map(taskRow)) : null));
   }
 
-  private paintReplicants() {
-    const cmdr = wallet.primary?.playerId ? empire.players.get(wallet.primary.playerId) : undefined;
-    const loadout = (r: Role) => LOADOUTS[r].map(([id]) => typeOf(id)?.type).join(', ');
-    const JOB: Record<Role, string> = { productive: 'mines and sends you alpha', bait: 'draws raiders away from you', raider: 'builds ships to attack' };
-    // The job picked for the next helper lives on the screen: the page repaints every block, and a
-    // rebuilt select must not fall back to "productive" before Replicate is pressed.
-    const role = h('select', { class: 'input mini-select', 'aria-label': 'Job', 'data-k': 'rep:new:role' }, ...(['productive', 'bait', 'raider'] as Role[]).map((r) => h('option', { value: r, selected: this.newRole === r, title: `${JOB[r]} · builds ${loadout(r)}` }, r))) as HTMLSelectElement;
-    role.addEventListener('change', () => { this.newRole = role.value as Role; });
-    const go = h('button', { class: 'btn solid big', title: 'Make a new robot helper with this job', 'data-k': 'rep:new:go' }, h('span', { class: 'dc-face a' }, 'A'), 'Replicate') as HTMLButtonElement;
-    go.addEventListener('click', async () => {
-      if (!wallet.unlocked) { openVault(); return; }
-      go.disabled = true; audio.play('warp');
-      try { await replicants.replicate(this.newRole); toast('A replicant is born', 'player'); audio.stinger('alpha', 0.5); }
-      catch (e) { toast((e as Error).message, 'enemy', 6000); audio.play('deny'); }
-      finally { go.disabled = false; }
-    });
-    const rows = replicants.roster.map((a) => {
-      const p = a.playerId ? empire.players.get(a.playerId) : undefined;
-      const sel = h('select', { class: 'input mini-select', 'aria-label': 'Job', 'data-k': `rep:${a.index}:role` }, ...(['productive', 'bait', 'raider'] as Role[]).map((r) => h('option', { value: r, selected: a.role === r, title: JOB[r] }, r))) as HTMLSelectElement;
-      sel.addEventListener('change', () => replicants.setRole(a.index, sel.value as Role));
-      const intent = a.playerId ? replicants.intents.get(a.playerId) : undefined;
-      const job = txq.active.find((j) => j.account === a.index);
-      const building = p ? [...p.structs.values()].filter((s) => !s.built && !s.destroyed).length : 0;
-      return h('div', { class: 'rep' },
-        portrait(p?.pfp, 'sm ' + (a.role === 'raider' ? 'enemy' : 'player'), a.address),
-        h('div', { class: 'col grow', style: 'gap:3px; min-width:0' },
-          h('div', { class: 'row wrap' }, h('span', { class: 't-label-lg c-player' }, p?.name || a.label), a.playerId ? h('a', { class: 'chip', href: '/command/' + a.playerId }, a.playerId) : h('span', { class: 'chip warn' }, 'unborn'), p ? h('span', { class: 'chip ' + (p.online ? 'player' : 'enemy') }, p.online ? 'online' : 'offline') : null),
-          h('div', { class: 't-tiny c-hint' }, job ? `▸ ${job.label} (${job.status})` : intent ? `▸ ${intent}` : '▸ waiting'),
-          p ? h('div', { class: 'row wrap dc-nums' }, num('alpha', formatAlpha(p.alpha.toString()), 'Alpha', 'c-player'), num('ore', p.ore, 'Ore in the hold', p.ore ? 'c-enemy' : ''), num('charge', empire.charge(p), 'Charge'),
-            num('build', p.structs.size, `${p.structs.size} structs${building ? ` · ${building} building` : ''}`)) : null),
-        h('div', { class: 'col', style: 'gap:4px; align-items:flex-end' }, sel,
-          h('button', { class: 'btn ghost mini', title: 'Remove it from this vault (its player stays on chain)', 'data-k': `rep:${a.index}:forget`, onclick: async () => { if (await confirmBox('Forget replicant', `Remove ${a.label} from this vault? Its player stays on chain and can be re-derived from your phrase at HD index ${a.index}.`, 'Forget')) wallet.removeAccount(a.index); } }, 'Forget')));
-    });
-    this.body.replaceChildren(...kids(
-      h('div', { class: 'foundry panel' },
-        h('span', { class: 'dc-foundry-ico', html: icon('robot', 52) }),
-        h('div', { class: 'col grow', style: 'gap:6px' },
-          h('div', { class: 't-display c-player' }, 'Foundry'),
-          h('div', { class: 't-tiny c-hint x-only' }, `Each replicant is another player derived from your recovery phrase, born into ${cmdr ? 'your guild' : 'a guild'} and run by standing orders: build its loadout, power it, mine, refine, sweep alpha home. Its proofs are ground by this browser alongside yours. Guild power limits how many can run: every player draws from the substation.`),
-          h('div', { class: 't-tiny c-hint dc-hint' }, 'A replicant is an extra player made from your own key: a robot helper. Pick a job and press Replicate. Productive helpers mine and send you alpha, bait draws raiders away from you, and raiders build ships to attack. They follow the program on Robot Rules.'),
-          h('div', { class: 'row wrap t-tiny' }, ...(Object.keys(LOADOUTS) as Role[]).map((r) => h('span', { class: 'chip ' + (r === 'raider' ? 'enemy' : r === 'bait' ? 'warn' : 'player'), title: `${r}: ${JOB[r]} · builds ${loadout(r)}` }, r, h('span', { class: 'x-only' }, `: ${loadout(r)}`))))),
-        h('div', { class: 'col', style: 'gap:6px; align-items:stretch' }, role, go)),
-      replicants.roster.length ? h('div', { class: 'ops-bar' },
-        h('span', { class: 'dc-set-ico', title: 'Orders to every robot at once', html: icon('robot', 18) }),
-        h('button', { class: 'btn mini', title: 'Sweep all alpha home', onclick: () => this.mass('sweep') }, h('span', { html: icon('alpha', 14) }), 'Sweep'),
-        h('button', { class: 'btn mini', title: 'Recall all fleets', onclick: () => this.mass('home') }, h('span', { html: icon('ship', 14) }), 'Recall'),
-        h('button', { class: 'btn mini ghost', title: 'Power up everything', onclick: () => this.mass('power') }, h('span', { html: icon('power', 14) }), 'Power')) : null,
-      ...replicants.births.filter((b) => !b.done || Date.now() - b.startedAt < 120_000).map((b) => h('div', { class: 'birth ' + (b.error ? 'bad' : b.done ? 'ok' : '') },
-        h('div', { class: 't-label-lg' }, `${b.name} · ${b.role}`), ...b.steps.map((s) => h('div', { class: 't-tiny c-player-hi' }, '▸ ' + s)), b.error ? h('div', { class: 't-tiny c-enemy' }, b.error) : null)),
-      ...(rows.length ? rows : [cmdr ? empty('robot', 'No robots yet', 'Pick a job above and press Replicate.') : empty('lock', 'Enlist first', 'Robot helpers are made from your commander.')])));
+  private helperFilter: 'all' | 'exceptions' | 'paused' | 'busy' = 'all';
+  private helperOwner = '';
+  private selected = new Set<string>();
+  private results: HelperResult[] = [];
+
+  private async reviewHelper(run: () => Promise<unknown>) {
+    try { await run(); }
+    catch (e) { toast((e as Error).message, 'enemy', 6000); audio.play('deny'); }
+    finally { this.paint(true); }
   }
 
+  private paintReplicants() {
+    const owner = wallet.primary, d = replicants.doctrine;
+    const me = owner?.playerId || 'commander';
+    const scope = owner?.address + '/' + me + '/' + wallet.activeIndex;
+    if (scope !== this.helperOwner) {
+      this.helperOwner = scope;
+      this.selected.clear();
+      this.results = [];
+      this.helperFilter = 'all';
+    }
+    const primary = !!owner?.playerId && sameAccount(wallet.active, owner);
+    const roles = (r: Role) => (Object.keys(LOADOUTS) as Role[]).map(x => h('option', { value: x, selected: x === r }, x));
+    const role = h('select', { class: 'input mini-select', 'aria-label': 'New helper job', 'data-k': 'rep:new:role' }, ...roles(this.newRole));
+    role.onchange = () => { this.newRole = role.value as Role; this.paint(true); };
+    const creating = replicants.births.some(b => !b.done && !b.error);
+    const go = h('button', { class: 'btn solid big', 'data-k': 'rep:new:go', disabled: creating || (wallet.unlocked && !primary),
+      onclick: () => {
+        if (!wallet.unlocked) { openVault(); return; }
+        void this.reviewHelper(async () => {
+          if (await reviewBirth(this.newRole)) { toast('Registered · check Moves', 'player'); audio.stinger('alpha', 0.5); }
+        });
+      } }, !wallet.unlocked ? wallet.primary ? 'Unlock' : 'Enlist' : creating ? 'Registering…' : 'Review birth');
+    const reports = replicants.roster.map(a => preview(replicants, a));
+    const shown = reports.filter(r => this.helperFilter === 'all' || (this.helperFilter === 'exceptions' ? r.exception : this.helperFilter === 'paused' ? r.paused : r.jobs.length));
+    // A filter never applies a bulk operation to invisible helpers.
+    const picked = shown.filter(r => this.selected.has(r.a.address)).map(r => r.a);
+    const pause = async (on: boolean) => {
+      if (!owner || !picked.length) return;
+      if (!on && !await review(owner, 'Resume selected helpers?',
+        `${picked.map(a => a.playerId || a.label).join(', ')} · shared orders ${d.enabled ? 'ON' : 'OFF'}. When on, helpers can build, power up and leave spent worlds. ${recurring(d, me)}`, 'Resume')) return;
+      this.results = replicants.setPaused(owner, picked, on);
+      this.selected.clear();
+      this.helperFilter = 'all';
+    };
+    const rows = shown.map(({ a, p, role, gate, decision, jobs, last }) => {
+      const key = 'rep:' + a.address + ':';
+      const name = p?.name || a.label, chosen = this.selected.has(a.address);
+      const sel = h('select', { class: 'input mini-select', 'aria-label': 'Job for ' + name, 'data-k': key + 'role', disabled: !primary || !wallet.unlocked }, ...roles(role));
+      sel.onchange = () => { if (owner) void this.reviewHelper(() => reviewRole(owner, a, sel.value as Role)); };
+      const selected = h('button', { class: 'btn mini ' + (chosen ? 'active' : 'ghost'), 'aria-pressed': String(chosen),
+        'aria-label': 'Select ' + name, 'data-k': key + 'pick', onclick: () => {
+          if (chosen) this.selected.delete(a.address); else this.selected.add(a.address);
+          this.paint(true);
+        } }, chosen ? '✓' : 'Select');
+      return h('div', { class: 'rep rep-helper' },
+        h('div', { class: 'row wrap' }, selected, portrait(p?.pfp, 'sm ' + (role === 'raider' ? 'enemy' : 'player'), a.address),
+          h('div', { class: 'col' }, h('span', { class: 't-label-lg c-player' }, name),
+            a.playerId ? h('a', { class: 'lnk', href: '/command/' + a.playerId }, a.playerId + (p?.planetId ? ' · ' + p.planetId : '')) : 'Unregistered')),
+        h('div', { class: 'col' }, h('span', { class: 't-tiny c-hint' }, role + ' · ' + loadout(role)),
+          p ? h('div', { class: 'row wrap dc-nums' }, num('alpha', formatAlpha(p.alpha.toString()), 'Alpha', 'c-player'), num('ore', p.ore, 'Ore'),
+            num('charge', empire.charge(p), 'Charge'), num('build', p.structs.size, 'Structs')) : null),
+        h('div', { class: 'col' },
+          h('strong', { class: gate || decision.kind === 'blocked' ? 'c-warn' : 'c-player' }, gate || 'Next decision'),
+          h('span', null, gate && !jobs.length ? 'Preview · ' : '', decision.text),
+          ...jobs.map(j => h('a', { class: 'lnk', href: '/ops/queue' }, `${j.status === 'pending' ? 'In flight' : j.status} · ${j.label}`)),
+          last && !jobs.includes(last) ? h('span', { class: last.status === 'failed' ? 'c-enemy' : 'c-hint' },
+            `${last.label} · ${last.unknown ? 'unknown' : last.status}${last.error ? ' · ' + last.error : ''}`) : null),
+        h('div', { class: 'row wrap' }, sel, h('button', { class: 'btn ghost mini', disabled: !primary || !wallet.unlocked, 'data-k': key + 'forget',
+          onclick: () => this.reviewHelper(async () => {
+            if (owner && await review(owner, 'Forget replicant', `Remove ${a.label} from this vault? Its player and grants remain. Recover with your phrase at index ${a.index}.`, 'Forget')
+              && sameAccount(wallet.account(a.index), a)) wallet.removeAccount(a.index);
+          }) }, 'Forget')));
+    });
+    const filters = { all: 'All', exceptions: 'Exceptions', paused: 'Paused', busy: 'In progress' };
+    const filter = h('div', { class: 'ops-bar' }, ...(Object.keys(filters) as (keyof typeof filters)[]).map(f => h('button',
+      { class: 'btn mini ghost' + (this.helperFilter === f ? ' active' : ''), 'aria-pressed': String(this.helperFilter === f), 'data-k': 'rep:filter:' + f,
+        onclick: () => { this.helperFilter = f; this.selected.clear(); this.paint(true); } }, filters[f])),
+      h('span', { class: 'grow' }), h('button', { class: 'btn mini ghost', 'data-k': 'rep:group:all', onclick: () => {
+        this.selected = new Set(picked.length === shown.length ? [] : shown.map(r => r.a.address)); this.paint(true);
+      } }, picked.length === shown.length && shown.length ? 'Clear' : 'Select shown'),
+      h('button', { class: 'btn mini', 'data-k': 'rep:group:pause', disabled: !primary || !picked.length,
+        onclick: () => this.reviewHelper(() => pause(true)) }, 'Pause ' + picked.length),
+      h('button', { class: 'btn mini', 'data-k': 'rep:group:resume', disabled: !primary || !wallet.unlocked || !picked.length,
+        onclick: () => this.reviewHelper(() => pause(false)) }, 'Resume ' + picked.length));
+    this.body.replaceChildren(...kids(
+      h('div', { class: 'ops-bar' }, h('span', { class: 't-label-lg c-player' }, 'Replicants · ' + me),
+        h('span', { class: 'chip' }, d.enabled ? 'Orders on' : 'Orders off'),
+        h('span', { class: 'chip' }, d.commanderAutopilot ? 'Commander auto' : 'Commander manual'),
+        h('div', { class: 'grow' }), h('a', { class: 'btn ghost mini', href: '/live' }, 'Bridge')),
+      owner && (!primary || !wallet.unlocked) ? h('div', { class: 'vault-alert' },
+        h('button', { class: 'btn mini', onclick: () => openVault() }, primary ? 'Unlock' : 'Select primary commander')) : null,
+      reports.length ? filter : null,
+      reports.length ? h('div', { class: 't-tiny c-hint' }, 'Pause stops future helper decisions in this browser. Commander, proofs, grants and manual actions stay independent. ',
+        h('a', { class: 'lnk', href: '/ops/queue' }, 'Queued and in-flight moves continue.')) : null,
+      this.results.length ? h('div', { role: 'status', class: 'row wrap' }, ...this.results.map(r => h('span', { class: r.ok ? 'c-player' : 'c-enemy' }, r.name + ' · ' + r.text))) : null,
+      ...rows,
+      reports.length && !shown.length ? h('div', { class: 't-label' }, 'No matching helpers') : null,
+      h('div', { class: 'foundry panel' },
+        h('span', { class: 'dc-foundry-ico', html: icon('robot', 52) }),
+        h('div', { class: 'col grow' },
+          h('div', { class: 't-display c-player' }, 'Foundry'),
+          h('div', null, loadout(this.newRole)),
+          h('div', null, d.delegate ? 'Full grant to ' + me + '.' : 'No delegation.', ' With orders on, this helper builds, powers up and leaves spent worlds. ', job(this.newRole, d, me)),
+          h('a', { class: 'lnk', href: '/ops/orders' }, 'Review shared rules')),
+        h('div', { class: 'col' }, role, go)),
+      ...replicants.births.filter(b => !b.done || Date.now() - b.startedAt < 120_000).map(b => h('div', { class: 'birth ' + (b.error ? 'bad' : b.done ? 'ok' : '') },
+        h('div', { class: 't-label-lg' }, b.name + ' · ' + b.role), ...b.steps.map(s => h('div', { class: 't-tiny c-player-hi' }, '▸ ' + s)), b.error ? h('div', { class: 't-tiny c-enemy' }, b.error) : null)),
+      reports.length ? h('div', { class: 'ops-bar' }, h('span', { class: 't-label' }, 'Manual · all helpers, including paused'),
+        ...(['sweep','home','power'] as const).map(what => h('button', { class: 'btn mini ghost', disabled: !primary || !wallet.unlocked, 'data-k': 'rep:manual:' + what,
+          onclick: () => this.reviewHelper(() => this.mass(what)) }, { sweep:'Sweep',home:'Recall',power:'Power' }[what])) ) : null));
+  }
   private paintRecord() {
     const r = record.r, rank = record.rank;
     const p = wallet.primary?.playerId ? empire.players.get(wallet.primary.playerId) ?? null : null;
@@ -428,26 +492,44 @@ export class OpsScreen extends PanelScreen {
       h('div', { class: 'row' }, who, h('button', { class: 'btn mini', onclick: () => void add() }, 'Help')));
   }
 
-  /** One order to every replicant at once (each still one move per block in the queue). */
+  /** Manual moves also cover paused helpers. Freeze the terms displayed,
+   * then re-read each actor separately so a partial failure stays visible. */
   private async mass(what: 'sweep' | 'home' | 'power') {
-    if (!wallet.unlocked) { openVault(); return; }
-    const cmdr = wallet.primary;
-    if (what === 'sweep' && !(await confirmBox('Sweep all alpha home', `Send every replicant's alpha to your commander's vault (${cmdr?.playerId || '?'})?`, 'Sweep', 'player'))) return;
-    const players = replicants.roster.map((a) => (a.playerId ? empire.players.get(a.playerId) : undefined)).filter((p): p is NonNullable<typeof p> => !!p);
-    let n = 0;
-    for (const p of players) {
+    const owner = operator();
+    const plan = (a: typeof owner) => {
+      const p = empire.players.get(a.playerId || '');
+      if (!p || !sameAccount(wallet.account(a.index), a) || !currentReading(p) || p.account !== a.index ||
+          p.address !== a.address || p.playerId !== a.playerId || p.playerId === owner.playerId || txq.active.some(j => j.account === a.index)) return;
+      if (what === 'sweep' && p.alpha > 100_000n)
+        return { text: `Send ${formatDecimal(p.alpha, 6)} alpha to ${owner.playerId}`, run: () => act.send(p, owner.playerId!, p.alpha, 'armada') };
+      if (what === 'home' && p.fleet?.status === 'away' && p.fleet.id === p.fleetId && p.fleet.owner === p.playerId && p.planetId)
+        return { text: `Recall ${p.fleetId} from ${p.fleet.locationId} to ${p.planetId}`, run: () => act.fleetMove(p, p.planetId, 'armada') };
+      if (what === 'power') {
+        const moves = [...p.structs.values()].map(s => powerChoice(p, s, live.now())).filter(m => m?.kind === 'power');
+        const draw = moves.reduce((n, m) => n + BigInt(m.unit.type!.passiveDraw), 0n);
+        if (moves.length && p.capacity + p.connectionCapacity >= p.load + p.structsLoad + draw)
+          return { text: moves.map(m => m.text).join(', '), run: () => { for (const m of moves) act.activate(p, m.unit, 'armada', m.review); } };
+      }
+    };
+    const batch = replicants.roster.map(a => ({ a, text: plan(a)?.text }));
+    const detail = batch.filter(x => x.text).map(x => x.a.playerId + ' · ' + x.text).join('. ');
+    if (detail && !await review(owner, 'Manual moves · includes paused helpers', detail, 'Queue moves')) return;
+    this.results = batch.map(({ a, text }) => {
+      const name = a.playerId || a.label;
       try {
-        if (what === 'sweep' && cmdr?.playerId && cmdr.playerId !== p.playerId && p.alpha > 100_000n) { act.send(p, cmdr.playerId, p.alpha, 'armada'); n++; }
-        if (what === 'home' && p.fleet?.status === 'away') { act.fleetMove(p, p.planetId, 'armada'); n++; }
-        if (what === 'power') for (const st of p.structs.values()) if (st.built && !st.online && !st.destroyed && !(rigKind(st.type) && p.steps.get(st.id)?.activationBlocker !== '')) { act.activate(p, st, 'armada'); n++; }
-      } catch (e) { toast((e as Error).message, 'enemy'); }
-    }
-    audio.play(n ? 'confirm' : 'deny');
-    toast(n ? `${n} order(s) queued across the armada` : 'Nothing to do', n ? 'player' : 'warn');
+        if (!text) return { name, ok: false, text: 'Skipped · busy, unavailable or no eligible moves' };
+        const move = plan(a);
+        if (!move || move.text !== text) throw new Error('Terms changed');
+        move.run();
+        return { name, ok: true, text: 'Queued · ' + text };
+      } catch (e) { return { name, ok: false, text: (e as Error).message + ' · check Moves' }; }
+    });
+    this.body.scrollTop = 0;
   }
 
   private paintOrders() {
     const d = replicants.doctrine;
+    const change = (patch: Parameters<typeof reviewRules>[0]) => this.reviewHelper(() => reviewRules(patch));
     // Each order: a picture, two words and a switch. What it does is on hover, or under the ? button.
     const toggle = (ico: string, label: string, hint: string, on: boolean, flip: () => void, cls = '') => h('div', { class: 'set-row dc-order ' + cls, title: hint },
       h('span', { class: 'dc-set-ico', html: icon(ico, 20) }),
@@ -455,27 +537,33 @@ export class OpsScreen extends PanelScreen {
       h('button', { class: 'btn mini ' + (on ? 'active' : 'ghost'), 'aria-pressed': on ? 'true' : 'false', 'aria-label': label, 'data-k': `order:${label}`,
         // Shown at once: the proof engine's own changes only repaint the Proofs page.
         onclick: () => { flip(); audio.play('select'); this.paint(true); } }, on ? 'On' : 'Off'));
-    const sweep = h('input', { class: 'input mini-select', type: 'number', min: '0', step: '0.5', value: String(d.sweepAbove), 'aria-label': 'Send alpha home above' }) as HTMLInputElement;
-    sweep.addEventListener('change', () => replicants.set({ sweepAbove: Math.max(0, Number(sweep.value) || 0) }));
+    const sweep = h('input', { class: 'input mini-select', type: 'number', min: '0', step: '0.000001', value: String(d.sweepAbove), 'aria-label': 'Send alpha home above' }) as HTMLInputElement;
+    sweep.addEventListener('change', () => {
+      const amount = parseAlpha(sweep.value);
+      if (amount == null || amount > BigInt(Number.MAX_SAFE_INTEGER) || Math.round((Number(amount) / 1e6) * 1e6) !== Number(amount)) {
+        sweep.value = String(d.sweepAbove); toast('Use a nonnegative amount with up to six decimals.', 'warn'); return;
+      }
+      void change({ sweepAbove: Number(amount) / 1e6 });
+    });
     const rally = h('input', { class: 'input mini-select', placeholder: '2-… (empty: home)', value: d.rally, spellcheck: false, 'aria-label': 'Raider meeting point' }) as HTMLInputElement;
-    rally.addEventListener('change', () => replicants.set({ rally: /^2-\d+$/.test(rally.value.trim()) ? rally.value.trim() : '' }));
+    rally.addEventListener('change', () => change({ rally: rally.value.trim() }));
     const field = (ico: string, label: string, hint: string, ...input: (HTMLElement | null)[]) => h('div', { class: 'set-row dc-order', title: hint },
       h('span', { class: 'dc-set-ico', html: icon(ico, 20) }),
       h('div', { class: 'col', style: 'gap:2px' }, h('span', { class: 't-label-lg' }, label), h('span', { class: 't-tiny c-hint dc-hint' }, hint)), h('div', { class: 'grow' }), ...input);
     this.body.replaceChildren(
       h('div', { class: 'ops-orders col' },
-        toggle('robot', 'Robot orders', 'Every other block, each robot helper picks its next move by the program below.', d.enabled, () => replicants.set({ enabled: !d.enabled })),
-        toggle('base', 'Autopilot', 'Commander autopilot: your commander switches machines on (each day’s mining and refining step too) and claims a new planet when the old one is used up. Off: you make every move.', d.commanderAutopilot, () => replicants.set({ commanderAutopilot: !d.commanderAutopilot })),
-        toggle('team', 'Delegate newborns', 'New replicants grant your commander full permissions on themselves, so any Structs tool you use can act for them.', d.delegate, () => replicants.set({ delegate: !d.delegate }), 'x-only'),
+        toggle('robot', 'Robot orders', 'Every other block, each robot helper picks its next move by the program below.', d.enabled, () => change({ enabled: !d.enabled })),
+        toggle('base', 'Autopilot', 'Commander autopilot: your commander switches machines on (each day’s mining and refining step too) and claims a new planet when the old one is used up. Off: you make every move.', d.commanderAutopilot, () => change({ commanderAutopilot: !d.commanderAutopilot })),
+        toggle('team', 'Delegate newborns', 'New replicants grant your commander full permissions on themselves, so any Structs tool you use can act for them.', d.delegate, () => change({ delegate: !d.delegate })),
         toggle('hash', 'Auto-submit', 'Auto-submit proofs: submit each proof as soon as the chain will take it.', pow.settings.autoSubmit, () => pow.save({ autoSubmit: !pow.settings.autoSubmit }), pow.settings.autoSubmit ? 'x-only' : ''),
         field('alpha', 'Keep', 'Send alpha home above this: helpers with the “productive” job send any alpha above this amount to your commander.', sweep, h('span', { class: 'dc-set-ico c-player', html: icon('alpha', 16) })),
         field('flag', 'Meeting point', 'Raiders sail to this planet and wait there. Leave it empty and they stay home.', rally)),
       robotProgram(d),
-      h('div', { class: 'ops-explain t-tiny c-hint dc-hint' }, 'Orders only ever queue one move per player at a time and only while your vault is open. Everything they queue shows in the queue, labelled replicant or autopilot, and can be cancelled there.'));
+      h('div', { class: 'ops-explain t-tiny c-hint dc-hint' }, 'Orders only ever queue one move per player at a time and only while your vault is open. Everything they queue shows in the queue, labelled replicant or autopilot, and can be cancelled there only before signing.'));
   }
 }
 
-/** The robots' standing orders as the program they really run (src/game/replicants.ts decide()):
+/** The robots' standing orders as the program they really run (src/game/replicantPlan.ts nextDecision()):
  * top to bottom, the first rule that fits is the move. It redraws as the settings above change. */
 function robotProgram(d: typeof replicants.doctrine): HTMLElement {
   const k = (t: string) => h('span', { class: 'rc-k' }, t);

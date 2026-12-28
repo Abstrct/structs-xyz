@@ -15,7 +15,8 @@ import { ordersFor, rigRun } from './landfall';
 import { stepMatches, type VoyageBeat } from './voyage';
 import type { VoyageNetwork, VoyageSignal } from './voyageNetwork';
 
-export const priorities = { auto:'Respond to changes', colony:'Run production', fleet:'Lead the fleet', guild:'Support the guild' };
+export const priorities = { auto:'Respond to changes', colony:'Run production', fleet:'Lead the fleet', guild:'Support the guild',
+  power:'Manage power',replicants:'Oversee replicants' };
 export type Priority = keyof typeof priorities;
 export function leadStory(beats: VoyageBeat[], net: VoyageNetwork, goal: Priority): VoyageBeat | VoyageSignal {
   const first = beats[0];
@@ -25,6 +26,7 @@ export function leadStory(beats: VoyageBeat[], net: VoyageNetwork, goal: Priorit
   if (goal === 'fleet') return beats.find(b=>b.id==='fleet') || first;
   if (goal === 'colony') return beats.find(b=>['rig','mine','departure'].includes(b.id)) || first;
   if (goal === 'guild' && net.crew.length) return net.crew[0];
+  if (goal === 'power' || goal === 'replicants') return beats.find(b=>b.id===goal) || first;
   // A confirmed contact can take the foreground during a lull. Mere membership cannot.
   const contact=net.nearby.find(s=>s.urgent);
   if (first.priority < 68 && contact) return contact;

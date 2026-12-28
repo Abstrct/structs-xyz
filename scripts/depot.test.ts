@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import { firstShipment, hasCommissioned, shipmentStage, trackShipment } from '../src/game/depot';
 import { txq, type TxJob } from '../src/wallet/queue';
+import { matchesReview } from '../src/wallet/orderReview';
 import { validateMsg } from '../src/wallet/encode';
 import { empire, type PlayerState } from '../src/game/empire';
-import { readView, prepareOrder, reviewOrder, terms, saleReady, supplyAt, validDepot, type View, type Quote } from '../src/ui/economy/depotData';
-import { LCD_URL } from '../src/chain/lcd';
+import { typeOf } from '../src/data/catalogue';
+import { readView, verifySaleHull, prepareOrder, reviewOrder, terms, saleReady, saleReview, saleStillReady, supplyAt, validDepot, QUOTE_MS, type View, type Quote } from '../src/ui/economy/depotData';
+import { LCD_URL, type StructFull } from '../src/chain/lcd';
 
 const memory = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => memory.get(k), setItem: (k: string, v: string) => memory.set(k, v) } });
@@ -46,6 +48,18 @@ const work = { structId: '5-1', playerId: pid, typeId: '9', referenceHeight: '49
 saleReady(work, sale, pid, 9);
 assert.throws(() => saleReady(work, sale, pid, 8), /different ship/);
 assert.throws(() => saleReady({ ...work, height: '4090' }, sale, pid, 9), /expired/);
+assert.throws(() => terms({ ...source, supply: source.draw + 299999n }, tank, sale), /power/);
+assert.throws(() => terms(source, { ...tank, maximum: tank.stock }, sale), /room/);
+const escort = { id: '5-9', typeId: 9, type: typeOf(9), locationId: '9-7', locationType: 'fleet',
+  slot: 1, ambit: 'land', health: typeOf(9).maxHealth, status: 7, built: true, online: true, destroyed: false,
+  materialized: true, locked: false, hidden: false, protectedStructIndex: 12, defenders: ['5-19', '5-4'],
+  blockStartBuild: 0, ore: 0 };
+const observed = { Struct: { id: '5-9', type: '9', owner: pid, locationId: '9-7', locationType: 'fleet', slot: '1', operatingAmbit: 'land' },
+  structAttributes: { status: '7', health: String(escort.health), protectedStructIndex: '12' }, structDefenders: ['5-4', '5-19'] } as StructFull;
+verifySaleHull(pid, escort, observed);
+for (const diff of [{ protectedStructIndex: 14 }, { defenders: ['5-19'] }, { slot: 2 }, { online: false }, { health: 1 }])
+  assert.throws(() => verifySaleHull(pid, { ...escort, ...diff }, observed), /guard/);
+assert.throws(() => verifySaleHull('1-99', escort, observed), /guard/);
 const purchase = prepareOrder(source, tank, buy, quote);
 assert.deepEqual(purchase.msg.value, { depotId: '12-1', typeId: '9', denom: 'uguild.0-1', maximumTotal: '100', deliveryMode: 'fleet', operatingAmbit: 'land', slot: '0', recipientDepotId: '', quantity: '1' });
 const freight = prepareOrder(source, tank, imports, { ...quote, total: '200' });
@@ -115,6 +129,10 @@ for (const tx of [purchase, sold, freight]) {
 }
 
 let permission = '17', funded = '200', authorized = false, rank = 0;
+const liveYard = fixture(1);
+const liveHull = structuredClone(observed);
+liveHull.Struct.id = sale.structId;
+const saleQuote = { ...quote, unitPrice: '90', total: '90' };
 const calls: URL[] = [];
 globalThis.fetch = async req => {
   const url = new URL(String(req));
@@ -128,7 +146,9 @@ globalThis.fetch = async req => {
   if (path === '/structs/permission/12-2%401-7') return Response.json({ permissionRecord: { permissionId: '12-2@1-7', value: authorized ? '16' : '2' } });
   if (path.includes('/spendable_balances/')) return Response.json({ balances: [{ denom: source.denom, amount: funded }] });
   if (path === '/structs/fleet-depot/sell-work/5-1') return Response.json(work);
-  if (path === '/structs/fleet-depot/12-1/quote') return Response.json(url.searchParams.has('structId') ? { ...quote, unitPrice: '90', total: '90' }
+  if (path === '/structs/fleet-depot/12-1') return Response.json(liveYard);
+  if (path === '/structs/struct/5-1') return Response.json(liveHull);
+  if (path === '/structs/fleet-depot/12-1/quote') return Response.json(url.searchParams.has('structId') ? saleQuote
     : url.searchParams.has('recipientDepotId') ? { ...quote, total: '200' } : quote);
   throw Error('Unexpected request ' + url);
 };
@@ -136,6 +156,49 @@ assert.deepEqual(await reviewOrder(actor, source, tank, buy), purchase);
 assert.equal(calls.at(-1)?.searchParams.get('slot'), '0');
 assert.equal(calls.at(-1)?.searchParams.get('operatingAmbit'), 'land');
 assert.deepEqual(await reviewOrder(actor, source, tank, sale), sold);
+// The signer must repeat the review even after a reload, delay or retry.
+{
+  const chosen = { ...escort, id: sale.structId, defenders: [...escort.defenders] };
+  const at = Date.now();
+  const review = saleReview(actor, source, sale, chosen, sold, at);
+  chosen.defenders.length = 0;
+  const msg = { ...sold.msg, value: { ...sold.msg.value, creator: actor.address } };
+  const job: TxJob = JSON.parse(JSON.stringify({ playerId: pid, signer: actor.address, msgs: [msg],
+    review: { ...review, operator: 'structs1primary' } }));
+  assert.ok(await matchesReview(job));
+  for (const diff of [{ creator: 'other' }, { minimumTotal: '1' }, { denom: 'ualpha' }, { depotId: '12-2' },
+    { structId: '5-2' }, { referenceHeight: '491' }, { nonce: '11' }, { proof: 'b'.repeat(64) }, { extra: true }])
+    assert.equal(await saleStillReady(review, { ...msg, value: { ...msg.value, ...diff } }), false);
+  assert.equal(await saleStillReady({ ...review, at: at - QUOTE_MS - 1 }, msg), false);
+  assert.equal(await saleStillReady({ ...review, height: '502' }, msg), false);
+  permission = '1';
+  assert.equal(await matchesReview(job), false);
+  permission = '17';
+  work.expiresAt = '500';
+  assert.equal(await matchesReview(job), false);
+  work.expiresAt = '501';
+  assert.equal(await matchesReview(job), false, 'proof expires between the work check and the quote');
+  work.expiresAt = '4090';
+  liveYard.fills[0].bidQuantity = '0';
+  assert.equal(await matchesReview(job), false);
+  liveYard.fills[0].bidQuantity = '2';
+  saleQuote.requiredPower = '75001';
+  assert.equal(await matchesReview(job), false);
+  saleQuote.requiredPower = quote.requiredPower;
+  liveYard.depot.listings[0].bid = saleQuote.total = saleQuote.unitPrice = '89';
+  assert.equal(await matchesReview(job), false);
+  liveYard.depot.listings[0].bid = saleQuote.total = saleQuote.unitPrice = '90';
+  liveHull.Struct.slot = '2';
+  assert.equal(await matchesReview(job), false);
+  liveHull.Struct.slot = '1';
+  liveHull.structDefenders = [];
+  assert.equal(await matchesReview(job), false);
+  liveHull.structDefenders = observed.structDefenders;
+  liveHull.structAttributes!.protectedStructIndex = '13';
+  assert.equal(await matchesReview(job), false);
+  liveHull.structAttributes!.protectedStructIndex = '12';
+  assert.ok(await matchesReview(job));
+}
 permission = '1';
 await assert.rejects(reviewOrder(actor, source, tank, buy), /Transfer permission/);
 permission = '16';

@@ -5,6 +5,7 @@
  *   parity    the combat port against the original simulator (pnpm test:parity)
  *   soak      hundreds of seeded AI-vs-AI battles: invariants, determinism, balance
  *   build     a production build, with the bundle measured against studio/budgets.json
+ *   helion    six player journeys on an isolated production build with captured orders
  *   cert      every screen at TV, desktop and phone: words, text size, targets, frame rate, GPU cost
  *   playtest  a bot with a virtual controller plays from the title to a finished battle
  *   padtour   the same bot reaches every hub tile with the d-pad, A and Back only
@@ -85,6 +86,9 @@ async function bundle() {
     ['station art', Math.max(...stationArt), b.sceneKB],
     ['entry', entryGz, b.entryGzKB], ['galaxy', routeBytes('galaxy'), b.galaxyGzKB],
     ['helion route', routeBytes('helion'), b.helionGzKB], ['live bridge', routeBytes('voyage'), b.liveGzKB],
+    ['support drawer', routeBytes('voyage','src/screens/helionSupply.ts'), b.supportGzKB],
+    ['crew drawer', routeBytes('voyage','src/screens/helionCrew.ts'), b.crewGzKB],
+    ['replicants', routeBytes('ops'), b.replicantsGzKB],
     ['live operations', routeBytes('voyage','src/screens/helionOrders.ts'), b.operationsGzKB],
     ['interactive field', routeBytes('voyage','src/screens/helionField.ts',
       'src/gfx/voyageTactics.ts','src/gfx/helionWatch.ts'), b.fieldGzKB],
@@ -104,12 +108,56 @@ async function bundle() {
   return { code: over.length ? 1 : 0, tail: results.join(' · ') + ' · biggest: ' + biggest + (over.length ? '\nover budget: ' + over.join('; ') : '') };
 }
 
+/** Play each fixture once, even when two perspectives share a journey. Keep a
+ * partial report if CI times out. No user-provided dev server or width filter
+ * may substitute for this build and its full set of viewports. */
+async function helionGate() {
+  const profiles = {
+    'New commander': ['helion', 'hangar', 'landfall'],
+    'Returning pilot': ['voyage', 'helionShift', 'helionField', 'harborBattle', 'helionRaid'],
+    'Guild leader': ['helionShift', 'helionOperators'],
+    'Replicant builder': ['helionOperators'],
+    'Energy trader': ['helionShift', 'delivery'],
+    'Shipbuilder': ['helionField', 'shipment'],
+  };
+  const suites = [...new Set(Object.values(profiles).flat())];
+  const checks = {};
+  const started = new Date().toISOString();
+  function report() {
+    const roles = Object.entries(profiles).map(([role, tests]) => ({
+      role, tests, status: tests.some(id => checks[id]?.ok === false) ? 'failed' :
+        tests.every(id => checks[id]?.ok) ? 'passed' : 'pending',
+    }));
+    writeFileSync(join(REPORTS, 'helion.json'), JSON.stringify({
+      started, scope: 'Automated Chrome fixtures with local data and intercepted orders.',
+      outstanding: 'Human playtests, real devices, real-calendar cohort and release approval.',
+      roles, checks,
+    }, null, 2) + '\n');
+    return roles;
+  }
+  report();
+  for (const id of suites) {
+    console.log('  ▸ ' + id);
+    const start = Date.now();
+    const r = await sh(process.execPath, ['scripts/studio/' + id + '.mjs'], {
+      STUDIO_DIST: dist, STUDIO_URL: '', STUDIO_HARBOR_WIDTH: '',
+    });
+    checks[id] = { ok: r.code === 0, seconds: Math.round((Date.now() - start) / 1000), evidence: r.tail };
+    report();
+  }
+  const failed = suites.filter(id => !checks[id].ok);
+  const lines = report().map(r => r.role + ' · ' + r.status);
+  if (failed.length) lines.push('Failed fixtures · ' + failed.join(', '));
+  return { code: failed.length ? 1 : 0, tail: lines.join('\n') };
+}
+
 const STAGES = [
   { id: 'lint', run: () => sh('npx', ['tsc', '--noEmit']).then(async (r) => r.code ? r : sh('npx', ['tsc', '--noEmit', '-p', 'scripts'])) },
   { id: 'unit', run: () => sh('pnpm', ['-s', 'test']) },
   { id: 'parity', skipQuick: true, run: () => sh('pnpm', ['-s', 'test:parity']) },
   { id: 'soak', run: () => sh('npx', ['tsx', 'scripts/studio/soak.test.ts'], quick ? { SOAK_N: '100' } : {}) },
   { id: 'build', run: bundle },
+  { id: 'helion', skipQuick: true, run: helionGate },
   { id: 'cert', run: () => sh('node', ['scripts/studio/cert.mjs'], { STUDIO_DIST: dist, ...(quick ? { STUDIO_VIEWS: 'desktop' } : {}) }) },
   // The golden path at every size a player brings: the desktop, the console's 640×480, a phone.
   { id: 'playtest', run: async () => {
@@ -137,7 +185,7 @@ const t0 = Date.now();
 for (const st of STAGES) {
   if (only.length ? !only.includes(st.id) : (st.optIn && !args.includes('--' + st.id)) || (quick && st.skipQuick)) continue;
   // Stages that serve the build need it, even when --only skips the build stage itself.
-  if (['cert', 'playtest', 'padtour', 'personas'].includes(st.id) && !existsSync(join(dist, 'index.html'))) {
+  if (['helion', 'cert', 'playtest', 'padtour', 'personas'].includes(st.id) && !existsSync(join(dist, 'index.html'))) {
     console.log('▸ build (needed by ' + st.id + ')');
     const b = await bundle();
     if (b.code) { results.push({ id: 'build', ok: false, s: 0, tail: b.tail }); break; }
@@ -176,6 +224,9 @@ ${play ? `<div><div class="big">${play.firstShotSeconds ?? '–'} s</div><div cl
 </div>
 <div class="grid">${results.map((r) => `<div class="card ${r.ok ? 'ok' : 'fail'}"><b>${r.ok ? '✓' : '✗'} ${r.id}</b><span class="dim">${r.s} s</span><pre>${esc(r.tail)}</pre></div>`).join('')}</div>
 ${play ? `<div class="grid">${['', '-tv', '-phone'].flatMap((t) => [`playtest-battle${t}.jpg`, `playtest-debrief${t}.jpg`]).filter((f) => existsSync(join(REPORTS, f))).map((f) => `<img src="${f}" alt="${f}" style="width:100%;border-radius:14px">`).join('')}</div>` : ''}
-<p>${ran.has('personas') ? '<a href="personas/index.html">Persona lab</a> · ' : ''}<a href="cert/index.html">Cert contact sheet</a> · <a href="soak.json">soak.json</a> · <a href="playtest.json">playtest.json</a></p>`);
+<p>${[
+  ['helion', 'helion.json', 'Six automated Helion profiles'], ['personas', 'personas/index.html', 'Persona lab'],
+  ['cert', 'cert/index.html', 'Cert contact sheet'], ['soak', 'soak.json', 'soak.json'], ['playtest', 'playtest.json', 'playtest.json'],
+].filter(([id]) => ran.has(id)).map(([,path,title]) => `<a href="${path}">${title}</a>`).join(' · ')}</p>`);
 console.log(`\nstudio: ${failed.length ? '✗ ' + failed.map((r) => r.id).join(', ') + ' failed' : '✓ all gates passed'} · ${Math.round((Date.now() - t0) / 1000)} s · studio/reports/index.html`);
 process.exit(failed.length ? 1 : 0);

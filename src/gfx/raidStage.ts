@@ -27,7 +27,7 @@ export class RaidStage {
   private fire=new HarborFire(this.root);
   private surface=new THREE.Sphere();
   private stars=traces(185,0x90eaff);
-  private shields=traces(72,0xffb060);
+  private shields=traces(144,0xffb060);
   private berths:Berth[]=[];
   private w=0;
   private h=0;
@@ -139,17 +139,22 @@ export class RaidStage {
   }
   private cover(t:number) {
     const {shields,berths,start,end,delta}=this, points=shields.geometry.attributes.position;
+    const shooter=berths.find(x=>x.pad.piece.side==='own' && x.pad.piece.state==='selected');
     let n=0;
-    for (const {pad} of berths) {
-      if (!pad.piece.guards?.length || !this.center(pad.piece.id,start)) continue;
-      for (const id of pad.piece.guards) {
-        if (!this.center(id,end)) continue;
-        for (let i=0;i<24 && n<points.count;i++) for (const j of [0,.56]) {
-          const u=(i+j+(t*.86)%1)/24;
-          delta.lerpVectors(start,end,u).y+=sin(PI*u)*.56;
-          points.setXYZ(n++,delta.x,delta.y,delta.z);
-        }
+    // Solid arches protect the ward. Broken lines point back at the
+    // selected attacker, and can cross layers independently of the arch.
+    const arc=(id:string,other:string,dashed=false)=>{
+      if (!this.center(id,start) || !this.center(other,end)) return;
+      const steps=dashed?24:12;
+      for (let i=0;i<steps && n<points.count;i++) for (let j=0;j<2;j++) {
+        const u=(i+(dashed?j*.48+(t*.86)%.52:j))/steps;
+        delta.lerpVectors(start,end,u).y+=sin(PI*u)*.56;
+        points.setXYZ(n++,delta.x,delta.y,delta.z);
       }
+    };
+    for (const {pad:{piece}} of berths) {
+      if (piece.guards) for (const id of piece.guards) arc(piece.id,id);
+      if (shooter && piece.counters) for (const id of piece.counters) arc(id,shooter.pad.piece.id,true);
     }
     shields.geometry.setDrawRange(0,n);
     points.needsUpdate=true;

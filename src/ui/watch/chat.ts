@@ -1,6 +1,7 @@
 /* Guild Watch shares plain text through an existing Chat session. No room joins,
  * sign-ins or sends can be triggered by opening a report or reading the inbox. */
 import type { comms } from '../../chat/matrix';
+import type { Outgoing } from '../../chat/format';
 import { hiddenRoom, powerOf, type Room } from '../../chat/model';
 import { pack, unpack, type Brief, type Role } from '../../game/watch/brief';
 import { challengePath } from '../../game/turnLinks';
@@ -38,8 +39,14 @@ const prefix = 'Guild Watch · ';
 
 export async function postBrief(crew: Crew, title: string, url: string, connected: () => boolean,
   confirm: (dest: { player: string; alias: string; guild: string }) => Promise<boolean>) {
+  return postToLobby(crew, { msgtype: 'm.text', body: prefix + title + '\n' + url }, connected, confirm);
+}
+
+/** Guild Watch reports and Helion replies share the same audience check. */
+export async function postToLobby(crew: Crew, message: Outgoing, connected: () => boolean,
+  confirm: (dest: { player: string; alias: string; guild: string }) => Promise<boolean>) {
   const dest = writable(crew), session = crew.comms.session;
-  if (!dest || !connected()) return 'unavailable';
+  if (!dest || !connected() || message.replyTo && message.replyTo.roomId !== dest.roomId) return 'unavailable';
   if (!await confirm(dest)) return 'cancelled';
   // Matrix updates rooms in place. Compare primitive snapshots as well as
   // references in case the room was replaced, or a new session signed in.
@@ -47,7 +54,7 @@ export async function postBrief(crew: Crew, title: string, url: string, connecte
   if (!next || !connected() || session !== crew.comms.session || dest.account !== next.account ||
       dest.guild !== next.guild || dest.player !== next.player || dest.me !== next.me ||
       dest.alias !== next.alias || dest.roomId !== next.roomId || dest.room !== next.room) return 'changed';
-  await crew.comms.send(dest.roomId, { msgtype: 'm.text', body: prefix + title + '\n' + url });
+  await crew.comms.send(dest.roomId, message);
   return { alias: dest.alias };
 }
 

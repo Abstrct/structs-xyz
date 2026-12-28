@@ -24,7 +24,7 @@ export function watchGalaxy(navigate: (path: string) => void) {
 export interface SetupHooks {
   preview(a: PfpAttrs): void;
   lift(ready: boolean): void;
-  rise(toBase?: boolean): void;
+  rise(destination?: '/command'|'/live'): void;
   navigate(path: string): void;
 }
 
@@ -416,11 +416,13 @@ export class Setup {
     const labels = ['Check account', 'Send request', 'Create commander', 'Check for a planet'];
     const manifest = h('div', { class: 'su-manifest' }, h('strong', null, e?.name || this.draft.name), h('span', null, e?.guildName || this.pick?.meta?.name || '', e?.playerId ? ' · ' + e.playerId : ''));
     if (landed) {
-      const enter = proceed('Go to base', () => this.hooks.rise(true));
+      const enter = proceed('Go to base', () => this.hooks.rise('/command'));
       enter.dataset.first = '';
       const backup = button('key', 'Save recovery phrase', () => openVault());
+      const bridge=button('ship','Open live bridge',()=>{ if (e===mySignup()) this.hooks.rise('/live'); });
+      bridge.dataset.act='bridge';
       return ['Welcome aboard', h('div', { class: 'su-body' }, manifest,
-        hint('Your commander is live. Check your first planet at the base or take the lift to meet other players.'),
+        hint('Your flagship is ready. Once you land, choose Build and tap an empty planet pad to preview a mine. Build Lasersword starts construction.'),bridge,
         wallet.backedUp ? null : h('div', { class: 'su-backup' }, hint('Save your recovery phrase before you switch devices or clear browser data.'), backup)),
         actions(button('team', 'Concourse', () => this.hooks.rise()), enter)] as const;
     }

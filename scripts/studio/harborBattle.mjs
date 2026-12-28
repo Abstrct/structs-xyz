@@ -74,9 +74,19 @@ async function run(site,w,h,mobile,still) {
     throw Error('Waiting for '+expr);
   };
   const tap=async key=>{
+    // The field adds pins before projecting them. A landscape camera can
+    // still be moving when the first projection appears.
+    if (key.startsWith('pin-')) await wait(`(async()=>{
+      const el=$('[data-k="${key}"]');
+      if (!el?.style.transform || el.hidden) return false;
+      const a=el.getBoundingClientRect();
+      await new Promise(requestAnimationFrame);
+      const b=el.getBoundingClientRect();
+      return el.isConnected && Math.hypot(a.x-b.x,a.y-b.y)<3;
+    })()`);
     const point=await wait(`(()=>{
       const el=$('[data-k="${key}"]');
-      if (!el || el.disabled) return;
+      if (!el || el.disabled || (el.matches('.hl-pin') && !el.style.transform)) return;
       el.scrollIntoView({block:'nearest'});
       const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
       return el.contains(document.elementFromPoint(x,y)) && {x,y};

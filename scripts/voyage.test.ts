@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { ProductionView, WorkView } from '../src/chain/lcd';
 import { typeOf } from '../src/data/catalogue';
 import type { OwnedStruct, PlayerState } from '../src/game/empire';
-import { observeVoyage, stepMatches, voyage, type VoyageChange } from '../src/game/voyage';
+import { landingSource, observeVoyage, stepMatches, voyage, type VoyageChange } from '../src/game/voyage';
 import type { TxJob } from '../src/wallet/queue';
 
 const now = 6_640_000, deadline = 10_000_000, home = '2-80', target = '2-81';
@@ -196,7 +196,22 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
   p.fleet!.status='onStation';
   p.fleet!.locationId=p.planetId=p.planet!.Planet.id='2-90';
   p.planet!.Planet.locationListStart='';
-  assert.deepEqual(observeVoyage(p),['Home moved to 2-90']);
+  let land:VoyageChange|undefined;
+  const news=observeVoyage(p,t=>land=t);
+  assert.deepEqual(news,['Home moved to 2-90 from 2-80 · Hold 4 ore']);
+  for (const ore of [0,2]) {
+    p.ore=ore;
+    observeVoyage(p);
+    const choices=voyage(p,[],now,news,land,landingSource(p));
+    assert.equal(choices.filter(s=>s.id==='arrival').length,1);
+    assert.equal(choices[0].choices[0].path,ore?'/command/refine':'/command/mine');
+  }
+  p.planet!.Planet.land[0]='5-312';
+  observeVoyage(p);
+  assert.equal(landingSource(p),undefined,'the first occupied pad ends the landing');
+  p.planet!.Planet.land[0]='';
+  observeVoyage(p);
+  assert.equal(landingSource(p),undefined,'clearing a pad cannot bring back a previous landing');
 }
 {
   blocked=true;
@@ -222,5 +237,14 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
   p.ore++;
   const next=observeVoyage(p,t=>{turn=t;});
   assert.equal(voyage(p,[],now,next,turn).find(b=>b.id==='arrival')?.title,'More ore in the hold');
+}
+{
+  const p=read(99);
+  const r=refine(p,{underRaid:true});
+  p.capacity=BigInt(typeOf(15)!.passiveDraw)+p.structsLoad-200000n;
+  visitor(p);
+  assert.match(find(p,'orbit').line,/5\/6.*200 W short.*Clear orbit/);
+  assert.equal(find(p,'orbit').supportId,r.structId);
+  assert.ok(find(p,'orbit').choices.some(x=>x.path==='/economy/power'));
 }
 console.log('Voyage passed landing, orbit, steps, grid, fleet, departure, spectator and local observation checks.');

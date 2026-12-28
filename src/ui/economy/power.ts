@@ -8,7 +8,7 @@ import { empire } from '../../game/empire';
 import { wallet } from '../../wallet/wallet';
 import { guildLabel } from '../../guild/directory';
 import {
-  connectionShare, gridHealth, parsePower, whatIf, cascadeOrder, alphaForPower, formatDecimal, decPct,
+  connectionShare, feedNeeded, pausePlan, gridHealth, parsePower, whatIf, cascadeOrder, alphaForPower, formatDecimal, decPct,
   type DrawItem, type DrawKind, type GridIn,
 } from '../../game/economy';
 import { eco, type AllocRow, type Mine, type SubRow } from './data';
@@ -16,6 +16,7 @@ import {
   act, alphaText, amount, blank, btn, chip, disclose, empty, enlistCta, field, idLink, kids, M, meter, powerEl, powerText, preview, section, select, tile, type EcoCtx,
 } from './kit';
 import { icon } from '../icons';
+import { discloseConnect, impact, marginText, rigMargin, verified } from './delivery';
 
 /** The grid's state as one big word; what it means is the hover. */
 const STATE_TEXT = { dark: 'Offline', thin: 'Low', healthy: 'Good', spare: 'Plenty' } as const;
@@ -24,6 +25,44 @@ const STATE_TONE = { dark: 'enemy', thin: 'warn', healthy: 'player', spare: 'pla
 
 /** Other players' grids, read on demand; re-read whenever the galaxy is (Refresh, our own moves). */
 const peeked = new Map<string, { at: number; m: Mine | 'loading' | 'missing'; busy: boolean }>();
+
+export function powerHandoff(ctx: EcoCtx, tab: string) {
+  const { me, rig } = ctx;
+  const scoped = /^5-\d+$/.test(ctx.arg || '') && (tab === 'power' || tab === 'market');
+  if (!scoped && (!me || (tab !== 'market' && tab !== 'depot'))) return null;
+  const name = rig?.type?.defaultCosmeticName;
+  const row = h('div', { class: 'row wrap', style: 'margin-bottom:8px' },
+    btn(name ? 'Return to ' + name : 'Return to Helion', () => ctx.navigate('/live'), 'mini ghost'));
+  if (!scoped) return row;
+  const margin = rigMargin(ctx);
+  if (margin == null || !me || !rig) {
+    row.append(h('span', { class: 't-tiny c-warn' }, !eco.galaxy && eco.loading ? 'Checking power…' :
+      'Power unverified. Check the machine in Helion or refresh.'));
+    return row;
+  }
+  const s = eco.galaxy?.subs.get(me.player.substationId);
+  const need = s && feedNeeded(s, -margin);
+  const summary = marginText(margin) + (rig.online ? ' · Online' : ' after startup') +
+    (margin >= 0n ? '' : !s ? ' · Connect a station first' : s.closing ? ' · Station closing' :
+      need ? ' · Feed at least ' + powerText(need) + ' across ' + s.connections + ' connections' : ' · Station cap blocks startup');
+  row.append(h('span', { class: 't-tiny ' + (margin < 0n ? 'c-warn' : 'c-player') }, summary),
+    tab === 'power' ? btn('Compare rentals', () => ctx.navigate('/economy/market')) :
+      btn('Check power', () => ctx.navigate('/economy/power')));
+  if (margin >= 0n || tab !== 'power') return row;
+
+  const p = empire.players.get(me.playerId);
+  const load = pausePlan(-margin, drawItems(me.playerId) || []).plan[0];
+  const unit = load && p?.structs.get(load.id), t = unit?.type;
+  if (load && unit && t) {
+    const guard = unit.protectedStructIndex ? '5-' + unit.protectedStructIndex : '';
+    const risks = [t.planetaryShieldContribution && '−' + t.planetaryShieldContribution + ' shield',
+      guard && 'stops guarding ' + (p?.structs.get(guard)?.type?.defaultCosmeticName || guard),
+      load.kind === 'production' && 'production stops', (t.primaryWeaponShots || t.secondaryWeaponShots) && 'weapons offline'].filter(Boolean);
+    row.append(btn('Inspect ' + t.defaultCosmeticName, () => ctx.navigate('/live/' + me.playerId + '/' + unit.id)),
+      h('span', { class: 't-tiny' }, ['Pause for ' + powerText(load.draw), ...risks, marginText(margin + load.draw)].join(' · ')));
+  }
+  return row;
+}
 
 export function mountPower(ctx: EcoCtx) {
   const g = eco.galaxy;
@@ -66,7 +105,7 @@ function hero(m: Mine) {
   const gh = gridHealth(m.grid);
   const sub = m.player.substationId ? eco.galaxy?.subs.get(m.player.substationId) : undefined;
   const after1 = sub ? connectionShare(sub.capacity, sub.load, sub.connections + 1n, sub.max) : 0n;
-  const dilution = sub ? m.grid.connectionCapacity - after1 : 0n;
+
   const commission = eco.galaxy?.reactors.find((r) => r.guildId === m.player.guildId)?.defaultCommission ?? 40_000_000_000_000_000n;
   const toDark = gh.headroom > 0n ? alphaForPower(gh.headroom, commission) : 0n;
   const risk = gh.online
@@ -76,6 +115,7 @@ function hero(m: Mine) {
   // The grid at a glance: the state as a word, the headroom as a huge number, two meters (make,
   // use) and five numbers with pictures. The sentences are hovers, and written out in Expert mode.
   return h('section', { class: `eco-hero panel ${STATE_TONE[gh.state]}` },
+    !verified(m) ? h('div', { class: 't-tiny c-warn' }, 'Last reading · Refresh to verify usable power.') : null,
     h('div', { class: 'eco-hero-top' },
       h('div', { class: 'col', style: 'gap:2px; min-width:0' },
         h('span', { class: 't-label c-hint eco-ell', title: `${m.label} · ${m.playerId}${m.player.guildId ? ' · ' + guildLabel(m.player.guildId).name : ''}` }, m.label === m.playerId ? m.playerId : m.label),
@@ -102,7 +142,7 @@ function hero(m: Mine) {
     h('div', { class: 'eco-risk t-tiny' },
       gh.online ? h('div', { class: 'x-only' }, '▸ ' + risk)
         : h('div', { class: 'c-enemy', title: risk }, '▸ Machines stopped'),
-      sub ? h('div', { class: 'x-only' }, `▸ ${sub.id} shares ${powerText(sub.capacity - sub.load > 0n ? sub.capacity - sub.load : 0n)} among ${sub.connections} connections; each newcomer costs you about ${powerText(dilution)}.`) : null));
+      sub && verified(m) ? h('div', null, `${sub.connections} connected · ${powerText(sub.share)} each${sub.max ? ' · cap ' + powerText(sub.max) : ''} · ${powerText(after1)} each if one more joins`) : null));
 }
 
 /* ── Brownout ───────────────────────────────────────────────────────────── */
@@ -186,7 +226,7 @@ function substationCard(ctx: EcoCtx, m: Mine) {
       if (!target) return;
       void act(ctx, {
         title: 'Connect to substation', label: `Connect ${m.playerId} to ${target.id}`,
-        text: `${m.label} (${m.playerId}) plugs into substation ${target.id}. Its free power (${powerText(target.capacity - target.load)}) is split ${target.connections + 1n} ways, so you would draw about ${powerText(connectionShare(target.capacity, target.load, target.connections + 1n, target.max))}. Needs connection permission (bit 1024) on both the substation and the player.`,
+        text: `${m.label} (${m.playerId}) plugs into substation ${target.id}. Its free power (${powerText(target.capacity - target.load)}) is split ${target.connections + 1n} ways, so you would draw about ${powerText(connectionShare(target.capacity, target.load, target.connections + 1n, target.max))}. Moving a player requires permission on both the player and the station.`,
         msgs: [M('MsgSubstationPlayerConnect', { substationId: target.id, playerId: m.playerId })],
       });
     }, 'solid mini');
@@ -276,7 +316,7 @@ function allocationsCard(ctx: EcoCtx, m: Mine) {
   const ownedSubs = [...(g?.subs.values() || [])].filter((s) => s.owner === m.playerId);
   const sources = new Set([m.playerId, ...ownedSubs.map((s) => s.id)]);
   const list = (g?.allocs || []).filter((a) => sources.has(a.sourceObjectId) || a.controller === m.playerId);
-  const ordered = cascadeOrder(list);
+  const ordered = cascadeOrder(list).sort((a, b) => Number(!!a.destinationId) - Number(!!b.destinationId));
   const gh = gridHealth(m.grid);
   const can = !!ctx.me;
   const subs = [...(g?.subs.values() || [])];
@@ -320,7 +360,7 @@ function allocationsCard(ctx: EcoCtx, m: Mine) {
     const actions = editable ? h('div', { class: 'row wrap eco-row-acts' }, ...kids(pw?.button, cn?.button,
       a.destinationId ? btn('Disconnect', () => void act(ctx, {
         title: 'Disconnect allocation', tone: 'enemy', ok: 'Disconnect', label: `Disconnect ${a.id}`,
-        text: `${a.id} stops feeding ${a.destinationId}: that substation loses ${powerText(a.power)}, and every player on it loses a share of that.`,
+        text: `Stop sending ${powerText(a.power)} to ${a.destinationId}. ${impact(ctx, g?.subs.get(a.destinationId), -a.power)}`,
         msgs: [M('MsgSubstationAllocationDisconnect', { allocationId: a.id })],
       }), 'ghost mini') : null,
       tr?.button,
@@ -336,6 +376,7 @@ function allocationsCard(ctx: EcoCtx, m: Mine) {
           h('span', { class: 'eco-id' }, a.id), chip(a.type === 'providerAgreement' ? 'rented' : a.type, a.type === 'automated' ? 'player' : a.type === 'providerAgreement' ? 'neutral' : ''),
           h('span', { class: 't-tiny c-hint eco-ell', title: a.controller !== m.playerId ? 'controlled by ' + a.controller : null }, `${a.sourceObjectId} → ${a.destinationId || 'unconnected'}`)),
         powerEl(a.power, 'eco-num c-player')),
+      a.type === 'providerAgreement' && !a.destinationId ? h('div', { class: 'c-warn t-tiny' }, 'Billing now · No power delivered') : null,
       actions, ...forms);
   };
   return section('Power flows', 'Allocations: capacity you route to substations. Only dynamic ones can be resized or deleted; static ones are fixed, automated ones track all your free capacity.', [
@@ -364,18 +405,6 @@ function disclosePower(ctx: EcoCtx, a: AllocRow) {
     }, go);
     return h('div', { class: 'eco-form inline' }, f.el, pv, go);
   });
-}
-
-function discloseConnect(ctx: EcoCtx, a: AllocRow, subs: SubRow[]) {
-  return disclose(ctx, 'cn:' + a.id, 'Connect', () => {
-    const s = select(ctx, 'cn-v:' + a.id, subs.filter((x) => !x.closing).map((x) => [x.id, subLabel(x)]), { label: 'Feed', value: ctx.me?.player.substationId, hint: 'The substation this allocation feeds' });
-    const go = btn('Connect', () => void act(ctx, {
-      title: 'Connect allocation', label: `Connect ${a.id} → ${s.sel.value}`,
-      text: `${a.id} starts feeding ${powerText(a.power)} into substation ${s.sel.value}, raising every connected player's share. Needs connection permission on the substation.`,
-      msgs: [M('MsgSubstationAllocationConnect', { allocationId: a.id, destinationId: s.sel.value })],
-    }), 'solid mini');
-    return h('div', { class: 'eco-form inline' }, s.el, go);
-  }, 'solid mini');
 }
 
 function discloseTransfer(ctx: EcoCtx, a: AllocRow) {

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Helion 2027 · Studio roadmap</title>
+<link rel="icon" href="../../public/icon.svg">
+<link rel="stylesheet" href="roadmap.css">
+<script src="roadmap.js" defer></script>
+</head>
+<body>
+<header>
+  <a href="#year" class="brand"><img src="../../public/img/structs-xyz.svg" alt="Structs XYZ"><span>Studio plan</span></a>
+  <nav aria-label="Production plan">
+    <a href="#year">The year</a>
+    <a href="#crew">Six roles</a>
+    <a href="#layers">Four layers</a>
+    <a href="#power">Power</a>
+  </nav>
+</header>
+<main>
+  <noscript>Enable JavaScript to explore the plan or <a href="ROADMAP.md">read the full team brief</a>.</noscript>
+  <section data-page="year">
+    <div class="hero">
+      <div>
+        <small>Proposed roadmap &nbsp; / &nbsp; January – December</small>
+        <h1>Helion <em>2027</em></h1>
+        <p>Save one ship. Keep a colony alive.<br>Become the person another crew depends on.</p>
+      </div>
+    </div>
+    <div class="head"><h2>Four playable milestones</h2><span>Choose a month to review its playtest.</span></div>
+    <div id="quarters"></div>
+    <article id="month" aria-live="polite"></article>
+  </section>
+  <section data-page="crew" hidden>
+    <div class="hero short crew"><div>
+      <small>Design exercise &nbsp; / &nbsp; Helion · 56 min left</small>
+      <h1>One crisis. Six roles.</h1>
+      <p>Greybox has five of six credits. The refinery is 200 W short. A visitor still blocks the final step.</p>
+    </div></div>
+    <div class="head"><h2>Who’s on watch?</h2><span>Switch the perspective. The facts stay the same.</span></div>
+    <div class="seats"><div id="roles" role="group" aria-label="Player perspective"></div>
+      <article id="seat" aria-live="polite"></article>
+    </div>
+  </section>
+  <section data-page="layers" hidden>
+    <div class="intro"><small>March &nbsp; / &nbsp; Combat study</small>
+      <h1>Break the lock</h1>
+      <p>A missile launcher on Land threatens your flagship in Air. Pick a layer for Spearpoint, then add a second threat.</p>
+    </div>
+    <div class="exercise">
+      <div id="sky" role="group" aria-label="Preview Spearpoint’s operating layer"></div>
+      <div class="panel">
+        <div class="settings"><label><input id="sub" type="checkbox"> Add Leviathan in Water</label></div>
+        <div id="reach" aria-live="polite"></div>
+      </div>
+    </div>
+    <p class="note">Preview only · Visible units in the same fight. The diagram tests primary weapon reach and guard position. Charge, attack order and hit chance still matter.</p>
+  </section>
+  <section data-page="power" hidden>
+    <div class="intro">
+      <small>April – May &nbsp; / &nbsp; Power study</small>
+      <h1>The missing 200 W</h1>
+      <p>Mira has 300 W free. Her refinery needs 500 W. Try delivering power, adding a depot or trading away her cannon’s protection.</p>
+    </div>
+    <div class="exercise">
+      <div class="panel">
+        <small>Shared substation</small>
+        <div id="feed" role="group" aria-label="Allocation status"></div>
+        <div class="settings">
+          <label><input type="checkbox" id="depot"> Add the depot as a fifth connection</label>
+          <label><input type="checkbox" id="cannon"> Switch off Lookout · free 600 W</label>
+        </div>
+        <div id="distribution" aria-live="polite"></div>
+      </div>
+      <article id="watts" aria-live="polite"></article>
+    </div>
+    <p class="note">This example assumes four existing connections, no other station feeds or outgoing load, no share ceiling and 90% usable supply. A real quote also needs cost, expiry and access checks.</p>
+  </section>
+</main>
+<footer>
+  <a href="ROADMAP.md">Full team brief ↗</a>
+  <span>Planning study &nbsp; · &nbsp; No live accounts or orders</span>
+  <a href="index.html">Storyboards ↗</a>
+</footer>
+</body>
+</html>

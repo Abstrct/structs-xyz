@@ -1,0 +1,10 @@
+.helion .hc-crew { overflow-wrap:anywhere; padding-bottom:var(--foot) }
+.helion .hc-actions { display:flex; flex-wrap:wrap; gap:7px; margin:12px 0 }
+.helion .hc-actions .hl-tool { flex:1 1 auto; max-width:100%; padding:6px 10px }
+.helion .hc-crew .hl-tool[aria-pressed=true] { color:var(--ink); background:var(--ice) }
+.helion .hc-card { border:1px solid var(--edge); background:linear-gradient(130deg,#23578945,#091b34);
+  padding:14px; margin:12px 0; border-radius:12px }
+.helion .hc-card .hc-actions:last-child { margin-bottom:0 }
+.helion .hc-card > .hl-tool { margin-top:9px }
+.helion .hc-card strong { font:800 18px/1.24 var(--face) }
+.helion .hc-status { color:var(--fire); font-size:14px; font-weight:800; margin-top:4px }

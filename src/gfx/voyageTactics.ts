@@ -6,7 +6,7 @@ import { ember, glow, ice, ring, type lights } from './helionKit';
 export interface TacticalView {
   kind:'build'|'defend'|'raid'|'battle';
   units:{
-    id:string; typeId:number; health:number;
+    id:string; typeId:number; health:number; ambit?:string;
     side:'own'|'target'|'ally'; label?:string; selected?:boolean;
     built?:boolean; online?:boolean; hidden?:boolean;
   }[];

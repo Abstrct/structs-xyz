@@ -85,7 +85,7 @@ export type Run = ReturnType<typeof rigRun>;
  * An explicit selection always wins. Running or finished rigs free the player to explore. */
 export function focusTrack(p: PlayerState, mine: Run, refine: Run): Track {
   if (p.fleet?.status === 'away') return 'raid';
-  if (refine.phase === 'ready' || (p.ore && refine.phase === 'missing')) return 'refine';
+  if (refine.phase === 'ready' || refine.phase === 'held' || (p.ore && refine.phase === 'missing')) return 'refine';
   if (['ready', 'missing', 'building', 'ordered', 'held'].includes(mine.phase)) return 'mine';
   if (refine.phase === 'missing' || refine.phase === 'running') return 'refine';
   return 'mine';

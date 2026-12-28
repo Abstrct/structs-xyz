@@ -252,7 +252,8 @@ class Grass {
   }
 
   start(): Promise<void> {
-    if (this.conn || typeof window === 'undefined') return Promise.resolve();
+    // A bridge observer can subscribe after boot even on a private chain.
+    if (FALLBACK_GRASS === 'off' || this.conn || typeof window === 'undefined') return Promise.resolve();
     void this.earlier();
     if (this.starting) return this.starting;
     this.starting = (async () => {
@@ -272,6 +273,7 @@ class Grass {
 
   /** Move to another guild's GRASS server (remembered for next time). Null forgets the choice. */
   async switchGuild(id: string | null) {
+    if (FALLBACK_GRASS === 'off') return;
     try { if (id) localStorage.setItem(PREF, id); else localStorage.removeItem(PREF); } catch { /* ignore */ }
     if (this.starting) await this.starting.catch(() => { /* resolved below anyway */ });
     const { guildId, url } = await this.resolve(id);

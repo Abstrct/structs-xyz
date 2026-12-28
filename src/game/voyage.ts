@@ -20,6 +20,7 @@ export interface VoyageBeat {
   facts: [string, string][];
   choices: VoyageChoice[];
   structId?: string;
+  supportId?: string;
 }
 const positive = (n:number) => Number.isSafeInteger(n) && n > 0;
 const count = (n:number) => Number.isSafeInteger(n) && n >= 0;
@@ -41,7 +42,7 @@ export function workDelay(opens:string | undefined,height:number) {
 
 /** An unread planet is not an empty vein. A missing ship record is not a
  * destroyed ship. A commander without power can still have fleet cover. */
-function position(p:PlayerState) {
+export function voyagePosition(p:PlayerState) {
   const planet = p.planet?.Planet, fleet = p.fleet;
   if (!positive(p.readHeight) || !positive(p.readAt) || !/^1-[1-9]\d*$/.test(p.playerId) ||
       !planet || planet.owner !== p.playerId || planet.id !== p.planetId || !worldId.test(planet.id) ||
@@ -76,7 +77,7 @@ function deadline(ms:number) {
 export interface VoyageChange {
   cleared:boolean; returned:boolean; gainedOre:boolean; gainedAlpha:boolean; restored:boolean;
 }
-export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string[] = [], turn?:VoyageChange): VoyageBeat[] {
+export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string[] = [], turn?:VoyageChange, arrivedFrom?:string): VoyageBeat[] {
   const mine = p.account >= 0;
   const pending = mine ? ordersFor(p,jobs) : [];
   const moving = pending.some(job=>job.msgs.some(m=>/\.(MsgFleetMove|MsgPlanetExplore)$/.test(m.typeUrl)));
@@ -85,11 +86,11 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     mine ? 'Review machines and orders' : 'View this commander’s machines');
   const scenes:VoyageBeat[] = [];
   function add(id:string,lens:Lens,priority:number,chapter:string,title:string,line:string,
-      facts:VoyageBeat['facts'],choices:VoyageChoice[],structId?:string) {
+      facts:VoyageBeat['facts'],choices:VoyageChoice[],structId?:string,supportId?:string) {
     scenes.push({id,lens,priority,chapter,title,line,facts,
-      choices:choices.filter((c,i)=>choices.findIndex(x=>x.path===c.path)===i), ...(structId ? {structId} : {})});
+      choices:choices.filter((c,i)=>choices.findIndex(x=>x.path===c.path)===i), ...(structId ? {structId} : {}),...(supportId ? {supportId} : {})});
   }
-  const point = position(p);
+  const point = voyagePosition(p);
   if (!point) {
     if (!p.planetId && positive(p.readHeight) && positive(p.readAt)) {
       add('landing','chart',70,'First landing',moving?'Claim in progress':'A place to land',
@@ -138,22 +139,23 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     const short = load>supply ? 'Supply is short by '+watts(load-supply)+'. ' : 'Check the station share. ';
     add('power','home',99,'Grid','The grid is overloaded',
       short+'Restore power or cut demand before issuing combat orders. '+hold,
-      [['Supply',watts(supply)],['Draw',watts(load)],defence],[trade,deck()]);
+      [['Supply',watts(supply)],['Draw',watts(load)],defence],[trade,deck()],undefined,rigs.find(r=>r.phase==='power')?.rig?.id);
   }
   if (visitor) {
-    const run = rigs.filter(r=>known(r) && ['held','ready','running'].includes(r.phase))
+    const run = rigs.filter(r=>known(r) && ['held','ready','running','power'].includes(r.phase))
       .sort((a,b)=>(a.required-a.progress)-(b.required-b.progress))[0];
     const machine = run?.rig?.type?.defaultCosmeticName || (run?.kind==='mine' ? 'Extractor' : 'Refinery');
-    const delay = run ? machine+' at '+run.progress+'/'+run.required+'. Clear orbit to finish the step. '+deadline(reset)+' to reset.'
+    const need=run?.phase==='power'?load+BigInt(run.rig?.type?.passiveDraw || 0)-supply:0n;
+    const delay = run ? run.progress+'/'+run.required+' steps. '+(need>0n?watts(need)+' short. ':'')+'Clear orbit to finish. '+deadline(reset)+' to reset.'
       : 'Clear orbit to finish daily work and trade with the depot. Inspect the first fleet before engaging.';
     const actions = [map];
     if (away) actions.push(sortie);
     else if (!p.online) actions.push(trade);
     else actions.push(deck(command));
-    if (run) actions.push(ground(run.kind,run.rig?.id));
+    if (run) actions.push(need>0n && mine?trade:ground(run.kind,run.rig?.id));
     add('orbit','orbit',exposed && p.ore ? 100 : run ? 96 : 91,'Home orbit',
-      run ? run.kind==='mine'?'Ore on hold':'A stamp on hold' : visitors<2?'A visitor in orbit':visitors+' visiting fleets',
-      hold+' '+delay,[cargo,defence,['Visitors',String(visitors || 'Reported')]],actions);
+      run ? machine+' on hold' : visitors<2?'A visitor in orbit':visitors+' visiting fleets',
+      hold+' '+delay,[cargo,defence,['Visitors',String(visitors || 'Reported')]],actions,undefined,run?.rig?.id);
   }
   if (away) {
     const at = fleet.locationId;
@@ -189,13 +191,23 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   }
   const depleted = buried===0 || buried===undefined && (planet.status==='complete' ||
     rigs.some(r=>r.kind==='mine' && known(r) && r.phase==='empty'));
+  if (mine && arrivedFrom && !depleted && !unread && !away && guarded &&
+      !pending.length && rigs.every(r=>r.phase==='missing')) {
+    const first=ground(p.ore?'refine':'mine'), other=ground(p.ore?'mine':'refine');
+    add('arrival','home',79,'Landfall',p.ore?'Refine the cargo first?':'First cut on a new world',
+      'You left '+arrivedFrom+' behind. '+(p.ore?
+        'You have ore to refine now. An extractor can wait.':'The hold is empty. Build an extractor to get ore for your refinery.'),
+      [cargo,defence,['Buried',buried===undefined?'Unknown':buried+' ore']],[first,other,map]);
+  }
   if (depleted) {
     const left = units.filter(s=>s.locationId===planet.id).length;
+    const last=rigs.find(r=>r.kind==='refine' && known(r) && r.progress>0 && !r.step?.solvedToday);
     const line = away ? 'The fleet must return before departure. Review the cost of leaving the target.'
       : !p.online ? 'Restore power to explore. Leaving this planet will end every build and production run here.'
-      : 'Exploring takes the fleet, stored ore and Alpha to a new world. It ends every build and production run on this planet.';
+      : 'Your fleet, stored ore and Alpha travel. Departure ends every build here.'+
+        (last?' '+(last.rig?.type?.defaultCosmeticName || 'Refinery')+' at '+last.progress+'/'+last.required+' · '+deadline(reset)+' to reset.':'');
     add('departure','departure',away ? 62 : 81,'Last vein',p.ore?'Refine here or leave?':'The vein is empty',line,
-      [cargo,['Vault',grams(p.alpha)],['Left behind',left+(left===1?' machine':' machines')]],
+      [cargo,['Vault',grams(p.alpha)],['Left behind',unread?'Checking sites':left+(left===1?' machine':' machines')]],
       [away ? sortie : !p.online ? trade : deck(),...(p.ore?[ground('refine')]:[]),map]);
   }
   for (const run of rigs) {
@@ -258,7 +270,7 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   if (building) add('yard','yard',51,'Shipyard','A hull in the yard',
     'Construction is underway. Give the crew time to finish before you sail.',
     [['Ship',building.type?.defaultCosmeticName || building.id],['Layer',building.ambit]],[deck(building.id),mine?work:map],building.id);
-  if (changes.length) {
+  if (changes.length && !scenes.some(s=>s.id==='arrival')) {
     // The consequence uses the latest state. A stale refinery report must not
     // announce that submission is safe just because a fleet has left.
     const resume=rigs.filter(r=>known(r) && ['ready','running'].includes(r.phase) && !r.step!.underRaid &&
@@ -292,6 +304,8 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
 
 interface Snapshot {
   planet: string;
+  name?: string;
+  arrivedFrom?: string;
   fleet: string;
   location: string;
   visitors: number;
@@ -311,6 +325,14 @@ interface Snapshot {
 }
 interface Saved { height:number; at:number; data:Snapshot }
 const latest = new Map<string,Saved>();
+const logKey=(p:PlayerState)=>'xyz.voyage.v1:'+LCD_URL+':'+p.playerId;
+
+// A landing decision can outlive its first report or a browser reload.
+// End it on the first occupied site, even if that building is later lost.
+export function landingSource(p:PlayerState) {
+  const d=latest.get(logKey(p))?.data;
+  return d && d.planet===p.planetId && typeof d.arrivedFrom==='string' ? d.arrivedFrom.slice(0,38) : undefined;
+}
 
 function prior(key:string) {
   const cached = latest.get(key);
@@ -329,14 +351,14 @@ function prior(key:string) {
  * many successive blocks have no material change. */
 export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void):string[] {
   if (globalThis.document?.hidden) return [];
-  const point = position(p);
+  const point = voyagePosition(p);
   if (!point || !count(p.ore) || typeof p.alpha !== 'bigint' || p.alpha<0n) return [];
   const {planet,fleet,visitors,buried,ship} = point;
-  const key = 'xyz.voyage.v1:'+LCD_URL+':'+p.playerId;
+  const key = logKey(p);
   const previous = prior(key);
   if (previous && (previous.height>p.readHeight || previous.at>p.readAt)) return [];
   const old = previous?.data;
-  const data:Snapshot = {planet:planet.id,fleet:fleet.id,location:fleet.locationId,visitors,front:planet.locationListStart || '',
+  const data:Snapshot = {planet:planet.id,name:planet.name?.trim().slice(0,38),fleet:fleet.id,location:fleet.locationId,visitors,front:planet.locationListStart || '',
     power:p.online,ore:p.ore,alpha:String(p.alpha),buried,command:ship?.id,hull:ship?.health,cover:point.cover,building:[]};
   for (const s of p.structs.values()) {
     if (s.destroyed || (s.locationId!==planet.id && s.locationId!==fleet.id)) continue;
@@ -348,6 +370,11 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
     }
   }
   data.building.sort();
+  if (old && !AMBITS.some(a=>planet[a]?.some(Boolean)) &&
+      ![...p.structs.values()].some(s=>!s.destroyed && s.locationId===planet.id)) {
+    const origin=old.planet===planet.id ? old.arrivedFrom : old.name || old.planet;
+    if (typeof origin==='string') data.arrivedFrom=origin.slice(0,38);
+  }
   const next = {height:p.readHeight,at:p.readAt,data};
   latest.set(key,next);
   if (old && JSON.stringify(data)===JSON.stringify(old)) return [];
@@ -358,7 +385,7 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
   const delta = (label:string,a?:number,b?:number) => {
     if (a!=null && b!=null && count(a) && count(b) && a!==b) lines.push(label+' '+a+' → '+b);
   };
-  if (!same) lines.push('Home moved to '+data.planet);
+  if (!same) lines.push('Home moved to '+data.planet+' from '+old.planet+' · Hold '+data.ore+' ore');
   if (old.fleet===data.fleet && old.location!==data.location && (same || data.location!==data.planet))
     lines.push(data.location===data.planet ? 'Fleet back home' : 'Fleet now at '+data.location);
   if (same) {

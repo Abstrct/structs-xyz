@@ -35,9 +35,13 @@ export function harborAlert(p:PlayerState,now:number) {
   return false;
 }
 
+export function airborne(s:{typeId:number;ambit?:string}) {
+  return s.typeId>0 && s.typeId<=7 && (s.ambit==='space' || s.ambit==='air');
+}
+
 export function onPatrol(p:PlayerState,s:OwnedStruct) {
   const f=p.fleet;
   return !!f && f.status==='onStation' && f.id===p.fleetId && f.owner===p.playerId &&
     f.locationId===p.planetId && p.online && s.locationId===f.id && s.locationType==='fleet' &&
-    s.typeId>=1 && s.typeId<=7 && s.built && s.online && !s.destroyed && !s.hidden && s.health>0;
+    airborne(s) && s.built && s.online && !s.destroyed && !s.hidden && s.health>0;
 }

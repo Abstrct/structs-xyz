@@ -1,0 +1,15 @@
+:root { --trial:calc(44px + env(safe-area-inset-top)) }
+#shift-preview { display:flex; justify-content:center; align-items:center; gap:1em; position:fixed;
+  inset:0 0 auto; z-index:65; padding-top:env(safe-area-inset-top); height:var(--trial);
+  color:#b0fff6; font:700 14px 'DC Text',system-ui,sans-serif; background:#02162a }
+#shift-preview :is(button,select) { border:1px solid #49b7d48c; border-radius:6px; font:inherit;
+  min-height:36px; padding:0 10px; background:#113052; color:#fff; cursor:pointer }
+#shift-preview button { color:#061b36; background:#ffce6c }
+body .screen.voyage .vy-head {padding-top:calc(var(--trial) + 4px)}
+body .voyage .hl-curtain { top:var(--trial) }
+body:has(.confirm-back,.modal-back) #shift-preview {pointer-events:none;z-index:0}
+body:not(:has(.voyage)) #shift-preview { top:auto; bottom:0 }
+@media(max-width:440px) {
+  #shift-preview {font-size:12px;gap:6px}
+  #shift-preview :is(button,select) {padding:0 5px}
+}

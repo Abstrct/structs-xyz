@@ -199,7 +199,7 @@ export class LobbyScreen implements Screen {
         }, 100);
       },
       lift: (ready) => this.world.setLiftReady(ready),
-      rise: (toBase) => void this.rise(toBase),
+      rise: (destination) => void this.rise(destination),
       navigate: this.navigate,
     });
     this.root.replaceChildren(this.setup.el);
@@ -225,17 +225,17 @@ export class LobbyScreen implements Screen {
   }
 
   /** The new commander can head straight to base or take the lift into the Concourse. */
-  private async rise(toBase = false) {
+  private async rise(destination?: '/command'|'/live') {
     const pid = wallet.active?.playerId;
     if (!pid || this.risingUp || !this.live || this.mode !== 'hangar') return;
     this.risingUp = true;
     const visit = this.visit;
     const draft = this.setup?.board();
     audio.play('warp');
-    if (toBase) {
+    if (destination) {
       this.risingUp = false;
       if (draft) void this.keepDraft(draft, visit, pid);
-      this.navigate('/command');
+      this.navigate(destination);
       this.backupReminder();
       return;
     }

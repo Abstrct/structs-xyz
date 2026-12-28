@@ -1,38 +1,28 @@
-/* Replicants: more players from the same recovery phrase (HD index N ≥ 1), born into the
- * commander's guild and run by standing orders. Each block the order engine looks at every
- * player it manages and queues at most one move for it — build the loadout, power up what's
- * built, claim a fresh planet when the old one is spent, send surplus alpha home. Proofs are
- * the proof engine's job; it already grinds whatever any of your players owe.
- *
- * Roles (after structs-desktop):  productive — mine, refine, sweep alpha to the commander;
- * bait — mine and let ore pile up as a lure; raider — a fleet arm that sails where you rally. */
+/* A replicant is a player derived from the vault's phrase. Standing orders
+ * and the independent proof engine may both queue work for that player. */
 import { wallet } from '../wallet/wallet';
+import type { VaultAccount } from '../wallet/vault';
 import { txq } from '../wallet/queue';
+import { lcd } from '../chain/lcd';
 import { live } from '../chain/live';
-import { empire, type PlayerState } from './empire';
-import { act, buildBlock, reservedSlots } from './actions';
-import { explore, joinGuild, planetSpent } from './onboard';
-import { rigKind, typeOf, type StructType } from '../data/catalogue';
+import { empire } from './empire';
+import { explore, joinGuild } from './onboard';
 import { safeEach } from '../core/util';
 import { leader } from '../core/leader';
-import { num } from '../chain/lcd';
 
 export type Role = 'productive' | 'bait' | 'raider';
 
 export interface Doctrine {
-  /** Run standing orders for replicants. */
   enabled: boolean;
-  /** Also fly the commander on autopilot (power, explore when spent). */
   commanderAutopilot: boolean;
-  /** Alpha above this (in alpha) is swept to the commander by productive replicants. */
+  /** Productive helpers send the excess to the primary player once it exceeds 0.1 alpha. */
   sweepAbove: number;
-  /** Where raiders rally (planet id), or '' to hold at home. */
+  /** Empty means return home. */
   rally: string;
-  /** Grant the commander full permissions on each newborn (lets other tools act for it). */
+  /** Full grant on each new helper only. */
   delegate: boolean;
 }
 
-/** What each role builds, in priority order: [type id, ambit preference]. */
 export const LOADOUTS: Record<Role, [number, string[]][]> = {
   productive: [[14, ['land', 'water']], [15, ['land', 'water']], [20, ['land', 'water']]],
   bait: [[14, ['land', 'water']]],
@@ -40,69 +30,151 @@ export const LOADOUTS: Record<Role, [number, string[]][]> = {
 };
 
 const CALLSIGNS = ['Vesper', 'Kestrel', 'Onyx', 'Halcyon', 'Rook', 'Tamsin', 'Cinder', 'Juno', 'Quill', 'Sable', 'Orrin', 'Wren', 'Lyra', 'Basalt', 'Ember', 'Nyx', 'Corvid', 'Talon', 'Mica', 'Ion'];
-
 const KEY = 'structs.doctrine';
-type Fn = () => void;
+const defaults = (): Doctrine => ({ enabled: false, commanderAutopilot: false, sweepAbove: 2, rally: '', delegate: false });
 
 export interface Birth { index: number; name: string; role: Role; steps: string[]; error?: string; done?: boolean; startedAt: number }
+export type HelperResult = { name: string; ok: boolean; text: string };
 
-class Replicants {
-  doctrine: Doctrine = { enabled: true, commanderAutopilot: false, sweepAbove: 2, rally: '', delegate: true };
+export function sameAccount(a: VaultAccount | null, b: VaultAccount) {
+  return !!a && a.index === b.index && a.address === b.address && a.playerId === b.playerId && a.role === b.role;
+}
+
+/** Bind legacy settings to the vault present on upgrade. A different
+ * primary key must never inherit an existing grant, rally or autopilot. */
+function preferences(migrate = false) {
+  const fallback = { doctrine: defaults(), paused: [] as string[] };
+  try {
+    const owner = wallet.primary?.address;
+    if (!owner) return fallback;
+    const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!raw) return fallback;
+    if (migrate && raw.owner == null) {
+      raw.owner = owner;
+      localStorage.setItem(KEY, JSON.stringify(raw));
+    }
+    if (raw.owner !== owner || (raw.paused != null && !Array.isArray(raw.paused))) return fallback;
+    const { enabled, commanderAutopilot, sweepAbove, rally, delegate } = raw;
+    if (!Number.isFinite(sweepAbove) || sweepAbove < 0 || typeof rally !== 'string' || (rally && !/^2-[1-9]\d*$/.test(rally))) return fallback;
+    const doctrine: Doctrine = { enabled: enabled === true, commanderAutopilot: commanderAutopilot === true, sweepAbove, rally, delegate: delegate === true };
+    return { doctrine, paused: (raw.paused || []) as string[] };
+  } catch { return fallback; }
+}
+
+// Removing a local row does not retire that player's address on the network.
+// Find a fresh address before adding it to any standing order or reviewing a grant.
+export async function freshHelperIndex(owner:VaultAccount) {
+  // The vault is shared across tabs. The unlocked phrase belongs to this tab.
+  if (!wallet.unlocked || owner.index!==0 || wallet.key(0).address!==owner.address)
+    throw Error('The commander changed. Unlock the current vault before creating a helper.');
+  const first=wallet.nextIndex();
+  for (let i=first;i<first+32;i++) {
+    if (!sameAccount(wallet.primary,owner) || !sameAccount(wallet.active,owner)) break;
+    const address=wallet.key(i).address;
+    const row=await lcd.address(address);
+    if (row.address!==address || !sameAccount(wallet.primary,owner) || !sameAccount(wallet.active,owner) ||
+        wallet.nextIndex()!==first || !wallet.unlocked || wallet.key(0).address!==owner.address) break;
+    if ((!row.playerId || row.playerId==='1-0') && (!row.proofNonce || row.proofNonce==='0')) return i;
+  }
+  throw Error('No fresh helper key verified. Check the vault before trying again.');
+}
+
+export class Replicants {
   births: Birth[] = [];
-  /** Last thing the engine decided per player — shown in the UI so it never feels like a black box. */
   intents = new Map<string, string>();
-  private listeners = new Set<Fn>();
+  benched = new Map<string, number>();
+  private listeners = new Set<() => void>();
   private lastRun = 0;
-  private benched = new Map<number, number>();
+  private running = false;
 
   constructor() {
-    try { Object.assign(this.doctrine, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* defaults */ }
+    preferences(true);
     if (typeof window === 'undefined') return;
-    // A refused move benches that player for a while, so the same mistake isn't queued every tick.
-    txq.onSettled((j) => { if (j.status === 'failed' && (j.source === 'replicant' || j.source === 'autopilot')) this.benched.set(j.account, live.height + 60); });
+    window.addEventListener('storage', (e) => { if (e.key === KEY) this.emit(); });
+    txq.onSettled((j) => {
+      if (j.status === 'failed' && j.signer && (j.source === 'replicant' || j.source === 'autopilot')) this.benched.set(j.signer, live.height + 60);
+    });
     live.onBlock((b) => { if (b.height - this.lastRun >= 2) { this.lastRun = b.height; void this.tick(); } });
   }
 
-  onChange(f: Fn) { this.listeners.add(f); f(); return () => this.listeners.delete(f); }
+  onChange(f: () => void) { this.listeners.add(f); f(); return () => this.listeners.delete(f); }
   private emit() { safeEach(this.listeners, (f) => f()); }
+  get doctrine() { return preferences().doctrine; }
+  get roster() { return wallet.accounts.filter((a) => a.index > 0 && a.role !== 'key'); }
+  paused(a: VaultAccount) { return a.index > 0 && preferences().paused.includes(a.address); }
 
-  set(patch: Partial<Doctrine>) {
-    Object.assign(this.doctrine, patch);
-    try { localStorage.setItem(KEY, JSON.stringify(this.doctrine)); } catch { /* ignore */ }
+  private save(owner: VaultAccount, doctrine: Doctrine, paused: string[]) {
+    if (!owner.playerId || owner.index !== 0 || !sameAccount(wallet.active, owner)) throw new Error('Select your original commander first.');
+    localStorage.setItem(KEY, JSON.stringify({ ...doctrine, owner: owner.address, paused }));
+  }
+
+  set(owner: VaultAccount, patch: Partial<Doctrine>) {
+    if (!wallet.unlocked) throw new Error('Unlock the vault first.');
+    const { doctrine, paused } = preferences();
+    this.save(owner, { ...doctrine, ...patch }, paused);
     this.emit();
   }
 
-  get roster() { return wallet.accounts.filter((a) => a.index > 0 && a.role !== 'key'); }
+  /** One local result per reviewed actor. Pausing is safe with a locked
+   * vault. Removing a pause may restart transfers so needs an open vault. */
+  setPaused(owner: VaultAccount, selected: VaultAccount[], pause: boolean): HelperResult[] {
+    const results = selected.map((a) => {
+      const name = a.playerId || a.label;
+      try {
+        if (!pause && !wallet.unlocked) throw new Error('Vault locked');
+        if (!this.roster.some((x) => sameAccount(x, a))) throw new Error('Helper changed');
+        const { doctrine, paused } = preferences();
+        const next = new Set(paused);
+        if (pause) next.add(a.address); else next.delete(a.address);
+        this.save(owner, doctrine, [...next]);
+        return { name, ok: true, text: pause ? 'Paused' : doctrine.enabled ? 'Resumed' : 'Pause removed · shared orders off' };
+      } catch (e) { return { name, ok: false, text: (e as Error).message }; }
+    });
+    this.emit();
+    return results;
+  }
 
-  /** Bring a new replicant into the world. Resolves when its player exists and has a planet queued. */
-  async replicate(role: Role, name?: string): Promise<void> {
-    if (!wallet.unlocked) throw new Error('Unlock the vault to replicate');
-    const cmdr = empire.players.get(wallet.primary?.playerId || '');
-    if (!cmdr) throw new Error('Your commander must be a player first (join a guild)');
-    const index = wallet.nextIndex();
-    const callsign = name || `${CALLSIGNS[(index - 1) % CALLSIGNS.length]}-${index}`;
+  /** The reviewed authority is frozen even while the guild processes signup. */
+  async replicate(role: Role, owner: VaultAccount, delegate: boolean, index=wallet.nextIndex()): Promise<void> {
+    if (!wallet.unlocked || !sameAccount(wallet.active, owner) || owner.index !== 0) throw new Error('Unlock and select your commander first.');
+    const cmdr = empire.players.get(owner.playerId || '');
+    if (!cmdr?.guildId || cmdr.account !== 0 || cmdr.address !== owner.address) throw new Error('Join a guild with your commander first.');
+    if (this.births.some(b => !b.done && !b.error)) throw new Error('Signup in progress.');
+    const guild=cmdr.guildId;
+    const callsign = `${CALLSIGNS[(index - 1) % CALLSIGNS.length]}-${index}`;
     const birth: Birth = { index, name: callsign, role, steps: [], startedAt: Date.now() };
     this.births.unshift(birth);
     const step = (s: string) => { birth.steps.push(s); this.emit(); };
     try {
-      wallet.addAccount(index, callsign, role);
-      step(`Derived key m/44'/118'/0'/0/${index}`);
-      const pid = await joinGuild(index, cmdr.guildId, callsign, step);
-      step('Claiming a planet');
+      if (index!==await freshHelperIndex(owner) || !sameAccount(wallet.active,owner) ||
+          wallet.key(0).address!==owner.address || empire.players.get(cmdr.playerId)?.guildId!==guild)
+        throw Error('This key or guild changed. Review the helper again.');
+      // Keep this key outside the automation roster until registration has
+      // returned a new, empty player. Interruption leaves a manual key only.
+      const account = wallet.addAccount(index, callsign, 'key');
+      step('New key ready');
+      const pid = await joinGuild(index, guild, callsign, step, undefined, true);
+      const {Player}=await lcd.player(pid);
+      if (!wallet.unlocked || !sameAccount(wallet.active, owner) || !sameAccount(wallet.account(index), { ...account, playerId: pid }) ||
+          empire.players.get(cmdr.playerId)?.guildId !== guild || pid === cmdr.playerId ||
+          Player.id!==pid || Player.guildId!==guild || Player.primaryAddress!==account.address || Player.planetId) {
+        throw new Error('Signup returned after control changed. Check this player before continuing.');
+      }
+      wallet.setAccount(index,{role});
       explore(index, pid);
-      // A face that says what it is: the role picks the backdrop, the rest is chance.
+      step('Planet claim queued');
       const roll = (n: number) => 1 + Math.floor(Math.random() * n);
-      const pfp = { background: ({ productive: 2, bait: 4, raider: 5 } as Record<Role, number>)[role], body: roll(57), arms: roll(34), neck: roll(10), head: roll(87) };
+      const pfp = { background: ({ productive: 2, bait: 4, raider: 5 })[role], body: roll(57), arms: roll(34), neck: roll(10), head: roll(87) };
       txq.enqueue({ typeUrl: '/structs.structs.MsgPlayerUpdatePfpClientRenderAttributes', value: { playerId: pid, pfpClientRenderAttributes: JSON.stringify(pfp) } },
         { account: index, playerId: pid, label: `${callsign} gets a face`, source: 'replicant' });
-      if (this.doctrine.delegate) {
+      if (delegate) {
         txq.enqueue({ typeUrl: '/structs.structs.MsgPermissionGrantOnObject', value: { objectId: pid, playerId: cmdr.playerId, permissions: 33554431 } },
           { account: index, playerId: pid, label: `${callsign} answers to ${cmdr.name}`, source: 'replicant' });
-        step('Delegating to the commander');
+        step('Full grant queued');
       }
       void empire.refresh(pid);
       birth.done = true;
-      step('Alive');
+      step(`Player ${pid} registered · check Moves for results`);
     } catch (e) {
       birth.error = (e as Error).message;
       this.emit();
@@ -110,120 +182,34 @@ class Replicants {
     }
   }
 
-  /** Back to defaults (a new vault doesn't inherit the old one's autopilot or rally point). */
   resetDoctrine() {
-    this.doctrine = { enabled: true, commanderAutopilot: false, sweepAbove: 2, rally: '', delegate: true };
-    try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+    try { localStorage.removeItem(KEY); } catch { /* no vault */ }
     this.births = [];
     this.intents.clear();
+    this.benched.clear();
     this.emit();
   }
 
-  setRole(index: number, role: Role) { wallet.setAccount(index, { role }); this.emit(); }
-
-  /* ── Standing orders ─────────────────────────────────────────────── */
-
-  private running = false;
+  /** Load decision and dispatch code only for an operator who uses it. */
   async tick() {
-    // Standing orders run in the one signing tab, while its vault is open.
-    if (this.running || !wallet.unlocked || !leader.isLeader) return;
+    if (this.running || !wallet.unlocked || !leader.isLeader || txq.paused) return;
+    const d = this.doctrine;
+    if (!d.enabled && !d.commanderAutopilot) return;
     this.running = true;
     try {
-      // The commander (on autopilot) and the replicant roster — never field keys or anything else.
-      for (const a of [...wallet.accounts.filter((x) => x.index === 0), ...this.roster]) {
-        if (!a.playerId) continue;
-        const managed = a.index > 0 ? this.doctrine.enabled : this.doctrine.commanderAutopilot;
-        if (!managed) continue;
-        const p = empire.players.get(a.playerId);
-        if (!p) continue;
-        // One move in flight per player: the queue serialises, and the board must catch up first.
-        if (txq.active.some((j) => j.account === a.index)) continue;
-        if ((this.benched.get(a.index) ?? 0) > live.height) { this.intents.set(a.playerId, 'Benched after a refused move'); continue; }
-        const role: Role = a.index > 0 && a.role && a.role in LOADOUTS ? (a.role as Role) : 'productive';
-        // One player's trouble must not cost the others their orders.
-        try { const intent = await this.decide(p, role, a.index === 0); if (intent) this.intents.set(p.playerId, intent); }
-        catch (e) { this.intents.set(p.playerId, 'Orders failed: ' + (e as Error).message); }
+      const owner = wallet.primary;
+      if (!owner?.playerId) return;
+      const { dispatchNext } = await import('./replicantPlan');
+      for (const a of [owner, ...this.roster]) {
+        if (!a.playerId || !sameAccount(wallet.primary, owner)) continue;
+        try {
+          const result = await dispatchNext(this, a);
+          if (result) this.intents.set(a.playerId, result);
+        } catch (e) { this.intents.set(a.playerId, 'Orders failed: ' + (e as Error).message); }
       }
       this.emit();
-    } catch (e) {
-      console.warn('[replicants]', e);
-    } finally { this.running = false; }
-  }
-
-  /** Queue the one most useful move for this player, and say what it was (or why it waits). */
-  private async decide(p: PlayerState, role: Role, isCommander: boolean): Promise<string> {
-    const src = isCommander ? 'autopilot' : 'replicant';
-    // 1. No planet (or a spent one, with nothing left to refine): claim a new world.
-    if (!p.planetId || (p.ore === 0 && await planetSpent(p.planetId))) {
-      act.explore(p, src);
-      return 'Exploring a fresh planet';
-    }
-    if (isCommander) return this.power(p, src) || 'Holding';
-    // 2. Power up anything built but dark, if the grid can carry it.
-    const pw = this.power(p, src);
-    if (pw) return pw;
-    // 3. Build the loadout.
-    const b = this.build(p, role, src);
-    if (b) return b;
-    // 4. Raiders rally.
-    if (role === 'raider' && p.fleet) {
-      const rally = this.doctrine.rally;
-      if (rally && p.fleet.locationId !== rally && p.fleet.status === 'onStation') { act.fleetMove(p, rally, src); return `Sailing for ${rally}`; }
-      if (!rally && p.fleet.status === 'away') { act.fleetMove(p, p.planetId, src); return 'Returning home'; }
-      return rally ? `On station at ${rally}` : 'Holding at home';
-    }
-    // 5. Sweep alpha home.
-    const cmdr = wallet.primary;
-    const keep = BigInt(Math.round(this.doctrine.sweepAbove * 1e6));
-    if (role === 'productive' && cmdr?.playerId && cmdr.playerId !== p.playerId && p.alpha > keep + 100_000n) {
-      act.send(p, cmdr.playerId, p.alpha - keep, src);
-      return `Sweeping ${(Number(p.alpha - keep) / 1e6).toFixed(2)} alpha home`;
-    }
-    const underway = [...p.structs.values()].find((s) => !s.built && !s.destroyed);
-    if (underway) return `Building ${underway.type?.type || 'a struct'} (the proof engine is on it)`;
-    const steps = [...p.steps.values()];
-    if (steps.some((v) => v.online)) return role === 'bait' ? 'Mining · ore piles up as bait' : 'Working on today’s steps';
-    return steps.length && steps.every((v) => v.solvedToday || v.activationBlocker === 'no_ore') ? 'Today’s steps are done' : 'Waiting for power';
-  }
-
-  private power(p: PlayerState, src: string): string | null {
-    const cap = p.capacity + p.connectionCapacity;
-    let load = p.load + p.structsLoad;
-    for (const s of p.structs.values()) {
-      if (!s.built || s.online || s.destroyed || !s.type) continue;
-      // An extractor or refinery runs one step a day: only when today's is still to do (and known to be).
-      if (rigKind(s.type) && (!p.steps.has(s.id) || p.steps.get(s.id)!.activationBlocker)) continue;
-      const draw = BigInt(s.type.passiveDraw);
-      if (load + draw > cap) continue;
-      act.activate(p, s, src);
-      load += draw;
-      return rigKind(s.type) ? `Today’s step: ${s.type.type}` : `Powering up ${s.type.type}`;
-    }
-    return null;
-  }
-
-  private build(p: PlayerState, role: Role, src: string): string | null {
-    const planet = p.planet?.Planet as unknown as Record<string, string[] | string> | undefined;
-    const fleet = p.fleet as unknown as Record<string, string[] | string> | null;
-    const have = (id: number) => [...p.structs.values()].filter((s) => s.typeId === id && !s.destroyed).length;
-    if (buildBlock(p)) return null;
-    // Nothing new while something is still under construction: one proof at a time keeps it cheap.
-    if ([...p.structs.values()].some((s) => !s.built && !s.destroyed)) return null;
-    const cap = p.capacity + p.connectionCapacity, load = p.load + p.structsLoad;
-    for (const [typeId, ambits] of LOADOUTS[role]) {
-      const t = typeOf(typeId) as StructType;
-      if (!t || (t.buildLimit && have(typeId) >= t.buildLimit) || (!t.buildLimit && have(typeId) >= 1)) continue;
-      if (load + BigInt(t.buildDraw) > cap) return `Needs ${(t.buildDraw / 1e6).toFixed(1)} kW free to build ${t.type}`;
-      const holder = t.category === 'planet' ? planet : fleet;
-      if (!holder || (t.category === 'fleet' && p.fleet?.status === 'away')) continue;
-      for (const ambit of ambits) {
-        const slots = (holder[ambit] as string[]) || [];
-        const n = Math.max(num(holder[ambit + 'Slots'] as string), slots.length);
-        const held = reservedSlots(p.playerId);
-        for (let i = 0; i < n; i++) if (!slots[i] && !held.has(`${t.category}:${ambit}:${i}`)) { act.build(p, t, ambit, i, src); return `Building ${t.type}`; }
-      }
-    }
-    return null;
+    } catch (e) { console.warn('[replicants]', e); }
+    finally { this.running = false; }
   }
 }
 

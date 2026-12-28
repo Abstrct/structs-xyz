@@ -4,7 +4,7 @@ import { lcd, type RawFleet, type RawPlanet, type RawPlayer, type StructFull } f
 import { live, type LiveTx } from '../src/chain/live';
 import { fireBlock, fireKey, friendly, readArena, volleys, type Arena, type Salvo } from '../src/game/bridgeFight';
 import { empire, type PlayerState } from '../src/game/empire';
-import { asOwned } from '../src/screens/planetActions';
+import { asOwned, attackBlock, defenses } from '../src/screens/planetActions';
 import type { TxJob } from '../src/wallet/queue';
 import { wallet } from '../src/wallet/wallet';
 
@@ -50,6 +50,29 @@ assert.equal(field.issue,'');
 assert.deepEqual(field.fleets.map(f=>f.id),[home.id,first.id,last.id]);
 assert.equal(reads.includes('9-1'),false,'the owner record determines the fleet id');
 assert.deepEqual([...field.structs.keys()],units.map(x=>x.Struct.id),'slot order survives concurrent reads');
+
+// A Land SAM and Water Leviathan have different locks. Only the escort
+// in Space can block for a Space flagship, even when both can counter.
+const layers=structuredClone(field);
+const flag=layers.structs.get('5-20')!;
+const sam=hull('5-12',10,home,'land'), sub=hull('5-13',13,home,'water');
+const shield=hull('5-16',16,world,'space');
+for (const s of [sam,sub,shield]) layers.structs.set(s.Struct.id,s);
+for (const [layer,samHits,subHits] of [['air',true,false],['space',true,true],['land',false,false],['water',false,true]] as const) {
+  flag.Struct.operatingAmbit=layer;
+  assert.equal(!attackBlock(layers,'5-12','5-20','primaryWeapon'),samHits);
+  assert.equal(!attackBlock(layers,'5-13','5-20','primaryWeapon'),subHits);
+}
+const submarine=hull('5-22',13,first,'water');
+layers.structs.set('5-22',submarine);
+assert.equal(attackBlock(layers,'5-22','5-16','primaryWeapon'),null);
+flag.Struct.operatingAmbit='space';
+flag.structDefenders!.push('5-22');
+const response=()=>defenses(layers,asOwned(flag),asOwned(units[1]),'primaryWeapon');
+assert.deepEqual(response().guards,['5-21']);
+assert.deepEqual(response().counters,['5-20','5-21','5-22']);
+submarine.structAttributes!.isOnline=false;
+assert.deepEqual(response().counters,['5-20','5-21']);
 
 const accounts = [{index:0,address:'local',playerId:world.owner}];
 Object.defineProperty(wallet,'accounts',{get:()=>accounts});
@@ -210,6 +233,11 @@ const receipt:LiveTx={hash:'ab'.repeat(32),height:120,time:Date.now(),events:[
 const rows=volleys(receipt,p.playerId);
 assert.deepEqual(rows.map(x=>[x.from,x.to]),[['5-11','5-20'],['5-20','5-11']]);
 assert.equal(rows[1].blocked,true);
+assert.equal(rows[1].toLayer,undefined);
+const layered=volleys({...receipt,events:[{type:'EventAttack',data:{...attack,attackerStructOperatingAmbit:'water',
+  eventAttackShotDetail:[{...shot,blockedByStructOperatingAmbit:'air',targetStructOperatingAmbit:'air',
+    eventAttackDefenderCounterDetail:[{counterByStructId:'5-12',counterByStructOperatingAmbit:'land'}]}]}}]},p.playerId);
+assert.deepEqual(layered.map(r=>[r.fromLayer,r.toLayer]),[['land','water'],['water','air']]);
 assert.match(rows[1].line,/2 damage/);
 assert.deepEqual(volleys(receipt,p.playerId),rows,'receipt identifiers survive duplicate delivery');
 assert.equal(volleys(receipt,'1-4').length,0);
@@ -241,4 +269,9 @@ const other={...answered,attackerPlayerId:'1-3',eventAttackShotDetail:[{targetPl
 assert.deepEqual(volleys({...receipt,events:[...receipt.events,answer(other)]},p.playerId),rows,
   'a separate engagement in the same transaction cannot change an earlier report');
 assert.deepEqual(volleys({...receipt,events:[...receipt.events,answer({...answered,eventAttackShotDetail:[]})]},p.playerId),rows);
+const two={...receipt,events:[...receipt.events,...receipt.events]};
+assert.deepEqual(volleys(two,p.playerId,0),[],'malformed events still reserve their index');
+assert.deepEqual(volleys(two,p.playerId,1),rows);
+assert.deepEqual(volleys(two,p.playerId,3),rows.map(r=>({...r,id:r.id.replace(':1:',':3:')})));
+assert.deepEqual(volleys(two,p.playerId,4),[],'unavailable event cannot replay another encounter');
 console.log('ok   Bridge battlefield, fire review, incomplete scans, target filtering and confirmed volleys');

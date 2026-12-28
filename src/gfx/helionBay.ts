@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GeoBuilder, type Paint, type V3 } from './droid/kit';
 import type { HelionMirror } from './helionMirror';
+import type { shoreline } from './helionShore';
 
 // The mineral port. The hulls sit on the y=0 datum above the tramway.
 // Batch even the moving cars into the quay. uv.x identifies a light circuit,
@@ -28,6 +29,7 @@ const pierVertex = /* glsl */ `
 `;
 const pierFragment = /* glsl */ `
   uniform float clock, power, warning;
+  uniform vec3 sunlight, haze;
   uniform vec3 pads[4];
   varying vec4 sides;
   varying vec3 p, n, base;
@@ -43,7 +45,7 @@ const pierFragment = /* glsl */ `
     vec3 fill = normalize(vec3(-.54,.92,.46));
     vec3 col = base * (vec3(.34,.44,.62)
       + vec3(.47,.7,.99) * max(dot(n,fill),0.)
-      + vec3(1.33,.77,.4) * max(dot(n,sun),0.));
+      + sunlight * max(dot(n,sun),0.));
     float r = turntable(p.xz);
     float face = max(0., n.y);
     float shadow = smoothstep(1.12,1.6,r);
@@ -87,10 +89,21 @@ const pierFragment = /* glsl */ `
       float supply = lamp > 2.5 ? max(power,warning) : power;
       col = color * (.012 + supply*mix(brightness*2.15,1.15+2.55*sweep*sweep,warning));
     }
+    // Striated cliffs catch the last light above a pale tide line.
+    if (lamp<0.) {
+      float detail = 1./(1.+12.*length(fwidth(p)));
+      float split = p.x*6.2+p.z*4.1+sin(p.x*13.+p.y*3.);
+      float layer = detail*sin(p.y*31.+split*.6+sin(split*3.));
+      float crag = detail*sin(split*3.7+layer*.61);
+      float crest = smoothstep(.28,.92,n.y+.14*crag+.1*layer);
+      col = base*(.36+.13*crag+.09*layer+1.04*crest)
+        + sunlight*max(0.,dot(n,sun)+.16*crag)*(.17+.08*layer+.21*crest);
+      col += vec3(.14,.28,.31)*(1.-smoothstep(-.9,-.76,p.y+.055*crag));
+    }
     // Cool haze separates the shipping channel from the machinery.
     float farBank = smoothstep(3.,17.,-p.z);
-    vec3 distant = mix(col,vec3(dot(col,vec3(.2126,.7152,.0722))),farBank*.58);
-    col = mix(distant,mix(vec3(.071,.15,.307),vec3(.195,.041,.098),warning),.74*farBank);
+    vec3 distant = mix(col,vec3(dot(col,vec3(.2126,.7152,.0722))),farBank*(lamp<0. ? .19 : .58));
+    col = mix(distant,mix(haze,vec3(.195,.041,.098),warning),farBank*(lamp<0. ? .63 : .74));
     gl_FragColor = vec4(col,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -101,6 +114,7 @@ const pierFragment = /* glsl */ `
 // edge into the painted shore at low angles and skip the fade overhead.
 const waterFragment = (mirror='') => /* glsl */ `
   uniform float clock,warning;
+  uniform vec3 water;
   varying vec3 p;
   #ifdef HARBOR_MIRROR
     uniform sampler2D reflected;
@@ -123,7 +137,7 @@ const waterFragment = (mirror='') => /* glsl */ `
     float swell = sin(q.x*2.+q.y*6. + clock*.75) + .6*sin(q.x*4.-q.y*9. + clock);
     float wave = sin(q.y*28. - clock*1.4 + swell*2.) * sin(q.x*2.+swell);
     float glint = exp(-.09*pow(abs(q.x+q.y*.5-6.+.8*swell),2.));
-    vec3 c = mix(vec3(.008,.086,.153), vec3(.016,.166,.33), smoothstep(4.,13.,radius));
+    vec3 c = water * mix(vec3(1.),vec3(2.,1.93,2.157), smoothstep(4.,13.,radius));
     c += vec3(.048,.14,.18)*pow(.5+.5*wave,3.)*(1.-smoothstep(11.,27.,radius));
     ${mirror}
     c += vec3(1.45,.67,.18)*glint*(.15+pow(.5+.5*wave,5.));
@@ -341,10 +355,58 @@ function port(extra?:PortDetail) {
   return { quay, halos };
 }
 
+/** A fixed bank of sockets on the front ledge, above the gate and pad
+ * label. Only the recorded count changes the lamps, even under red alert. */
+export function creditRack(root:THREE.Group,mine:boolean) {
+  const rack=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),14);
+  const pose=new THREE.Matrix4(), tint=new THREE.Color();
+  rack.visible=false;
+  rack.rotation.y=mine?-.4:.48;
+  root.add(rack);
+  let last=-1;
+  return (count:number,required=0)=>{
+    rack.visible=required>0 && required<=12;
+    if (!rack.visible || (last===count && rack.count===required+2)) return;
+    last=count;
+    rack.count=required+2;
+    const pitch=Math.min(.09,.54/required), width=pitch*required;
+    const box=(i:number,x:number,z:number,w:number,h:number,d:number,color:number,gain=1)=>{
+      rack.setMatrixAt(i,pose.makeScale(w,h,d).setPosition(x,.224,z));
+      rack.setColorAt(i,tint.setHex(color).multiplyScalar(gain));
+    };
+    box(0,0,.371,width+.052,.116,.089,0x102039);
+    box(1,0,.418,width+.018,.089,.012,0x72869b);
+    for (let i=0;i<required;i++) {
+      box(i+2,(i-(required-1)/2)*pitch,.427,pitch*.72,.065,.012,i<count?0xffad41:0x07101b,i<count?2.4:1);
+    }
+    rack.instanceColor!.needsUpdate=rack.instanceMatrix.needsUpdate=true;
+    rack.computeBoundingSphere();
+  };
+}
+
 export class HelionBay {
   readonly root = new THREE.Group();
   private readonly pads=Array.from({length:4},()=>new THREE.Vector3());
-  private readonly uniforms = { clock:{value:0}, power:{value:1}, warning:{value:0}, rail:{value:0}, pads:{value:this.pads} };
+  private readonly uniforms = { clock:{value:0}, power:{value:1}, warning:{value:0}, rail:{value:0}, pads:{value:this.pads},
+    sunlight:{value:new THREE.Color(1.33,.77,.4)}, haze:{value:new THREE.Color(.071,.15,.307)} };
+  private readonly water={value:new THREE.Color(.008,.086,.153)};
+  private readonly quay:THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;
+  private coast?:THREE.Mesh;
+  setShore(shore?:ReturnType<typeof shoreline>) {
+    this.coast?.removeFromParent();
+    this.coast?.geometry.dispose();
+    this.coast=undefined;
+    this.uniforms.sunlight.value.setRGB(1.33,.77,.4);
+    this.uniforms.haze.value.setRGB(.071,.15,.307);
+    this.water.value.setRGB(.008,.086,.153);
+    this.releaseMirror();
+    if (!shore) return;
+    this.uniforms.sunlight.value.copy(shore.sun).multiplyScalar(1.33);
+    this.uniforms.haze.value.copy(shore.haze);
+    this.water.value.copy(shore.water);
+    this.coast=new THREE.Mesh(shore.geometry,this.quay.material);
+    this.root.add(this.coast);
+  }
   // The inspection scene has three permanent stands. Interactive fields
   // use only their actual slots and keep contact shadows under each one.
   arrange(count?:number) {
@@ -365,7 +427,7 @@ export class HelionBay {
   constructor(reflections=false,extra?:PortDetail) {
     this.arrange();
     const geometry = port(extra);
-    const quay = new THREE.Mesh(geometry.quay,new THREE.ShaderMaterial({
+    const quay = this.quay = new THREE.Mesh(geometry.quay,new THREE.ShaderMaterial({
       uniforms:this.uniforms, vertexColors:true, vertexShader:pierVertex, fragmentShader:pierFragment,
     }));
     const halos = new THREE.Mesh(geometry.halos,new THREE.ShaderMaterial({
@@ -396,7 +458,7 @@ export class HelionBay {
     }));
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(360,360),new THREE.ShaderMaterial({
       defines:reflections?{HARBOR_MIRROR:1}:{},
-      uniforms:{clock:this.uniforms.clock,warning:this.uniforms.warning,reflected:{value:null},reflectionGain:{value:0},
+      uniforms:{clock:this.uniforms.clock,warning:this.uniforms.warning,water:this.water,reflected:{value:null},reflectionGain:{value:0},
         reflectionMatrix:{value:new THREE.Matrix4()}}, transparent:true, depthWrite:false,
       vertexShader:`
         varying vec3 p;

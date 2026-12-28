@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Helion · Five seconds over the harbor</title>
+<style>
+*{box-sizing:border-box}
+body{color:#eaf7ff;background:#071326;margin:0 auto;padding:clamp(16px,3vw,40px);max-width:1320px;font:16px/1.45 system-ui,sans-serif}
+h1{font-size:clamp(28px,5vw,52px);line-height:1.06;letter-spacing:-.04em;margin:.24em 0}
+small{font-weight:750;letter-spacing:.14em;color:#81edde}
+p{color:#c5d6e5;max-width:78ch}
+nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0}
+button,select,summary{background:#15304e;color:inherit;border:1px solid #395978;padding:10px 16px;border-radius:8px;font:inherit;font-weight:650;cursor:pointer}
+button:first-child{color:#071326;background:#ffd181}
+button:disabled{opacity:.5;cursor:default}
+main{border:1px solid #31506c;border-radius:12px;background:#030b19;min-height:200px;display:grid;place-items:center;padding:14px;text-align:center}
+img{display:block;width:100%;height:auto}
+main img{max-height:71vh;object-fit:contain}
+body.mono img{filter:grayscale(100%)}
+details{margin-top:24px}
+#sheet{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,450px),1fr))}
+body.phone #sheet{grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr))}
+figure{margin:16px 0 0}
+figcaption{color:#bdccdc;padding-top:8px}
+b{color:#85e8d9}
+</style>
+<body class="mono">
+<small>HELION &nbsp; / &nbsp; FIELD TEST</small>
+<h1>Five seconds over the harbor</h1>
+<p>Which layer is Spearpoint in? Can the escort intercept? Which enemy could hit the flagship with its primary weapon? Consider a Land SAM and a Water Leviathan. Either, both or neither can be in range.</p>
+<nav>
+  <button id="show">Show a frame</button>
+  <button id="answer" disabled>Reveal</button>
+  <select aria-label="Capture size" id="device"><option value="960">Desktop</option><option value="390">Phone</option></select>
+  <label><input type="checkbox" checked id="mono"> Grayscale</label>
+</nav>
+<main aria-live="polite">Four silent frames. Call your answer aloud before revealing the result.</main>
+<details>
+  <summary>Compare all four layers</summary>
+  <section id="sheet"></section>
+</details>
+<script>
+const cases=/*TARGETS*/[];
+const get=id=>document.getElementById(id), main=document.querySelector('main');
+const device=get('device'),show=get('show'),answer=get('answer'),sheet=get('sheet');
+const shot=t=>{
+  const image=new Image();
+  image.src=t.id+'-'+device.value+'.jpg';
+  image.alt='Flagship and escort in the live field interface';
+  return image;
+};
+const key=t=>{
+  const caption=document.createElement('figcaption'),name=document.createElement('b');
+  name.textContent=t.name+' · '+t.guard+' can intercept. ';
+  const threat=t.sam && t.sub?'Both weapons reach Spearpoint.':t.sam?'Only the SAM reaches Spearpoint.':
+    t.sub?'Only Leviathan reaches Spearpoint.':'Neither weapon reaches Spearpoint.';
+  caption.append(name,threat);
+  return caption;
+};
+let pool=[],current,timer;
+function refresh(){
+  document.body.classList.toggle('phone',device.value==='390');
+  sheet.replaceChildren(...cases.map(t=>{
+    const fig=document.createElement('figure');
+    fig.append(shot(t),key(t));
+    return fig;
+  }));
+}
+device.onchange=refresh;
+get('mono').onchange=e=>document.body.classList.toggle('mono',e.target.checked);
+show.onclick=async()=>{
+  if(!pool.length) pool=cases.slice();
+  current=pool.splice(Math.floor(Math.random()*pool.length),1)[0];
+  document.querySelector('details').open=false;
+  device.disabled=show.disabled=answer.disabled=true;
+  const image=shot(current);
+  await image.decode();
+  main.replaceChildren(image);
+  main.scrollIntoView({block:'nearest'});
+  timer=setTimeout(()=>{
+    main.textContent='Name the layer, guard and threat.';
+    answer.disabled=false;
+    answer.focus();
+  },5000);
+};
+answer.onclick=()=>{
+  clearTimeout(timer);
+  main.replaceChildren(shot(current),key(current));
+  device.disabled=show.disabled=false;
+  answer.disabled=true;
+  show.textContent=pool.length?'Next frame':'Play again';
+};
+refresh();
+</script>
+</body>
+</html>

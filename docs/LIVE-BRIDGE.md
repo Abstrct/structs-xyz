@@ -1,6 +1,6 @@
 # The live bridge
 
-Choose **Play live** on Helion, open **Base → Live bridge**, or visit `/live`. Auto opens here for a returning commander or pinned player. A guest with neither starts on Helion. Pick **Settings → Start in → Live bridge** to open directly on a public world.
+Choose **My bridge** or **Watch live** on Helion, open **Base → Live bridge**, or visit `/live`. Auto opens here for a returning commander or pinned player. A guest with neither starts on Helion. Pick **Settings → Start in → Live bridge** to open directly on a public world.
 
 **Command** follows the active account. **Locked** requires the same account to be unlocked before issuing a bridge order. **Watching** follows public information. Select the name at the top to switch worlds, or share `/live/1-13710` with a particular player ID. A public pilot is chosen from the roster when the visitor has no account or pin. Watching someone never selects their key.
 
@@ -42,6 +42,18 @@ Tap empty space or press **Esc** to step back. **Now** returns to current events
 **Orders** shows what your crew is building, mining, refining or raiding, including time estimates and failed orders. Keep Helion open while your crew works. If automatic completion is off, press **Finish** when a task is ready. You can cancel an unsent order here.
 
 Helion asks before you scrap an unfinished build, interrupt active production, abandon a raid or leave your colony. Resuming work for all commanders on a device also asks for confirmation.
+
+## Keep a refinery running
+
+Select the dark rig, then **Support**. The upper meter compares usable power with startup demand. Below it, each running machine shows how much power you would have left after stopping it and starting the rig. Choosing a row takes you to the machine. **Switch off** gives the order. Check for visitors too. Enough power can restart a motor while a blockade still prevents progress.
+
+- **Route power** shows the station and connections. **Energy market** lets you compare offers. Paying for a rental starts billing. Connect its allocation and check the actual share before counting on it.
+- **Ask the crew** opens guild calls. Review the commander, lobby and request before sending. **Coverage** shows replies. A volunteer still controls their own ships. **Members** checks whether you can review requests.
+- Use **‹ Helion** to return from the power tools. The bridge remembers your machine and camera in this tab for up to a day. Check the current step when you get back. A different commander, replaced machine or new home ends that return.
+- **Bridge menu → Replicants** shows each helper’s next decision. Pausing a helper stops future automation on this device. Check **Orders** for work already underway. Check grants separately.
+- **Bridge menu → Fleet Depot** compares a funded sale with keeping an escort on patrol. A guard change or expired quote means the terms need another look.
+
+At the last vein, check remaining steps and stored ore before leaving. Your fleet and hold travel. Your sites stay behind. On a fresh world, carried ore can feed a refinery immediately. With an empty hold, plan an extractor first. Try both in the [offline shift](HELION-STUDIO.md#play-the-shift).
 
 ## Decisions and evidence
 

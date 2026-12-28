@@ -3,7 +3,7 @@
 import { h } from '../core/dom';
 import { icon, MARK } from './icons';
 import { audio } from '../core/audio';
-import { toggleManual } from './manual';
+import { toggleManual } from './reference';
 import { dailyKey, dailyScenario } from '../sim/fleets';
 import { dailyBest } from '../screens/battle/record';
 import { live } from '../chain/live';

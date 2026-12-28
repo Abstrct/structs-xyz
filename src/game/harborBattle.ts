@@ -2,13 +2,13 @@
  * supplies the orbit for fleet IDs, never an outcome or a predicted order. */
 import type { RawAttack, RawCounter, RawShot } from '../chain/combat';
 import type { LiveTx } from '../chain/live';
-import { typeOf } from '../data/catalogue';
+import { AMBITS, AMBIT_FLAG, type Ambit, typeOf } from '../data/catalogue';
 import type { Arena } from './bridgeFight';
 import { validId } from './depotId';
 import type { PlayerState } from './empire';
 
 export interface HarborActor {
-  id:string; typeId:number; side:'home'|'visitor'; location:string;
+  id:string; typeId:number; side:'home'|'visitor'; location:string; ambit?:Ambit;
   before?:number; after?:number; destroyed?:boolean;
 }
 export interface HarborBeat {
@@ -69,7 +69,10 @@ function actor(p:PlayerState,home:boolean,row:object,prefix:Role,raid?:Arena):Ha
     if (location!==p.planetId && !(location===p.fleetId && f?.id===location && f.owner===p.playerId &&
         f.status==='onStation' && f.locationId===p.planetId && (!f.locationType || f.locationType==='planet'))) return;
   } else if (location===p.fleetId || category!=='fleet') return;
-  return {id,typeId,location,side:home?'home':'visitor'};
+  // A surviving ship can move between impact and playback. Never fill a
+  // historical gap from its current location or the replacement's slot.
+  const ambit=AMBITS.find(a=>a===field('OperatingAmbit') && (typeOf(typeId).possibleAmbit & AMBIT_FLAG[a]));
+  return {id,typeId,location,side:home?'home':'visitor',ambit};
 }
 
 // HP loss can be smaller than the nominal damage on a finishing blow.

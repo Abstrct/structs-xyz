@@ -29,6 +29,8 @@ assert.equal(beats[2].to.destroyed,undefined);
 assert.equal(beats[2].guard?.destroyed,true);
 assert.equal(beats[2].guard?.after,0);
 assert.equal(beats[2].from.side,'visitor');
+assert.deepEqual([beats[2].from.ambit,beats[2].to.ambit,beats[2].guard?.ambit],['water','air','air']);
+assert.deepEqual(beats.filter(b=>b.kind==='counter').map(b=>b.from.ambit),['water','land','air']);
 assert.equal(beats[2].mount,'AA-Cannons');
 assert.equal(beats[3].mount,'Plasma Bomb');
 assert.deepEqual(beats.filter(b=>b.kind==='counter').map(b=>[b.to.before,b.to.after]),[[3,2],[2,2],[2,1]]);
@@ -41,7 +43,7 @@ assert.deepEqual(harborBeats(p,{...tx,...txEvents({...raw,code:4})}),[],'failed 
 for (const change of [{hash:'bad'},{height:0},{events:[{type:'MsgStructAttack',data:tx.events[0].data}]}])
   assert.deepEqual(harborBeats(p,{...tx,...change}),[]);
 
-const rig={id:'5-14',locationId:planetId,typeId:14};
+const rig={id:'5-14',locationId:planetId,typeId:14,ambit:'land'};
 p.structs.set(rig.id,rig as OwnedStruct);
 const shot={targetPlayerId:p.playerId,targetStructId:rig.id,targetHealthBefore:'6',targetHealthAfter:'4',damage:'2'};
 const attack={attackerPlayerId:'1-2136',attackerStructId:'5-90',attackerStructTypeId:'1',
@@ -52,6 +54,10 @@ function read(s:object,a:object={}) {
   return harborBeats(p,packet(null,{eventAttackDetail:{...attack,eventAttackShotDetail:[s],...a}}));
 }
 assert.equal(read(shot)[0].to.location,planetId);
+assert.equal(read(shot)[0].to.ambit,undefined,'old reports cannot borrow a layer from a live pad');
+assert.equal(read({...shot,targetStructOperatingAmbit:'water'})[0].to.ambit,'water');
+assert.equal(read({...shot,targetStructOperatingAmbit:'air'})[0].to.ambit,undefined,'impossible historical layer');
+assert.equal(read(shot,{attackerStructOperatingAmbit:'water'})[0].from.ambit,'water');
 assert.equal(read(shot)[0].id,tx.hash+':1:0');
 assert.equal(read(shot)[0].weapon,'guided');
 assert.equal(read(shot)[0].mount,undefined);

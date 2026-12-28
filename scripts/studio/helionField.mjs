@@ -138,14 +138,27 @@ async function run(site,w,h,mobile) {
     await frame('guard');
     await pick('5-1');
     await frame('guarded');
+    assert.match(await read("$('.hf-info').textContent"),/Can intercept in Space.*Counters Space, Air/);
     await verify('defend','StructDefenseSet',{defenderStructId:'5-4',protectedStructId:'5-1'});
 
+    await patch("f.p.structs.get('5-1').defenders=['5-4']");
     await wait("!!$('[data-k=pin-5-1]')");
     await pick('5-1');
     await tap('order-move');
     await wait(`!!$('[data-k="pin-9-123:air:command"]')`);
+    const air=id=>read("window.__structs.screens().live.world.pool.get('"+id+"')?.air");
+    for (const layer of ['water','land']) {
+      const id='9-123:'+layer+':command';
+      await pick(id);
+      await frame('move-'+layer);
+      assert.equal(await air(id),false,'grounded preview must have no jets');
+      assert.equal(await air('5-1'),true,'the real ship has not moved');
+      assert.match(await read("$('.hf-info').textContent"),/Interceptors 1 → 0/);
+      assert.equal(await read("$('[data-k=pin-5-1]').dataset.ambit"),'space');
+    }
     await pick('9-123:air:command');
     await frame('move');
+    assert.equal(await air('9-123:air:command'),true);
     await verify('move','StructMove',{structId:'5-1',locationType:'fleet',ambit:'air',slot:0});
 
     const target=async ()=>{

@@ -60,9 +60,10 @@ for (const typeId of [14,15]) {
   assert.equal(body.geometry,original);
   assert.equal(body.children.length,0);
 }
-const ship={id:'5-1',typeId:1,built:true,online:true,health:6,locationId:fleetId,locationType:'fleet'} as OwnedStruct;
+const ship={id:'5-1',typeId:1,ambit:'space',built:true,online:true,health:6,locationId:fleetId,locationType:'fleet'} as OwnedStruct;
 assert.equal(onPatrol(p,ship),true);
-for (const patch of [{online:false},{hidden:true},{built:false},{health:0},{typeId:8},{locationId:'9-11'},{destroyed:true}])
+assert.equal(onPatrol(p,{...ship,ambit:'air'}),true);
+for (const patch of [{ambit:'land'},{ambit:'water'},{ambit:''},{online:false},{hidden:true},{built:false},{health:0},{typeId:8},{locationId:'9-11'},{destroyed:true}])
   assert.equal(onPatrol(p,{...ship,...patch}),false);
 p.fleet!.locationId='2-38';
 assert.equal(onPatrol(p,ship),false,'no phantom cover when the fleet sails');

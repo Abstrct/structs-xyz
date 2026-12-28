@@ -2,7 +2,8 @@
 # root and under a GitHub project-page path. The studio job runs the game's own gates (scripts/studio):
 # the battle soak, cert (words, text size, targets, frame cost on every screen at TV, desktop and
 # phone) and a controller playtest from the title to a finished battle; its reports are kept as an
-# artifact. Smoke runs every screen in headless Chrome against the live public testnet, so it can
+# artifact. Helion checks six roles against offline fixtures in a separate job.
+# Smoke runs every screen in headless Chrome against the live public testnet, so it can
 # fail when the testnet is down; it doesn't gate the Pages deploy.
 name: CI
 
@@ -63,6 +64,35 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: studio-reports
+          path: studio/reports
+          retention-days: 14
+
+  helion:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Six offline Helion journeys (SwiftShader)
+        timeout-minutes: 50
+        run: pnpm studio --only=build,helion
+      - name: Capture desktop and phone layers for the five-second playtest
+        timeout-minutes: 5
+        run: pnpm run test:helion-layers
+      - name: Keep Helion results, including incomplete journeys
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: helion-reports
           path: studio/reports
           retention-days: 14
 

@@ -141,6 +141,33 @@ export function connectionShare(capacity: bigint, load: bigint, connections: big
   return max > 0n && share > max ? max : share;
 }
 
+/** A feed changes the raw input before the station's 90% conversion. A sale
+ * changes its outgoing load instead. Refuse a torn read (the live share does
+ * not agree with the rest of the station) or a cascade we can't predict. */
+export interface StationFlow {
+  raw: bigint; load: bigint; connections: bigint; max: bigint; share: bigint; incomplete?: boolean;
+}
+export function stationFlow(s: StationFlow, feed: bigint, sale = 0n) {
+  if (s.incomplete || s.raw + feed < 0n || s.load + sale < 0n ||
+      connectionShare(substationUsable(s.raw), s.load, s.connections, s.max) !== s.share) return null;
+  const capacity = substationUsable(s.raw + feed), load = s.load + sale;
+  if (capacity < load) return null;
+  const share = connectionShare(capacity, load, s.connections, s.max);
+  const next = connectionShare(capacity, load, s.connections + 1n, s.max);
+  return { share, change: share - s.share, next, capped: s.max > 0n && share === s.max };
+}
+
+/** Minimum gross top-up to actually reach a connected rig. Round UP twice,
+ * first across station losses, then to the provider's billing step. */
+export function feedNeeded(s: StationFlow, deficit: bigint, unit = 1n): bigint | null {
+  if (!stationFlow(s, 0n) || !s.connections || unit <= 0n) return null;
+  if (deficit <= 0n) return 0n;
+  const target = s.share + deficit;
+  if (s.max && target > s.max) return null;
+  const gross = ceilDiv((target * s.connections + s.load) * 10n, 9n);
+  return ceilDiv(gross - s.raw, unit) * unit;
+}
+
 /* ── Brownout (keeper/grid_context.go GridCascade) ──────────────────────── */
 
 export interface OutAlloc { id: string; power: bigint; type?: string; destinationId?: string }
@@ -298,8 +325,13 @@ export const rescaledDuration = (remaining: bigint, capacity: bigint, newCapacit
 export function resizeRefund(remaining: bigint, capacity: bigint, newCapacity: bigint, rate: bigint, unit: bigint, consumerPenalty: bigint): { cut: bigint; fee: bigint; refund: bigint } {
   const kept = agreementCost(newCapacity, rescaledDuration(remaining, capacity, newCapacity), rate, unit);
   const cut = maxBig(0n, agreementCost(capacity, remaining, rate, unit) - kept);
-  const fee = ceilDiv(cut * consumerPenalty, DEC);
-  return { cut, fee: fee > cut ? cut : fee, refund: cut - (fee > cut ? cut : fee) };
+  return cancellation(cut, consumerPenalty);
+}
+
+/** AgreementCache cancellation takes the rounded-up penalty from unused collateral. */
+export function cancellation(cut: bigint, penalty: bigint) {
+  const fee = minBig(cut, ceilDiv(cut * penalty, DEC));
+  return { cut, fee, refund: cut - fee };
 }
 
 export const blocksPerDay = (blockSeconds: number) => BigInt(Math.max(1, Math.round(86_400 / (blockSeconds > 0 ? blockSeconds : 1.6))));
@@ -312,6 +344,7 @@ const unitProblem = (t: Terms) => `Sold in steps of ${formatDecimal(t.unit, 6, {
 export function agreementProblems(t: Terms, capacity: bigint, duration: bigint, available: bigint | null, policy: string, balance: bigint | null): string[] {
   const out: string[] = [];
   if (policy === 'closedMarket') out.push('This provider is closed to new agreements');
+  else if (policy !== 'openMarket' && policy !== 'guildMarket') out.push('Unknown access policy');
   if (capacity <= 0n) out.push('Enter a capacity');
   else if (capacity < t.capMin) out.push('Below the provider’s minimum capacity');
   else if (capacity > t.capMax) out.push('Above the provider’s maximum capacity');

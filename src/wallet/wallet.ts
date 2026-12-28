@@ -157,9 +157,15 @@ class Wallet {
 
   /** Add the HD account at `index` (a replicant identity). */
   addAccount(index: number, label: string, role: VaultAccount['role'] = 'productive'): VaultAccount {
+    const primary = this.key(0).address;
     const k = this.key(index);
     const acct: VaultAccount = { index, address: k.address, label, role, createdAt: Date.now() };
-    updateAccounts((list) => (list.some((a) => a.index === index) ? list : [...list, acct].sort((a, b) => a.index - b.index)));
+    updateAccounts((list) => {
+      if (!list.some(a=>a.index===0 && a.address===primary) || list.some(a=>a.index===index))
+        throw Error('The vault changed. Check your accounts and try again.');
+      return [...list, acct].sort((a, b) => a.index - b.index);
+    });
+    if (this.account(index)?.address!==k.address) throw Error('Key was not saved. Check your vault.');
     this.emit();
     // The key may already be a player (made elsewhere): find out now, not at the next unlock.
     void this.resolvePlayers();
@@ -207,7 +213,7 @@ class Wallet {
       try {
         const r = await lcd.address(a.address);
         // A linked field key answers with its player's id; that player is already an account here.
-        if (r.playerId && r.playerId !== '1-0' && !this.accounts.some((x) => x.playerId === r.playerId)) { this.setAccountQuiet(a.index, { playerId: r.playerId }); changed = true; }
+        if (this.account(a.index)?.address === a.address && r.playerId && r.playerId !== '1-0' && !this.accounts.some((x) => x.playerId === r.playerId)) { this.setAccountQuiet(a.index, { playerId: r.playerId }); changed = true; }
       } catch { /* not registered yet */ }
     }
     if (changed) this.emit();

@@ -27,6 +27,7 @@ export interface VoyageSignal {
   label: string;
   planetId?: string;
   urgent: boolean;
+  marker?: string;
 }
 export interface VoyageNetwork {
   guild: string;
@@ -277,12 +278,14 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
   let p = initial, closed = false, scope = '', previous = '', generation = 0;
   let pulse: PulseEvent[] = [], calls: Signal[] = [];
   let receipts: VoyageSignal[] = [];
+  let requests:(now:number)=>VoyageSignal[]=()=>[];
   let stopPulse: (()=>void) | undefined, stopCalls: (()=>void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const publish = () => {
     if (closed) return;
     const now = Date.now();
     const next = voyageNetwork(p,pulse,calls,now);
+    if (myWatch(p)) next.crew=[...requests(now),...next.crew];
     if (receipts.length) {
       receipts = receipts.filter(r=>sourceWindow(r.at,now) === 'chart');
       const timely = myWatch(p) && live.state === 'live' && now >= live.lastBlockAt && now-live.lastBlockAt < 30_000;
@@ -309,7 +312,7 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
       const current = ++generation;
       stopPulse?.(); stopCalls?.();
       stopPulse = stopCalls = undefined;
-      pulse = []; calls = []; receipts = [];
+      pulse = []; calls = []; receipts = []; requests=()=>[];
       // The public orbit records render even if either optional source
       // is unavailable. A late chunk cannot attach to the next commander.
       if (gid) void import('./watch/pulse').then(({listenPulse}) => {
@@ -318,14 +321,16 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
           if (generation === current) { pulse = rows; schedule(); }
         });
       },()=>{});
-      if (own && typeof window !== 'undefined') void import('../ui/war/signals').then(({signals,watchSignals}) => {
+      if (own && typeof window !== 'undefined') void Promise.all([import('../ui/war/signals'),import('./helionDispatch')]).then(([{signals,watchSignals,crew},{dispatches}]) => {
         if (closed || generation !== current) return;
         const refresh = () => {
           if (closed || generation !== current) return;
           calls = myWatch(p) ? signals() : [];
           schedule();
         };
-        stopCalls = watchSignals(refresh);
+        requests=now=>dispatches(crew,gid,now);
+        const stops=[watchSignals(refresh),crew.comms.onChange(schedule),crew.comms.onState(schedule)];
+        stopCalls=()=>stops.forEach(f=>f());
         refresh();
       },()=>{});
     }

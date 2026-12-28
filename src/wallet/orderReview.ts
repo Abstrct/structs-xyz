@@ -3,9 +3,11 @@
  * particular orbit. Check them again after any delay, reload or retry. */
 import { lcd, type ProductionView } from '../chain/lcd';
 import { live } from '../chain/live';
+import type { VaultAccount } from './vault';
 import type { TxJob } from './queue';
 
 export interface StepReview {
+  operator?:string;
   kind:'mine'|'refine'; player:string; home:string; id:string;
   day:string; deadline:string; height?:string; attempt:string; progress:number; required:number;
 }
@@ -17,7 +19,25 @@ export interface TacticalReview {
   kind:'operation'; player:string; order:import('../game/bridgeOrders').Operation;
   key:string;
 }
-export type OrderReview = StepReview | ReturnReview | TacticalReview;
+type TradeReview = (import('../ui/economy/deliveryReview').DeliveryReview | import('../ui/economy/depotData').DepotReview) & {operator:string};
+export type OrderReview = StepReview | ReturnReview | TacticalReview | import('../game/helionCrew').MembershipReview | TradeReview;
+
+// Active commander, selected market key and an explicitly managed helper can
+// be three different accounts. In every case verify the exact signing key.
+export function reviewActor(job:TxJob, signer:VaultAccount|null, active:VaultAccount|null, primary:VaultAccount|null) {
+  const r=job.review;
+  if (!r || !signer || !job.signer || signer.index!==job.account || signer.address!==job.signer ||
+      !job.playerId || signer.playerId!==job.playerId || r.player!==job.playerId) return false;
+  if (r.kind==='delivery' || r.kind==='sale')
+    return job.source==='you' && signer.address===r.address && !!r.operator && active?.address===r.operator;
+  if ((r.kind==='mine' || r.kind==='refine') && r.operator) {
+    if (r.operator!==primary?.address || !primary.playerId) return false;
+    if (job.source==='autopilot') return signer.index===0 && signer.address===primary.address;
+    return (job.source==='replicant' || job.source==='armada' && active?.address===primary.address) &&
+      signer.index>0 && signer.role!=='key' && signer.playerId!==primary.playerId;
+  }
+  return active?.index===signer.index && active.playerId===signer.playerId && active.address===signer.address;
+}
 
 export function inactiveStep(r:ProductionView) {
   return r.online===false && r.solvedToday===false && r.underRaid===false && r.hasOre===true && r.job===null &&
@@ -34,7 +54,14 @@ export async function stepStillReady(plan:StepReview) {
 
 export async function matchesReview(job:TxJob) {
   const r=job.review, msg=job.msgs[0];
+  if (r?.kind==='delivery') {
+    if (!job.signer || job.signer!==r.address || job.playerId!==r.player || !job.msgs.length ||
+        job.msgs.some(m=>m.value.creator!==job.signer)) return false;
+    return (await import('../ui/economy/deliveryReview')).deliveryReady(r,job.msgs);
+  }
   if (!r || job.msgs.length!==1 || job.playerId!==r.player || !job.signer || msg.value.creator!==job.signer) return false;
+  if (r.kind==='sale') return (await import('../ui/economy/depotData')).saleStillReady(r,msg);
+  if (r.kind==='membership') return (await import('../game/helionCrew')).membershipStillReady(r,msg);
   if (r.kind==='operation') {
     return (await import('../game/bridgeOrders')).verifyQueued(job,r);
   }

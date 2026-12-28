@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { LiveTx } from '../chain/live';
 import { audio } from '../core/audio';
-import { typeOf } from '../data/catalogue';
+import { AMBIT_NAME, typeOf } from '../data/catalogue';
 import type { PlayerState } from '../game/empire';
 import { harborBeats, type HarborActor, type HarborBeat } from '../game/harborBattle';
 import { HarborFire } from './harborFire';
@@ -17,8 +17,10 @@ const side=(a:HarborActor)=>a.side==='home' ? -1 : 1;
 const name=(a:HarborActor)=>a.typeId ? (a.side==='visitor'?'Visiting ':'')+typeOf(a.typeId).defaultCosmeticName : 'Planetary cannon';
 const receiver=(b:HarborBeat)=>b.guard || b.to;
 const involved=(b:HarborBeat|undefined,a:HarborActor)=>b && (b.from.id===a.id || b.to.id===a.id);
-const land=(m?:Craft)=>m && m.typeId>=8 && m.typeId<11;
-const water=(m?:Craft)=>m && m.typeId>=11 && m.typeId<14;
+// Fixed hulls retain their contact pose on old receipts. Buildings keep
+// their foundations even when an extractor is operating offshore.
+const land=(m?:HarborActor)=>m && m.typeId<14 && (m.ambit?m.ambit==='land':m.typeId>=8 && m.typeId<11);
+const water=(m?:HarborActor)=>m && m.typeId<14 && (m.ambit?m.ambit==='water':m.typeId>=11);
 // Barrel tips, launch rails and bomb bay in the local hull recipes.
 // Mirror paired tubes so the nearer mount is visible on both sides.
 const ports=[[],[.356,-.138,.744],[1.387,.469,.092],[.52,-.069,.415],
@@ -75,9 +77,9 @@ export class HarborBattle {
 
   // Keep the attacker in view as the battery answers. A road unit
   // crosses in front of the pier, a flyer banks away over the channel.
-  private firingLane(type:number,y?:number) {
+  private firingLane(a:HarborActor,y?:number) {
     const p=this.shield;
-    return type<8 ? p.set(1.12,3.92,-3.81) : type<11 ? p.set(1.44,y??.65,4.42) : p.set(1.85,y??-.59,-6.88);
+    return water(a) ? p.set(1.85,y??-.59,-6.88) : land(a) ? p.set(1.44,y??.65,4.42) : p.set(1.12,3.92,-3.81);
   }
   sight(id:string,still:boolean) {
     if (this.current?.cannon!==id || this.fallen.has(id)) return;
@@ -85,7 +87,7 @@ export class HarborBattle {
     const next=this.current.beats[this.index+Number(!firing)];
     if (next?.kind!=='cannon') return;
     const weight=still ? 1 : firing ? 1-smoothstep(this.time,1.36,1.91) : smoothstep(this.time,.22,1.25);
-    return {point:this.firingLane(next.to.typeId),weight};
+    return {point:this.firingLane(next.to),weight};
   }
   get title() {
     const b=this.active!,hit=receiver(b);
@@ -109,7 +111,9 @@ export class HarborBattle {
   get label() {
     const c=this.current!;
     const mount=this.active?.mount;
-    return (this.replaying?'Replay':mount || 'Home orbit')+(c.beats.length>1?' · '+(this.index+1)+' / '+c.beats.length:'')+
+    const ambit=receiver(this.active!).ambit;
+    return (this.replaying?'Replay':mount || 'Home orbit')+' · '+(ambit?AMBIT_NAME[ambit]:'Layer unknown')+
+      (c.beats.length>1?' · '+(this.index+1)+' / '+c.beats.length:'')+
       (this.queue.length?' · '+this.queue.length+' queued':'');
   }
 
@@ -243,8 +247,9 @@ export class HarborBattle {
       finishHull(m.body.material,a.id);
       this.extras.set(a.id,m);
       this.root.add(m.root);
-      m.air=a.typeId<8;
-      m.root.scale.setScalar(m.air ? 1.72 : water(m) ? 2.82 : 1.88);
+      m.air=a.typeId<8 && !water(a) && !land(a);
+      for (const jet of m.jets) jet.visible=m.air;
+      m.root.scale.setScalar(m.air ? 1.72 : water(a) ? 2.82 : 1.88);
       if (m.air) m.root.position.set(side(a)*11,4.1,-4.3);
       m.root.rotation.set(0,a.side==='home' ? -.34 : Math.PI+.44,0,'YXZ');
     }
@@ -264,7 +269,7 @@ export class HarborBattle {
    * with the scene, including when an escort is scaled down for a pass. */
   private station(m:Craft,a:HarborActor,guard?:number) {
     const {position:p,scale}=m.root;
-    const sea=water(m),road=this.lane==='road';
+    const sea=water(a),road=this.lane==='road';
     if (guard!=null) scale.multiplyScalar(.8);
     p.y=sea ? -.93-m.body.position.y*scale.x : (road ? -.28 : -.14)+m.height*scale.x*.5;
     p.z=sea ? -6.88 : road ? 4.42 : -1.48;
@@ -288,12 +293,22 @@ export class HarborBattle {
     });
   }
 
-  private participant(m:Craft,hp?:number) {
+  private participant(m:Craft,hp?:number,a?:HarborActor) {
     this.save(m);
     this.actors.push(m);
     if (hp!=null || this.replaying) {
       m.health=hp;
       if (m.typeId===1) m.meter?.(hp ?? 0);
+    }
+    if (a?.typeId===1) {
+      const air=!water(a) && !land(a);
+      if (m.air!==air) {
+        const jets=m.jets.map(j=>j.visible);
+        this.restore.push(()=>{m.air=!air;m.jets.forEach((j,i)=>j.visible=jets[i]);});
+        m.air=air;
+        for (const jet of m.jets) jet.visible=air;
+        if (!air) m.root.rotation.x=m.root.rotation.z=0;
+      }
     }
   }
 
@@ -301,10 +316,11 @@ export class HarborBattle {
    * at the surface and rigs fixed to their foundations. */
   private frame(m:Craft,a:HarborActor,point:THREE.Vector3,move:number,evade:number) {
     const r=m.root;
-    this.participant(m,a.before);
+    this.participant(m,a.before,a);
     if (m.air) {
       const sign=side(a);
-      r.position.lerp(point.set(sign*3.18,3.74+sign*.19-evade*.68,-1.56+evade*.62),move);
+      const altitude=a.ambit==='space'?4.12:a.ambit==='air'?3.4:3.74;
+      r.position.lerp(point.set(sign*3.18,altitude+sign*.19-evade*.68,-1.56+evade*.62),move);
       const yaw=sign===1 ? Math.PI+.38 : -.31;
       r.quaternion.slerp(new THREE.Quaternion().setFromEuler(
         new THREE.Euler(.3+evade*1.32,yaw+.36*evade,.04-evade*.13,'YZX')),move);
@@ -361,10 +377,11 @@ export class HarborBattle {
     const to=this.find(pool,b.to)!;
     const guard=b.guard && this.find(pool,b.guard);
     const battery=b.kind==='cannon' || b.to.typeId>=14;
-    const sea=water(from) || water(to) || water(guard);
-    const ground=land(from) || land(to) || land(guard);
-    if (sea) this.lane=battery ? 'shore' : water(from) && water(to) ? 'channel' : 'mixed';
-    else if (ground) this.lane=land(from) && land(to) || battery && !from?.air ? 'road' : 'mixed';
+    const source=from && b.from;
+    const sea=water(source) || water(b.to) || water(b.guard);
+    const ground=land(source) || land(b.to) || land(b.guard);
+    if (sea) this.lane=battery ? 'shore' : water(source) && water(b.to) ? 'channel' : 'mixed';
+    else if (ground) this.lane=land(source) && land(b.to) || battery && (!source || land(source)) ? 'road' : 'mixed';
     else this.lane=battery ? 'pier' : 'sky';
     const victim=guard || to;
     const evade=b.miss==='evade' ? smoothstep(t,.28,.73)*release : 0;
@@ -385,14 +402,14 @@ export class HarborBattle {
       }
       if (answer) {
         const u=smoothstep(age,.34,1.13);
-        origin.copy(from.root.position.lerp(this.firingLane(from.typeId,origin.y),u));
+        origin.copy(from.root.position.lerp(this.firingLane(b.from,origin.y),u));
       }
     }
     else if (blast) origin.copy(this.lastBlast);
     else if (b.kind==='recoil') origin.copy(aim);
     else {
       const id=this.current!.cannon || '',gun=pool.get(id);
-      aim.copy(to.root.position.lerp(this.firingLane(to.typeId,aim.y),release));
+      aim.copy(to.root.position.lerp(this.firingLane(b.to,aim.y),release));
       // Without the original turret, let the shot enter from outside
       // the frame. Never put a muzzle flash on the replacement.
       if (gun?.active && gun.joints?.muzzle && !this.fallen.has(id) && gun.position.x!==this.reserved)
@@ -455,7 +472,7 @@ export class HarborBattle {
     let radius=.6;
     end.copy(aim);
     if (guard) {
-      this.participant(guard,hit.before);
+      this.participant(guard,hit.before,hit);
       const r=guard.root;
       const u=smoothstep(t,.066,.66)*release;
       if (guard.air) {
@@ -470,7 +487,7 @@ export class HarborBattle {
         this.station(guard,hit,u);
         // Cover a pier from the service gap beside it. The central stack
         // would otherwise hide a tank reacting to fire from the water.
-        if (battery && land(guard) && this.lane!=='road')
+        if (battery && land(hit) && this.lane!=='road')
           r.position.x=(aim.x>0 ? 1 : -1)*(3.36-1.32*u);
       }
       end.copy(r.position);
@@ -503,7 +520,7 @@ export class HarborBattle {
           r.rotation.x+=.45*kick;
         } else {
           r.position.x+=normal.x*.36*kick;
-          r.rotation.x+=(water(victim) ? .46 : .11)*kick;
+          r.rotation.x+=(water(hit) ? .46 : .11)*kick;
         }
       }
       if (dead) {

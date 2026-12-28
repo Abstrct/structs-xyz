@@ -24,7 +24,8 @@ import { alphaNum, alphaText, amount, blank, lockedNote, powerText, section, spe
 import { cache } from '../cache/idb';
 import { icon } from '../ui/icons';
 import { keepFocus } from '../ui/keepFocus';
-import { mountPower } from '../ui/economy/power';
+import { resolveRig } from '../ui/economy/delivery';
+import { powerHandoff, mountPower } from '../ui/economy/power';
 import { mountFuel } from '../ui/economy/fuel';
 import { mountMarket } from '../ui/economy/market';
 import { mountBanks } from '../ui/economy/banks';
@@ -97,7 +98,8 @@ export class EconomyScreen extends PanelScreen {
     this.tab = TABS.find((t) => t.id === params.tab)?.id || (wallet.accounts.some((a) => a.playerId) ? 'power' : 'market');
     this.arg = params.arg;
     // A Homeworld shortcut follows the current commander, even after trading on another account.
-    if (this.tab === 'depot' && /^12-[1-9]\d*-(?:buy|sell)(?:-|$)/.test(this.arg || '')) this.actor = wallet.active?.address || '';
+    if (((this.tab === 'market' || this.tab === 'power') && /^5-\d+$/.test(this.arg || '')) ||
+      this.tab === 'depot' && /^12-[1-9]\d*-(?:buy|sell)(?:-|$)/.test(this.arg || '')) this.actor = wallet.active?.address || '';
     this.nav = h('nav', { class: 'eco-tabs dct-tabs', role: 'tablist' });
     this.status = h('span', { class: 't-tiny c-hint eco-status' });
     this.live = h('span');
@@ -148,6 +150,7 @@ export class EconomyScreen extends PanelScreen {
   protected unmount() { clearTimeout(this.timer); this.timer = 0; this.painted = ''; dismissConfirms(); }
 
   private go(tab: Tab, arg?: string) {
+    if (!arg && (tab === 'power' || tab === 'market') && /^5-\d+$/.test(this.arg || '')) arg = this.arg;
     if (tab === this.tab && arg === this.arg) return;
     this.tab = tab; this.arg = arg;
     if (tab !== 'depot' && !eco.galaxy) void eco.loadGalaxy();
@@ -211,7 +214,11 @@ export class EconomyScreen extends PanelScreen {
       return;
     }
     const sel = h('select', { class: 'input eco-select', 'aria-label': 'Act as', title: 'Acting as' }, ...players.map((a) => h('option', { value: a.address, selected: a.address === this.actor }, `${a.label} · ${a.playerId}`))) as HTMLSelectElement;
-    sel.addEventListener('change', () => { this.actor = sel.value; audio.play('select'); this.paint(); });
+    sel.addEventListener('change', () => {
+      this.actor = sel.value;
+      if (this.arg?.startsWith('5-')) { this.arg = undefined; replaceRoute('/economy/' + this.tab); }
+      audio.play('select'); this.paint();
+    });
     const gh = me ? gridHealth(me.grid) : null;
     const alpha = me ? spendable(me).total : 0n;
     this.actorBox.replaceChildren(...[
@@ -239,13 +246,21 @@ export class EconomyScreen extends PanelScreen {
     }, h('span', { class: 'dct-tab-ico', html: icon(t.icon, 18) }), h('span', { class: 'dct-word' }, t.label))));
     // The tab's sentence lives on its hover; the lesson that teaches it is one pill away.
     if (tab.lesson) this.nav.appendChild(h('a', { class: 'dct-learn', 'data-k': 'learn', href: '/academy/economics/' + tab.lesson, title: `${tab.plain} Learn it in the Academy.` }, h('span', { html: icon('academy', 18) }), h('span', null, 'Learn')));
-    this.alert.replaceChildren(...[lockedNote()].filter((x): x is HTMLElement => !!x));
+    const me = this.me(), actor = this.actor, arg = this.arg, root = this.root;
+    const ctx: EcoCtx = {
+      host: h('div'), me, arg, rig: resolveRig(me, arg), drafts: this.draftsFor(actor),
+      current: () => root.isConnected && this.actor === actor && this.tab === tab.id && this.arg === arg,
+      navigate: (hash) => { const m = /^#?\/economy\/(\w+)(?:\/(.+))?$/.exec(hash); if (m && TABS.some((t) => t.id === m[1])) this.go(m[1] as Tab, m[2]); else this.navigate(hash); },
+      repaint: () => this.schedule(),
+    };
+    this.alert.replaceChildren(...[lockedNote(), powerHandoff(ctx, tab.id)].filter((x): x is HTMLElement => !!x));
     const top = this.scroller.scrollTop;
     // The tab fades in when it is new on screen (a switch, the first read landing), never on a
     // repaint of the same tab (the chain repaints it every few seconds).
     const fresh = `${this.tab}:${!!eco.galaxy}` !== this.painted;
     this.painted = `${this.tab}:${!!eco.galaxy}`;
-    const host = h('div', { class: 'eco-tab tab-' + this.tab + (fresh ? ' enter' : '') });
+    const host = ctx.host;
+    host.className = 'eco-tab tab-' + this.tab + (fresh ? ' enter' : '');
     host.dataset.gen = String(++this.gen);
     // Said once per change, never per repaint.
     const said = this.tab === 'depot' ? '' : !eco.galaxy && eco.loading ? 'Reading the testnet…' : !eco.galaxy && eco.galaxyError ? 'Galaxy not answering' : '';
@@ -253,12 +268,6 @@ export class EconomyScreen extends PanelScreen {
     if (!eco.galaxy && this.tab !== 'depot') {
       host.append(...this.waiting(tab));
     } else {
-      const me = this.me();
-      const ctx: EcoCtx = {
-        host, me, arg: this.arg, drafts: this.draftsFor(this.actor),
-        navigate: (hash) => { const m = /^#?\/economy\/(\w+)(?:\/(.+))?$/.exec(hash); if (m && TABS.some((t) => t.id === m[1])) this.go(m[1] as Tab, m[2]); else this.navigate(hash); },
-        repaint: () => this.schedule(),
-      };
       try { TABS.find((t) => t.id === this.tab)!.mount(ctx); }
       catch (e) { console.error(e); host.replaceChildren(blank('health', 'Tab failed to draw', (e as Error).message)); }
     }

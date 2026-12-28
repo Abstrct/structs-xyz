@@ -6,6 +6,8 @@ import { openBrowser, serveSite, sleep } from '../studio/cdp.mjs';
 
 const lcd = 'http://127.0.0.1:31317';
 const rpc = 'http://127.0.0.1:36657';
+const helion = process.argv.includes('--helion');
+assert.ok(!(helion && process.argv.includes('--sortie')), 'Choose one campaign per fresh browser.');
 const json = async url => (await fetch(url, { redirect: 'error' })).json();
 assert.equal((await json(rpc + '/status')).result.node_info.network, 'structs-devnet-1');
 assert.equal((await json(lcd + '/structs/guild/0-1')).Guild.endpoint, 'http://127.0.0.1:31318/guild.json');
@@ -31,7 +33,7 @@ async function wait(expr, ms = 60000) {
     if (await read(expr)) return;
     await sleep(400);
   } while (Date.now() < end);
-  throw Error('Waiting for ' + expr + ' — ' + await read(`$('.lf-brief')?.innerText || $('.su-err')?.innerText || $('.fd')?.innerText`));
+  throw Error('Waiting for ' + expr + ' — ' + await read(`$('.hf-hud')?.innerText || $('.hl-dock')?.innerText || $('.lf-brief')?.innerText || $('.su-err')?.innerText || $('.fd')?.innerText`));
 }
 const next = '.su [data-act="next"]';
 const action = k => click('[data-k="' + k + '"]');
@@ -48,9 +50,10 @@ try {
   await click('button.su-guild[data-id="0-1"]');
   await click(next);
   await click('[data-act="launch"]');
-  await click('.su-arrival [data-act="next"]');
-  await wait(`!!$('.lf-hud') && !!p?.planetId && !!p.fleet && !!p.planet`);
-  if (process.argv.includes('--sortie')) {
+  await click(helion ? '.su-arrival [data-act="bridge"]' : '.su-arrival [data-act="next"]');
+  await wait(`!!$('${helion ? '.voyage[data-mode=command] [data-k=play-build]' : '.lf-hud'}') && !!p?.planetId && !!p.fleet && !!p.planet`);
+  if (helion) await firstBuild();
+  else if (process.argv.includes('--sortie')) {
     // Aim for the local validator, or the empty home left by the last
     // disposable pilot. Both are outside the list of rival ore holders.
     const worlds = (await json(lcd + '/structs/planet')).Planet;
@@ -75,6 +78,51 @@ try {
 } finally {
   await b.close();
   await site.close();
+}
+
+// A new fleet already owns a flagship. Pick a real planetary pad and verify
+// the first extractor against the node independently of the bridge animation.
+async function firstBuild() {
+  // Open Build as soon as the bridge enables it, even if the landing
+  // receipt is still pending. A new pilot should reach planetary pads.
+  const [player, planet, flagship] = await read('[p.playerId,p.planetId,p.fleet.commandStruct]');
+  assert.match(planet, /^2-\d+$/);
+  assert.match(flagship, /^5-\d+$/);
+  await action('play-build');
+  const pad = '[data-k^="pin-' + planet + ':"]';
+  await wait(`!!$('${pad}')`);
+  const pin = await read(`$('${pad}').dataset.k`);
+  const [, layer, slot] = pin.split(':');
+  await action(pin);
+  await action('plan-14');
+  const builds = `a.txq.jobs.filter(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgStructBuildInitiate')))`;
+  assert.equal(await read(builds + '.length'), 0, 'Preview never enqueues a build');
+  await action('commit-build');
+  assert.equal(await read("!!$('.confirm-back')"), false, 'Construction starts on a single order');
+  await done(14);
+  const mine = '[...p.structs.values()].find(s=>s.typeId===14 && s.built)';
+  await wait('!!' + mine, 180000);
+  const id = await read(mine + '.id');
+  assert.match(id, /^5-\d+$/);
+  const { Struct: s, structAttributes } = await json(lcd + '/structs/struct/' + encodeURIComponent(id));
+  assert.deepEqual([s.id, s.owner, s.locationId, Number(s.type), s.operatingAmbit, Number(s.slot)],
+    [id, player, planet, 14, layer, Number(slot)]);
+  assert.ok(Number(structAttributes.status) & 2, 'The node confirms the extractor is built');
+  assert.equal(await read(builds + '.length'), 1);
+  console.log('Helion extractor ' + id + ' built on ' + planet + ' · ' + layer + ' ' + (Number(slot) + 1));
+
+  await action('pin-' + id);
+  await action('rig-support');
+  await wait("!!$('.supply-view')");
+  await action('Close');
+  // Leave enough time in the accelerated day for the first activation.
+  await wait("!!$('[data-k=order-step]') && p.day.deadline * 1000 - a.live.now() > 7000");
+  await action('order-step');
+  await wait(`p.steps.get('${id}')?.progress === 1`);
+  const { production } = await json(lcd + '/structs/production/struct/' + encodeURIComponent(id));
+  assert.equal(production.progress, 1);
+  assert.equal(await read('location.pathname'), '/live');
+  console.log('First mining step confirmed on the local chain');
 }
 
 async function industry() {
