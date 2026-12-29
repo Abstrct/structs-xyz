@@ -219,11 +219,20 @@ npm run studio:helion-compare -- studio/reports/before studio/reports/after
 
 The [comparison](../scripts/studio/helionCompare.mjs) accepts either pair separately. Add `--json` to emit only measured fields. Keep the two long runs free of instrumentation. The [optional profiler](../scripts/studio/sceneProfile.mjs) counts five complete laps, including the opening visits. Compare hull fittings, buffers, programs and bytes uploaded per rendered frame. The live world can keep up to eight detached hulls. Leaving the voyage clears them. Use the long run to check that the retained set stays bounded.
 
-To put the page under CPU pressure, repeat both profiles with `STUDIO_CPU_THROTTLE=4` and `--control`, using separate output directories. This leaves the host GPU in place. Always read the phase tables alongside the overall numbers. With 20 or fewer clicks in a phase, the reported p95 is its slowest sample. Compare elapsed time and the number of pauses per thousand callbacks before comparing counts.
+To put the page under CPU pressure, repeat both profiles with `STUDIO_CPU_THROTTLE=4` and `--control`, using separate output directories. This leaves the host GPU in place. For touch input at phone size, use `--touch` in place of `--phone` on both builds. Both modes write the phone report, so give touch its own directory. The comparison rejects mismatched input modes. With 20 or fewer clicks in a phase, the reported p95 is its slowest sample. Compare elapsed time and the number of pauses per thousand callbacks before comparing counts.
 
-Inspect the first trip to orbit separately. The renderer can prepare a confirmed destination before the pilot opens the field. A smaller overall click time may still hide a slow first visit. The [harbor exercise](../scripts/studio/helionLife.mjs) also forces a WebGL context loss with models offscreen. Check that the fleet, labels and release of cached resources survive recovery. Run it separately from the timed comparisons.
+Inspect the first trip to orbit separately. The renderer can prepare a confirmed destination before the pilot opens the field. The [projection check](../scripts/helionProjection.test.ts) verifies that the first shader compilation and terrain generation happen on different frames, that reflections skip this work, and that returning to the same world reuses its maps. The [harbor exercise](../scripts/studio/helionLife.mjs) forces a WebGL context loss with models offscreen. Check that the fleet, labels and release of cached resources survive recovery. Run it separately from the timed comparisons.
 
-The profiler’s `choice` phase includes the home alarm, a look at home and the first selection of enemy surface defenses. On a phone viewport under 4× CPU slowdown, watch for a long frame when Shieldwall and Observer first appear together. Compare that transition with the second lap, when their models can already be in the rack. If a later change prepares them earlier, check the time spent opening orbit too. A smoother return should not cost the pilot a slower first lock.
+The `choice` phase includes the home alarm, a look at home and the return to enemy defenses. The comparison breaks out four rows from `frontSwitches`. Each covers callbacks from the indicated click up to the next click. These rows overlap the phase totals. Older reports leave them blank.
+
+| Click | What to check |
+| --- | --- |
+| `home-alarm` | The comparison opens and clears the previous shot. |
+| `raid-home` | The threatened rig comes into view. |
+| `tab-fleet` | The raid opens again with fresh targets and no selected attacker. |
+| `raid-surface` | Shieldwall, Observer and the cannon appear together before the next pick. |
+
+At 4× CPU slowdown, compare the worst gap on `raid-surface` with the worst gap and click time in `orbit`. Helion prepares the first page of scanned installations over several frames in orbit. Check both transitions so that speeding up the return never costs the pilot a slower first lock. A quick tap should finish the same models immediately, with their normal shading and pick areas.
 
 The [roster check](../scripts/helionCrowd.test.ts) uses 16,000 synthetic pilots and counts full scans. The [refresh checks](../scripts/empireRefresh.test.ts) cover overlapping requests and late replies. Neither simulates thousands of connected browsers. To run the screen and controller tests without a public endpoint, use `STUDIO_OFFLINE=1 STUDIO_SILENT=1 STUDIO_JOBS=1 npm run studio -- --only=build,cert,playtest,padtour`.
 

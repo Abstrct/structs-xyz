@@ -330,8 +330,17 @@ async function run(site,w,h,mobile) {
     await wait("field?.inspectedId==='5-14' && !stage && hud.includes('Lasersword')");
     await capture('rig');
     await check();
+    // A prepared shield mesh can outlive the scan that identified it.
+    // Damage during the visit home must show up on the very first pick.
+    await read("f.foes.get('5-96').health=4");
     await tap('tab-fleet');
-    await wait("!!$('.hr-strip') && !!$('[data-k=home-alarm]') && !field.source");
+    await wait("!!$('.hr-strip') && !!$('[data-k=home-alarm]')");
+    assert.ok(await read("!field.source && !field.targets.length && !$('[data-k=commit-fire]')"));
+    await tap('raid-surface');
+    await wait("!!$('[data-k=pin-5-96]')");
+    assert.match(await read("$('[data-k=pin-5-96]').title"),/4 HP/);
+    await tap('raid-orbit');
+    await wait("!!$('[data-k=pin-5-89]')");
     await read("f.away()");
     await wait("!$('[data-k=home-alarm]')");
     await check();

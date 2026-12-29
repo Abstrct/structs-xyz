@@ -211,10 +211,15 @@ export class VoyageWorld {
       }
       for (const sky of this.sky.values()) sky.dispose();
     };
-    // Start compiling the orbital view once there is an actual deployment.
-    // The offscreen render target here matches the eventual flight.
-    this.scene.onBeforeRender=renderer=>{
-      if (!this.destination || this.worlds.length) return;
+    // Compile for a confirmed deployment, then bake the maps on the next
+    // main view. A harbor reflection can draw the scene twice in one frame.
+    this.scene.onBeforeRender=(renderer,_scene,camera)=>{
+      if (!this.destination || camera!==this.camera) return;
+      if (this.worlds.length) {
+        if (!this.worlds[0].group.parent) this.globe(null,this.destination,0).prepareMaps(renderer);
+        this.destination='';
+        return;
+      }
       const sky=this.sky.get('observatory');
       if (sky?.image) renderer.initTexture(sky);
       this.globe(null,this.destination,0).prepare(renderer,this.camera,this.scene);
@@ -847,7 +852,9 @@ export class VoyageWorld {
     const same=!!p && !!home && home.owner===p.playerId && home.id===p.planetId;
     const scope=same?p.playerId+'/'+p.planetId:'';
     this.stale=!current;
-    if (!this.worlds.length) this.destination=current && same && p.fleet?.status==='away' &&
+    // A globe can survive a reset without its maps. Recheck the destination
+    // while it's offstage, including after a lost signal or a second raid.
+    this.destination=current && same && !this.worlds[0]?.group.parent && p.fleet?.status==='away' &&
       voyagePosition(p)?.away?p.fleet.locationId:'';
     this.bay.feeds.set(0,0,0,0);
     this.inOrbit=!!same && p.fleet?.locationId===p.planetId &&

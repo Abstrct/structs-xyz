@@ -214,16 +214,6 @@ export class Hull {
     return this;
   }
 
-  /** An ellipsoid pod along x. */
-  pod(at: V3, len: number, w: number, h: number, seg: number, p: Paint, steps = 6) {
-    const s: Section[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = -1 + (2 * i) / steps, k = Math.sqrt(Math.max(0, 1 - t * t));
-      s.push({ x: at[0] + t * len / 2, y: at[1], z: at[2], w: w * k, h: h * k });
-    }
-    return this.loft(s, seg, p, { round: 2 });
-  }
-
   /** A ring (torus) round the y axis, turned by `rot`: halos, orbits, shield rings. */
   torus(at: V3, R: number, r: number, seg: number, tseg: number, p: Paint, rot?: V3) {
     // Fewer than three sides is a flat strip, whose faces would wind at random.
@@ -243,13 +233,6 @@ export class Hull {
     return this;
   }
 
-  /** A dome (a half ellipsoid) standing on y. */
-  dome(at: V3, r: number, h: number, seg: number, p: Paint, steps = 4, bands?: (Paint | undefined)[]) {
-    const prof: [number, number][] = [];
-    for (let i = 0; i <= steps; i++) { const a = (i / steps) * Math.PI / 2; prof.push([Math.cos(a) * r, Math.sin(a) * h]); }
-    return this.lathe(at, prof, seg, p, bands);
-  }
-
   /** A slanted stripe on a top surface from (x0, z0) to (x1, z1), in a swatch's colour. */
   stripe(y: number, x0: number, z0: number, x1: number, z1: number, w: number, s: Swatch = 'trim') {
     const len = Math.hypot(x1 - x0, z1 - z0), a = Math.atan2(-(z1 - z0), x1 - x0);
@@ -266,20 +249,12 @@ export class Hull {
     return h + 0.06;
   }
 
-  /** A glowing engine on the -x end of `at`: a dark bell and its lit core. */
-  engine(at: V3, r: number, len = r * 1.4, s: Swatch = 'cyan') {
-    this.tube([at[0] - len / 2, at[1], at[2]], r, len, 10, paint(C.slate, C.deep), r * 0.9);
-    this.tube([at[0] - len - 0.006, at[1], at[2]], r * 0.66, 0.02, 10, ink(s));
-    return this;
-  }
-
   get triangles() { return this.g.triangles; }
 
-  build(): THREE.BufferGeometry {
+  build() {
     const geo = this.g.build(true);
     geo.userData.joints = this.joints;
-    shadeParts(geo);
-    return geo;
+    return shadeParts(geo);
   }
 }
 

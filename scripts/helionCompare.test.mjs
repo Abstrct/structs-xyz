@@ -1,8 +1,10 @@
 /** Synthetic, offline comparisons. No captures or browser required. */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { compare } from './studio/helionCompare.mjs';
 
 const frames = (samples, over50ms = 0) => ({samples, over50ms, fps:60, p95Ms:17, worstMs:over50ms ? 82 : 18});
@@ -38,7 +40,7 @@ try {
   write(b, fixture(false, 2), 'desktop.json');
   write(a, fixture(true));
   assert.throws(() => compare(a, b), /Missing/);
-  const next = {...fixture(true), cpuThrottle:1, controls:undefined,
+  const next = {...fixture(true), cpuThrottle:1, input:'mouse', controls:undefined,
     renderSizes:{'1360×820':201, '1088×656':5, 'omit-this':1, '22×10':'omit-this', '22×11':-1}};
   write(b, next);
   const result = compare(a, b), [long, quick] = result.comparisons;
@@ -55,8 +57,28 @@ try {
   assert.equal(quick.after.profile.callsPerFrame, 12);
   assert.equal(quick.after.profile.subBytesPerFrame, 2);
   assert.equal(quick.after.profile.uploadBytesPerFrame, 5);
+  assert.equal(quick.input, 'mouse');
   assert.doesNotMatch(JSON.stringify(result), /omit-this/);
+  assert.equal(quick.after.frontSwitches, null);
+  const keys = ['home-alarm', 'raid-home', 'tab-fleet', 'raid-surface'];
+  const frontSwitches = Object.fromEntries(keys.map((k, i) => [k, {
+    ...frames(4 + i, k === 'tab-fleet' ? 1 : 0), clickToSecondFrame:taps(1), extra:'omit-this',
+  }]));
+  write(b, {...next, frontSwitches:{...frontSwitches, 'omit-this':frames(4)}});
+  const cli = (...args) => execFileSync(process.execPath,
+    [fileURLToPath(new URL('./studio/helionCompare.mjs', import.meta.url)), a, b, ...args], {encoding:'utf8'});
+  const mixed = JSON.parse(cli('--json')).comparisons[1];
+  assert.equal(mixed.before.frontSwitches, null);
+  assert.deepEqual(Object.keys(mixed.after.frontSwitches), keys);
+  assert.equal(mixed.after.frontSwitches['tab-fleet'].hitches, 1);
+  assert.equal(mixed.after.frontSwitches['raid-surface'].clickP95Ms, 34);
+  assert.doesNotMatch(JSON.stringify(mixed), /omit-this/);
+  const table = cli();
+  for (const [i, key] of keys.entries()) assert.match(table, new RegExp('choice / ' + key + ' +—→' + (4 + i)));
+  write(a, {...fixture(true), frontSwitches:{...frontSwitches, 'tab-fleet':{...frames(6), clickToSecondFrame:taps(1)}}});
+  assert.match(cli(), /choice \/ tab-fleet .*18→82/);
   for (const [change, error] of [
+    [{input:'touch'}, /mismatched input/], [{input:'omit-this'}, /Unknown input/],
     [{cpuThrottle:4}, /cpuThrottle/], [{dpr:2}, /dpr/], [{viewport:[390,844]}, /viewport/],
     [{gl:'swiftshader'}, /gl/], [{profile:null}, /Profile/], [{checkpoints:[{},{}]}, /lap counts/],
   ]) {

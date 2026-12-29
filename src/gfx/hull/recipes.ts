@@ -1164,10 +1164,20 @@ export const FOOTPRINT: Record<number, [number, number]> = {
   18: [64, 61], 19: [57, 62], 20: [46, 64], 21: [70, 66], 22: [70, 72],
 };
 
-const geoCache = new Map<string, THREE.BufferGeometry>();
-/** A struct type's hull geometry (shared: never dispose it), or null for an unknown type. Without
- * `scenery` a ship comes without its patch of water (the boards have a sea). */
-export function hullGeometry(typeId: number, scenery = true): THREE.BufferGeometry | null {
+const geoCache = new Map<string, THREE.BufferGeometry | ReturnType<Hull['build']>>();
+/** Shared geometry, or null for an unknown type. A visible hull finishes
+ * any pending work immediately. Never dispose it or expose a partial mesh. */
+export function hullGeometry(typeId: number, scenery = true) {
+  return buildHull(typeId, scenery, false);
+}
+
+/** One step toward a board model (no scenery). Drop the type from the
+ * queue when it's ready or has no recipe. No GPU resources are allocated. */
+export function prepareHull(typeId: number) {
+  return !RECIPES[typeId] || !!buildHull(typeId, false, true);
+}
+
+function buildHull(typeId: number, scenery: boolean, prepare: boolean): THREE.BufferGeometry | null {
   const r = RECIPES[typeId];
   if (!r) return null;
   const key = typeId + (scenery ? 's' : '');
@@ -1176,6 +1186,14 @@ export function hullGeometry(typeId: number, scenery = true): THREE.BufferGeomet
     const h = new Hull(scenery);
     r(h);
     g = h.build();
+    geoCache.set(key, g);
+    if (prepare) return null;
+  }
+  if ('next' in g) {
+    let step = g.next();
+    if (prepare && !step.done) return null;
+    while (!step.done) step = g.next();
+    g = step.value;
     geoCache.set(key, g);
   }
   return g;

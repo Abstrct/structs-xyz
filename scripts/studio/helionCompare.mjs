@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const phases = ['harbor', 'blockade', 'orbit', 'choice', 'defenses', 'return'];
+const switches = ['home-alarm', 'raid-home', 'tab-fleet', 'raid-surface'];
 const usage = 'node scripts/studio/helionCompare.mjs BEFORE AFTER [--json]';
 const rate = (n, d) => d ? Math.round(100 * n / d) / 100 : null;
 const map = (keys, fn) => Object.fromEntries(keys.map(k => [k, fn(k)]));
@@ -58,6 +59,7 @@ function summarize(r) {
     ...cadence(r.frames, r.clickToSecondFrame), ...fields(r, ['contextLosses','visibilityChanges']),
     peak:fields(r.peak, ['calls','triangles','geometries','textures']), renderSizes:sizes.length ? Object.fromEntries(sizes) : null,
     controls, profile:combined,
+    frontSwitches:r.frontSwitches ? map(switches, k => cadence(r.frontSwitches[k], r.frontSwitches[k]?.clickToSecondFrame)) : null,
     phases:map(phases, k => ({
       ...cadence(r.scenes?.[k], r.scenes?.[k]?.clickToSecondFrame),
       profile:r.profile ? profile([r.profile.phases[k]]) : null,
@@ -75,9 +77,10 @@ function settings(r, profiled) {
   if (!Array.isArray(r.viewport) || r.viewport.length !== 2 || !r.viewport.every(n => Number.isInteger(n) && n > 0))
     throw Error('Invalid viewport');
   if (!['metal','swiftshader'].includes(r.gl)) throw Error('Unknown GL backend');
-  const {viewport, dpr, gl, cpuThrottle = 1} = r;
+  const {viewport, dpr, gl, cpuThrottle = 1, input = 'mouse'} = r;
+  if (!['mouse','touch'].includes(input)) throw Error('Unknown input mode');
   if (!number(dpr, 'dpr') || number(cpuThrottle, 'cpuThrottle') < 1) throw Error('Invalid dpr or cpuThrottle');
-  return {viewport, dpr, gl, cpuThrottle};
+  return {viewport, dpr, gl, cpuThrottle, input};
 }
 
 export function compare(before, after) {
@@ -102,8 +105,8 @@ export function compare(before, after) {
   return {version:1, comparisons};
 }
 
-function print({mode, view, viewport, dpr, gl, cpuThrottle, before:a, after:b}) {
-  console.log('\n' + [mode, view, viewport.join('×') + ' @ ' + dpr + 'x', gl, 'CPU ' + cpuThrottle + 'x'].join(' · '));
+function print({mode, view, viewport, dpr, gl, cpuThrottle, input, before:a, after:b}) {
+  console.log('\n' + [mode, view, input, viewport.join('×') + ' @ ' + dpr + 'x', gl, 'CPU ' + cpuThrottle + 'x'].join(' · '));
   const pair = (x, y) => (x ?? '—') + '→' + (y ?? '—');
   function counts(x, y, keys) {
     console.log(keys.map(k => k + ' ' + pair(x[k], y[k])).join('  '));
@@ -121,8 +124,9 @@ function print({mode, view, viewport, dpr, gl, cpuThrottle, before:a, after:b}) 
     for (const line of lines) console.log(line.map((v, i) => i ? v.padStart(widths[i]) : v.padEnd(widths[i])).join('  '));
   }
   const blank = a.controls || b.controls ? ['before','after'].map(k => ['blank ' + k, a.controls?.[k], b.controls?.[k]]) : [];
+  const fronts = a.frontSwitches || b.frontSwitches ? switches.map(k => ['choice / ' + k, a.frontSwitches?.[k], b.frontSwitches?.[k]]) : [];
   table(['callbacks','Hz','p95 ms','worst ms','>50 ms','per 1k','clicks','click p95 ms'],
-    ['callbacks','callbackHz','callbackP95Ms','callbackWorstMs','hitches','hitchesPer1000','clicks','clickP95Ms'], [...rows, ...blank]);
+    ['callbacks','callbackHz','callbackP95Ms','callbackWorstMs','hitches','hitchesPer1000','clicks','clickP95Ms'], [...rows, ...fronts, ...blank]);
   if (a.profile) {
     counts(a.profile, b.profile, ['updates','paints','newBuffers','newPrograms','worldBuilds','storageReads','pinWrites']);
     counts(a.profile.totals, b.profile.totals, ['TaskDurationMs','ScriptDurationMs','LayoutCount','RecalcStyleCount']);

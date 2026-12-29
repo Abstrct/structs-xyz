@@ -2,7 +2,7 @@
  * A sustained Helion session in a disposable browser. Compare like-for-like
  * checkpoints in one tab. The phone viewport runs on this desktop's GPU.
  *
- * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone] [--quick] [--control] [--profile]
+ * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone | --touch] [--quick] [--control] [--profile]
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,8 @@ import { installTactics } from './bridgeFixture.mjs';
 import { installRaid } from './raidFixture.mjs';
 import { attachProfile,summarizeProfile } from './sceneProfile.mjs';
 
-const phone=process.argv.includes('--phone'),quick=process.argv.includes('--quick');
+const touch=process.argv.includes('--touch');
+const phone=touch || process.argv.includes('--phone'),quick=process.argv.includes('--quick');
 const control=process.argv.includes('--control');
 const profiling=process.argv.includes('--profile');
 const width=phone?390:1360,height=phone?844:820, seconds=quick?35:600;
@@ -44,10 +45,12 @@ function measure(empty=false) {
   }
   document.addEventListener('visibilitychange',()=>meter.visibilityChanges++);
   if (!empty) window.__structs.engine.canvas.addEventListener('webglcontextlost',()=>meter.lost++);
-  document.addEventListener('click',()=>{
+  document.addEventListener('click',event=>{
     const at=performance.now(),phase=meter.phase;
+    const start=meter.frames.length;
+    const key=phase==='choice' ? event.target.closest('[data-k]')?.dataset.k : undefined;
     // A double animation frame estimates time to the next painted response.
-    requestAnimationFrame(()=>requestAnimationFrame(()=>meter.taps.push([phase,performance.now()-at])));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>meter.taps.push([phase,performance.now()-at,start,key])));
   },true);
   const frame=now=>{
     const s=empty?null:window.__structs.engine.stats;
@@ -86,12 +89,24 @@ function summary() {
   }
   const phase={};
   for (const [key,ms] of frames) (phase[key]??=[]).push(ms);
+  // Keep the six scenes comparable. Within choice, count callback gaps from
+  // each switch until the next click. The first target pick ends raid-surface.
+  const frontSwitches={};
+  for (const action of ['home-alarm','raid-home','tab-fleet','raid-surface']) {
+    const ds=[],clicks=[];
+    for (const [i,[,ms,start,key]] of taps.entries()) {
+      if (key!==action) continue;
+      clicks.push(ms);
+      for (const [,dt] of frames.slice(start,taps[i+1]?.[2])) ds.push(dt);
+    }
+    frontSwitches[action]={...cadence(ds),clickToSecondFrame:sample(clicks)};
+  }
   const stalls=gaps.map(({begin,dt,...snapshot})=>({
     ...snapshot,atMs:Math.round(begin-started),gapMs:Math.round(dt),
     longTaskOverlapMs:tasks && Math.round(tasks.reduce((ms,[a,b])=>
       ms+Math.max(0,Math.min(b,begin+dt)-Math.max(a,begin)),0)),
   }));
-  return {frames:cadence(frames.map(row=>row[1])),stalls,visibilityChanges,renderSizes:sizes,
+  return {frames:cadence(frames.map(row=>row[1])),frontSwitches,stalls,visibilityChanges,renderSizes:sizes,
     scenes:Object.fromEntries(Object.entries(phase).map(([k,ds])=>[k,{
       ...cadence(ds),clickToSecondFrame:sample(taps.filter(([p])=>p===k).map(([,ms])=>ms)),
     }])),
@@ -126,7 +141,10 @@ try {
       const r=a.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
       if (a.contains(document.elementFromPoint(x,y))) return {x,y};
     })()`);
-    for(const type of ['mousePressed','mouseReleased'])
+    if (touch) {
+      await b.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt]});
+      await b.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    } else for(const type of ['mousePressed','mouseReleased'])
       await b.send('Input.dispatchMouseEvent',{...pt,type,button:'left',clickCount:1});
     await sleep(300);
   };
@@ -221,13 +239,15 @@ try {
     await b.send('Page.navigate',{url:'about:blank'});
     controls.after=await baseline();
   }
-  const report={at:new Date().toISOString(),viewport:[width,height],dpr:1,gl:GL,quick,cpuThrottle,
+  const report={at:new Date().toISOString(),viewport:[width,height],dpr:1,gl:GL,quick,cpuThrottle,input:touch?'touch':'mouse',
     note:'Scripted Chrome on the host. Phone is viewport emulation. Frames are browser callbacks. Click timing starts at DOM dispatch. No hardware or player certification.',
     controls,checkpoints,...data};
   writeFileSync(out+'/'+view+(quick?'-quick':'')+(profiling?'-profile':'')+'.json',JSON.stringify(report,null,2)+'\n');
   assert.equal(data.contextLosses,0);
   assert.equal(Object.values(data.renderSizes).reduce((a,b)=>a+b),data.frames.samples);
   assert.equal(Object.values(data.scenes).reduce((sum,s)=>sum+s.clickToSecondFrame.samples,0),data.clickToSecondFrame.samples);
+  for (const [action,timing] of Object.entries(data.frontSwitches))
+    assert.equal(timing.clickToSecondFrame.samples,checkpoints.length,action);
   assert.ok(data.stalls.length<=8 && data.stalls.every((s,i)=>!i || s.gapMs<=data.stalls[i-1].gapMs));
   assert.ok(data.frames.samples>seconds*5 && data.clickToSecondFrame.samples>=checkpoints.length*10);
   assert.deepEqual(b.problems,[]);

@@ -64,7 +64,7 @@ export class GeoBuilder {
     for (let i = 1; i + 1 < pts.length; i++) {
       const u = uv ? [uv[0], uv[i], uv[i + 1]] as [[number, number], [number, number], [number, number]]
         : swatch ? [swatch, swatch, swatch] as [[number, number], [number, number], [number, number]] : null;
-      this.tri(pts[0].clone(), pts[i].clone(), pts[i + 1].clone(), color, bone, u, inside);
+      this.tri(pts[0], pts[i], pts[i + 1], color, bone, u, inside);
     }
     if (pts.length !== 4 || this.bones.length - first !== 6) return;
     const edge = new THREE.Vector3(), v = new THREE.Vector3();

@@ -3,15 +3,15 @@ import type { BufferGeometry } from 'three';
 // Splat the skin into a small occupancy grid once, in recipe space. A short
 // cone just outside each vertex sees how much nearby machinery hides the
 // sky. Stored in the paint, so the effect stays attached to a turning ship.
-// The grid is scratch space reused across the entire collection.
+// Each unfinished hull owns its scratch grid. A foreground build can
+// finish between two lighting passes without changing the shadows.
 const N = 42, plane = N * N;
-const grid = new Uint8Array(plane * N);
-export function shadeParts(g: BufferGeometry) {
+export function* shadeParts(g: BufferGeometry) {
+  const grid = new Uint8Array(plane * N);
   const p = g.getAttribute('position'), n = g.getAttribute('normal'), c = g.getAttribute('color');
   const { min, max } = g.boundingBox!;
   const k = (N - 7) / Math.max(max.x-min.x, max.y-min.y, max.z-min.z);
   const x0 = 3.5 - min.x*k, y0 = 3.5 - min.y*k, z0 = 3.5 - min.z*k;
-  grid.fill(0);
   for (let i = 0; i < p.count; i += 3) {
     const x = p.getX(i)*k, y = p.getY(i)*k, z = p.getZ(i)*k;
     const ax = p.getX(i+1)*k-x, ay = p.getY(i+1)*k-y, az = p.getZ(i+1)*k-z;
@@ -23,6 +23,7 @@ export function shadeParts(g: BufferGeometry) {
     }
   }
   for (let i = 0; i < p.count; i++) {
+    if (i%384 === 0) yield;
     const x = p.getX(i)*k+x0, y = p.getY(i)*k+y0, z = p.getZ(i)*k+z0;
     const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
     const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
@@ -37,4 +38,5 @@ export function shadeParts(g: BufferGeometry) {
     const light = ao * (.79+.21*(p.getY(i)-min.y)/(max.y-min.y));
     c.setXYZ(i, c.getX(i)*light, c.getY(i)*light, c.getZ(i)*(.12+.88*light));
   }
+  return g;
 }

@@ -415,11 +415,7 @@ export class Planet {
       fragmentShader: SURFACE_FRAG,
     });
     this.surface = new THREE.Mesh(new THREE.SphereGeometry(R, seg, seg / 2), this.surfMat);
-    this.surface.onBeforeRender = (renderer) => {
-      // A software rasteriser can't afford the bakes: the surface shades from the palette and the clouds stay off.
-      if (softwareGL(renderer)) { this.surfMat.uniforms.uLite.value = 1; this.clouds.visible = false; return; }
-      if (this.dirty || this.baked !== bakeEpoch(renderer)) this.bake(renderer);
-    };
+    this.surface.onBeforeRender = renderer => this.prepareMaps(renderer);
     const tilt = opts.tilt ?? [-0.8, 0.28];
     this.axis.rotation.set(tilt[0], 0, tilt[1]);
     this.group.add(this.axis);
@@ -477,7 +473,11 @@ export class Planet {
     (this.atmoMat.uniforms.uAtmo.value as THREE.Color).copy(spent ? SPENT_HAZE : this.atmoBase);
   }
 
-  private bake(renderer: THREE.WebGLRenderer) {
+  /** Offscreen preparation and first draw share the same maps. */
+  prepareMaps(renderer: THREE.WebGLRenderer) {
+    // Software rendering uses palette shading without clouds.
+    if (softwareGL(renderer)) { this.surfMat.uniforms.uLite.value = 1; this.clouds.visible = false; return; }
+    if (!this.dirty && this.baked === bakeEpoch(renderer)) return;
     this.dirty = false;
     this.baked = bakeEpoch(renderer);
     const u = BAKE_UNIFORMS;

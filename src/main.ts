@@ -666,20 +666,20 @@ async function boot() {
   try { startPad(); } catch (e) { console.warn('[pad] no controllers here', e); }
   // A tap reads what a hover would (stat chips and icons explain themselves in their titles).
   startPeek();
-  // Phones build only visible pieces. An idle desktop can prepare each
-  // shared hull once, without board framing or faction-specific debris.
+  // Phones prepare only the visible and scouted pieces. An idle desktop
+  // can use the same small steps to prepare the rest of the catalogue.
   const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
   if (!window.requestIdleCallback || matchMedia('(pointer: coarse)').matches ||
     (device.deviceMemory ?? 8) <= 4 || device.connection?.saveData) return;
   const canWarm = () => !document.hidden && current && !current.screen.occluded;
   setTimeout(() => requestIdleCallback(async () => {
     if (!canWarm()) return;
-    const { hullGeometry } = await import('./gfx/hull/recipes').catch(() => ({ hullGeometry: null }));
-    if (!hullGeometry) return;
+    const { prepareHull } = await import('./gfx/hull/recipes').catch(() => ({ prepareHull: null }));
+    if (!prepareHull) return;
     let next = 0;
     const build = (d: IdleDeadline) => {
       if (!canWarm()) return;
-      if (d.timeRemaining() > 6) hullGeometry(STRUCT_TYPES[next++].id, false);
+      if (d.timeRemaining() > 6 && prepareHull(STRUCT_TYPES[next].id)) next++;
       if (next < STRUCT_TYPES.length) requestIdleCallback(build);
     };
     requestIdleCallback(build);

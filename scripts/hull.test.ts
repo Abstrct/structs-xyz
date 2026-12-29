@@ -2,7 +2,7 @@
  * clean geometry (finite, unit normals, swatch UVs) inside the triangle budget, a ship's water is
  * scenery the boards can leave out, and the slugs chat reactions use still name real types. */
 import { STRUCT_TYPES, STRUCT_SLUG, typeBySlug } from '../src/data/catalogue';
-import { RECIPES, FOOTPRINT, hullGeometry } from '../src/gfx/hull/recipes';
+import { RECIPES, FOOTPRINT, hullGeometry, prepareHull } from '../src/gfx/hull/recipes';
 import { SW, swatchAt, type Bearing } from '../src/gfx/hull/kit';
 import { STRUCT_ART } from '../src/chat/format';
 import type { HullModel } from '../src/gfx/hull/model';
@@ -13,6 +13,33 @@ const ok = (cond: unknown, msg: string) => { if (!cond) { fails++; console.error
 
 /** Up to 16 hulls stand on a board beside the scene's own ~35k: each stays well inside 1,500. */
 const BUDGET = 1500;
+// Light two different models in alternating frames, then let a pilot open
+// the surface mid-pass. The shield and jammer have no scenery, so their
+// separately built inspection meshes give us an exact lighting reference.
+ok(prepareHull(999), 'an unknown type never blocks the queue');
+const shield=RECIPES[16];
+let assemblies=0;
+try {
+  RECIPES[16]=h=>{assemblies++;shield(h);};
+  for (let pass=0; pass<3; pass++) for (const id of [16,17])
+    ok(!prepareHull(id), id+': no unfinished mesh escapes');
+  ok(!!hullGeometry(16,false) && assemblies===1,'an early tap finishes the shield without rebuilding');
+} finally {
+  RECIPES[16]=shield;
+}
+let ready=false;
+for (let frame=0; frame<20 && !ready; frame++) ready=prepareHull(17);
+ok(ready,'jammer completes in the background');
+for (const id of [16,17]) {
+  const mesh=hullGeometry(id,false);
+  ok(!!mesh && prepareHull(id) && mesh===hullGeometry(id,false),id+': reuse completed board mesh');
+  const reference=hullGeometry(id)!;
+  for (const key of Object.keys(reference.attributes)) {
+    const attr=mesh?.getAttribute(key);
+    ok(!!attr && Buffer.from(attr.array.buffer).equals(Buffer.from(reference.getAttribute(key).array.buffer)),
+      id+': interleaved preparation preserves '+key);
+  }
+}
 let worst = 0, worstId = 0;
 for (const t of STRUCT_TYPES) {
   ok(RECIPES[t.id], `${t.id} ${t.type}: has a recipe`);

@@ -45,8 +45,8 @@ const FRAG_PARS = /* glsl */ `
   uniform float uTime, uFlash, uCloak, uHolo, uRimStrength, uShade;
   uniform vec3 uRim, uBounce;
   varying vec3 vObjPos; varying vec3 vWPos;
-  /* A stand-in sky for the hull to mirror: cool zenith, plum-and-amber horizon, a warm key sun up
-   * front-left and a cold rim star behind. */
+  // The reflected sky has a cool zenith and a plum-and-amber horizon.
+  // A warm sun shines from the front left and a cold star lights the rim.
   vec3 hxSky(vec3 r, float rough) {
     float y = r.y;
     vec3 zen = vec3(0.07, 0.11, 0.24), hor = vec3(0.34, 0.22, 0.30), gnd = vec3(0.06, 0.05, 0.06);

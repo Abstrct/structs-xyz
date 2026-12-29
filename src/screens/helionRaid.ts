@@ -14,6 +14,7 @@ import { recallReason } from '../game/homeworld';
 import { homeDistress } from '../game/raidHome';
 import { workDelay } from '../game/voyage';
 import { RaidStage, approach } from '../gfx/raidStage';
+import { prepareHull } from '../gfx/hull/recipes';
 import type { FieldPiece } from '../gfx/voyage';
 import { txq } from '../wallet/queue';
 import { asOwned, attackBlock, defenses } from './planetActions';
@@ -71,6 +72,7 @@ export class HelionRaid {
   private ownPage=0;
   private page=0;
   private line?:Line;
+  private installations:number[]=[];
   private entries=new Map<string,()=>void>();
   private queue:HarborBeat[]=[];
   private seen=new Set<string>();
@@ -102,6 +104,7 @@ export class HelionRaid {
     this.change();
   };
   interrupt() {
+    this.installations.length=0;
     this.comparing=false;this.beacon='';
     this.request?.abort();this.request=undefined;
     this.clear();this.entries.clear();this.arena=undefined;this.next=0;
@@ -219,6 +222,10 @@ export class HelionRaid {
       }
       if (stage.time>=stage.duration) this.advance();
     } else if (now>=this.next && !this.result) void this.scan();
+    else if (this.installations.length && !this.request && !this.result && !document.hidden) {
+      // Skip cached types even if a fresh HUD rebuilds the list next tick.
+      while (this.installations.length && prepareHull(this.installations[0])) this.installations.shift();
+    }
   }
   back=()=>{
     if (this.stage.beat || this.stage.travelling) this.finishExchange();
@@ -235,6 +242,7 @@ export class HelionRaid {
   }
   frame(p:PlayerState):Picture {
     this.entries.clear();
+    this.installations.length=0;
     const connected=currentReading(p),watch=p.account<0;
     if (watch && (this.source || this.weapon || this.targets.length)) {
       this.source='';this.weapon=undefined;this.clear();
@@ -303,6 +311,10 @@ export class HelionRaid {
     const waiting=this.failure || (this.awaiting.size?'Scanning for damage…':
       Date.now()-f.readAt>=60_000?'Orbit changed. Scan again.':'');
     const page=(list:OwnedStruct[],index:number)=>list.slice(index*pageSize,index*pageSize+pageSize);
+    // Only prepare the first installation line from the confirmed scan.
+    // Keep this off the tap that opens orbit, even on a touch screen.
+    if (!waiting && this.line!=='surface' && !b)
+      this.installations=page(surface,0).map(s=>s.typeId);
     const count=(list:OwnedStruct[])=>Math.ceil(list.length/pageSize) || 1;
     this.page%=count(available);this.ownPage%=count(own);
     if (actor) this.ownPage=Math.floor(own.indexOf(actor)/pageSize);

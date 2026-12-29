@@ -2,7 +2,7 @@
  * The world needs canvas and image handles for its lights and sky. This
  * test projects the real 3D hulls and pins without drawing a frame. */
 import assert from 'node:assert/strict';
-import type { WebGLRenderer } from 'three';
+import { WebGLCoordinateSystem, type WebGLRenderer } from 'three';
 import type { PlayerState } from '../src/game/empire';
 import type { FieldPiece } from '../src/gfx/voyageField';
 
@@ -54,14 +54,18 @@ const away={
   planet:{Planet:{id:'2-3',owner:'1-7'}},structs:new Map(),steps:new Map(),
   fleet:{id:'9-8',owner:'1-7',locationId:'2-9',locationType:'planet',status:'away'},
 } as unknown as PlayerState;
-let programs=0;
+let programs=0, faces=0;
 const renderer={
   getContext:()=>({getExtension:()=>null,getParameter:()=>'Hardware'}),
   compile:()=>{programs++;},initTexture:noop,
+  coordinateSystem:WebGLCoordinateSystem,domElement:{addEventListener:noop},
+  capabilities:{maxCubemapSize:256},xr:{enabled:false},
+  getRenderTarget:()=>null,getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,
+  setRenderTarget:noop,render:()=>{faces++;},
 } as unknown as WebGLRenderer;
 // Three calls Scene with four arguments. The common Object3D type
 // declares two extra mesh arguments unused by this scene.
-const prepare=()=>Reflect.apply(scene.scene.onBeforeRender,scene.scene,[renderer,scene.scene,scene.camera,null]);
+const prepare=(camera=scene.camera)=>Reflect.apply(scene.scene.onBeforeRender,scene.scene,[renderer,scene.scene,camera,null]);
 const sizes=()=>{let count=0;scene.scene.traverse(()=>count++);return count;};
 const baseline=sizes();
 scene.observe(away,false);
@@ -76,8 +80,25 @@ assert.equal(programs,0,'exiting the scene cancels pending work');
 scene.observe(away,true);
 prepare();
 assert.equal(programs,3,'two terrain passes and the globe');
+prepare(scene.camera.clone());
+assert.equal(faces,0,'keep map generation off the compilation frame and its water reflection');
+scene.observe(away,false);
 prepare();
+assert.equal(faces,0,'a stale read cancels offstage work');
+scene.observe(away,true);
+prepare();
+assert.equal(faces,12,'both cube maps are ready on the next main view');
+scene.observe(away,true);
+prepare();
+assert.equal(faces,12,'do not repaint a prepared world');
 assert.equal(programs,3,'prepare the first orbital view only once');
 assert.equal(sizes(),baseline,'no placeholder ship or world enters the scene');
 assert.equal(scene.pins.length,0);
+scene.release();
+scene.observe(away,true);
+prepare();
+assert.equal(faces,24,'restore the released maps before returning to the same orbit');
+scene.observe({...away,fleet:{...away.fleet!,locationId:'2-10'}},true);
+prepare();
+assert.equal(faces,36,'a new destination needs its own surface and cloud data');
 scene.release();
