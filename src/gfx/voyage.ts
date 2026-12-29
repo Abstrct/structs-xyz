@@ -33,7 +33,7 @@ export interface VoyagePin {
   id: string;
   ambit?:string;
   forecast?:string;
-  kind: 'struct' | 'fleet' | 'visitor' | 'planet' | 'slot' | 'blocked';
+  kind: 'struct' | 'fleet' | 'visitor' | 'planet' | 'slot' | 'blocked' | 'signal';
   state?:FieldPiece['state'];
   label: string;
   value: string;
@@ -117,6 +117,8 @@ export class VoyageWorld {
   private globeRig = group();
   private worlds:Planet[] = [];
   private destination='';
+  private prepared='';
+  private uploaded=false;
   private lanes = group();
   private sky = new Map<string,THREE.Texture>();
   private art!:THREE.Texture;
@@ -182,7 +184,7 @@ export class VoyageWorld {
   private revision = 0;
   private staging:{point:THREE.Vector3; x:number; y:number; row:number}[] = [];
 
-  constructor() {
+  constructor(private readyAt:(p:PlayerState,id:string)=>boolean=()=>false) {
     const {sun,fill}=this;
     sun.position.set(5,2,-4);
     fill.position.set(-3,6,4);
@@ -214,19 +216,28 @@ export class VoyageWorld {
         globe.release();
       }
       this.sky.get('observatory')?.dispose();
+      this.uploaded=false;
+      this.prepared='';
       releaseHullFinish();
     };
-    // Compile for a confirmed deployment, then bake the maps on the next
-    // main view. A harbor reflection can draw the scene twice in one frame.
+    // Upload the sky, compile for orbit and bake the maps on separate
+    // main views. A harbor reflection can draw the scene twice in one frame.
     this.scene.onBeforeRender=(renderer,_scene,camera)=>{
       if (!this.destination || camera!==this.camera) return;
+      const sky=this.sky.get('observatory');
+      if (!this.uploaded && sky?.image) {
+        renderer.initTexture(sky);
+        this.uploaded=true;
+        return;
+      }
       if (this.worlds.length) {
-        if (!this.worlds[0].group.parent) this.globe(null,this.destination,0).prepareMaps(renderer);
+        if (!this.worlds[0].group.parent) {
+          this.globe(null,this.destination,0).prepareMaps(renderer);
+          this.prepared=this.destination;
+        }
         this.destination='';
         return;
       }
-      const sky=this.sky.get('observatory');
-      if (sky?.image) renderer.initTexture(sky);
       this.globe(null,this.destination,0).prepare(renderer,this.camera,this.scene);
     };
   }
@@ -242,7 +253,7 @@ export class VoyageWorld {
         // flipY setting. Keep the loaded image if the pilot got there first.
         if (typeof createImageBitmap==='function')
           void createImageBitmap(t.image,{imageOrientation:'flipY',premultiplyAlpha:'none'}).then(image=>{
-            if (this.art===t || this.worlds.length) image.close();
+            if (this.art===t || this.uploaded || this.worlds.length) image.close();
             else {
               (t as THREE.Texture).image=image;
               t.flipY=false;
@@ -352,7 +363,9 @@ export class VoyageWorld {
     const known = readStep(p,s);
     const yaw = s.typeId===14 ? .4 : s.typeId===19 ? -2.65 : -.48;
     const m = this.put(s.id,s.typeId,width,x,y,z,yaw,flying,fresh,s,known);
-    this.mark({id:s.id,ambit:s.ambit,kind:'struct',label:short(machine.defaultCosmeticName),...hullStatus(s,known)},m.root,
+    const status=hullStatus(s,known);
+    if (!status.state && this.readyAt(p,s.id) && currentReading(p)) status.value='Ready';
+    this.mark({id:s.id,ambit:s.ambit,kind:'struct',label:short(machine.defaultCosmeticName),...status},m.root,
       flying ? -(m.height*.48+.075)*width : -.12);
   }
 
@@ -459,6 +472,7 @@ export class VoyageWorld {
   /** Match the seed and palette seen in the planet dossier. A chart has
    * five small discs, so use fewer silhouette triangles per atmosphere. */
   private globe(p:PlayerState|null,id:string,index:number) {
+    if (!index && this.prepared!==id) this.prepared='';
     const {seed,palette}=worldLook(id,WORLD_PALETTES);
     const world = {seed,palette,spent:spent(p,id)};
     let globe = this.worlds[index];
@@ -500,7 +514,7 @@ export class VoyageWorld {
       orbit.rotation.set(-.62,.18,i%2 ? .25 : -.25);
       this.lanes.add(orbit);
       positions.push(root.position);
-      this.mark({id,kind:'planet',label:short(name),value:mine?'Home':owner?short(pilotName(owner,'Orbit')):'Orbit'},root,-radius-.08);
+      this.mark({id,kind:'planet',label:short(name),value:!p?'View planet':mine?'Home':owner?short(pilotName(owner,'Orbit')):'Orbit'},root,-radius-.08);
     }
     // Thin dotted lines express the selected network of worlds. Only
     // an observed fleet away from home gets a solid course with a pulse.
@@ -726,11 +740,14 @@ export class VoyageWorld {
     const ground=view.kind==='planet';
     const pieces=view.lead?[view.lead,...view.pieces]:view.pieces;
     const layer=pieces[0]?.ambit;
-    // Keep mixed targets in the orbital overview. A single formation
-    // gets a horizon at its operating height, independent of ownership.
+    // Mixed escorts share a coastline when either hull touches the
+    // surface. The same two layers look alike whichever ship we chose first.
     if (view.destination) this.horizon=view.destination==='space'?undefined:view.destination;
     else if ((view.kind==='guard' || view.kind==='fleet') && layer!=='space' &&
         pieces.every(s=>s.ambit===layer)) this.horizon=layer;
+    else if (view.kind==='guard' && pieces.some(s=>s.ambit==='land'||s.ambit==='water'))
+      this.horizon=pieces.every(s=>s.ambit==='land'||s.ambit==='water')?'land':
+        pieces.some(s=>s.ambit==='land')?'quay':'coast';
     if (ground) this.coast(view.planet);
     this.bay.root.visible=ground;
     this.backdrop(ground || this.horizon?'homeworld':view.kind==='guard'?'last-light':'observatory');
@@ -756,6 +773,7 @@ export class VoyageWorld {
         hull.body.material.emissiveIntensity=.04;
         for (const jet of hull.jets) jet.visible=false;
       }
+      if (hull && raid && piece.held) hull.active=true;
       if (ground) this.sockets.set(id,this.sockets.size);
       this.place(piece,this.board.add(piece,hull));
     }
@@ -814,6 +832,7 @@ export class VoyageWorld {
       all.map(s=>{
         const step = readStep(p!,s);
         return [s.id,s.typeId,s.locationId,s.ambit,s.slot,s.built,s.online,s.hidden,s.health,
+          this.readyAt(p!,s.id) && currentReading(p!),
           step && [step.required,step.progress,step.online,step.underRaid,step.solvedToday,step.submissionBlocker]];
       }),
       locations.map(id=>{
@@ -845,6 +864,12 @@ export class VoyageWorld {
         if (isPlanet(where)) {
           const root = this.world(p,where,0,2.08,0,0,0);
           this.mark({id:where,kind:'planet',label:short(worldName(where,p)),value:where===p.planetId?'Home':'In orbit'},root,-2.2);
+        } else if (!p.planetId) {
+          // There is no colony to draw before the first claim. The beacon
+          // requests a reading without suggesting the pilot owns a world.
+          this.radar.position.set(0,.16,0);
+          this.signals.add(this.radar);
+          this.mark({id:'beacon',kind:'signal',label:'Beacon',value:'Scan'},this.radar,-1.65);
         }
       }
     } else if (chart) this.chart(p,worlds);
@@ -858,9 +883,11 @@ export class VoyageWorld {
     }
   }
 
+  approachReady(id:string) {return this.prepared===id && !this.destination;}
+
   /** Reconcile after the view has picked its models, including when the
    * slot layout did not change. A projection of a build never runs a rig. */
-  observe(p:PlayerState|undefined,current:boolean) {
+  observe(p:PlayerState|undefined,current:boolean,approach='') {
     const now=live.now(), home=p?.planet?.Planet;
     this.anchorage=undefined;
     const same=!!p && !!home && home.owner===p.playerId && home.id===p.planetId;
@@ -869,7 +896,7 @@ export class VoyageWorld {
     // A globe can survive a reset without its maps. Recheck the destination
     // while it's offstage, including after a lost signal or a second raid.
     this.destination=current && same && !this.worlds[0]?.group.parent && p.fleet?.status==='away' &&
-      voyagePosition(p)?.away?p.fleet.locationId:'';
+      voyagePosition(p)?.away?p.fleet.locationId:approach;
     this.bay.feeds.set(0,0,0,0);
     const aiming=this.board.view?.kind==='attack';
     this.inOrbit=!!same && p.fleet?.locationId===p.planetId &&
@@ -937,6 +964,7 @@ export class VoyageWorld {
       if (m.typeId===14 || m.typeId===15) {
         const step=current && this.powered && !this.battle?.fallen.has(id)?rigReading(p,s,now):undefined;
         m.mode=rigMode(s,step,this.powered,this.alert);
+        if (m.mode==='running' && this.readyAt(p,id)) m.mode='ready';
         // A public reading can show work, never a prompt to start it.
         if (m.mode==='idle' && (this.alert || !readyStep(p,m.typeId===14?'mine':'refine',id))) m.mode='off';
         // A fresh share may make this rig startable. Light the lead-in,
@@ -961,7 +989,7 @@ export class VoyageWorld {
     this.damage?.dispose(); this.damage=undefined;
     this.weather?.dispose(); this.weather=undefined;
     this.home='';
-    this.destination='';
+    this.prepared=this.destination='';
     this.holding=this.inOrbit=this.alert=false;
     this.watchTime=this.alarm=0;
     this.discard(this.pool);
@@ -1019,7 +1047,8 @@ export class VoyageWorld {
     const w = this.width, h = this.height, aspect=w/h, surface=this.bay.root.visible;
     const map = this.art;
     const deck=this.horizon;
-    const crop = deck==='water' ? .32 : deck==='land' ? .49 : deck==='air' ? .67 : surface && aspect>1 ? .78 : 1;
+    const crop = deck==='water' ? .32 : deck==='land' ? .49 : deck==='air' ? .67 :
+      deck==='quay' && aspect<1 ? .64 : deck==='coast' || deck==='quay' || surface && aspect>1 ? .78 : 1;
     map.repeat.set(Math.min(1,aspect/1.78*crop),Math.min(crop,1.78/aspect));
     map.offset.set((1-map.repeat.x)*(deck==='water' ? .72 : deck ? .37 : .97),
       deck==='water' ? .244 : deck==='air' ? .33 : deck ? 0 : (1-map.repeat.y)*.13);
@@ -1147,7 +1176,7 @@ export class VoyageWorld {
     }
     // Foreground hulls and their controls always win over the planet.
     if (!result && this.board.raid?.overPlanet(this.ray.ray)) return this.board.view?.planet;
-    return result;
+    return result || this.board.guardPick(this.ray);
   }
 
   update(dt:number,still:boolean) {
@@ -1171,9 +1200,11 @@ export class VoyageWorld {
     if (this.bay.root.visible) this.bay.update(t,this.powered ? 1 : .03,warning,freeze);
     this.reticle.material.opacity = .58+.24*Math.cos(t*4);
     this.motes.position.set(Math.sin(t*.62),Math.cos(t*.46),Math.sin(t*.52));
-    this.radar.rotation.set(.12*Math.sin(t*1.3),t*.46,.17);
     this.incoming = still ? 0 : Math.max(0,this.incoming-dt);
-    this.radar.scale.setScalar(1+.7*Math.sin(this.incoming*Math.PI));
+    if (this.radar.parent) {
+      this.radar.rotation.set(.12*Math.sin(t*1.3),t*.46,.17);
+      this.radar.scale.setScalar(this.marks.has('beacon')?2.2+.08*Math.sin(t*2):1+.7*Math.sin(this.incoming*Math.PI));
+    }
     if (this.flight) this.flight.getPoint(.14+(t*.18)%.72,this.pulse.position);
 
     // Give the ships more separation when the controls leave a wide
@@ -1205,9 +1236,10 @@ export class VoyageWorld {
         m.root.position.y+=.04*Math.sin(time*1.7);
         m.root.rotation.z=.028*Math.sin(time*1.23);
       }
-      if (ground && !m.building && this.fittings && (m.typeId===14 || m.typeId===15))
+      const held=this.board.raid && !this.stale && m.active;
+      if ((ground || held) && !m.building && this.fittings && (m.typeId===14 || m.typeId===15))
         m.industry??=new this.fittings.HelionIndustry(m.body,m.typeId);
-      m.industry?.update(ground ? m.mode : 'off',time,freeze,warning);
+      m.industry?.update(ground ? m.mode : held ? 'held' : 'off',time,freeze,warning);
       if (ground && m.active && this.fittings && [16,17,19,20,22].includes(m.typeId))
         m.joints??=this.fittings.bearings(m.body,m.typeId);
       m.joints?.pose(ground && m.active && !freeze?time:0,ground && m.active?warning:0,

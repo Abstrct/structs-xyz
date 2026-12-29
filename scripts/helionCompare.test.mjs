@@ -99,6 +99,32 @@ try {
     assert.throws(() => compare(a, b), error);
   }
 
+  write(b,next);
+  const opening='phone-opening-profile.json';
+  const visit=fixture(true);
+  visit.input='touch';
+  visit.viewport=[390,844];
+  visit.profile.arrival={firstDrawMs:64,targetsMs:111,lockMs:29,path:'omit-this'};
+  visit.minutes=[{frames:105,late:3},{frames:101,late:12}];
+  visit.lateCallbacks=Array.from({length:8},(_,i)=>({gapMs:57-i,marker:'omit-this'}));
+  write(a,visit,opening);
+  assert.throws(()=>compare(a,b),/Missing or unreadable after phone-opening/);
+  visit.profile.arrival.targetsMs=61;
+  write(b,visit,opening);
+  assert.throws(()=>compare(a,b),/first approach/);
+  visit.profile.arrival.targetsMs=91;
+  write(b,{...visit,minutes:[{frames:206,late:2}]},opening);
+  assert.throws(()=>compare(a,b),/callback delays/);
+  write(b,{...visit,minutes:[{frames:206,late:0}],lateCallbacks:[]},opening);
+  const first=JSON.parse(cli('--json')).comparisons.at(-1);
+  assert.equal(first.mode,'opening-profile');
+  assert.deepEqual(first.before.delivery,{late:15,afterFirstMinute:12,worstLateMs:57});
+  assert.equal(first.after.delivery.worstLateMs,null);
+  assert.equal(first.after.profile.arrival.targetsMs,91);
+  assert.doesNotMatch(JSON.stringify(first),/omit-this/);
+  assert.match(cli(),/Callback arrivals >50 ms 15→0 .*12→0/);
+  assert.match(cli(),/first orbit +64→64 +111→91 +29→29/);
+
   const files=[a,b].map(d=>join(d,'combat.json'));
   const combatCli = (...args) => execFileSync(process.execPath,
     [fileURLToPath(new URL('./studio/helionCompare.mjs', import.meta.url)), ...files, '--combat', ...args], {encoding:'utf8'});
@@ -113,12 +139,14 @@ try {
   assert.deepEqual(combat.before.rejoinReads,{count:10,peak:3,duplicates:2,span:[2,3,3],releaseToAlarm:[6,8,8]});
   assert.equal(combat.after.rejoinReads.count,12,'both station reads count alongside the original four kinds');
   assert.equal(combat.after.frames.over50,1);
+  assert.equal(combat.visitors,1,'earlier timing reports used one visiting fleet');
   const text=combatCli();
   assert.match(text,/CPU submission[\s\S]*home alarm +6→6[\s\S]*fresh targets +10→9/);
   assert.doesNotMatch(text+JSON.stringify(combat),/omit-this|combat\.json/);
   for (const update of [
     r=>r.chrome='158.0.8154.113',r=>r.chrome='omit-this',r=>r.gl='swiftshader',r=>r.cpu=2,r=>r.view.w++,
     r=>r.view.dpr=2,r=>r.deviceScaleFactor=2,r=>r.rejoinReads.rttMs=80,r=>r.warmup=0,r=>r.diagnostics={},
+    r=>r.rejoinReads.visitors=2,r=>r.rejoinReads.visitors=0,
     r=>r.safety.localGetOnly=false,r=>r.safety.blocked++,r=>r.safety.audio=true,r=>r.safety.jobs++,r=>r.safety.orders++,
     r=>r.rejoinReads.freshBeforeControls=false,r=>r.byTouch.home.n++,r=>delete r.fixtureToFrame.alarm,
     r=>r.frames.over50=-1,r=>r.overall.total=[2,1,3],r=>r.byTouch.lock.total[1]=null,

@@ -126,9 +126,13 @@ async function run(site, shots, w, h, mobile) {
     assert.equal(await read("$('.lf h1').textContent"), 'Under construction');
     await patch("unit(14,{ambit:'water',slot:1}); day(14,1)");
     await tap('on-5-14');
-    await patch('clear(); day(14,1,{online:true,underRaid:true})');
+    await patch("clear(); day(14,1,{online:true,underRaid:true})");
+    assert.match(await read("$('.lf h1').textContent"), /Reading the signal/);
+    await patch(`p.day.day='7'; p.structs.get('5-14').online=true;
+      Object.assign(p.steps.get('5-14'),{hasOre:true,attempt:'1',job:{day:'7',step:2,startHeight:'991',work:'1',challenge:'practice'},
+        activationBlocker:'active',submissionBlocker:'under_raid'})`);
     assert.match(await read("$('.lf h1').textContent"), /Raid at home/);
-    await patch('day(14,2,{solvedToday:true})');
+    await patch("p.structs.get('5-14').online=false;day(14,2,{solvedToday:true})");
     await check('mined');
     await tap('next-refine');
     await tap('preview-15');

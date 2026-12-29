@@ -11,6 +11,8 @@ import { powered, readPower } from '../src/game/gridPower';
 import { rigCaption } from '../src/game/helionLife';
 import { rigRun } from '../src/game/landfall';
 import { powerChoice } from '../src/game/replicantPlan';
+import { taskLabel, workLabel } from '../src/game/taskLabel';
+import type { PowTask } from '../src/pow/pow';
 import type { VoyageBeat } from '../src/game/voyage';
 import type { VoyageNetwork, VoyageSignal } from '../src/game/voyageNetwork';
 import { txq, type TxJob } from '../src/wallet/queue';
@@ -123,9 +125,29 @@ const finish=order({status:'success',label:'Mine 3/3 5-14 · proof',msgs:[{
   typeUrl:'/structs.structs.MsgStructOreMinerComplete',value:{structId:id}}]});
 assert.equal(orderLabel(p,finish),'Finish mining step');
 assert.equal(orderStatus(finish),'Complete');
+{
+  const owner={...p,name:'Nova (1-6)'}, key={...account,label:'Commander',createdAt:0};
+  const helper={...key,playerId:'1-7',index:1,address:'field-key',label:'Field key'};
+  empire.players.set(playerId,owner);
+  empire.players.set(helper.playerId,{...p,...helper,account:helper.index,name:'Reef'});
+  const task={kind:'mine',objectId:id,playerId,account:0,step:3,steps:3,label:'Mine 3/3 5-14'} as PowTask;
+  const rigLabel=rig.type!.defaultCosmeticName+' · Mining 3/3';
+  assert.equal(taskLabel(owner,task),rigLabel);
+  assert.equal(workLabel(task,[key,helper]),'For Nova · '+rigLabel);
+  assert.equal(workLabel({...task,account:helper.index},[key,helper]),'For Nova · via Reef · '+rigLabel);
+  const delegated={...finish,account:helper.index,signer:helper.address};
+  assert.equal(workLabel(delegated,[helper]),'For Nova · via Reef · Finish mining step');
+  assert.equal(workLabel(delegated,[{...helper,playerId:undefined}]),'For Nova · via Field key · Finish mining step');
+  assert.equal(workLabel(delegated,[{...helper,address:'replaced'}]),'For Nova · via Unknown key · Finish mining step');
+  empire.players.delete(helper.playerId);
+  empire.players.delete(playerId);
+  assert.equal(workLabel(delegated,[key,helper]),'For Commander · via Field key · Finish mining step');
+  assert.equal(workLabel(delegated,[helper]),'For Unknown pilot · via Field key · Finish mining step');
+}
 assert.equal(orderStatus(order({status:'waiting',waitReason:'charging 2/5'})),'Charging 2/5');
 assert.equal(orderStatus(order({status:'waiting',waitReason:'previous action landing'})),'Waiting for the previous order');
 assert.equal(orderStatus(order({status:'waiting',waitReason:'next block'})),'Sending shortly');
+assert.equal(orderStatus(order({status:'failed',code:-4})),'Couldn’t save · Check device storage');
 const message=(kind:string,value:Record<string,unknown>)=>order({label:'Raw 5-14 · slot 1 · proof',
   msgs:[{typeUrl:'/structs.structs.Msg'+kind,value}]});
 assert.equal(orderLabel(p,message('StructMove',{structId:id,ambit:'water',slot:0})),'Move '+rig.type!.defaultCosmeticName+' · Water');
@@ -213,6 +235,40 @@ async function refresh() {
 }
 await refresh();
 assert.ok(await matchesReview(JSON.parse(JSON.stringify(job))));
+{
+  const home=p.planet!.Planet;
+  const before={...home};
+  const visitor='9-37';
+  p.fleetId=player.Player.fleetId='9-6';
+  Object.assign(home,{locationListCount:'1',locationListStart:visitor,locationListLast:visitor});
+  lcd.planet=async()=>p.planet!;
+  const held=()=>readyStep(p,'mine',id,visitor);
+  assert.ok(!held(),'the production reading must agree with the queue');
+  step.underRaid=true;
+  assert.ok(!ready(),'the ordinary shortcut cannot accept a blockade');
+  assert.ok(!await matchesReview(job),'the ordinary order cannot silently become a blocked order');
+  assert.equal(held()?.visitor,visitor);
+  const chosen=order({...job,source:'you',review:held()});
+  assert.ok(await matchesReview(JSON.parse(JSON.stringify(chosen))));
+  for (const source of ['autopilot','armada','replicant'])
+    assert.ok(!await matchesReview({...chosen,source}),'no automated start under blockade');
+  assert.ok(!await matchesReview({...chosen,review:{...held()!,operator:'elsewhere'}}));
+  for (const patch of [{locationListCount:'0'},{locationListStart:'9-78'},{locationListStart:''},
+    {status:'complete'},{owner:'1-1'},{locationListStart:'9-6'}]) {
+    const was={...home};
+    Object.assign(home,patch);
+    assert.ok(!held());
+    assert.ok(!await matchesReview(chosen));
+    Object.assign(home,was);
+  }
+  share='620000';
+  assert.ok(!await matchesReview(chosen),'a new connection leaves too little for work');
+  share='650000';
+  step.underRaid=false;
+  assert.ok(!await matchesReview(chosen));
+  Object.assign(home,before);
+  assert.ok(!await matchesReview(chosen),'clearing orbit retires the old choice too');
+}
 assert.ok(ready(),'exactly enough power after the usable primary correction');
 assert.equal(powerChoice(p,rig,now)?.kind,'power');
 share='630000';

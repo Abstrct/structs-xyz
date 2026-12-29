@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { lcd, type RawFleet, type RawPlanet, type RawPlayer, type StructFull } from '../src/chain/lcd';
 import { live, type LiveTx } from '../src/chain/live';
-import { fireBlock, fireKey, friendly, readArena, volleys, type Arena, type Salvo } from '../src/game/bridgeFight';
+import { aimRules, fireBlock, fireKey, friendly, readArena, volleys, type Arena, type Salvo } from '../src/game/bridgeFight';
 import { empire, type PlayerState } from '../src/game/empire';
 import { asOwned, attackBlock, defenses } from '../src/screens/planetActions';
 import type { OrderHost } from '../src/screens/helionTargeting';
@@ -63,7 +63,7 @@ assert.deepEqual([...field.structs.keys()],units.map(x=>x.Struct.id),'slot order
   lcd.player=async(id,signal)=>{calls.push(id);return original.player(id,signal);};
   lcd.fleet=async(id,signal)=>{calls.push(id);return original.fleet(id,signal);};
   const revisit=readArena(world.id,undefined,field);
-  assert.deepEqual(calls,[world.id,world.owner,home.id,first.id]);
+  assert.deepEqual(calls,[world.id,world.owner,home.id,first.id,last.id]);
   resume();
   const latest=await revisit;
   assert.ok(!latest.issue && latest.structs.size===field.structs.size);
@@ -74,7 +74,7 @@ assert.deepEqual([...field.structs.keys()],units.map(x=>x.Struct.id),'slot order
   stale.pilots.get(world.owner)!.fleetId='9-801';
   const discarded:string[]=[];
   lcd.fleet=async(id,signal)=>{
-    if (!['9-800','9-801'].includes(id)) return original.fleet(id,signal);
+    if (!['9-800','9-801','9-802'].includes(id)) return original.fleet(id,signal);
     return new Promise((_resolve,reject)=>signal!.addEventListener('abort',()=>{
       discarded.push(id);reject(signal!.reason);
     },{once:true}));
@@ -83,6 +83,18 @@ assert.deepEqual([...field.structs.keys()],units.map(x=>x.Struct.id),'slot order
   assert.deepEqual(discarded.sort(),['9-800','9-801'],'stalled, displaced fleets are cancelled without waiting for a timeout');
   assert.equal(restored.issue,'','unused responses cannot poison the actual formation');
   assert.deepEqual(restored.fleets,field.fleets);
+  const changed=structuredClone(field);
+  changed.fleets[1].locationListBackward='9-802';
+  discarded.length=0;
+  const replacement=await readArena(world.id,undefined,changed);
+  assert.deepEqual(discarded,['9-802'],'a displaced second visitor never stalls the new shot');
+  assert.deepEqual(replacement.fleets,field.fleets,'the fresh link chooses the new pilot');
+  calls.length=0;
+  const promoted=structuredClone(field);
+  promoted.planet.locationListStart=last.id;
+  promoted.fleets[2].locationListBackward=first.id;
+  assert.deepEqual((await readArena(world.id,undefined,promoted)).fleets,field.fleets);
+  assert.equal(calls.length,new Set(calls).size,'one lookup per fleet even after the queue reverses');
   lcd.planet=async()=>{throw Error('Planet missing');};
   discarded.length=0;
   await assert.rejects(readArena(world.id,undefined,stale),/Planet missing/);
@@ -126,8 +138,30 @@ flag.structDefenders!.push('5-22');
 const response=()=>defenses(layers,asOwned(flag),asOwned(units[1]),'primaryWeapon');
 assert.deepEqual(response().guards,['5-21']);
 assert.deepEqual(response().counters,['5-20','5-21','5-22']);
+const casualty=defenses(layers,asOwned(flag),asOwned(units[1]),'primaryWeapon',id=>id==='5-21');
+assert.deepEqual(casualty.guards,[]);
+assert.deepEqual(casualty.counters,['5-20','5-22'],'the Water escort can fire back without intercepting in Space');
 submarine.structAttributes!.isOnline=false;
 assert.deepEqual(response().counters,['5-20','5-21']);
+
+// A cannon is a planetary response, even when aiming at a space-based
+// installation. Unverified power cannot draw an arrow or promise safety.
+{
+  const board=structuredClone(layers);
+  board.attributes.defensiveCannonQuantity='1';
+  const raider=board.structs.get('5-22')!;
+  raider.structAttributes!.isOnline=true;
+  const forecast=(ward=shield)=>defenses(board,asOwned(ward),asOwned(raider),'primaryWeapon');
+  assert.equal(forecast(units[1]).cannon,false);
+  assert.equal(forecast().cannon,true);
+  assert.match(forecast().line,/Cannon fire possible/);
+  assert.doesNotMatch(forecast().line,/No counterfire/);
+  board.power!.delete(world.owner);
+  assert.equal(forecast().cannon,false);
+  assert.equal(forecast().line,'Defense power unknown');
+  board.power!.set(world.owner,false);
+  assert.equal(forecast().line,'No power to respond');
+}
 
 const accounts = [{index:0,address:'local',playerId:world.owner}];
 Object.defineProperty(wallet,'accounts',{get:()=>accounts});
@@ -171,6 +205,8 @@ assert.match(why(guild),/guild/);
 const intercept = structuredClone(field);
 intercept.structs.get('5-20')!.structDefenders=['5-11'];
 assert.match(why(intercept),/friendly guard/);
+assert.equal(aimRules(p,intercept).blocked('5-10','5-20','primaryWeapon'),'Friendly guard');
+assert.equal(aimRules(p,field).blocked('5-10','5-20','primaryWeapon'),null);
 const moved = structuredClone(field);
 moved.structs.get('5-20')!.Struct.operatingAmbit='air';
 assert.match(why(moved),/range/);

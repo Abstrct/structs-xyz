@@ -183,6 +183,19 @@ async function play(site,w,h,mobile) {
     await pick('crew');
     await pick('crew-Members');
     await wait("!!$('.hc-identity summary')");
+    const positions=`[...document.querySelectorAll('.hl-drawer button')].map(b=>b.getBoundingClientRect().y)`;
+    const rows=await read(positions);
+    await read("x.notify({source:'Defense',level:'urgent',text:'Raid started · Vela’s fleet is over Sundown'})");
+    await wait("$('.notice-urgent').offsetHeight>0");
+    assert.deepEqual(await read(positions),rows,'a raid does not move the officer’s controls');
+    assert.deepEqual(await read(`(()=>{
+      const r=$('.notice-urgent').getBoundingClientRect();
+      return [...document.querySelectorAll('.hl-drawer button,.hc-identity summary')].filter(el=>{
+        const b=el.getBoundingClientRect();
+        return b.width && b.left<r.right && b.right>r.left && b.bottom>r.top && b.top<r.bottom;
+      }).map(el=>el.dataset.k || el.tagName);
+    })()`),[],'the raid does not obscure Back, Close or a decision');
+    await shot('crew-raid');
     await read("$('.hc-identity summary').focus()");
     await pad('A');
     await read("(x.store.players.get('1-620').name='Nimbus Star',f.touch())");

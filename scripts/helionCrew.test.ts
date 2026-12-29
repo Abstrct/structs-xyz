@@ -6,7 +6,7 @@ import { messageContent, type Outgoing } from '../src/chat/format';
 import { answer, ask, calledRig, calls, choices, coverage, crewBalance, volunteers, membershipDesk, membershipReview, pendingRequest, standing } from '../src/game/helionCrew';
 import { readCrewStep } from '../src/game/helionCrewReport';
 import { readOrbit } from '../src/game/helionCrewScout';
-import { admission, admissionImpact, admissionWarning } from '../src/game/helionAdmission';
+import { admission, admissionImpact, admissionWarning, watchAdmission, watchedRig } from '../src/game/helionAdmission';
 import { dispatches } from '../src/game/helionDispatch';
 import { matchesReview } from '../src/wallet/orderReview';
 import type { TxJob } from '../src/wallet/queue';
@@ -41,6 +41,7 @@ const gid='0-2',world='2-5',rig='5-6',alice='@1-10:chat.invalid',bob='@1-11:chat
   assert.equal(check(visitor),undefined);
 }
 const room=Object.assign(newRoom('!guild:chat.invalid','join'),{alias:'#lobby:chat.invalid'});
+for (const userId of [alice,bob]) room.members.set(userId,{userId,membership:'join'});
 const record=(id:string,sender:string,message:Outgoing,ts=now)=>{
   ingest(room,{type:'m.room.message',sender,event_id:'$'+id,origin_server_ts:ts,
     content:messageContent(message)},'append');
@@ -202,23 +203,54 @@ const crew:Crew={
     state:'live',me:bob,myPlayerId:'1-11',myGuildId:()=>gid,guildLobby:()=>room.alias,
     roomByAlias:()=>room,send:async(id,message)=>{assert.equal(id,room.id);sent.push(message);}},
 };
-const map=dispatches(crew,gid,now);
+const {chart:map,rigCalls}=dispatches(crew,gid,now);
 assert.equal(map.length,1,'only unclosed requests can lead the chart');
 assert.equal(map[0].id,'help:$other');
 assert.equal(map[0].name,'Guild member');
-assert.equal(dispatches({...crew,comms:{...crew.comms,nameOf:()=>alice}},gid,now)[0].name,'Guild member');
-assert.equal(dispatches({...crew,comms:{...crew.comms,nameOf:()=>'Mora'}},gid,now)[0].name,'Mora');
+assert.equal(dispatches({...crew,comms:{...crew.comms,nameOf:()=>alice}},gid,now).chart[0].name,'Guild member');
+assert.equal(dispatches({...crew,comms:{...crew.comms,nameOf:()=>'Mora'}},gid,now).chart[0].name,'Mora');
 assert.equal(map[0].playerId,undefined,'a sender need not own the named planet');
-assert.equal(map[0].shift,undefined,'the volunteer cannot take over the caller’s shift');
+assert.deepEqual(rigCalls,[],'the volunteer cannot take over the caller’s shift');
 const caller={...crew,wallet:{...crew.wallet,active:{address:'addr',playerId:'1-10'}},
   empire:{commander:{playerId:'1-10',guildId:gid}},comms:{...crew.comms,me:alice,myPlayerId:'1-10',
     session:{...crew.comms.session!,user_id:alice}}};
-assert.deepEqual(dispatches(caller,gid,now)[0].shift,{rig,day:'11',until:draft.until});
+const homeCall={id:'$other',world,rig,day:'11',until:draft.until,status:'1 offer'};
+assert.deepEqual(dispatches(caller,gid,now).rigCalls,[{...homeCall,status:'No offers'}]);
 assert.equal(map[0].planetId,world);
 assert.match(map[0].marker!,/Power/);
-assert.deepEqual(dispatches(crew,gid,draft.until),[]);
-assert.deepEqual(dispatches(crew,'0-404',now),[]);
-assert.deepEqual(dispatches({...crew,wallet:{unlocked:false,active:null}},gid,now),[]);
+const empty={chart:[],rigCalls:[]};
+assert.deepEqual(dispatches(caller,gid,draft.until),empty);
+assert.deepEqual(dispatches(crew,'0-404',now),empty);
+assert.deepEqual(dispatches({...crew,wallet:{unlocked:false,active:null}},gid,now),empty);
+{
+  const other=calls(room,gid,now)[0];
+  record('another',bob,answer(other,room.id,'I can help'));
+  assert.match(dispatches(caller,gid,now).chart[0].marker!,/Offer/);
+  const status=(name:string)=>dispatches({...caller,comms:{...caller.comms,nameOf:()=>name}},gid,now).rigCalls[0].status;
+  assert.equal(status('Vela'),'Vela offered');
+  for (const name of [bob,'Pilot 1-1','Very long callsign']) assert.equal(status(name),'1 offer');
+  const join=(user:string,membership:string,id:string)=>ingest(room,{type:'m.room.member',
+    state_key:user,sender:user,event_id:'$'+id,origin_server_ts:now,content:{membership}},'append');
+  join(bob,'leave','left');
+  assert.match(dispatches(caller,gid,now).chart[0].marker!,/Power/,'The offer ended with the lobby departure');
+  assert.equal(status('Vela'),'Offer ended');
+  join(bob,'join','back');
+  assert.deepEqual(choices(calls(room,gid,now)[0],bob,now),['I can help'],'Rejoining does not renew the offer');
+  record('reoffer',bob,answer(other,room.id,'I can help'));
+  assert.match(dispatches(caller,gid,now).chart[0].marker!,/Offer/);
+  record('camera',alice,{msgtype:'m.text',...ask(gid,'Scout orbit',world,undefined,now)!});
+  assert.equal(dispatches(caller,gid,now).chart[0].id,'help:$camera');
+  assert.deepEqual(dispatches(caller,gid,now).rigCalls,[homeCall],'A higher priority call hides the marker only');
+  for (let i=1;i<=4;i++) record('other'+i,bob,{msgtype:'m.text',...ask(gid,'Scout orbit','2-'+i,undefined,now,now+10000)!});
+  const {chart,rigCalls}=dispatches(caller,gid,now);
+  assert.equal(chart.length,4);
+  assert.equal(chart.some(x=>x.planetId===world),false);
+  assert.deepEqual(rigCalls,[homeCall],'The world can leave the chart while the call remains on its rig');
+  join(alice,'ban','gone');
+  join(alice,'join','again');
+  assert.deepEqual(dispatches(caller,gid,now).rigCalls,[],'New lobby membership cannot reopen old requests');
+  assert.deepEqual(choices(calls(room,gid,now).find(c=>c.id===other.id)!,bob,now),[]);
+}
 const reply=answer(call,room.id,'I can help');
 assert.equal(await postToLobby(crew,{...text,guildWatch:{...draft.guildWatch,guild:'0-42'}},()=>true,async()=>assert.fail()),'unavailable');
 assert.equal(await postToLobby(crew,{...reply,guildWatch:draft.guildWatch},()=>true,async()=>assert.fail()),'unavailable');
@@ -280,7 +312,7 @@ for(const change of [{playerId:'1-20'},{structId:'5-1'},{planetId:'2-11'},{kind:
   assert.equal(await readRig(),undefined,'credit requires the same bound rig');
 }
 bound={...observation};
-for(const change of [{day:'10'},{height:'101'},{deadline:'0'}]) {
+for(const change of [{day:'10'},{height:'101'},{height:'102.5'},{height:'Infinity'},{deadline:'0'}]) {
   at={...window,...change};
   assert.equal(await readRig(),undefined,'stale owner reading');
 }
@@ -341,6 +373,10 @@ assert.deepEqual((await admission(app,'',true)).forecast,{station:'No station',b
 recruit.substationId=review.entry;
 assert.equal((await admission(app,review.entry,true)).forecast?.share,900000n,'an existing connection does not split the station twice');
 recruit.substationId='4-4';
+const decision=membershipReview(actor,review,review.requests[0],true,preview.facts)!;
+const msg={typeUrl:'/structs.structs.MsgGuildMembershipRequestApprove',value:{creator:actor.address,guildId:gid,playerId:app.playerId}};
+const job:TxJob={id:'fixture',playerId:actor.playerId,account:0,signer:actor.address,review:decision,msgs:[msg],
+  label:'Approve',lane:'immediate',source:'you',status:'queued',attempts:0,maxAttempts:1,createdAt:now,updatedAt:now};
 {
   // The next connection dilutes the station's share. A real power call
   // can now fall short again, even though the original feed is still live.
@@ -360,20 +396,37 @@ recruit.substationId='4-4';
   data['planet/'+world]={Planet:planet};
   data['production/struct/'+rig]={production:machine,window:shift};
   Object.assign(supply,{capacity:'1000000',connectionCount:'4',connectionCapacity:'225000'});
-  const future=(await admission(app,review.entry,true)).forecast!;
+  const reading=await admission(app,review.entry,true),future=reading.forecast!;
   assert.deepEqual([future.before,future.share],[225000n,180000n]);
   const check=()=>admissionImpact(focus,station.id,future.before,future.share);
   const warning=(await check())!;
   assert.match(warning.text,/Nova’s Greybox at startup · 25 W spare → 20 W short/);
   assert.ok(await warning.unchanged());
+  const plan=membershipReview(actor,review,review.requests[0],true,reading.facts)!;
+  assert.equal(watchAdmission(plan),plan,'An ordinary admission needs no lobby evidence');
+  const watched=watchAdmission(plan,warning);
+  const copy=JSON.parse(JSON.stringify(watched));
+  const queued={...job,review:copy};
+  assert.equal(watchedRig(copy)?.request,focus);
+  assert.doesNotMatch(JSON.stringify(copy),/Nova|chat.invalid|5-6|1-11|Greybox/);
+  assert.ok(await matchesReview(queued),'Same watch and membership after a queue delay');
+  assert.equal(await matchesReview({...job,review:{...watched,watch:crypto.randomUUID()}}),false,'New session lost the warning');
+  assert.equal(watchedRig({...watched,applicant:'1-24'}),undefined,'No handoff to a different applicant');
+  const clock=Date.now;
+  try {
+    Date.now=()=>at+46000;
+    assert.equal(await matchesReview(queued),false,'An expired rig reading needs a new decision even while the call is open');
+  } finally {Date.now=clock;}
   assert.equal(await admissionImpact(focus,station.id,future.before,future.before),undefined,'No new connection');
   assert.equal(await admissionImpact(focus,'4-9',future.before,future.share),undefined,'Different station');
   assert.equal(await admissionImpact(focus,station.id,future.before,1n),undefined,'Conflicting forecasts');
   current=false;
+  assert.equal(await matchesReview(queued),false,'Call unavailable before signing');
   assert.equal(await warning.unchanged(),false,'Closed, withdrawn or switched lobby');
   assert.equal(await check(),undefined);
   current=true;
   grid.load='1';
+  assert.equal(await matchesReview(queued),false,'Station and applicant unchanged but the watched rig now needs more power');
   assert.equal(await warning.unchanged(),false,'A new load invalidates the approval text');
   grid.load='0';
   machine.hasOre=false;
@@ -421,10 +474,6 @@ recruit.substationId='4-4';
   await assert.rejects(check(),/Rig changed/);
   Object.assign(supply,saved);
 }
-const decision=membershipReview(actor,review,review.requests[0],true,preview.facts)!;
-const msg={typeUrl:'/structs.structs.MsgGuildMembershipRequestApprove',value:{creator:actor.address,guildId:gid,playerId:app.playerId}};
-const job:TxJob={id:'fixture',playerId:actor.playerId,account:0,signer:actor.address,review:decision,msgs:[msg],
-  label:'Approve',lane:'immediate',source:'you',status:'queued',attempts:0,maxAttempts:1,createdAt:now,updatedAt:now};
 assert.ok(await matchesReview(job));
 {
   const original={...supply};

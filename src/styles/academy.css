@@ -11,7 +11,6 @@
 .ac-meter { display: block; background: rgba(0,0,0,.45); position: relative; overflow: hidden; }
 .ac-meter i { position: absolute; left: 0; top: 0; bottom: 0; transition: width .4s ease; }
 .ac-meter.gold i { --hub: #F3C878; }
-.ac-badge { --hub: var(--accent-primary); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px; border: 1px dashed var(--hair); color: var(--accent-disabled); text-align: center; }
 .ac-tracks { flex-direction: column; }
 .ac-track { --hub: var(--accent-primary); appearance: none; display: flex; cursor: pointer; font: inherit; color: var(--text-body); transition: border-color .15s, background-color .15s, box-shadow .15s; }
 .ac-track:hover { border-color: color-mix(in srgb, var(--hub) 60%, transparent); background: color-mix(in srgb, var(--hub) 8%, rgba(8,12,18,.45)); }

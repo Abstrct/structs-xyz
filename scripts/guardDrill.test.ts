@@ -1,8 +1,8 @@
 /** Compare the practice range to a ready formation in the live field rules. */
 import assert from 'node:assert/strict';
 import type { RawFleet, RawPlanet, StructFull } from '../src/chain/lcd';
-import { AMBITS, COMMAND_SHIP_ID, STRUCT_TYPES, WEAPON_SYSTEMS, counterReach, hasWeapon, typeOf,
-  weaponLabel, type Ambit, type StructType } from '../src/data/catalogue';
+import { AMBITS, COMMAND_SHIP_ID, STRUCT_TYPES, WEAPON_SYSTEMS, ambitsOf, counterReach, guardReplies,
+  hasWeapon, typeOf, weaponField, weaponLabel, type Ambit, type StructType } from '../src/data/catalogue';
 import { guardDrill } from '../src/game/guardDrill';
 import { asOwned, attackBlock, defenses, guardBlock, type Field } from '../src/screens/planetActions';
 
@@ -65,6 +65,38 @@ for (const layer of AMBITS) for (const from of AMBITS) {
 }
 assert.equal(checks, 48);
 
+// A guard preview lists a layer if at least one legal shot from there can draw a reply.
+const ships = STRUCT_TYPES.filter(t => t.category === 'fleet');
+let previews = 0;
+for (const layer of AMBITS) for (const escort of ships.filter(t => t.canDefend)) {
+  // Use another ward when Spearpoint itself guards. A fleet has only one flagship.
+  const target = escort.id === COMMAND_SHIP_ID
+    ? ships.find(t => t.id !== COMMAND_SHIP_ID && ambitsOf(t.possibleAmbit).includes(layer))!
+    : typeOf(COMMAND_SHIP_ID);
+  for (const from of ambitsOf(escort.possibleAmbit)) {
+    const pair = `${escort.defaultCosmeticName} in ${from} guarding ${target.defaultCosmeticName} in ${layer}`;
+    const replies = new Set<Ambit>();
+    for (const ship of ships) for (const origin of ambitsOf(ship.possibleAmbit)) {
+      const home = fleet(true), visitor = fleet(false);
+      const field: Field = { planet: world, fleets: [home, visitor], structs: new Map() };
+      const ward = place(field, home, layer, target);
+      const guard = place(field, home, from, escort).Struct.id;
+      const attacker = place(field, visitor, origin, ship);
+      assert.equal(guardBlock(field, guard, ward.Struct.id), null, pair);
+      ward.structDefenders = [guard];
+      for (const weapon of WEAPON_SYSTEMS) {
+        if (!hasWeapon(ship, weapon) || attackBlock(field, attacker.Struct.id, ward.Struct.id, weapon)) continue;
+        const live = defenses(field, asOwned(ward), asOwned(attacker), weapon);
+        assert.equal(live.guards.includes(guard), from === layer && weaponField(ship, weapon, 'Blockable'),
+          `${pair} against ${ship.defaultCosmeticName} ${weapon}`);
+        if (live.counters.includes(guard)) replies.add(origin);
+      }
+    }
+    assert.deepEqual(guardReplies(escort, from, layer), AMBITS.filter(a => replies.has(a)), pair);
+    previews++;
+  }
+}
+
 const bomber = guardDrill('land', 'air')!;
 assert.equal(bomber.ship.defaultCosmeticName, 'Rolling Thunder');
 assert.equal(bomber.label, 'Plasma Bomb');
@@ -82,4 +114,4 @@ assert.deepEqual(artillery.designs.filter(artillery.counter), [], 'artillery pre
 assert.equal(guardDrill('air', 'water')!.label, 'AA-Cannons', 'the secondary reaches Air');
 assert.notEqual(guardDrill('land', 'air')!.designs, bomber.designs, 'each visit gets its own choices');
 assert.deepEqual({ AMBITS, STRUCT_TYPES, WEAPON_SYSTEMS }, catalogue, 'drills must leave the catalogue and ordering intact');
-console.log('Guard drill · all 16 layer pairs and 48 escorts agree with live interception and counterfire.');
+console.log(`Guard drill · 16 layer pairs, 48 practice escorts and ${previews} guard previews agree with live interception and counterfire.`);

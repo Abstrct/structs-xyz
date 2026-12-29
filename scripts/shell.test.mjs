@@ -9,12 +9,14 @@ const origin='https://example.invalid/', scope=origin+'game/';
 const other='structs-shell-'+origin+'elsewhere/|one';
 const legacy='structs-shell-m0n43bl9', sibling=origin+'elsewhere/helion';
 const db=new Map([[other,new Map()],[legacy,new Map([[scope+'comms/room?probe=private','old'],[sibling,'keep']])]]);
-const requests=new Map(),evicted=new Set();
+const requests=new Map(),evicted=new Set(),deliveries=new Map();
+let reads=0;
 // Preserve the network metadata the real Cache API retains on cloning.
 function copy(response) {
   if (!response) return;
-  const clone=response.clone();
+  const clone=Response.prototype.clone.call(response);
   for (const key of ['url','type','redirected']) Object.defineProperty(clone,key,{value:response[key]});
+  clone.clone=()=>copy(clone);
   return clone;
 }
 const caches={
@@ -24,8 +26,8 @@ const caches={
     if (!db.has(key)) db.set(key,new Map());
     return {
       keys:async()=>[...db.get(key).keys()].map(url=>requests.get(url) || new Request(url)),
-      delete:async req=>db.get(key).delete(req.url),
-      match:async req=>copy(db.get(key)?.get(req.url || req)),
+      delete:async req=>db.get(key).delete(req.url || req),
+      match:async req=>{reads++;return copy(db.get(key)?.get(req.url || req));},
       put:async(url,response)=>db.get(key).set(url,copy(response)),
     };
   },
@@ -39,9 +41,10 @@ const fetch=async(url,opts)=>{
     assert.equal(opts.mode,'same-origin');
     attempts.push(url);
     if (url.endsWith('missing.js') || evicted.has(url)) throw Error('Cache miss');
-    return new Response(url);
+    return served(url);
   }
   if (!online) throw Error('Offline');
+  if (deliveries.has(url.url)) return copy(deliveries.get(url.url));
   return new Response('private',{headers:{'cache-control':'private'}});
 };
 async function install(id) {
@@ -89,7 +92,7 @@ online=false;
 const interrupted=await install('missing');
 await interrupted.seed([used,scope+'assets/missing.js']);
 assert.equal(await interrupted.visit(),good);
-assert.equal(await (await interrupted.get(used)).text(),used);
+assert.equal(await (await interrupted.get(used)).text(),'cached '+used);
 const latest=await install('three');
 await latest.seed([used,scope+'assets/three.js']);
 assert.match(await latest.visit(),/three\.js/);
@@ -147,4 +150,40 @@ assert.match(await migrated.visit(),/index-cM4qyB_l\.js/);
 for (const url of [entry,css,scene]) assert.equal(await (await migrated.get(url)).text(),'cached '+url);
 assert.deepEqual([...old.keys()],[sibling]);
 for (const rows of db.values()) assert.ok(!rows.has(stale),'discard unused hashes');
+
+// A guest opens Live, loses one sheet and one script, then retries from
+// the campaign. The page reports its resources just once. A worker can
+// go idle between the two successes and a cached dependency can disappear.
+db.clear();
+const guest=await install('boot');
+const boot=path('boot.js'),pending=scope+'.shell-pending';
+await guest.seed([scene,css,...forbidden]);
+const current=db.get('structs-shell-'+scope+'|boot');
+assert.deepEqual((await current.get(pending).clone().json()).sort(),[scene,css,boot].sort());
+assert.equal(await guest.visit(),'','No incomplete shell');
+const tries=attempts.length;
+online=true;
+for (const response of [served(css,{'content-type':'text/plain'}),served(css,{'cache-control':'no-store'}),
+  served(css,{},{url:scene}),served(css,{},{redirected:true})]) {
+  deliveries.set(css,response);
+  await guest.get(css);
+  assert.ok(!current.has(css) && !current.has(scope),'Invalid styles cannot unblock launch');
+}
+deliveries.set(css,served(css));
+await guest.get(css);
+assert.ok(current.has(css) && !current.has(scope),'One missing file still blocks publication');
+const before=reads;
+await guest.get(css);
+assert.equal(reads,before+1,'A cache hit does not search for missing files');
+const resumed=await install('boot');
+current.delete(boot);
+deliveries.set(scene,served(scene));
+await resumed.get(scene);
+assert.ok(current.has(scene) && !current.has(scope),'Recheck the complete set after a worker restart');
+deliveries.set(boot,served(boot));
+await resumed.get(boot);
+online=false;
+assert.match(await resumed.visit(),/boot\.js/);
+assert.ok(!current.has(pending),'Discard staging information after success');
+assert.equal(attempts.length,tries,'Repairs use only the files already stored');
 console.log('Offline shell · deployment, missing asset, static reuse and isolated scopes');

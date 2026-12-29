@@ -23,12 +23,16 @@ function heldRig(p:PlayerState,now:number,visitors:number,lost?:(id:string)=>boo
   return rig;
 }
 
+export function heldShift(p:PlayerState,now:number,visitors:number,lost?:(id:string)=>boolean,preferred?:string) {
+  if (p.account<0 || !p.day?.day) return;
+  const rig=heldRig(p,now,visitors,lost,preferred);
+  const step=rig && p.steps.get(rig.id);
+  if (step?.attempt) return {id:step.structId,attempt:step.attempt,day:p.day.day,deadline:p.day.deadline};
+}
+
 export function defendedShift(p:PlayerState,now:number,lost?:(id:string)=>boolean,preferred?:string) {
   const home=voyagePosition(p);
-  if (!home || home.away || p.account<0 || !p.day?.day) return;
-  const rig=heldRig(p,now,home.visitors,lost,preferred);
-  const step=rig && p.steps.get(rig.id);
-  if (step?.attempt) return {id:step.structId,attempt:step.attempt,day:p.day.day};
+  if (home && !home.away) return heldShift(p,now,home.visitors,lost,preferred);
 }
 
 // A destroyed flagship can leave a fleet in the queue. Even after the
@@ -45,13 +49,28 @@ export function homeOrbit(p:PlayerState,f:Arena,now:number) {
   return harborAlert(p,now)?'held':'clear';
 }
 
-export function survivingRig(p:PlayerState,f:Arena,shift:ReturnType<typeof defendedShift>,now:number) {
-  if (!shift || p.day?.day!==shift.day) return;
-  const rig=p.structs.get(shift.id), scan=f.structs.get(shift.id)?.structAttributes;
+function sameShift(p:PlayerState,shift:ReturnType<typeof heldShift>,now:number) {
+  if (!shift || !p.day || p.day.day!==shift.day || p.day.deadline!==shift.deadline) return;
+  const rig=p.structs.get(shift.id);
   const step=rig && rigReading(p,rig,now);
-  if (rig && rig.health>0 && !scan?.isDestroyed && Number(scan?.health)>0 &&
-      step && step.attempt===shift.attempt && !step.solvedToday &&
-      ['running','idle'].includes(rigMode(rig,step,p.online,false))) return {rig,step};
+  if (rig && rig.id===shift.id && rig.health>0 && step && step.attempt===shift.attempt && step.activationBlocker!=='bound_elsewhere')
+    return {rig,step};
+}
+
+export function survivingRig(p:PlayerState,f:Arena,shift:ReturnType<typeof defendedShift>,now:number) {
+  const work=sameShift(p,shift,now);
+  if (!work) return;
+  const {rig,step}=work, scan=f.structs.get(rig.id)?.structAttributes;
+  if (!scan?.isDestroyed && Number(scan?.health)>0 && !step.solvedToday &&
+      ['running','idle'].includes(rigMode(rig,step,p.online,false))) return work;
+}
+
+/** An empty visitor list and a cleared production hold can arrive separately. */
+export function releasedShift(p:PlayerState,shift:ReturnType<typeof heldShift>,now:number) {
+  const home=p.planet?.Planet;
+  if (!shift || !home || home.owner!==p.playerId || home.id!==p.planetId || home.locationListCount!=='0' ||
+      home.locationListStart || home.locationListLast || harborAlert(p,now)) return;
+  return sameShift(p,shift,now);
 }
 
 export function homeDistress(p:PlayerState,now:number,lost?:(id:string)=>boolean) {

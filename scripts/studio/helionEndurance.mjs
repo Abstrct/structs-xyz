@@ -2,7 +2,7 @@
  * A sustained Helion session in a disposable browser. Compare like-for-like
  * checkpoints in one tab. The phone viewport runs on this desktop's GPU.
  *
- * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone | --touch] [--quick] [--control] [--profile] [--pins]
+ * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone | --touch] [--quick] [--control] [--profile] [--pins] [--opening]
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -14,9 +14,10 @@ import { installRaid } from './raidFixture.mjs';
 import { attachProfile,summarizeProfile } from './sceneProfile.mjs';
 
 const touch=process.argv.includes('--touch');
-const phone=touch || process.argv.includes('--phone'),quick=process.argv.includes('--quick');
+const opening=process.argv.includes('--opening');
+const phone=touch || process.argv.includes('--phone'),quick=opening || process.argv.includes('--quick');
 const control=process.argv.includes('--control');
-const profiling=process.argv.includes('--profile');
+const profiling=opening || process.argv.includes('--profile');
 const width=phone?390:1360,height=phone?844:820, seconds=quick?35:600;
 const view=phone?'phone':'desktop';
 const cpuThrottle=Number(process.env.STUDIO_CPU_THROTTLE ?? 1);
@@ -289,7 +290,7 @@ try {
     if (counts) row.dom={documents:counts.documents,nodes:counts.nodes,listeners:counts.jsEventListeners};
     checkpoints.push(row);
     if (lap===1 || lap%5===0) console.log(view,JSON.stringify(row));
-  } while(profiling && quick ? checkpoints.length<5 : Date.now()-began<seconds*1000);
+  } while(!opening && (profiling && quick ? checkpoints.length<5 : Date.now()-began<seconds*1000));
   // The harness sorts thousands of samples. Stop counting page work
   // before calculating the report so that sorting stays outside the run.
   const end=profiling?await metrics():null;
@@ -301,7 +302,9 @@ try {
     assert.ok(Object.values(totals).every(n=>Number.isFinite(n) && n>=0));
     const phases=await b.evaluate('('+summarizeProfile+')()');
     assert.ok(Object.keys(phases).length===6 && Object.values(phases).every(x=>x.drawCalls.mean>0));
-    data.profile={totals,phases};
+    const arrival=await read('m.arrival');
+    assert.ok(arrival.firstDrawMs>0 && arrival.targetsMs>=arrival.firstDrawMs && arrival.lockMs>0,'first orbit and lock complete');
+    data.profile={totals,phases,arrival};
   }
   if (control) {
     await b.send('Page.navigate',{url:'about:blank'});
@@ -310,7 +313,7 @@ try {
   const report={at:new Date().toISOString(),viewport:[width,height],dpr:1,gl:GL,quick,cpuThrottle,input:touch?'touch':'mouse',
     note:'Scripted Chrome on the host. Phone is viewport emulation. Frames are browser callbacks. Click timing starts at DOM dispatch. No hardware or player certification.',
     controls,checkpoints,...data};
-  writeFileSync(out+'/'+view+(quick?'-quick':'')+(profiling?'-profile':'')+'.json',JSON.stringify(report,null,2)+'\n');
+  writeFileSync(out+'/'+view+(opening?'-opening':quick?'-quick':'')+(profiling?'-profile':'')+'.json',JSON.stringify(report,null,2)+'\n');
   assert.equal(data.contextLosses,0);
   assert.equal(data.minutes.reduce((n,m)=>n+m.frames,0),data.frames.samples);
   assert.equal(data.minutes.reduce((n,m)=>n+m.gaps,0),data.frames.over50ms);

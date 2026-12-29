@@ -1,6 +1,6 @@
 /* Evaluate after landfall.offline() and setup(types). All reads below use
  * the same mutable positions as the bridge. setup captures outgoing orders. */
-export function installTactics() {
+export function installTactics(secondVisitor=false) {
   const {live, store, empire, txq} = window.__structs;
   const fixture = window.fixture;
   const {p, unit} = fixture;
@@ -44,6 +44,15 @@ export function installTactics() {
     gridAttributes:{ore:'5'},planetAttributes:{planetaryShield:'40',defensiveCannonQuantity:'0'}});
   const target = world(vela,'Rill');
   const planets = [p.planet,target,world(lyra,'Inlet')];
+  // A second, independent raider shares the defender's station. Its
+  // escort must still be verified when the player returns to Rill.
+  const extra={id:'1-514',name:'Iris',planetId:'2-86',fleetId:'9-518',guildId:'0-7',substationId:vela.substationId};
+  const second=secondVisitor && enemy(extra,'5-91','5-92');
+  if (second) {
+    fleets.push(second);
+    pilots.push(extra);
+    planets.push(world(extra,'Drift'));
+  }
   function touch() {
     live.height=++p.readHeight;
     p.readAt=live.lastBlockAt=Date.now();
@@ -60,6 +69,12 @@ export function installTactics() {
     Object.assign(visitor,{status:visiting?'away':'onStation',locationId:visiting?p.planetId:lyra.planetId});
     Object.assign(p.planet.Planet,queue(visiting?visitor.id:''));
     Object.assign(target.Planet,queue(away?p.fleetId:''));
+    if (second) {
+      Object.assign(second,{status:away?'away':'onStation',locationId:away?target.Planet.id:extra.planetId,
+        locationListForward:away?p.fleetId:''});
+      p.fleet.locationListBackward=away?second.id:'';
+      if (away) Object.assign(target.Planet,{locationListLast:second.id,locationListCount:'2'});
+    }
     p.target=away?target:null;
     touch();
   }

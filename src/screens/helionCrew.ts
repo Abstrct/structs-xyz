@@ -2,29 +2,30 @@
  * reading of the original rig can tell us whether today's step counted. */
 import '../styles/helionCrew.css';
 import { h, confirmBox, portrait, toast } from '../core/dom';
-import { live } from '../chain/live';
+import { live, type LiveTx } from '../chain/live';
 import { store } from '../chain/store';
 import { powerOf } from '../chat/model';
 import { controls, currentReading } from '../game/bridge';
 import { displayName, machineName, pilotName, reportText, worldName } from '../game/helionNames';
 import { validId } from '../game/depotId';
-import type { PlayerState } from '../game/empire';
-import { answer, ask, calledRig, calls, choices, coverage, crewBalance, volunteers,
+import { touchedIds, type PlayerState } from '../game/empire';
+import { answer, ask, calledRig, calls, choices, coverage, crewBalance, openCall, volunteers,
   needs, type Call, type Need } from '../game/helionCrew';
-import { stepMatches } from '../game/voyage';
-import { crewStatus } from '../game/helionLife';
+import { crewStatus, rigReading } from '../game/helionLife';
 import { voyageNetwork } from '../game/voyageNetwork';
 import { keepFocus } from '../ui/keepFocus';
 import { channel, postToLobby } from '../ui/watch/chat';
 import { crew, signals } from '../ui/war/signals';
 import { txq } from '../wallet/queue';
 import { playerOfUser, type Outgoing } from '../chat/format';
-import { readCrewStep } from '../game/helionCrewReport';
+import { crewLine, readCrewStep } from '../game/helionCrewReport';
 import { access, enter } from './helionCrewEntry';
 import { escortDesk } from './helionCrewEscort';
 import { orbitWatch, type View } from './helionCrewScout';
+import { button,note,row,tag } from './helionTools';
 
 type Host={go:(path:string)=>void; close:()=>void; rig?:string; eventId?:string;
+  follow:(id:string,call:string)=>void;
   start:import('./helionCrewPower').Start;
   cover:View['cover'];
   chart:(eventId?:string)=>void; visit:(pilot:string,token:string,focus?:(p:PlayerState)=>string|undefined)=>void};
@@ -33,16 +34,12 @@ type Admissions=ReturnType<typeof import('./helionAdmissions').admissions>;
 type Supply=ReturnType<typeof import('./helionCrewPower').crewPower>;
 type Scout=ReturnType<typeof orbitWatch>;
 const {empire,wallet,comms}=crew;
-const tag=(text:string)=>h('span',{class:'hl-tag'},text);
-const note=(text:string)=>h('p',null,text);
-const row=(...items:HTMLElement[])=>h('div',{class:'hc-actions'},items);
-const button=(key:string,label:string,onclick:()=>void,pressed?:boolean)=>
-  h('button',{class:'hl-tool','data-k':'crew-'+key,onclick,'aria-pressed':pressed?.toString()},label);
 const card=(title:string,...items:HTMLElement[])=>h('section',{class:'hc-card'},h('strong',null,title),items);
 const sender=(d:Lobby,id:string)=>id===d.me?'You':displayName(crew.comms.nameOf(id,d.room),'Guild member');
 const guild=(id:string)=>displayName(store.guildName(id),'Your guild');
 const audience=(d:Lobby)=>JSON.stringify([d.account,d.me,d.guild,d.player,d.alias,d.roomId]);
-const identity=(c:Call)=>JSON.stringify([c.id,c.sender,c.world,c.rig,c.day,c.need,c.until,c.subject]);
+const identity=(c:Call)=>JSON.stringify([c.id,c.sender,c.world,c.rig,c.day,c.need,c.openedAt,c.until,c.subject]);
+const repliesTo=(c:Call)=>JSON.stringify([c.replies,c.scan,c.idea]);
 // Other pilots may read this outside Helion. "Your homeworld" would refer
 // to the reader's colony there, rather than the pilot who sent the request.
 const sharedWorld=(world:string,p:PlayerState)=>{
@@ -53,39 +50,73 @@ const ownerOf=(c:Call,guildId:string)=>{
   const id=store.homeOf.get(c.world),pilot=id && store.players.get(id);
   if (id && validId(id,'1-') && pilot && pilot.id===id && pilot.guildId===guildId && pilot.planetId===c.world) return pilot;
 };
+const caller=(d:Lobby,c:Call,id:string)=>c.sender==='@'+id+':'+comms.server &&
+  d.room.members.get(c.sender)?.membership==='join';
+const mark=(d:Lobby,c:Call)=>({audience:audience(d),session:comms.session,identity:identity(c),eventId:c.id});
+type Focus=ReturnType<typeof mark>;
+const matches=(d:Lobby,f:Focus)=>f.session===comms.session && f.audience===audience(d);
+function activeCall(d:Lobby,trip:Focus,owner:string) {
+  const room=channel(crew),now=Date.now();
+  if (room && room.room===d.room && matches(room,trip))
+    return calls(room.room,room.guild,now).find(c=>identity(c)===trip.identity && openCall(c,now) && caller(room,c,owner));
+}
+
+// Recheck the pilot's request even if the officer leaves the drawer while
+// waiting to sign. A new session, room, home or assignment ends this watch.
+function* powerCalls(p:PlayerState,station:string) {
+  const {guildId,playerId,address,account}=p;
+  const d=channel(crew),now=Date.now();
+  if (!d || d.guild!==guildId) return;
+  for (const call of calls(d.room,guildId,now)) {
+    if (call.need!=='Power needed' || !call.rig || !openCall(call,now)) continue;
+    const owner=ownerOf(call,guildId);
+    if (!owner || owner.substationId!==station || !caller(d,call,owner.id)) continue;
+    const id=owner.id,trip=mark(d,call);
+    yield {call,owner:id,guild:guildId,playerId,address,account,home:p.substationId,current:()=>{
+      const pilot=ownerOf(call,guildId);
+      return pilot?.id===id && pilot.substationId===station && !!activeCall(d,trip,id);
+    }};
+  }
+}
 const allowed=(d:Lobby)=>!d.room.power || powerOf(d.room,d.me)>=(d.room.power.events?.['m.room.message'] ?? d.room.power.events_default ?? 0);
 const remaining=(c:Call,now:number)=>Math.ceil((c.until-now)/60000)+' min left';
 const offers=(c:Call)=>volunteers(c).length;
+const involved=(c:Call,me:string)=>c.sender===me || volunteers(c).some(r=>r.sender===me);
+const sent='Sent to the guild lobby.';
 const tabs=['Calls','Coverage','Members'] as const;
-type Focus={session:typeof comms.session; audience:string; identity:string;eventId:string};
 // No chat in URLs or persistent storage. Only the matching return trip may
 // consume this bookmark, even when a different room contains the same id.
-let trip=0, bookmark:{token:string; focus:Focus; tab:typeof tabs[number]; filter?:Need; openOnly:boolean}|undefined;
+let trip=0, bookmark:{token:string; focus:Focus; tab:typeof tabs[number]; filter?:Need; openOnly:boolean; mineOnly:boolean}|undefined;
 
 function progress(p:PlayerState,id:string,day?:string) {
-  const rig=p.structs.get(id), step=p.steps.get(id);
+  const rig=p.structs.get(id);
   if (!currentReading(p)) return 'Waiting for a fresh rig report.';
   if (day && day!==p.day?.day) return 'The shift changed. Check the ship log for that day.';
   if (!rig || rig.destroyed || rig.locationId!==p.planetId) return 'This rig is no longer here.';
-  if (!step || !stepMatches(p,id,rig.typeId,step) || p.retainedSteps?.has(id) ||
-      !(Number(p.day?.deadline)*1000>live.now())) return 'Waiting for today’s step report.';
-  if (step.solvedToday && !step.progress) return (step.kind===1?'Mining':'Refining')+' shift complete today.';
+  const step=rigReading(p,rig,live.now());
+  if (!step) return 'Waiting for today’s step report.';
+  if (step.activationBlocker==='bound_elsewhere') return 'Another rig has this shift.';
   if (rig.online!==step.online) return 'Checking shift…';
   const status=crewStatus(step,p.gridPending?undefined:p.online);
-  return machineName(id,p)+' · '+step.progress+'/'+step.required+' · '+status;
+  const text=step.solvedToday && !step.progress?(step.kind===1?'Mining':'Refining')+' shift complete today.':
+    machineName(id,p)+' · '+step.progress+'/'+step.required+' · '+status;
+  return {text,step};
 }
+const describe=(reading:string|{text:string})=>note(typeof reading==='string'?reading:reading.text);
 
 export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   const {guildId,playerId,address,account,planetId}=p;
   const root=h('div',{class:'hc-crew'});
   let wanted=host.eventId, filter:Need|undefined;
   let focus:Focus|undefined, lost=false, feedback='', comparing=false;
-  let reading:{focus:Focus;owner:string;pending:boolean;at?:number;text?:string;deadline?:number}|undefined;
+  let reading:{focus:Focus;owner:string;call:Call;pending:boolean;at:number;height:number;
+    changed?:boolean;result?:Awaited<ReturnType<typeof readCrewStep>>}|undefined;
   let supply:Supply|undefined, inspectedStation:string|undefined;
   let scout:{trip:Focus;owner:string;render:Scout}|undefined;
   const sending=h('div',{role:'status',class:'hc-sending'});
   aside.append(sending,root);
-  let tab:typeof tabs[number]='Calls', busy=false, closed=false, openOnly=false;
+  let tab:typeof tabs[number]='Calls', busy=false, closed=false, openOnly=false, mineOnly=false;
+  let stopSightings:(()=>void)|undefined;
   let entryError='';
   let admissions:Admissions|undefined, failed=false, limit=5;
   const current=()=>{
@@ -98,8 +129,6 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
     return a && currentReading(a) && wallet.unlocked && !document.hidden?a:null;
   };
   const link=(label:string,path:string)=>button(path,label,()=>host.go(path));
-  const mark=(d:Lobby,c:Call):Focus=>({audience:audience(d),session:comms.session,identity:identity(c),eventId:c.id});
-  const matches=(d:Lobby,f:Focus)=>f.session===comms.session && f.audience===audience(d);
   const select=(d:Lobby,c:Call)=>{
     focus=mark(d,c);reading=undefined;supply=undefined;lost=false;feedback='';comparing=false;aside.scrollTop=0;paint();
   };
@@ -123,7 +152,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   const fresh=(d:Lobby,c:Call)=>{
     const next=channel(crew);
     return !!current() && !document.hidden && next && audience(next)===audience(d) &&
-      calls(next.room.timeline,guildId,Date.now()).find(x=>identity(x)===identity(c));
+      calls(next.room,guildId,Date.now()).find(x=>identity(x)===identity(c));
   };
   const send=async(dest:Lobby,message:Outgoing,valid:(a:PlayerState,lobby:Lobby)=>boolean,call?:Call,verify?:()=>Promise<boolean>)=>{
     if (busy) return;
@@ -138,7 +167,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
     try {
       const result=await postToLobby(crew,message,()=>{
         const a=ready(), lobby=channel(crew);
-        return !!a && !!lobby && audience(dest)===audience(lobby) && valid(a,lobby);
+        return !!a && !!lobby && interaction===start && audience(dest)===audience(lobby) && valid(a,lobby);
       },async({alias,player})=>{
         const who=displayName(p.name,'Your commander'),room=guild(guildId);
         const action=message.body.split(' · ')[1] || 'Reply';
@@ -146,7 +175,8 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
           message.body.slice('Guild Watch · '.length)+'.'):(action+' at '+worldName(planetId,p)+(host.rig?' · '+machineName(host.rig,p):'')+
           '. The call lasts up to one hour.');
         const scope=action==='Escort idea'?' You’re sharing a design. The choice stays with the owner.':
-          call?.need==='Power needed' && action==='I can help'?' This reply sends no power.':'';
+          call?.need==='Power needed' && action==='I can help'?' This reply sends no power.':
+          call?.need==='Power needed' && action==='Standing down'?' Any connected feed stays in place.':'';
         const payload=message.guildWatch;
         const context=call?'Reply to '+call.sender+' · '+call.world:payload?
           payload.guild+' · '+payload.world+(payload.rig?' · '+payload.rig+' · day '+payload.day:''):'';
@@ -163,17 +193,20 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
         if (accepted && current() && !document.hidden && interaction===start && session===comms.session &&
             !focus && tab==='Calls' && !lost) {
           const lobby=channel(crew),now=Date.now(),draft=message.guildWatch;
-          const request=lobby && audience(dest)===audience(lobby) && calls(lobby.room.timeline,guildId,now).find(c=>
-            c.id===accepted && c.sender===lobby.me && c.body===message.body && !c.closed && c.until>now &&
+          const request=lobby && audience(dest)===audience(lobby) && calls(lobby.room,guildId,now).find(c=>
+            c.id===accepted && c.sender===lobby.me && c.body===message.body && openCall(c,now) &&
             draft && c.world===draft.world && c.rig===draft.rig && c.day===draft.day && c.until===draft.until);
           if (request && lobby) {
             select(lobby,request);
-            feedback='Sent to the guild lobby.';
+            feedback=sent;
             return;
           }
         }
-        update('Sent to the guild lobby.','player');
-      } else if (result!=='cancelled') update('Call or access changed. Review the latest replies.','warn');
+        update(sent,'player');
+      } else if (result!=='cancelled') {
+        const next=call && fresh(dest,call);
+        update(next && !openCall(next,Date.now())?'Call ended. No reply sent.':'Call or access changed. Review the latest replies.','warn');
+      }
     } catch { update('Send unconfirmed. Check Comms before retrying.','warn'); }
     finally { sending.textContent='';busy=false; paint(); }
   };
@@ -191,7 +224,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   function compose(a:PlayerState,d:Lobby|null) {
     const id=host.rig,day=rigDay(a);
     const box=card('Call for help · '+(id?machineName(id,a):worldName(planetId,a)));
-    if (id) box.append(note(progress(a,id)),button('return','Back to rig',host.close));
+    if (id) box.append(describe(progress(a,id)),button('return','Back to rig',host.close));
     if (!d) {
       const options=access(a);
       box.append(note(entryError || options.text));
@@ -224,16 +257,19 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   }
 
   function board(body:HTMLElement,a:PlayerState,d:Lobby,all:Call[],now:number) {
-    const groups=coverage(all,now,filter,openOnly);
-    const liveCalls=coverage(all,now).flat();
+    const liveCalls=all.filter(c=>openCall(c,now));
+    const mine=liveCalls.filter(c=>involved(c,d.me));
+    const groups=coverage(mineOnly?mine:liveCalls,now,filter,openOnly);
     const count=liveCalls.filter(c=>!offers(c)).length;
-    body.append(h('div',{class:'hc-summary'},h('strong',null,count+(count===1?' call':' calls')+' unfilled'),
+    body.append(h('div',{class:'hc-summary'},h('strong',null,mineOnly?'My watch':count+(count===1?' call':' calls')+' unfilled'),
       button('chart','Show worlds',()=>host.chart())),
-      row(button('unfilled','Unfilled only',()=>{openOnly=!openOnly;limit=5;paint();},openOnly),
-        ...needs.map(n=>button('filter-'+n,n,()=>{
+      row(button('unfilled','Unfilled only',()=>{openOnly=!openOnly;mineOnly=false;limit=5;paint();},openOnly),
+        button('mine','My watch · '+mine.length,()=>{mineOnly=!mineOnly;openOnly=false;limit=5;paint();},mineOnly)),
+      row(...needs.map(n=>button('filter-'+n,n,()=>{
           filter=filter===n?undefined:n;limit=5;paint();
         },filter===n))),
-      tag(groups.length+(groups.length===1?' world':' worlds')+' · '+(openOnly?'Soonest first':'Unfilled first')));
+      tag(groups.length+(groups.length===1?' world':' worlds')+' · '+
+        (mineOnly?'My calls & offers':openOnly?'Soonest first':'Unfilled first')));
     if (!groups.length) body.append(note(liveCalls.length?'No calls match. Clear a filter to see more.':'No open calls in the recent lobby.'));
     for(const group of groups.slice(0,limit)) {
       const c=group[0],who=ownerOf(c,guildId);
@@ -243,8 +279,9 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       for (const call of group) {
         const helpers=volunteers(call);
         const names=helpers.map(r=>sender(d,r.sender));
-        const withdrawal=call.replies.filter(r=>r.action==='Standing down').at(-1);
-        const status=helpers.length?names.join(', ')+' volunteered':withdrawal?'Unfilled · '+sender(d,withdrawal.sender)+' stood down':
+        const withdrawal=call.replies.filter(r=>r.action==='Standing down' || r.action==='I can help' && r.unavailable).at(-1);
+        const status=helpers.length?names.join(', ')+' volunteered':withdrawal?'Unfilled · '+sender(d,withdrawal.sender)+
+          (withdrawal.action==='Standing down'?' stood down':' · Offer inactive'):
           call.idea?'Design shared · Unfilled':call.scan || call.replies.length?'Report only · Unfilled':'Unfilled';
         box.append(h('button',{class:'hc-call','data-k':'crew-read-'+call.id,'data-unfilled':String(!helpers.length),
           onclick:()=>select(d,call)},
@@ -258,33 +295,50 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
 
   async function checkRig(d:Lobby,c:Call,owner:string) {
     if (!focus || !matches(d,focus) || !fresh(d,c) || !c.rig || reading?.pending) return;
-    const request=reading={focus,owner,pending:true};
+    const request=reading={focus,owner,call:c,pending:true,at:Date.now(),height:reading?.height || 0};
     paint();
     try {
       if (reading!==request || !matches(d,request.focus) || !fresh(d,c)) return;
       const result=await readCrewStep(c,owner,guildId,()=>live.now());
-      if (result && reading===request && matches(d,request.focus) && fresh(d,c))
-        Object.assign(request,result,{at:Date.now()});
+      if (result && reading===request && result.height>=reading.height && matches(d,request.focus) && fresh(d,c)) {
+        reading.result=result;reading.height=result.height;
+      }
     } catch { /* An unavailable reading is never evidence that a step was missed. */ }
     finally {
       if (reading===request) {reading.pending=false;paint();}
     }
   }
 
-  // A familiar display name or a pasted world is not proof of ownership.
-  const caller=(d:Lobby,c:Call,id:string)=>c.sender==='@'+id+':'+comms.server &&
-    d.room.members.get(c.sender)?.membership==='join';
+  // A shift can change while the helper is looking at the call. An event
+  // retires the old answer immediately. Only a new matching reading can
+  // light the last lamp. Never poll the lobby or reopen a supply quote.
+  let recheck=0;
+  function changed(tx?:LiveTx) {
+    const r=reading;
+    if (!r || tx && (tx.height<=r.height || !tx.events.some(e=>{
+      const id=e.type==='EventRaid' || e.type==='EventPlanet'?r.call.world:
+        e.type==='EventProduction' || e.type==='EventStruct' || e.type==='EventStructAttribute'?r.call.rig:undefined;
+      return id && touchedIds(e.type,e.data).includes(id);
+    }))) return;
+    const stale=reading={...r,changed:true,result:undefined,pending:false,height:tx?.height ?? r.height};
+    clearTimeout(recheck);
+    queue();
+    if (tx && Date.now()-r.at<60000 && !document.hidden) recheck=window.setTimeout(()=>{
+      const d=channel(crew),next=d && fresh(d,r.call);
+      if (reading===stale && d && next && openCall(next,Date.now()) && ownerOf(next,guildId)?.id===r.owner)
+        void checkRig(d,next,r.owner);
+    },300);
+  }
 
   function report(d:Lobby,c:Call,owner:string,trip:Focus) {
     const escort=c.need==='Escort design';
     if (scout?.trip!==trip || scout.owner!==owner)
       scout={trip,owner,render:escort?escortDesk():orbitWatch()};
     const active=()=>{
-      const room=channel(crew),a=ready();
-      return focus===trip && !!a && !!room && room.room===d.room && matches(room,trip) && caller(room,c,owner) &&
+      const a=ready(),next=focus===trip && a && activeCall(d,trip,owner);
+      return !!a && !!next &&
         (owner===playerId?home(a) && c.world===planetId:ownerOf(c,guildId)?.id===owner) &&
-        calls(room.room.timeline,guildId,Date.now()).some(x=>identity(x)===trip.identity && !x.closed &&
-          x.until>Date.now() && (!escort || JSON.stringify(x.idea)===JSON.stringify(c.idea)));
+        (!escort || JSON.stringify(next.idea)===JSON.stringify(c.idea));
     };
     const from=escort?c.idea:c.scan;
     return scout.render({call:c,owner,guild:guildId,me:d.me,author:from?sender(d,from.sender):'',cover:host.cover,
@@ -302,49 +356,51 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
     inspectedStation=station;
     supply=token;paint();
     let open:Supply|undefined;
-    const active=()=>{
-      const a=ready(),room=channel(crew);
-      return !!a && a.substationId===station && supply===(open || token) && focus===trip && !!room && room.room===d.room && matches(room,trip) && caller(room,c,owner) &&
-        (owner===playerId?home(a) && c.world===planetId && c.sender===room.me:ownerOf(c,guildId)?.id===owner) &&
-        calls(room.room.timeline,guildId,Date.now()).some(x=>
-          identity(x)===trip.identity && x.openedAt===c.openedAt && !x.closed && x.until>Date.now());
+    const currentCall=()=>{
+      const a=ready();
+      if (!a || a.substationId!==station || supply!==(open || token) || focus!==trip) return;
+      if (owner===playerId?!home(a) || c.world!==planetId || c.sender!==d.me:ownerOf(c,guildId)?.id!==owner) return;
+      return activeCall(d,trip,owner);
     };
     try {
       const {crewPower}=await import('./helionCrewPower');
       const a=ready();
-      if (!a || !active()) return;
+      if (!a || !currentCall()) return;
       open=supply=crewPower({call:c,owner,playerId,address,account,guild:guildId,home:a.substationId || ''},
-        active,paint,host);
+        currentCall,paint,host,rig=>{
+          // Keep watching the shift without retaining the quote's estimate
+          // of its power. Only the separately checked station can say that.
+          reading={focus:trip,owner,call:c,pending:false,at:Date.now(),height:rig.height,
+            result:{...rig,text:crewLine(rig.step)}};
+        });
       await open.refresh();
-      if (start===interaction && active()) root.querySelector('.hc-power')?.scrollIntoView({block:'nearest'});
+      if (start===interaction && currentCall()) root.querySelector('.hc-power')?.scrollIntoView({block:'nearest'});
     } catch {feedback='Couldn’t reach the station. Try again.';}
     finally {if (supply===token) supply=undefined;paint();}
   }
 
   function thread(a:PlayerState,d:Lobby,c:Call,now:number,selected=false,pinned=false) {
-    const active=!c.closed && c.until>now;
+    const active=openCall(c,now);
     const count=offers(c);
-    const status=c.closed?(c.thanked?'Closed with thanks':'Closed'):!active?'Expired':
-      (count?count+(count===1?' volunteer':' volunteers'):'No volunteer yet')+' · '+remaining(c,now);
+    const status=c.closed?(c.thanked?'Closed with thanks':'Closed'):c.unavailable?'Caller unavailable':!active?'Expired':
+      (count?count+(count===1?' volunteer':' volunteers'):c.replies.length?'No volunteer':'No volunteer yet')+' · '+remaining(c,now);
     const ally=ownerOf(c,guildId),mine=c.sender===d.me,own=c.world===planetId && home(a);
     const same=ally && playerOfUser(c.sender)===ally.id && sender(d,c.sender)===pilotName(ally.id,'');
     const recipient=mine && own?playerId:!mine && !own?ally?.id:undefined;
     const power=c.need==='Power needed' && active && recipient && caller(d,c,recipient);
     const unit=c.rig && machineName(c.rig,a,'');
     const box=card(c.need+' · '+worldName(c.world,a)+(unit?' · '+unit:''),
-      h('div',{class:'hc-status'},status),note((mine?'Your call':'From '+sender(d,c.sender))+
-        (selected && ally && !own && !same?' · Home of '+pilotName(ally.id,'a guild member'):'')));
+      h('div',{class:'hc-status'},(mine?'Your call':'From '+sender(d,c.sender))+' · '+status));
+    let credited=false;
     if (selected) {
+      if (ally && !own && !same) box.append(note('Home of '+pilotName(ally.id,'a guild member')));
       if (!ally && !own) box.append(note('Guild home unverified. Check with the caller.'));
-      if (active && !mine && !supply) box.append(note(c.need==='Power needed'?
-        (!power?'Ask the owner to call from their world.':a.substationId && validId(a.substationId,'4-') && a.substationId===ally?.substationId?
-          'You share a power station. Check the available supply.':'Check the supply before offering power.') :
-        c.need==='Scout orbit'?'Watch for visiting ships and report what you see.':
-        c.rig?'Compare escorts on the same layer.':'Visit their world to inspect the fleet. Ask them to call from a rig for a design.'));
-      if (c.replies.length) box.append(tag('Lobby replies'));
+      if (active && !mine && c.need==='Power needed' && !power) box.append(note('Ask the owner to call from their world.'));
+      if (active && !mine && c.need==='Escort design' && !c.rig) box.append(note('Ask them to call from a rig for a design.'));
       for (const r of c.replies) {
         const minutes=Math.floor((now-r.at)/60000);
-        box.append(note(sender(d,r.sender)+' · '+r.action+' · '+(minutes<1?'Just now':minutes+'m ago')));
+        box.append(note(sender(d,r.sender)+' · '+(r.action==='I can help' && r.unavailable?'Offer inactive':r.action)+
+          ' · '+(minutes<1?'Just now':minutes+'m ago')));
       }
       if (focus && (c.need==='Scout orbit' && (active || c.scan) || c.need==='Escort design' && c.rig && (active || c.idea))) {
         const owner=own?playerId:ally?.id;
@@ -354,18 +410,25 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       if (c.rig) {
         const report=h('div',{class:'hc-rig',role:'status'},tag('Rig reading'));
         const read=reading?.focus===focus && reading?.owner===ally?.id?reading:undefined;
-        if (power && supply) report.append(note(supply.rig() || 'Awaiting supply check'));
-        else if (own) report.append(note(progress(a,c.rig,c.day)));
-        else if (ally) {
-          const text=read?.pending?'Checking the rig…':!read?'No reading yet.':
-            !read.at || !read.text?'No matching report for this shift.':
-            now-read.at>60000 || !read.deadline || read.deadline<=live.now()?'Reading expired. Check again.':read.text;
-          report.append(note(text));
-          if (!read?.pending) report.append(button('rig-check',read?'Check again':'Check rig',()=>void checkRig(d,c,ally.id)));
-        } else report.append(note('Cannot verify this rig.'));
+        const result=power && supply?.rig() || (own?progress(a,c.rig,c.day):!ally?'Cannot verify this rig.':
+          read?.pending?'Checking the rig…':!read?'No reading yet.':
+          read.changed?'Shift changed. Check again.':!read.result?'No matching report for this shift.':
+          now<read.at || now-read.at>60000 || read.result.deadline<=live.now()?'Reading expired. Check again.':read.result);
+        report.append(describe(result));
+        if (typeof result!=='string') {
+          const {solvedToday,progress,required}=result.step;
+          credited=solvedToday;
+          if (credited) report.classList.add('hc-credit');
+          // A reset tally after credit says nothing about a payout.
+          if ((progress || !credited) && (required===3 || required===6))
+            report.append(h('div',{class:'hc-lamps','aria-hidden':'true'},
+              Array.from({length:required},(_,i)=>h('i',{'data-lit':i<progress}))));
+        }
+        if (!own && ally && !(power && supply) && !read?.pending)
+          report.append(button('rig-check',read?'Check again':'Check rig',()=>void checkRig(d,c,ally.id)));
         box.append(report);
       }
-    } else if (mine && own && c.rig) box.append(note(progress(a,c.rig,c.day)));
+    } else if (mine && own && c.rig) box.append(describe(progress(a,c.rig,c.day)));
 
     const tools=row();
     if (!selected) {
@@ -376,16 +439,16 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
         if (!focus || !matches(d,focus) || !request || ownerOf(request,guildId)?.id!==ally.id) {
           toast('This world or your lobby changed. Check the call again.','warn');return;
         }
-        bookmark={token:'crew-return:'+(++trip),focus,tab,filter,openOnly};
+        bookmark={token:'crew-return:'+(++trip),focus,tab,filter,openOnly,mineOnly};
         const {world,rig,day,until}=request;
-        const aim=!request.closed && until>Date.now() && rig && caller(d,request,ally.id);
+        const aim=openCall(request,Date.now()) && rig && caller(d,request,ally.id);
         host.visit(ally.id,bookmark.token,aim?p=>calledRig(p,{world,rig,day,until},live.now()):undefined);
       }));
       if (mine && own && caller(d,c,playerId) && calledRig(a,c,live.now(),'caller')) {
         const path='/live/'+playerId+'/'+c.rig;
         tools.append(button(path,'Back to rig',()=>{
           const next=current();
-          if (next && currentReading(next) && fresh(d,c) && caller(d,c,playerId) && calledRig(next,c,live.now(),'caller')) host.go(path);
+          if (next && currentReading(next) && fresh(d,c) && caller(d,c,playerId) && calledRig(next,c,live.now(),'caller')) host.follow(c.rig!,c.id);
           else toast('That shift changed. Check the colony again.','warn');
         }));
       }
@@ -393,28 +456,32 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
         if (supply) {supply=undefined;paint();}
         else void inspect(d,c,recipient);
       },!!supply));
-      if (c.need==='Power needed' && !(mine && power)) tools.append(button('compare','My power',()=>{comparing=!comparing;paint();},comparing));
+      if (active && c.need==='Power needed' && !mine && !credited) tools.append(button('compare','My power',()=>{comparing=!comparing;paint();},comparing));
       if (pinned) tools.append(button('chart','On chart',()=>host.chart(c.id)));
       if (tools.childElementCount) box.append(tools);
       if (power && supply) box.append(supply.render());
-      if (comparing && c.need==='Power needed') box.append(note(crewBalance(currentReading(a)?a:undefined)));
-      if (feedback) box.append(h('div',{class:'hc-status',role:'status'},feedback));
+      if (comparing && active && !credited && c.need==='Power needed') box.append(note(crewBalance(currentReading(a)?a:undefined)));
+      if (feedback && (feedback!==sent || !c.replies.length && !c.closed)) box.append(h('div',{class:'hc-status',role:'status'},feedback));
       if (active) {
+        if (power && !credited && !supply && count) box.classList.add('hc-offer');
         const replies=row();
         const blocked=!allowed(d)?'Read only · Ask an officer for posting rights.':
           !wallet.unlocked?'Unlock your commander to reply.':!ready()?'Waiting for a fresh report.':'';
         if (blocked) box.append(note(blocked));
         else {
-          box.append(note(mine?'Close this call when you’re done.':'Reply to your guild. You keep command of your fleet.'));
+          if (power && !supply && !credited) box.append(note(count?'Check the station to see which feeds are connected.':
+            mine?'Your crew can offer help here.':'Check your feeds before offering power.'));
+          if (power && credited) box.append(note(mine?'You can close the call.':sender(d,c.sender)+' can close the call.'));
           for (const action of choices(c,d.me,now)) {
+            if (power && credited && action==='I can help') continue;
             const label=action.startsWith('Thanks')?'Thank & close':action==='Call closed'?'Close call':action;
             replies.append(button(c.id+'-'+action,label,()=>{
               if (!focus || !matches(d,focus)) return;
               const labels={sender:mine?displayName(a.name,'Guild member'):sender(d,c.sender),world:sharedWorld(c.world,a),
                 rig:c.rig && machineName(c.rig,a,'Production rig')};
               void send(d,answer(c,d.roomId,action,labels),(_,lobby)=>{
-                const t=Date.now(), next=calls(lobby.room.timeline,guildId,t).find(x=>x.id===c.id);
-                return !!next && identity(next)===identity(c) && JSON.stringify(next.replies)===JSON.stringify(c.replies) &&
+                const t=Date.now(), next=calls(lobby.room,guildId,t).find(x=>x.id===c.id);
+                return !!next && identity(next)===identity(c) && repliesTo(next)===repliesTo(c) &&
                   choices(next,d.me,t).includes(action);
               },c);
             }));
@@ -436,19 +503,13 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
         const module=await import('./helionAdmissions');
         if (!open()) return;
         admissions??=module.admissions(p,{root,open,paint,ready:()=>!!ready(),visit:host.visit,go:host.go,
-          *powerCalls(station){
-            const d=channel(crew),now=Date.now(),session=comms.session;
-            if (!d) return;
-            for (const call of calls(d.room.timeline,guildId,now)) {
-              if (call.need!=='Power needed' || !call.rig || call.closed || call.until<=now) continue;
-              const owner=ownerOf(call,guildId);
-              if (!owner || owner.substationId!==station || !caller(d,call,owner.id)) continue;
-              yield {call,owner:owner.id,guild:guildId,playerId,address,account,home:p.substationId,current:()=>{
-                const next=fresh(d,call),pilot=ownerOf(call,guildId);
-                return !!next && !next.closed && next.openedAt===call.openedAt && session===comms.session &&
-                  channel(crew)?.room===d.room && caller(d,call,owner.id) && pilot?.id===owner.id && pilot.substationId===station;
-              }};
-            }
+          powerCalls:station=>powerCalls(p,station),
+          followPower(request){
+            const d=channel(crew);
+            if (!open() || !ready() || !d || !request.current()) return;
+            tab='Coverage';filter=undefined;mineOnly=openOnly=false;
+            select(d,request.call);
+            void inspect(d,request.call,request.owner);
           }},token);
       } catch { failed=true;paint();return; }
     }
@@ -460,6 +521,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   }
   function paint() {
     if (closed || busy || document.hidden) return;
+    stopSightings?.(); stopSightings=undefined;
     const a=current(), body=h('div');
     if (supply && (!a || a.substationId!==inspectedStation)) supply=reading=undefined;
     if (!a || !validId(guildId,'0-')) {
@@ -467,10 +529,11 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
         link(a?'Browse guilds':'Guild Hall',a?'/guild/all':'/guild'));
       return;
     }
-    body.append(tag(guild(guildId)+' · '+store.members(guildId)+(store.members(guildId)===1?' member':' members')));
+    const members=store.members(guildId);
+    body.append(tag(guild(guildId)+' · '+members+(members===1?' member':' members')));
     if (!focus && !lost) body.append(row(...tabs.map(name=>button(name,name,()=>{
         tab=name; limit=5; aside.scrollTop=0;focus=undefined;lost=false;reading=undefined;
-        openOnly=false;filter=undefined;
+        mineOnly=openOnly=false;filter=undefined;
         if (tab==='Members') void refreshDesk();
         paint();
       },tab===name))));
@@ -480,14 +543,14 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
     }
     else {
       const d=channel(crew),now=Date.now();
-      const all=d?calls(d.room.timeline,guildId,now):[];
+      const all=d?calls(d.room,guildId,now):[];
       if (wanted) {
         if (wanted.startsWith('crew-return:')) {
           const trip=bookmark;
           if (trip?.token===wanted) {
             bookmark=undefined;
             if (d && matches(d,trip.focus)) {
-              focus=trip.focus;tab=trip.tab;filter=trip.filter;openOnly=trip.openOnly;
+              focus=trip.focus;tab=trip.tab;filter=trip.filter;openOnly=trip.openOnly;mineOnly=trip.mineOnly;
             }
           }
         } else {
@@ -506,7 +569,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
         if (!selected || !d) body.append(note('The original call is unavailable in this lobby.'),previous);
         else {
           const pinned=coverage(all,now).slice(0,4).some(list=>list[0]===selected);
-          const queue=coverage(all,now,tab==='Coverage'?filter:undefined,true).flat();
+          const queue=coverage(mineOnly?all.filter(c=>involved(c,d.me)):all,now,tab==='Coverage'?filter:undefined,true).flat();
           const next=queue[queue.indexOf(selected)+1] || queue[0];
           body.append(row(previous,...(next && next!==selected?[button('next','Next unfilled',()=>select(d,next))]:[])),
             thread(a,d,selected,now,true,pinned));
@@ -526,12 +589,31 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       }
       if (tab==='Coverage' && !focus && !lost && !filter && !openOnly) {
         const net=voyageNetwork(a,[],signals());
+        const shown=new Set<string|undefined>();
         body.append(tag('Fleet sightings & dispatches'));
         if (!net.crew.length) body.append(note('No recent leads. Check Guild Watch for earlier reports.'));
         for (const s of net.crew) {
-          const path=s.planetId && s.playerId && store.players.get(s.playerId)?.planetId===s.planetId?'/live/'+s.playerId:s.path;
+          if (s.fleetId && s.planetId) shown.add(s.fleetId).add(s.planetId)
+            .add(store.fleets.get(s.fleetId)?.owner).add(store.homeOf.get(s.planetId));
+          // Inspect the orbit where the visitor was seen. Only a formation
+          // at home should switch the bridge to watching another pilot.
+          const path=s.id.startsWith('station:')?'/live/'+s.playerId+'/fleet':s.path;
           body.append(card(reportText(s.name+' · '+s.title,a),note(reportText(s.source+' · '+s.line,a)),link(reportText(s.label,a),path)));
         }
+        const mate=(id:string)=>store.players.get(id)?.guildId===guildId;
+        stopSightings=store.onChange(({kind,id})=>{
+          if (!shown.has(id)) {
+            if (kind==='planet') return;
+            if (kind==='fleet') {
+              const f=store.fleets.get(id);
+              if (!f || !mate(f.owner) && !(f.status==='away' && mate(store.homeOf.get(f.locationId) || ''))) return;
+            } else if (store.members(guildId)===members && !shown.has(store.players.get(id)?.planetId)) return;
+          }
+          // One transaction can move a fleet and change its guild. Read
+          // the final positions together, before the next frame.
+          stopSightings?.();
+          queueMicrotask(paint);
+        });
       }
       if (!focus) body.append(row(link('Guild Watch','/watch'),link('War Table','/war'),...(d?[link('Lobby','/comms')]:[])));
     }
@@ -542,8 +624,8 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   const queue=()=>{if (!closed && !timer) timer=window.setTimeout(()=>{timer=0;paint();},180);};
   const off=[wallet.onChange(queue),empire.onChange(queue),store.onCore(queue),live.onState(queue),
     comms.onChange(queue),comms.onState(queue),txq.onChange(queue),
-    live.onTx(tx=>{admissions?.changed(tx);supply?.changed(tx);}),
-    live.onReconnect(()=>{admissions?.changed();supply?.changed();}),
+    live.onTx(tx=>{admissions?.changed(tx);supply?.changed(tx);changed(tx);}),
+    live.onReconnect(()=>{admissions?.changed();supply?.changed();changed();}),
     txq.onSettled(j=>{void admissions?.settled(j);})];
   const tick=setInterval(queue,15000);
   document.addEventListener('visibilitychange',queue);
@@ -555,7 +637,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
     tab='Members';void refreshDesk(wanted);wanted=undefined;
   }
   paint();
-  return ()=>{closed=true;clearTimeout(timer);clearInterval(tick);off.forEach(stop=>stop());
+  return ()=>{closed=true;stopSightings?.();clearTimeout(timer);clearTimeout(recheck);clearInterval(tick);off.forEach(stop=>stop());
     document.removeEventListener('visibilitychange',queue);
     document.removeEventListener('visibilitychange',moved);
     document.removeEventListener('keydown',innerBack,true);

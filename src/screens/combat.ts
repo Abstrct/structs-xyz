@@ -26,7 +26,6 @@ import { icon } from '../ui/icons';
 import { mountCommsDock } from '../ui/comms/dock';
 import { callPath, explainVolley, firstImpact, pivotal, sightline, type Impact } from '../game/combatCall';
 import '../styles/dc-watch.css';
-import '../styles/combat-call.css';
 
 const PAGE = 20;
 

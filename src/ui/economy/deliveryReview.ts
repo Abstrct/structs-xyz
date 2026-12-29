@@ -186,22 +186,22 @@ export async function deliveryReady(r:DeliveryReview, msgs:Msg[]) {
     checkYards(r,dest,0n,c)]);
   return true;
 }
-/** Use the same station, idle-feed and signer checks as the market. Scope
- * this order to one recipient and the exact lobby reading under review. */
-export async function reviewCall(me:Pilot,home:string,feed:AllocRow,dest:SubRow,open:()=>Promise<boolean>) {
+/** Bind a single station contribution to its recipient and reading.
+ * A managed pilot can supply the feed under a distinct active commander. */
+export async function reviewCall(me:Pilot,home:string,feed:AllocRow,dest:SubRow,open:()=>Promise<boolean>,operator=me.address) {
   checkPending(me);
   if (feed.controller!==me.playerId || feed.destinationId || routeHeld(me,feed)) throw Error('Feed unavailable');
   const msgs=[{typeUrl:connect,value:{allocationId:feed.id,destinationId:dest.id}}];
   const call=crypto.randomUUID();
-  const r:DeliveryReview={kind:'delivery',player:me.playerId,address:me.address,home,call,
+  const r:DeliveryReview & {operator:string}={kind:'delivery',player:me.playerId,address:me.address,home,call,operator,
     msgs:messages(msgs,me.address),target:station(dest),terms:routeTerms(feed)};
-  calls.set(call,async order=>order.player===r.player && order.address===r.address &&
+  calls.set(call,async order=>'operator' in order && order.operator===operator && order.player===r.player && order.address===r.address &&
     order.msgs===r.msgs && order.terms===r.terms && order.target.terms===r.target.terms && open());
   try {
     if (!await deliveryReady(r,msgs)) throw Error('Call changed');
     checkPending(me);
     if (typeof window!=='undefined') window.setTimeout(()=>calls.delete(call),45_000);
-    return {msgs,review:{...r,operator:me.address}};
+    return {msgs,review:{...r}};
   } catch (e) {
     calls.delete(call);
     hold(me,feed.id);

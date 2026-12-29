@@ -1,3 +1,5 @@
+@import "./economy.css";
+
 /* The Dreamcast pass over Trade and Team: the Economy console (power, fuel, market, banks, send),
  * the Guild Hall, Chat's sign-in and Intel. Loaded after dc.css, so equal-specificity rules here
  * win. The kit's rules: a picture and a number first, a label of a word or two, every explanation

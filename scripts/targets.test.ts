@@ -4,7 +4,11 @@ import { checkFleet, coverage, defence, fleetWeapons, raidAssessment, raidBlock,
 import { type PlayerState, type OwnedStruct } from '../src/game/empire';
 import { type RawFleet, type RawPlayer, type StructFull } from '../src/chain/lcd';
 import { store } from '../src/chain/store';
-import { galaxy } from '../src/chain/galaxy';
+import { galaxy, Snapshot } from '../src/chain/galaxy';
+import { live } from '../src/chain/live';
+import { GuildApi } from '../src/guild/api';
+import { session } from '../src/guild/session';
+import { setImmediate as turn } from 'node:timers/promises';
 import { wallet } from '../src/wallet/wallet';
 import { AMBITS, ambitsOf, STRUCT_TYPES, typeOf } from '../src/data/catalogue';
 import { canHit } from '../src/game/practice';
@@ -46,7 +50,8 @@ for (const type of STRUCT_TYPES.filter(t => t.category === 'fleet')) {
 }
 
 store.loadCore = async () => {};
-Object.defineProperty(galaxy, 'enabled', { value: false });
+let wants=0;
+galaxy.want=()=>{wants++;return null;};
 await store.hydrate({ players, fleets, guilds: [] });
 Object.defineProperty(wallet, 'accounts', { value: [{ playerId: mine.owner }] });
 let complete = false, visitor = '', powered = true, fleetOnline = true;
@@ -92,6 +97,85 @@ assert.equal(rankTargets(list, 'opening')[0].playerId, '1-3');
 assert.equal(rankTargets(list, 'ore')[0].playerId, '1-5');
 assert.equal(rankTargets(list, 'shield')[0].playerId, '1-2');
 assert.equal(rankTargets(list, 'opening').at(-1)?.playerId, '1-5', 'queue behind a visiting fleet');
+
+// Two closed charts and the one left open share a slow roster load.
+// Only the open Scout may ask for the shortlist. A cold chart doesn't
+// need a background download of every ship, building and grid.
+{
+  assert.ok(wants,'The full planner still requests a galaxy snapshot');
+  wants=0;
+  const read=globalThis.fetch, load=store.loadCore, api=session.api;
+  const requests:string[]=[];
+  globalThis.fetch=(input,init)=>{
+    requests.push(atob(new URL(String(input)).searchParams.get('pagination.key') || ''));
+    return read(input,init);
+  };
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  store.loadCore=()=>gate;
+  const cancelled={name:'AbortError'};
+  const visits=[new AbortController(),new AbortController(),new AbortController()];
+  const [first,second,active]=visits.map(c=>targets(c.signal));
+  visits[0].abort();visits[1].abort();
+  await Promise.all([assert.rejects(first,cancelled),assert.rejects(second,cancelled)]);
+  release();
+  assert.deepEqual(await active,list);
+  assert.deepEqual(requests.sort(),['0-1-','0-1-3','0-2-','11-1-']);
+  store.loadCore=load;
+
+  // A current snapshot can answer immediately. A dropped feed makes
+  // that same snapshot unusable, even if the saved rows are still here.
+  const state=live.state;
+  live.state='live';
+  galaxy.snap=new Snapshot();
+  galaxy.takenAt=Date.now();
+  galaxy.snap.putAttribute('grid','0-1-2',41);
+  galaxy.snap.putAttribute('planet','0-2-2',19);
+  const warm=await targets(new AbortController().signal);
+  assert.deepEqual(warm.map(t=>[t.playerId,t.ore,t.shield]),[['1-2',41,19]]);
+  assert.equal(requests.length,4);
+  live.state='down';
+  assert.deepEqual(await targets(new AbortController().signal),list);
+  assert.equal(requests.length,8);
+  assert.equal(wants,0,'Scout should never start or extend a galaxy walk');
+  live.state=state;
+  galaxy.snap=null;galaxy.takenAt=0;
+
+  // Interrupt both transports with a page in flight. Even a late first
+  // page must neither start a second nor trigger a fallback request.
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const lcdSignals:AbortSignal[]=[];
+  globalThis.fetch=async(input,init)=>{
+    lcdSignals.push(init!.signal!);await held;
+    return read(input,init);
+  };
+  const lcdRead=new AbortController(), delayed=targets(lcdRead.signal);
+  await turn();
+  lcdRead.abort();release();
+  await assert.rejects(delayed,cancelled);
+  assert.equal(lcdSignals.length,3);
+  assert.ok(lcdSignals.every(s=>s.aborted));
+
+  const guild=new GuildApi('0-1'),guildRead=new AbortController();
+  const waiting=new Promise<void>(resolve=>{release=resolve;});
+  const pages:string[]=[];
+  guild.call=async(path,init)=>{
+    pages.push(path);
+    assert.equal(init?.signal,guildRead.signal);
+    await waiting;
+    throw Error('Interrupted');
+  };
+  session.api=()=>guild;
+  const joined=targets(guildRead.signal);
+  await turn();
+  guildRead.abort();release();
+  await assert.rejects(joined,cancelled);
+  assert.equal(pages.length,3);
+  assert.ok(pages.every(path=>path.includes('/page/1?')));
+  assert.equal(lcdSignals.length,3,'Closing a guild chart should not start the LCD fallback');
+  session.api=api;
+  globalThis.fetch=read;
+}
 
 const t = await scout('2-2');
 assert.equal(t.worldName, 'Rill', 'the scout carries the actual world name');

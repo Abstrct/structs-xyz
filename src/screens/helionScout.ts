@@ -6,15 +6,18 @@ import type { PlayerState } from '../game/empire';
 import { chartName, displayName, worldName } from '../game/helionNames';
 import { rankTargets, targets, type Sort, type Target } from '../game/targets';
 import { glyph, option, isWorld } from './helionOrders';
+import { matches, pilotSearch, results } from './helionSearch';
 
 export function showScout(p:PlayerState,aside:HTMLElement,shortlist:Target[],onRefresh:(list:Target[])=>void,choose:(id:string)=>void) {
   const input=h('input',{type:'search',class:'input',placeholder:'Pilot or world','aria-label':'Find raid destination',autocomplete:'off'});
-  const results=h('div',{class:'ho-list'});
+  const list=h('div',{class:'ho-list'});
   let sorting:Sort='opening';
-  const sort=option('sort','Sort',sorting,[['opening','Openings'],['ore','Most ore'],['shield','Lowest shield']],v=>{sorting=v as Sort; paint();});
+  const sort=option('sort','Sort',sorting,[['opening','Openings'],['ore','Most ore'],['shield','Lowest shield']],v=>{
+    sorting=v as Sort; ranked=undefined;void search.show();
+  });
   let status=shortlist.length?'':'Looking for ore…';
-  const paint=()=>{
-    const q=input.value.trim().toLowerCase();
+  let ranked:Target[]|undefined;
+  const search=pilotSearch(input,function*(q){
     const seen=new Set<string>(),buttons:HTMLElement[]=[];
     const add=(id:string,title:string,text:string)=>{
       if (!isWorld(id) || id===p.planetId || seen.has(id) || buttons.length>=24) return;
@@ -24,23 +27,27 @@ export function showScout(p:PlayerState,aside:HTMLElement,shortlist:Target[],onR
           h('small',null,text)),glyph('target')));
     };
     if (isWorld(q)) add(q,'Scan world','Read the current owner and fleet');
-    const matches=(id:string,name:string,planet:string)=>[name,id,planet,chartName(planet)].some(v=>v?.toLowerCase().includes(q));
-    for (const t of rankTargets(shortlist.filter(t=>!q || matches(t.playerId,t.name,t.planetId)),sorting)) {
+    ranked??=rankTargets(shortlist,sorting);
+    for (const t of ranked) {
       if (buttons.length>=24) break;
-      add(t.planetId,t.name,t.ore+' ore · Shield '+t.shield+' · '+(t.queued?'Occupied':t.defence));
+      yield;
+      const pilot=store.players.get(t.playerId);
+      if (pilot?.planetId===t.planetId && (!q || matches(q,t.playerId,pilot.name,t.planetId)))
+        add(t.planetId,pilot.name,t.ore+' ore · Shield '+t.shield+' · '+(t.queued?'Occupied':t.defence));
     }
     if (q) for (const pilot of store.players.values()) {
       if (buttons.length>=24) break;
-      if (matches(pilot.id,pilot.name,pilot.planetId)) add(pilot.planetId,pilot.name,'Scout this world');
+      yield;
+      if (matches(q,pilot.id,pilot.name,pilot.planetId)) add(pilot.planetId,pilot.name,'Scout this world');
     }
-    results.replaceChildren(...(buttons.length?buttons:[h('p',null,status || 'No match. Try another pilot or world.')]));
-  };
-  input.addEventListener('input',paint);
-  input.addEventListener('keydown',e=>{if (e.key==='Enter' && isWorld(input.value.trim()) && input.value.trim()!==p.planetId) choose(input.value.trim());});
-  aside.append(h('p',null,'Scouts estimate the haul. Select a world to check its guards and who’s ahead of you.'),
-    input,sort,results);
-  paint();
-  void targets().then(list=>{if (aside.isConnected) {shortlist=list;onRefresh(list);status='';paint();}},()=>{
-    if (aside.isConnected) {status='No scout reports yet. Search for a pilot or world.';paint();}
+    results(input,list,buttons,status || 'No match. Try another pilot or world.');
   });
+  input.addEventListener('keydown',e=>{if (e.key==='Enter' && isWorld(input.value.trim()) && input.value.trim()!==p.planetId) choose(input.value.trim());});
+  aside.append(h('p',null,'Hauls are estimates. Scout a world to check guards and visitors.'),
+    input,sort,list);
+  const read=new AbortController();
+  void targets(read.signal).then(list=>{if (aside.isConnected) {shortlist=list;ranked=undefined;onRefresh(list);status='';void search.show();}},()=>{
+    if (aside.isConnected) {status='No scout reports yet. Search for a pilot or world.';void search.show();}
+  });
+  return ()=>{read.abort();search.close();};
 }

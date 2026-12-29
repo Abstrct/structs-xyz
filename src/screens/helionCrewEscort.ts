@@ -6,20 +6,20 @@ import { AMBIT_NAME, typeOf, type StructType } from '../data/catalogue';
 import { formatDraw } from '../game/actions';
 import { empire } from '../game/empire';
 import { escortTypes, localWard, readEscort } from '../game/helionCrewEscort';
+import { openCall } from '../game/helionCrew';
 import type { View } from './helionCrewScout';
+import { buttons, note, row, tag } from './helionTools';
 
-const button=(key:string|number,label:string,onclick:()=>void,pressed?:boolean)=>
-  h('button',{class:'hl-tool','data-k':'crew-escort-'+key,onclick,'aria-pressed':pressed?.toString()},label);
-const row=(...items:HTMLElement[])=>h('div',{class:'hc-actions'},items);
+const button=buttons('crew-escort-');
 
 export function escortDesk() {
   let reading:Awaited<ReturnType<typeof readEscort>>, picked:StructType|undefined;
   let pending=false, problem='', at=0;
   return ({call,owner,guild,me,author,share,active,paint,send,cover}:View)=>{
-    const box=h('div',{class:'hc-rig hc-escort',role:'status'},h('span',{class:'hl-tag'},'Escort design'));
-    const line=(s:string)=>box.append(h('p',null,s));
+    const box=h('div',{class:'hc-rig hc-escort',role:'status'},tag('Escort design'));
+    const line=(s:string)=>box.append(note(s));
     const idea=call.idea;
-    const open=!call.closed && call.until>Date.now();
+    const open=openCall(call,Date.now());
     if (idea) {
       const name=typeOf(idea.typeId).defaultCosmeticName;
       line((idea.sender===me?'You suggested ':author+' suggests ')+name+' on '+AMBIT_NAME[idea.layer]+'.');

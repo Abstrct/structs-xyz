@@ -225,11 +225,15 @@ async function powerHelp(world,a,b,relay,rig) {
   await a.committed('MsgStructActivate');
   await a.committed('MsgStructOreMinerComplete');
   assert.equal(await a.read("a.txq.jobs.filter(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgStructActivate') && m.value.structId==="+JSON.stringify(rig)+")).length"),1);
+  // The rig can report credit independently while Vela's station check
+  // is still in progress. Require both readings together on this call.
   await b.press('supply-refresh');
-  await b.until("$('.hc-rig')?.innerText.includes('Step credited today')",15000);
+  await b.until("$('.hc-rig')?.innerText.includes('Step credited today') && $('.hc-power')?.innerText.includes('feed is connected here')",15000);
   assert.equal((await query('production/struct/'+rig)).production.progress,1);
   assert.equal(await b.read('a.txq.jobs.length'),jobs+1);
-  assert.ok((await text(b)).includes('feed is connected here'));
+  assert.equal((await feed()).destinationId,destination);
+  assert.match(await text(b),/Lasersword · 1\/3 · Step credited today.*1 kW feed is connected here/is);
+  assert.doesNotMatch(await text(b,'.hc-power'),/Power ready|Without this feed|Review 1 kW/);
   await capture(b,'powered-credit');
   await a.press('rig-call');
   await a.until("$('.hc-rig')?.innerText.includes('Step credited today')");

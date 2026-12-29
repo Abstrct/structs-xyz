@@ -37,7 +37,7 @@ type SaleHull = Pick<OwnedStruct, 'id' | 'typeId' | 'locationId' | 'ambit' | 'sl
 export interface DepotReview {
   kind: 'sale'; player: string; address: string; depot: string; denom: string;
   at: number; height: string; total: string; power: string; order: Sale; hull: SaleHull;
-  post?:ReturnType<typeof formation>;
+  post?:ReturnType<typeof formation>; callsign?:string;
 }
 const UINT64_MAX = 18446744073709551615n;
 const must = (ok: boolean, problem: string) => { if (!ok) throw new Error(problem); };

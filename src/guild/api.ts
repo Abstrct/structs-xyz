@@ -163,17 +163,18 @@ export class GuildApi {
   }
 
   /** One page (1-based) of a `/page/{n}` route. */
-  page<T>(path: string, page = 1, q?: ListQuery): Promise<Envelope<T[]>> {
-    return this.call<T[]>(`${path.replace(/\/+$/, '')}/page/${page}${qs(q)}`);
+  page<T>(path: string, page = 1, q?: ListQuery, signal?: AbortSignal): Promise<Envelope<T[]>> {
+    return this.call<T[]>(`${path.replace(/\/+$/, '')}/page/${page}${qs(q)}`, { signal });
   }
 
   /** Walk a paged route until a short page (or maxRows). Short means shorter than the FIRST page:
    * the server clamps `limit` to its own maximum, so a full page can be smaller than asked for. */
-  async *pages<T>(path: string, q: ListQuery = {}, maxRows = 10_000): AsyncGenerator<T[]> {
+  async *pages<T>(path: string, q: ListQuery = {}, maxRows = 10_000, signal?: AbortSignal): AsyncGenerator<T[]> {
     const limit = q.limit ?? 100;
     let seen = 0, full = 0;
     for (let p = 1; p < 1000 && seen < maxRows; p++) {
-      const rows = (await this.page<T>(path, p, { ...q, limit })).data || [];
+      signal?.throwIfAborted();
+      const rows = (await this.page<T>(path, p, { ...q, limit }, signal)).data || [];
       if (p === 1) full = rows.length;
       seen += rows.length;
       yield rows;
@@ -181,9 +182,9 @@ export class GuildApi {
     }
   }
 
-  async all<T>(path: string, q: ListQuery = {}, maxRows = 10_000): Promise<T[]> {
+  async all<T>(path: string, q: ListQuery = {}, maxRows = 10_000, signal?: AbortSignal): Promise<T[]> {
     const out: T[] = [];
-    for await (const rows of this.pages<T>(path, q, maxRows)) out.push(...rows);
+    for await (const rows of this.pages<T>(path, q, maxRows, signal)) out.push(...rows);
     return out.slice(0, maxRows);
   }
 

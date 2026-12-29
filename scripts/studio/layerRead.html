@@ -56,7 +56,8 @@ const key=t=>{
   name.textContent='Spearpoint in '+t.name+' · '+t.guard+' in '+t.guardLayer+(t.block?' can intercept. ':' cannot intercept. ');
   const threat=t.sam && t.sub?'Both weapons reach Spearpoint.':t.sam?'Only Longshot reaches Spearpoint.':
     t.sub?'Only Leviathan reaches Spearpoint.':'Neither weapon reaches Spearpoint.';
-  caption.append(name,threat);
+  const reply=t.replies.length?'Possible return fire against shots from '+t.replies.join(', ')+'.':'No return fire from this escort.';
+  caption.append(name,threat+' '+reply);
   return caption;
 };
 const mix=get('mix');

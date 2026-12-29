@@ -8,6 +8,47 @@ This is a review of the current client. The middle column below describes existi
 
 [Explore the decision map](index.html#map/call) · [Review home and industry](HOME.md)
 
+## Follow one call in Helion
+
+Five lights are on at Greybox. The last shift needs another 200 W. A raider is holding orbit. Nova calls for power and goes back to the refinery. The button on the rig now says **Vela offered**. Nova has a reason to check the station. The sixth light stays dark.
+
+In [Guild command](../../src/screens/helionCrew.ts), choose **Coverage → My watch** to find the open calls you made or volunteered for in the loaded lobby. A visit to another pilot’s world keeps that filter. **Back to call** on your own rig still works if another call takes its place on the [four-world chart](../../src/game/helionDispatch.ts).
+
+| What changed | Nova at home | Vela on watch |
+| --- | --- | --- |
+| Vela sent **I can help** | Check incoming power or defend the rig. | Inspect the station and decide whether to connect a feed. |
+| Vela connected 1 kW at Sundown | Two pilots now get 1.05 kW each. Even with 250 W to spare after startup, the raid holds the step. | Check where the feed is connected. A third connection would drop each share to 700 W and leave Greybox 100 W short. |
+| Vela chose **Standing down** | The call needs a volunteer again. The feed still reaches Sundown. | The offer ends. Changing the connection takes a separate order. |
+| Orbit clears | Check the latest share before starting Greybox. | Watch the rig. Only Nova can start it from this call. |
+| The shift starts | Look for credit before closing the call. | A job can start while its power is still unverified. Check supply to see the margin. |
+| Both readings show credit | Thank the crew or leave the call open. | Look for the check mark on the original rig report. Only the caller can close the request. |
+
+The [lobby](../../src/game/helionCrew.ts) supplies the offer. A recorded departure ends it even if the member returns. A [connection receipt](../../src/ui/economy/crewReceipt.ts) and the current feed establish delivery. The pilot who connected it may have helped several worlds. A [shift report](../../src/game/helionCrewReport.ts) must match the pilot, world, rig and day. A change to a rig you just checked can refresh the report while the call is open. An older reading cannot confirm the change. A zero tally after credit can also follow a lost rig, so the report makes no claim about a payout.
+
+**Try the handoff.** Run `npm run test:helion-relay -- --power --escort` for [two pilots on a local relay](../../scripts/studio/helionRelay.mjs) with simulated production and power. Run `node scripts/studio/helionOperators.mjs` for the [officer’s view](../../scripts/studio/helionOperators.mjs) at 320 and 1360 pixels. For a human playtest, pause when Vela stands down. Ask each person who is still helping, where the power is going and what has to happen before the shift counts.
+
+## When a recruit arrives during a shortage
+
+At Harbor, Nimbus asks to join. Four pilots sharing the station would each get 225 W instead of 300 W. Nimbus would have 30 W free. Vela’s Greybox would go from 24 W spare at startup to 51 W short. An officer can weigh both outcomes alongside any [depot at risk](../../src/ui/economy/depotRisk.ts).
+
+The [admission review](../../src/game/helionAdmission.ts) checks up to three distinct rig calls at the station, favouring a pilot who would fall short. A silent lobby tells the officer nothing about other rigs. The decision remains available without chat. If a rig was shown, signing checks that same call and power reading again. The lobby context stays in this session.
+
+After [Members](../../src/screens/helionAdmissions.ts) confirms Nimbus’s posting, **Check Vela’s Greybox** opens the original request and reads Harbor again. A little more load has pushed Vela’s shortage to 52 W. Routing the officer’s idle 400 W feed would give Vela 38 W spare. A fifth pilot would put Vela 25 W short again. The officer can review that choice and walk away. Admitting Nimbus sends neither a feed nor an offer.
+
+## Which helper is still working?
+
+Pause Lumen when Lasersword has finished two steps and started the third. Open **Replicants → Work**. Lumen can finish this shift while new decisions stay paused. If the station loses supply, **Attention** also lists Lumen. The missing watts are what the running rig needs to finish. Its 500 W draw is already in the load.
+
+In [Lumen’s report](../../src/screens/helionHelpers.ts), **Compare helpers** shows how restoring that share would affect Juno. **Check Juno** opens the other report and leaves control with the commander. If another connection arrives, the old comparison expires even when each pilot still gets the same share. Check again before committing power.
+
+In Lumen’s report, **Choose a supply pilot** lists your commander and other helpers with fresh readings in the same guild. Choose Juno. This checks Juno’s idle feeds and leaves the commander in charge. At Harbor, a 500 W feed raises all three shares from 100 W to 250 W. Lumen can cover the shift exactly. One more connection would cut each share to 187.5 W, leaving Lumen 62.5 W short.
+
+**Review 500 W** shows who signs and which pilot benefits. Connecting a feed uses it until disconnection. It buys nothing and leaves pauses in place. An unpaused helper with shared orders on can start a rig automatically. The [contribution review](../../src/ui/economy/crewPower.ts) checks the same pilot, shift, station, supply and permissions again before signing. Changing the pilot’s job or pause, switching shared orders or leaving the report cancels an unsigned review.
+
+After supply returns, look for **Mining · Step credited today**. A zero tally alone cannot prove a payout. For a ship, look for **Gambit · Built · Online**. Completing a fighter brings it online in the same order, even when the pilot is paused. The [work report](../../src/game/replicantWait.ts) pairs that receipt with the ship’s current state. The next order is a preview while the pilot remains paused. **Resume** can restart other standing orders too.
+
+Run `npm run test:helion-helpers` for [the fourteen-pilot exercise](../../scripts/studio/helionHelpers.mjs). The [private builder exercise](../../scripts/devnet/helperTeam.mjs) checks Gambit against both the pilot’s orders and the ship itself. With `npm run test:devnet:team-power`, the Raider supplies the Producer while both are paused. Only the Raider signs the connection. The station shares rise, Lasersword stays idle and the Producer earns no mining credit.
+
 ## What the team actually knows
 
 | Evidence | What I can tell | What I still need |

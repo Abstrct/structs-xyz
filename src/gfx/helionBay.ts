@@ -434,6 +434,9 @@ export function creditRack(root:THREE.Group,mine:boolean) {
         stroke(0,.043,.149,0,0x36ebff);
       } else if (mode==='running') {
         for (const dx of [-.04,.037]) for (const i of [-1,1]) stroke(dx,i*.021,.079,-i*.8,0xf5ffff);
+      } else if (mode==='ready') {
+        // A hollow diamond waits for the pilot. Keep the socket below empty.
+        for (const i of [-1,1]) for (const j of [-1,1]) stroke(i*.031,j*.031,.092,-i*j*Math.PI/4,0xffdb75);
       } else if (mode==='held') {
         for (const i of [-1,1]) stroke(i*.037,0,.098,Math.PI/2,0xff942d);
       } else if (mode==='credited') {

@@ -37,6 +37,13 @@ function observe() {
       if (b.id!==previous) rows.push({id:b.id,kind:b.kind,from:b.from.id,to:b.to.id,guard:b.guard?.id,
         damage:b.damage,particles:0});
       const row=rows.at(-1);
+      if (b.guard) {
+        const title=scene.dock.querySelector('.hf-info h2')?.textContent;
+        const line=scene.dock.querySelector('.hf-info p')?.textContent || '';
+        if (stage.time<stage.impact && title==='Salvo' && line.includes('→ Vela’s Spearpoint') && !line.includes('HP')) row.aim=true;
+        if (stage.time>=stage.impact && title==='Intercept' &&
+            /Vela’s Skylight took the hit for Spearpoint.*3\s*→\s*1\s*HP/.test(line)) row.covered=true;
+      }
       if (stage.time>=stage.impact) {
         row.landed=true;
         row.sites=stage.coast?.visible?stage.coast.geometry.instanceCount:0;
@@ -150,6 +157,7 @@ async function run(site,w,h,mobile) {
     const shades=new Set();
     let replies=0;
     for (let i=0;i<n;i++) {
+      if (color.getX(i)<.01 && color.getY(i)<.02) continue; // contrast edge
       shades.add(color.getX(i));
       if (color.getX(i)>color.getY(i)*3) replies++;
     }
@@ -296,6 +304,30 @@ async function run(site,w,h,mobile) {
     assert.match(await read('hud'),/Rill.+8 ore.+Shield 75.+Guns 1/);
     assert.match(await read('hud'),/flagship/i);
     await frame('orbit');
+    assert.equal(await read('trial.inspections'),0,'a passive visit never waits for production');
+    await tap('raid-surface');
+    await tap('raid-surface'); // Installations 2/2, behind the defenses.
+    await tap('pin-5-94');
+    const pump="scene.world.pool.get('5-94')?.industry?.root.visible";
+    await wait("trial.inspections===1 && hud.includes('Rig online')");
+    await sleep(200);
+    assert.equal(await read('!!'+pump),false,'an online rig without ore stays still');
+    await tap('pin-5-94');
+    await read('trial.working=trial.delayRig=true');
+    await tap('pin-5-94');
+    await wait('!!trial.finishRig');
+    await tap('raid-orbit');
+    await read('trial.delayRig=false,trial.finishRig(),true');
+    await tap('raid-surface');
+    await tap('raid-surface');
+    await wait("!!$('[data-k=pin-5-94]')");
+    assert.equal(await read('!!'+pump),false,'a late reading cannot animate a different inspection');
+    await tap('pin-5-94');
+    await wait(pump);
+    assert.match(await read('hud'),/Mining · Orbit blocks credit/);
+    await frame('working-rig');
+    await tap('raid-orbit');
+    await wait("!!$('[data-k=pin-5-89]')");
     assert.ok(await read("(()=>{const pin=$('[data-k=pin-5-89]');return pin.scrollWidth<=pin.clientWidth})()"),
       'the layer and flagship designation fit inside the target pin');
     assert.deepEqual(await terrain(),[]);
@@ -331,8 +363,13 @@ async function run(site,w,h,mobile) {
       return [m.fx.uShade.value,m.body.material.emissiveIntensity,m.jets.some(j=>j.visible)];
     })`);
     const lit=[.96,1.55,true],dark=[.32,.04,false];
+    await read("trial.flagPin.focus()");
     await tap('pin-5-89');
     await wait("!!$('[data-k=commit-fire]:enabled')");
+    assert.ok(await read("trial.flagPin===$('[data-k=pin-5-89]') && trial.flagPin.textContent.includes('6 HP') && trial.flagPin.title.includes('6 HP')"),
+      'lock changes role to health without detaching the pin');
+    if (!mobile) assert.ok(await read('document.activeElement===trial.flagPin'),'lock preserves keyboard focus');
+    assert.ok(await read("!!$('[data-k=commit-fire] [aria-label=charge] svg')"),'the fire order names and shows the charge cost');
     assert.equal(await share('180000',1),1,'power still covers both ships, keep aim');
     await holdOrder('commit-fire');
     assert.equal(await share('174999',2),0,'a failed grid breaks aim during the final check');
@@ -406,16 +443,19 @@ async function run(site,w,h,mobile) {
     await tap('pin-5-89');
     // A visitor arrives at home while Skylight has a lock over Rill.
     // Reading the signal must be reversible and never authorize a shot.
-    await read("p.planet.Planet.name='Sundown',f.away(true)");
+    await read("p.planet.Planet.name='Sundown',p.planet.planetAttributes.blockStartRaid=String(p.readHeight),f.away(true)");
     await wait("!!$('[data-k=home-alarm]')");
     assert.match(await read("$('[data-k=home-alarm]').textContent"),/Lasersword.*2\/3/);
     await frame('alarm');
     await staleFire('home-alarm');
-    await wait("!!$('[data-k=raid-home]') && !$('[data-k=commit-fire]')");
+    await wait("!!$('[data-k=raid-home]') && !$('[data-k=commit-fire]') && hud.includes('Earliest breach in')");
     assert.match(await read('hud'),/Rill.*Lyra’s fleet over Sundown.*reset.*2 ore at home.*gives up/);
+    assert.match(await read("$('[data-k=pin-5-89]').textContent"),/Vela/);
+    assert.doesNotMatch(await read("[...document.querySelectorAll('.hl-pin')].map(p=>p.textContent).join()"),/Lyra/);
     await frame('compare');
     await tap('raid-stay');
     await wait("!!$('.hr-strip') && !field.source && !field.targets.length");
+    assert.match(await read("$('[data-k=pin-5-89]').textContent"),/Spearpoint/);
     await read(`(()=>{
       trial.parked=stage;trial.freed=0;
       stage.shields.geometry.addEventListener('dispose',()=>trial.freed++);
@@ -442,7 +482,9 @@ async function run(site,w,h,mobile) {
     assert.ok(await read('stage===trial.parked && !trial.freed && !field.entries.size'),'no previous targets in the warm scene');
     await tap('home-alarm');
     await wait("!!$('[data-k=raid-home]') && hud.includes('Checking defenses')");
-    assert.doesNotMatch(await read('hud'),/8 ore|Earliest breach/);
+    assert.doesNotMatch(await read("$('.hf-info small').textContent"),/8 ore|Earliest breach/);
+    assert.match(await read("$('.hf-info p').textContent"),/2 ore at home\. Earliest breach/,
+      'losing sight of Rill does not erase the independent warning at Sundown');
     await tap('raid-home');
     await wait("field?.inspectedId==='5-14' && !stage");
     await read("f.foes.get('5-88').slot--");
@@ -458,7 +500,7 @@ async function run(site,w,h,mobile) {
     assert.match(await read("$('[data-k=pin-5-96]').title"),/4 HP/);
     await tap('raid-orbit');
     await wait("!!$('[data-k=pin-5-89]')");
-    await read("f.away()");
+    await read("p.planet.planetAttributes.blockStartRaid='0',f.away()");
     await wait("!$('[data-k=home-alarm]')");
     await check();
     await pick('5-4');
@@ -470,7 +512,7 @@ async function run(site,w,h,mobile) {
     assert.deepEqual(await hp(),[6,3,3,6,3,6]);
     await exchange('counter',[
       {kind:'counter',from:'5-88',to:'5-4',damage:1},
-      {kind:'shot',from:'5-4',to:'5-89',guard:'5-88',damage:2},
+      {kind:'shot',from:'5-4',to:'5-89',guard:'5-88',damage:2,aim:true,covered:true},
     ]);
     assert.deepEqual(await hp(),[6,2,1,6,3,6]);
     await wait("$('[data-k=pin-5-88]')?.title.includes('1 HP')");
@@ -489,8 +531,16 @@ async function run(site,w,h,mobile) {
     assert.doesNotMatch(await read("$('[data-k=pin-5-99]').title"),/Cannon fire possible/);
     assert.match(await read('hud'),/Guns 1/,'the cannon is still installed');
     assert.equal((await forecast()).replies,0,'offline cannons do not fire');
+    await read("f.guardSupply='?'");
+    await tap('raid-scan');
+    await wait("!field.request && $('[data-k=pin-5-99]')?.title.includes('Defense power unknown')");
+    assert.equal((await forecast()).replies,0,'a missing power reading cannot draw a cannon arrow');
+    await tap('pin-5-99');
+    assert.match(await read('hud'),/Defense power unknown/);
+    assert.doesNotMatch(await read('hud'),/No counterfire|Cannon fire possible/);
+    await tap('pin-5-99');
     await read("delete f.guardSupply");
-    await share('175000',5);
+    await tap('raid-scan');
     await wait("!field.request && $('[data-k=pin-5-99]')?.title.includes('Cannon fire possible')");
     await tap('pin-5-99');
     await staleFire('arm-secondaryWeapon');
@@ -595,6 +645,15 @@ async function run(site,w,h,mobile) {
       assert.doesNotMatch(await read('hud'),/\b(?:proofs?|blocks?)\b/i);
       assert.ok(!await read("!!$('[data-k=pin-5-89]')"),'the fallen flagship left the roster');
       await frame('hold');
+      await read('p.online=false,f.touch()');
+      await wait("hud.includes('Restore power')");
+      await read('p.gridPending=true,f.touch()');
+      await wait("hud.includes('Checking station power')");
+      await read("p.gridPending=false,p.online=true,trial.shield=p.raid.displayedShield,p.raid.displayedShield='0',f.touch()");
+      await wait("hud.includes('Checking the breach')");
+      assert.doesNotMatch(await read('hud'),/Earliest breach|Holding position/);
+      await read('p.raid.displayedShield=trial.shield,f.touch()');
+      await wait("/Earliest breach|Holding position/.test(hud)");
       await read('f.away(true)');
       await tap('home-alarm');
       await wait("!!$('[data-k=raid-stay]')");

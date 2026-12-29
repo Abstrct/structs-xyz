@@ -42,6 +42,8 @@ for (const typeId of [14,15]) {
   home.locationListStart='';
   step.submissionBlocker='under_raid';
   assert.equal(mode(),'held','the daily report can also arrive first');
+  assert.equal(caption(),work+' 2'+count+' · Clear orbit for credit · 2 sec left');
+  assert.equal(rigCaption({...p,online:false},rig,now,false),'1'+count+' done · Orbit blocked');
   p.retainedSteps=new Set([id]);
   assert.equal(caption(),'Checking shift');
   assert.equal(mode(),'off','a cached report must not animate new work');
@@ -68,6 +70,7 @@ for (const typeId of [14,15]) {
   assert.equal(mode(),'idle');
   assert.equal(observed(),'1'+count+' done · Idle');
   assert.equal(caption(),'1'+count+' done · On hold');
+  assert.equal(rigMarker(step),'1'+count+' done','pin counts completed steps, even during the next one');
   step.solvedToday=true;
   assert.equal(mode(),'credited');
   assert.equal(caption(),'1'+count+' done · Resume in 2 sec');
@@ -83,7 +86,7 @@ for (const typeId of [14,15]) {
   const body=new Mesh(original);
   const start=original.getAttribute('position').array.slice();
   const effect=new HelionIndustry(body,typeId);
-  for (const state of ['idle','running','held','credited','off'] as const) effect.update(state,.8,false);
+  for (const state of ['idle','running','ready','held','credited','off'] as const) effect.update(state,.8,false);
   assert.deepEqual(original.getAttribute('position').array,start);
   effect.dispose();
   assert.equal(body.geometry,original);

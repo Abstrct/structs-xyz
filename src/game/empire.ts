@@ -58,6 +58,10 @@ export interface PlayerState {
   steps: Map<string, ProductionView>;
   /** A prior report was retained for inspection after a failed rig read. */
   retainedSteps?: Set<string>;
+  /** A receipt or reconnect is newer than this player's work report. */
+  workPending?: boolean;
+  /** Occupied slots or construction clocks that failed their last read. */
+  unreadWork?: Set<string>;
   day: ProductionWindow | null;
   readAt: number;
   readHeight: number;
@@ -120,6 +124,7 @@ class Empire {
   players = new Roster();
   /** Players followed read-only (another commander's deck); account is -1 for these. */
   private watched = new Map<string, number>();   // player → how many holders (deck, crew…)
+  private foreground = ''; // pilot visible on the bridge, independent of work lent to this pilot
   private listeners = new Set<Fn>();
   /** One queued follow-up per pilot. Refresh callers wait for that specific read. */
   private dirty = new Map<string, Batch>();
@@ -225,13 +230,15 @@ class Empire {
   }
 
   /** Follow any player read-only. */
-  watch(playerId: string) {
+  watch(playerId: string, foreground = false) {
     if (wallet.byPlayer(playerId)) return;
+    if (foreground) this.foreground=playerId;
     this.watched.set(playerId, (this.watched.get(playerId) || 0) + 1);
     if (!this.reading.get(playerId)) this.queue(playerId);
     this.flush();
   }
-  unwatch(playerId: string) {
+  unwatch(playerId: string, foreground = false) {
+    if (foreground && this.foreground===playerId) this.foreground='';
     const n = this.watched.get(playerId) || 0;
     if (n > 1) { this.watched.set(playerId, n - 1); return; }
     if (!this.watched.delete(playerId) || wallet.byPlayer(playerId)) return;
@@ -277,6 +284,8 @@ class Empire {
   // A transaction or a gap can invalidate the entire draft. Keep the
   // slot until it unwinds. A manual caller waits through at most one retry.
   private invalidate(id: string, receipt?: number) {
+    const previous=this.players.get(id);
+    if (previous) previous.workPending=true;
     const next = this.queue(id), active = this.reading.get(id);
     // Several receipts can describe one committed block. Keep its read
     // running and coalesce the remaining notifications into one follow-up.
@@ -291,7 +300,7 @@ class Empire {
     next.retry = true;
   }
 
-  /** Refill each free slot immediately. Give the active pilot first choice, then FIFO. */
+  /** Refill each free slot immediately. Commander, visible pilot, then FIFO. */
   private flush() {
     if (!this.dirty.size || this.reading.size >= 4) return;
     const start = (id: string) => {
@@ -306,6 +315,7 @@ class Empire {
     };
     const active = this.dirty.size > 1 && wallet.active?.playerId;
     if (active && this.dirty.has(active)) start(active);
+    if (this.reading.size<4 && this.foreground && this.dirty.has(this.foreground)) start(this.foreground);
     for (const id of this.dirty.keys()) {
       if (this.reading.size >= 4) break;
       start(id);
@@ -336,27 +346,35 @@ class Empire {
       if (!this.reading.get(playerId)) return;
       if (planet && (planet.Planet.id !== P.planetId || planet.Planet.owner !== playerId) ||
           fleet && (fleet.id !== P.fleetId || fleet.owner !== playerId)) throw Error('Colony changed');
-      const target = fleet && fleet.status === 'away' && fleet.locationType === 'planet' && fleet.locationId
-        ? await lcd.planet(fleet.locationId, signal).catch(() => null) : null;
-      if (!this.reading.get(playerId)) return;
-      if (target && target.Planet.id !== fleet?.locationId) throw Error('Destination changed');
+      const destination = fleet && fleet.status === 'away' && fleet.locationType === 'planet' && fleet.locationId
+        ? lcd.planet(fleet.locationId, signal).catch(() => null) : undefined;
       const ids = new Map<string, string>();
       for (const site of [planet?.Planet, fleet]) if (site)
         for (const row of [site.space, site.air, site.land, site.water])
           for (const id of row || []) if (id) ids.set(id, site.id);
       if (fleet?.commandStruct) ids.set(fleet.commandStruct, fleet.id);
+      // The roster comes from home and our fleet. Read it while checking
+      // the other world, then validate both before starting any work reads.
+      const [target,roster] = await Promise.all([destination ?? null,
+        structsByIds(ids.keys(), [playerId], minHeight, { fresh: true, signal, concurrentRead:destination })]);
+      if (signal.aborted) return;
+      if (target && target.Planet.id !== fleet?.locationId) throw Error('Destination changed');
       const structs = new Map<string, OwnedStruct>();
-      for (const s of (await structsByIds(ids.keys(), [playerId], minHeight, { fresh: true, signal })).values()) {
+      for (const s of roster.values()) {
         const o = toOwned(s);
         if (!o.locationId || s.Struct.owner !== playerId || ids.get(o.id) !== o.locationId) throw Error('Roster changed');
         if (o.typeId) structs.set(o.id, o);
       }
       if (!this.reading.get(playerId)) return;
       const prev = this.players.get(playerId);
+      const unreadWork = new Set([...ids.keys()].filter(id=>!structs.has(id)));
       const mineNow = [...structs.values()].filter((s) => !s.destroyed);
       const [builds, steps, raid] = await Promise.all([
-        jobs(mineNow.filter((s) => s.materialized && !s.built), (id) => lcd.buildWork(id, signal), prev?.builds),
-        jobs(mineNow.filter((s) => s.built && rigKind(s.type)), (id) => lcd.production(id, signal), undefined),
+        jobs(mineNow.filter((s) => s.materialized && !s.built), (id) => lcd.buildWork(id, signal), (id)=>{
+          unreadWork.add(id);
+          return prev?.builds.get(id);
+        }),
+        jobs(mineNow.filter((s) => s.built && rigKind(s.type)), (id) => lcd.production(id, signal)),
         target && P.fleetId ? lcd.raidWork(P.fleetId, signal).catch(() => null) : Promise.resolve(null),
       ]);
       const scope = this.reading.get(playerId);
@@ -374,6 +392,10 @@ class Empire {
       const day = [...steps.values()].map((x) => x.window).sort((a, b) => Number(b.height) - Number(a.height))[0]
         // No rig, no day to wait for the end of.
         ?? (mineNow.some((s) => s.built && rigKind(s.type)) ? prev?.day : null) ?? null;
+      // A reset can land between the two machine reads. A solved or
+      // inactive step has no job.day of its own to reveal that mismatch.
+      for (const [id,x] of steps)
+        if (x.window.day!==day?.day || x.window.deadline!==day.deadline) retainedSteps.add(id);
       const current = wallet.byPlayer(playerId);
       if ((current?.index ?? -1) !== scope.account || current?.address !== scope.address) { this.sync(); return; }
       const st: PlayerState = {
@@ -384,7 +406,7 @@ class Empire {
         ...grid,
         lastAction: num(g.lastAction),
         online: powered(grid),
-        planet, fleet, target, structs, builds, raid, steps: stepOf, retainedSteps, day, readAt, readHeight: minHeight,
+        planet, fleet, target, structs, builds, unreadWork, raid, steps: stepOf, retainedSteps, day, readAt, readHeight: minHeight,
       };
       if (scope.patches) {
         for (const apply of scope.patches.values()) apply(st);
@@ -588,10 +610,10 @@ class Empire {
   isTracked(objectId: string) { return this.players.owner.has(objectId) || this.players.has(objectId) || this.players.shared.has(objectId); }
 }
 
-/** One read per struct; a failed one keeps `prev`'s answer (unknown is never "no job"). */
-async function jobs<T>(list: OwnedStruct[], read: (id: string) => Promise<T>, prev: Map<string, T> | undefined): Promise<Map<string, T>> {
+/** A previous answer can keep a worker occupied while a fresh reading is unavailable. */
+async function jobs<T>(list: OwnedStruct[], read: (id: string) => Promise<T>, fallback?: (id:string)=>T|undefined): Promise<Map<string, T>> {
   const out = new Map<string, T>();
-  await Promise.all(list.map(async (s) => { const v = await read(s.id).catch(() => prev?.get(s.id)); if (v) out.set(s.id, v); }));
+  await Promise.all(list.map(async (s) => { const v = await read(s.id).catch(() => fallback?.(s.id)); if (v) out.set(s.id, v); }));
   return out;
 }
 

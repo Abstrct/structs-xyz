@@ -70,7 +70,7 @@ export async function reviewTrial({read,wait,check,w,h,still,tap,b}) {
   await wait("scene.dock.textContent.includes('wreck') && scene.field.phase==='browse'");
   await check('review-wreck');
   await tap('pin-5-1');
-  await wait("scene.field?.phase==='unit' && scene.dock.textContent.includes('0 guards')");
+  await wait("scene.field?.phase==='unit' && scene.field.inspectedId==='5-1' && $('.hf-info p')?.textContent.includes('Unguarded')");
   await tap('order-more');
   await wait("scene.station?.mode==='defend'");
   await check('review-systems');

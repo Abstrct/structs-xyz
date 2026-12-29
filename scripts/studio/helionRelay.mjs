@@ -1,4 +1,4 @@
-/** Two isolated touch browsers, one ordinary production build, real Matrix
+/** Two pilots in isolated touch browsers, one production build, real Matrix
  * serialization/transport/reducer and read-only colony queries. Only the
  * local session, homeserver, block clock and LCD responses are simulated. */
 import assert from 'node:assert/strict';
@@ -49,9 +49,13 @@ async function phone(site,relay,i,profiles) {
     await wait("!!$('.confirm-back .solid')");
     assert.match(await text('.confirm-back'),expectation);
   };
+  // The fixture rejects every key and enqueue request independently.
+  // Vela may review a feed only while her order queue is available.
+  let paused=true;
+  const pause=async value=>{paused=value;await read('x.txq.paused='+value);};
   const check=async (name,preview=false)=>{
     assert.deepEqual(await read('[x.wallet.active.playerId,x.empire.commander.playerId,x.txq.jobs.length,x.txq.paused,window.blockedWrites]'),
-      [pilot.id,pilot.id,0,true,[]]);
+      [pilot.id,pilot.id,0,paused,[]]);
     assert.deepEqual(await read("Object.keys(localStorage).filter(k=>k.startsWith('structs.comms.session.'))"),
       ['structs.comms.session.'+pilot.primaryAddress]);
     if (preview==='visit') {
@@ -82,7 +86,42 @@ async function phone(site,relay,i,profiles) {
   const escape=async()=>{
     for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape'});
   };
-  return {read,wait,tap,draft,text,check,press,escape};
+  return {read,wait,tap,draft,text,check,press,escape,pause};
+}
+
+// A second Vela session changes the offer during review. Neither the
+// feed nor the price changes. Nova sees the change at the blocked rig.
+async function otherDevice(site,relay,profiles,a,b,key,id) {
+  const second=await phone(site,relay,1,profiles);
+  await second.tap('Bridge menu');
+  await second.tap('crew');
+  await second.tap(key);
+  await second.wait("$('.hc-card')?.innerText.includes('You · I can help')");
+  await a.tap('crew-/live/1-340/5-15');
+  await a.wait("$('[data-k=rig-call]')?.innerText.includes('Vela offered') && !$('.hl-drawer')");
+  await b.tap('supply-route-6-8');
+  await b.draft(/Vela.*Sundown/is);
+  await second.tap('crew-'+id+'-Standing down');
+  await second.draft(/Standing down/);
+  await second.press('.confirm-back .solid');
+  await b.wait("$('.hc-card')?.innerText.includes('You · Standing down')");
+  await a.wait("$('[data-k=rig-call]')?.innerText.includes('Offer ended')");
+  await a.check('offer-ended',true);
+  await b.press('.confirm-back .solid');
+  await b.wait("$('.hc-power')?.innerText.includes('No order sent')");
+  await b.check('changed-offer');
+  await second.tap('crew-'+id+'-I can help');
+  await second.draft(/sends no power/);
+  await second.press('.confirm-back .solid');
+  await b.wait("$('.hc-card')?.innerText.includes('You · I can help')");
+  await a.wait("$('[data-k=rig-call]')?.innerText.includes('Vela offered')");
+  await a.tap('rig-call');
+  await a.wait("$('.hc-card')?.innerText.includes('Vela · I can help')");
+  await b.tap('supply-refresh');
+  await b.wait("!!$('[data-k=supply-route-6-8]')");
+  await second.check('offered-again');
+  assert.deepEqual(profiles.at(-1).problems,[]);
+  await profiles.pop().close();
 }
 
 /** Continue from Nova's selected refinery and Vela's open scout thread.
@@ -304,8 +343,22 @@ async function roundTrip(site,relay,profiles) {
   assert.match(offer.content.body,/Nova .*Power needed.*Greybox on Helion.*I can help/s);
   assert.match(await a.text(),/1 volunteer.*Vela · I can help.*Raid holds/s);
   assert.match(await b.text(),/1 volunteer.*Raid holds/s);
+  for (const p of [a,b]) {
+    assert.deepEqual(await p.read("[document.querySelectorAll('.hc-lamps i').length,document.querySelectorAll('.hc-lamps [data-lit]').length]"),[6,5]);
+    assert.equal(await p.read("!!$('.hc-credit')"),false,'A reply cannot light a credit');
+  }
   await a.check('volunteer');
+  // The player can visit the blocked machine before it earns credit,
+  // then come back to the same volunteer without looking for a chart pin.
+  await a.tap('crew-/live/1-340/5-15');
+  await a.wait("$('[data-k=rig-call]')?.innerText.includes('Vela offered') && !$('.hl-drawer')");
+  await a.check('held-rig',true);
+  await a.tap('rig-call');
+  await a.wait("$('.hc-card')?.innerText.includes('Vela · I can help')");
+  assert.equal(relay.log.length,2);
+  let replies=2;
   if (power) {
+    await b.pause(false);
     await b.tap('crew-supply');
     await b.wait("!!$('[data-k=supply-refresh]')");
     assert.match(await b.text('.hc-power'),/Sundown.*2 connected · 600 W each.*200 W short.*600 W → 1\.05 kW each · 250 W spare for Nova.*If another pilot connects · 700 W each · 100 W short for Nova/is);
@@ -314,6 +367,9 @@ async function roundTrip(site,relay,profiles) {
     await b.draft(/Vela.*Sundown.*Nova.*If another pilot connects · 700 W each · 100 W short for Nova.*can’t use this feed elsewhere/is);
     await b.press('.confirm-back .ghost');
     await b.check('cancelled');
+    await otherDevice(site,relay,profiles,a,b,key,request.event_id);
+    replies+=2;
+    assert.equal(relay.log.length,replies,'Exactly one withdrawal and one fresh offer');
     await b.tap('supply-route-6-8');
     await b.draft(/Vela.*Sundown/is);
     relay.joinStation();
@@ -331,7 +387,8 @@ async function roundTrip(site,relay,profiles) {
     await b.tap('supply-refresh');
     await b.wait("$('.hc-power')?.innerText.includes('no idle feed')");
     assert.equal(await b.read("!!$('[data-k=supply-route-6-8]')"),false);
-    assert.equal(relay.log.length,2,'Routing cannot post to the lobby');
+    await b.pause(true);
+    assert.equal(relay.log.length,replies,'Routing cannot post to the lobby');
     await b.check('rerouted');
     // A volunteer in the lobby is not a delivery. The first connection
     // reading is requested by the owner, never by simply opening a call.
@@ -362,6 +419,24 @@ async function roundTrip(site,relay,profiles) {
     await b.wait("$('.hc-power')?.innerText.includes('feed is connected here')");
     assert.match(await b.text('.hc-power'),/250 W spare.*The raid still blocks.*feed is connected here.*Without this feed · 200 W short/is);
     await b.check('delivered');
+    // A withdrawal reopens the request. No switch, disconnection, start
+    // or credit can result from the change of volunteer.
+    await b.tap('crew-'+request.event_id+'-Standing down');
+    await b.draft(/Standing down.*connected feed stays in place/is);
+    await b.press('.confirm-back .solid');
+    await a.wait("$('.hc-card')?.innerText.includes('Vela · Standing down')");
+    await b.wait("$('.hc-card')?.innerText.includes('You · Standing down')");
+    assert.equal(relay.log.length,++replies);
+    assert.match(await a.text(),/No volunteer.*Vela · Standing down.*Raid holds.*Vela connected a feed · 1 kW now/is);
+    assert.match(await b.text(),/No volunteer.*Standing down.*Your 1 kW feed is connected here/is);
+    assert.equal(receipts(),2);
+    await a.check('withdrawn');
+    await b.tap('crew-'+request.event_id+'-I can help');
+    await b.draft(/I can help.*sends no power/is);
+    await b.press('.confirm-back .solid');
+    await a.wait("$('.hc-card')?.innerText.includes('Vela · I can help')");
+    assert.equal(relay.log.length,++replies);
+    assert.match(await a.text(),/1 volunteer.*Vela connected a feed/is);
     // Power and flight reports arrive independently. Once the blockade
     // lifts, only Nova may start Greybox. Dilution can still stop her.
     relay.blockade(false);
@@ -397,7 +472,7 @@ async function roundTrip(site,relay,profiles) {
     await a.tap('supply-refresh');
     await a.wait("$('.hc-power')?.innerText.includes('No recent crew feed verified')");
     assert.doesNotMatch(await a.text('.hc-power'),/Vela/);
-    assert.equal(relay.log.length,2);
+    assert.equal(relay.log.length,replies);
     await a.tap('crew-supply');
     console.log('Power needed · stale review, delivery, shared shortfall, remaining raid and withdrawn aid passed');
   }
@@ -413,10 +488,30 @@ async function roundTrip(site,relay,profiles) {
   await b.wait("$('.hc-card')?.innerText.includes('You · I can help')");
   assert.match(await b.text(),/Power needed.*(?:Helion|Nova’s world)/);
   assert.doesNotMatch(await b.text(),/Step credited/);
+  await b.tap(power?'crew-supply':'crew-rig-check');
+  await b.wait("$('.hc-rig')?.innerText.includes('Raid holds')");
+  const routes=()=>relay.requests.filter(path=>path==='/structs/allocation').length;
+  const reads=routes();
+  const change=height=>b.read(`(()=>{
+    const tx={height:${height},time:Date.now(),hash:'C'.repeat(64),events:[{
+      type:'EventProduction',data:{production:{structId:'5-15',playerId:'1-340'}}}]};
+    for (const receive of x.live.txL) receive(tx);
+  })()`);
+  // An event announces a change. The old reading is immediately stale.
+  // A node behind that event cannot yet say what actually happened.
+  await change(1002);
+  await b.wait("$('.hc-rig')?.innerText.includes('No matching report')");
+  assert.doesNotMatch(await b.text('.hc-rig'),/Raid holds|credit|Working/i);
   relay.advance('working');
-  await b.tap('crew-rig-check');
+  await change(1003);
   await b.wait("$('.hc-rig')?.innerText.includes('Shift started · power unverified')");
   assert.doesNotMatch(await b.text('.hc-rig'),/Working|Step credited/);
+  if (power) {
+    assert.equal(routes(),reads,'An observer can follow the shift without reopening a quote');
+    assert.match(await b.text('.hc-power'),/The colony changed/);
+    await b.check('shift-started');
+    await b.tap('crew-supply');
+  }
   // The selected rig alone may inherit its owner's solved flag from another
   // rig. Give the observer inconsistent answers, then matching ones.
   relay.advance('credited');
@@ -426,26 +521,38 @@ async function roundTrip(site,relay,profiles) {
   assert.doesNotMatch(await b.text(),/Step credited/);
   assert.ok(relay.requests.includes('/structs/production/player/1-340'));
   relay.advance('credited');
-  await b.tap('crew-rig-check');
+  await change(1004);
   await b.wait("$('.hc-rig')?.innerText.includes('Step credited today')");
   await a.read('x.empire.refresh("1-340")');
   await a.wait("$('.hc-rig')?.innerText.includes('Refining shift complete today')");
-  assert.equal(relay.log.length,2,'Only the production reading changed');
+  for (const p of [a,b]) {
+    assert.equal(await p.read("!!$('.hc-credit')"),true);
+    assert.equal(await p.read("!!$('.hc-lamps')"),false,'A closed shift cannot imply a payout');
+  }
+  assert.match(await b.text(),/Nova can close the call/);
+  assert.equal(relay.log.length,replies,'Only the production reading changed');
   await b.check('verified');
   await a.tap('crew-/live/1-340/5-15');
   await a.wait("!!$('[data-k=rig-call]') && !$('.hl-drawer,.toast')");
   await a.check('credited-rig',true);
   await a.tap('rig-call');
   await a.wait("$('.hc-rig')?.innerText.includes('Refining shift complete today')");
-  assert.equal(relay.log.length,2,'Viewing a call does not close it');
+  assert.equal(relay.log.length,replies,'Viewing a call does not close it');
+  // Vela has a reply in hand. The owner closes the call before the
+  // approval. Wait for the incoming close to clear Vela’s world marker.
+  await b.tap('crew-'+request.event_id+'-Standing down');
+  await b.draft(/Standing down/);
   await a.tap('crew-'+request.event_id+'-Thanks, crew · Call closed');
   await a.draft(/Nova.*Close your call.*Thanks, crew/s);
   await a.press('.confirm-back .solid');
+  await b.wait(`!x.screens().live.net.crew.some(c=>c.id==='help:${request.event_id}')`);
+  await b.press('.confirm-back .solid');
   await b.wait("$('.hc-card')?.innerText.includes('Closed with thanks')");
+  assert.match(await b.text(),/Call ended. No reply sent/);
   await a.wait("$('.hc-card')?.innerText.includes('Closed with thanks')");
-  assert.equal(relay.log.length,3);
-  assert.equal(relay.log[2].sender,request.sender);
-  assert.equal(relay.log[2].content['m.relates_to']['m.in_reply_to'].event_id,request.event_id);
+  assert.equal(relay.log.length,replies+1);
+  assert.equal(relay.log[replies].sender,request.sender);
+  assert.equal(relay.log[replies].content['m.relates_to']['m.in_reply_to'].event_id,request.event_id);
   await a.check('closed');
   await a.wait("!$('[data-k=rig-call]')");
   await b.tap('crew-back');
@@ -464,27 +571,28 @@ async function roundTrip(site,relay,profiles) {
   await a.wait("!$('.hl-drawer')");
   relay.release();
   await b.wait("$('.hc-world')?.innerText.includes('Scout orbit')");
-  assert.equal(relay.log.length,4);
+  const sent=replies+2;
+  assert.equal(relay.log.length,sent);
   assert.equal(await a.read("!!$('.hl-drawer')"),false);
   assert.equal(await b.read("!!$('[data-k=crew-back]')"),false);
   assert.deepEqual(await a.read('[x.txq.jobs.length,x.wallet.active.playerId,window.blockedWrites]'),[0,pilots[0].id,[]]);
   await b.check('new-call');
   assert.deepEqual(relay.joins,['@1-340:crew.invalid']);
-  const scout='crew-read-'+relay.log[3].event_id;
+  const scout='crew-read-'+relay.log[sent-1].event_id;
   await b.tap(scout);
   await b.tap('crew-scan');
   await b.wait("$('.hc-scout')?.innerText.includes('Your scan · 0 visiting fleets')");
-  assert.equal(relay.log.length,4,'A private scan does not send a report');
+  assert.equal(relay.log.length,sent,'A private scan does not send a report');
   await b.tap('crew-share-scan');
   await b.draft(/Vela.*Nova.*Orbit scan · 0 visiting fleets/s);
   await b.press('.confirm-back .ghost');
-  assert.equal(relay.log.length,4);
+  assert.equal(relay.log.length,sent);
   await b.tap('crew-share-scan');
   await b.draft(/0 visiting fleets/);
   relay.advance('blockade');
   await b.press('.confirm-back .solid');
   await b.wait("$('.hc-scout')?.innerText.includes('Nothing sent')");
-  assert.equal(relay.log.length,4,'A new visitor invalidates consent');
+  assert.equal(relay.log.length,sent,'A new visitor invalidates consent');
   assert.equal(await b.read("!!$('[data-k=crew-share-scan]')"),false);
   await b.tap('crew-scan');
   await b.wait("$('.hc-scout')?.innerText.includes('Your scan · 1 visiting fleet')");
@@ -492,9 +600,9 @@ async function roundTrip(site,relay,profiles) {
   await b.draft(/Orbit scan · 1 visiting fleet · /);
   await b.press('.confirm-back .solid');
   await b.wait("$('.hc-scout')?.innerText.includes('You reported')");
-  assert.equal(relay.log.length,5);
-  const scan=relay.log[4].content;
-  assert.equal(scan['m.relates_to']['m.in_reply_to'].event_id,relay.log[3].event_id);
+  assert.equal(relay.log.length,sent+1);
+  const scan=relay.log[sent].content;
+  assert.equal(scan['m.relates_to']['m.in_reply_to'].event_id,relay.log[sent-1].event_id);
   assert.equal(scan['xyz.structs.guild_watch'],undefined);
   assert.doesNotMatch(JSON.stringify(scan),/Helion|Greybox|9-506|2-80|5-15|https?:.*\/watch/);
   await b.check('shared-scan');
@@ -511,7 +619,7 @@ async function roundTrip(site,relay,profiles) {
   await a.wait("$('.hc-scout')?.innerText.includes('Your scan · 0 visiting fleets')");
   assert.match(await a.text('.hc-scout'),/Vela reported · 1 visiting fleet.*Your scan · 0 visiting fleets/s);
   assert.equal(await a.read("!!$('[data-k=crew-share-scan]')"),false);
-  assert.equal(relay.log.length,5,'The caller rechecks independently of the scout');
+  assert.equal(relay.log.length,sent+1,'The caller rechecks independently of the scout');
   await a.check('recheck');
   await a.read('x.empire.refresh("1-340")');
   await a.tap('crew-back');

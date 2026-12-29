@@ -76,6 +76,8 @@ async function fly(view) {
     await frame('practice');
     await play('space');
     assert.match(await read("$('.hl-dock p').textContent"),/Longshot/);
+    assert.equal(await read("$('.hl-choice').dataset.order"),'change','the primary action avoids a known loss');
+    assert.match(await read("$('[data-order=move]').textContent"),/Take the hit/);
     assert.equal(await read("$('.hl-pin[data-anchor=fit]').textContent"),'LandLongshot');
     await frame('preview');
     await play('move');
@@ -85,11 +87,14 @@ async function fly(view) {
     await press('[data-anchor="fleet"]');
     await play('plan-1 commit-build');
     await frame('replacement');
-    await play('retry water move');
+    await play('retry water');
+    assert.equal(await read("$('.hl-choice').dataset.order"),'move','breaking the lock makes the move primary');
+    await play('move');
     assert.match(await read("$('.hl-dock h2').textContent"),/saved/);
     await frame('saved');
     await play('twin water');
     assert.match(await read("$('.hl-dock p').textContent"),/Leviathan/);
+    assert.equal(await read("$('.hl-choice').dataset.order"),'change','Leviathan changes the safe choice');
     await frame('leviathan');
     await play('change land move yard');
     await frame('berth');

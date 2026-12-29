@@ -15,6 +15,13 @@ import { recheckRoutes, reviewCall, routeHeld } from './deliveryReview';
 export interface Rescue {
   call:Call; owner:string; guild:string; playerId:string; address:string; account:number; home:string;
 }
+// A commander inspecting a managed colony already has a shift to follow.
+// This path has no chat message and never creates an incoming-feed receipt.
+export type HelperSupply=Omit<Rescue,'call'> & {
+  operator:string; pilot:string; auto:boolean;
+  shift:{world:string;rig:string;day:string;until:number;attempt:string;station:string};
+};
+export type PowerRequest=Rescue | HelperSupply;
 
 const units=(n?:string)=>gridAmount(n) && n!=='18446744073709551615';
 const number=(n?:string)=>{
@@ -32,9 +39,9 @@ async function station(id:string) {
   return row;
 }
 
-export async function demand(r:Rescue) {
-  const {owner,guild,call:c}=r;
-  if (c.need!=='Power needed' || c.closed || c.until<=Date.now() || !c.sender.startsWith('@'+owner+':') ||
+export async function demand(r:PowerRequest) {
+  const {owner,guild}=r,c='call' in r?r.call:r.shift;
+  if ('call' in r && (r.call.need!=='Power needed' || r.call.closed || !r.call.sender.startsWith('@'+owner+':')) || c.until<=Date.now() ||
       !validId(owner,'1-') || !validId(guild,'0-') || !validId(c.world,'2-')) throw Error('Invalid request');
   const ownerRead=lcd.player(owner);
   const [{Player:p,gridAttributes:g},{Planet:w},rig]=await Promise.all([
@@ -43,6 +50,8 @@ export async function demand(r:Rescue) {
   if (p.id!==owner || p.planetId!==c.world || p.guildId!==guild || w.id!==c.world || w.owner!==owner ||
       !['active','0'].includes(w.status) || !!c.rig!==!!rig) throw Error('Home changed');
   const s=rig?.step;
+  if ('shift' in r && (p.substationId!==r.shift.station || s?.attempt!==r.shift.attempt || rig?.deadline!==c.until))
+    throw Error('Shift changed');
   // A production report can outlive the machine. The same planet read
   // must still contain this particular rig and agree about the blockade.
   if (s && (!s.attempt || typeof s.hasOre!=='boolean' ||
@@ -83,9 +92,9 @@ async function rental(f:AllocRow,a:RawAgreement|undefined,height:number) {
   return {facts,end:Number(a.endBlock),name:displayName(source.name,'Rental')};
 }
 
-async function helper(r:Rescue) {
+async function helper(r:PowerRequest) {
   const [{Player:p},key,tip]=await Promise.all([lcd.player(r.playerId),lcd.address(r.address),lcd.latestHeight()]);
-  if (p.id!==r.playerId || p.guildId!==r.guild || (p.substationId || '')!==r.home ||
+  if (p.id!==r.playerId || p.guildId!==r.guild || (p.substationId || '')!==r.home || 'shift' in r && p.name!==r.pilot ||
       key.address!==r.address || key.playerId!==p.id || !/^\d+$/.test(key.permissions) ||
       !Number.isSafeInteger(tip.height) || tip.height<=0 || !(Math.abs(Date.parse(tip.time)-live.now())<45000))
     throw Error('Pilot changed');
@@ -95,7 +104,7 @@ async function helper(r:Rescue) {
 export type NeedReport=Awaited<ReturnType<typeof demand>>;
 // A delivery and its effect must describe the same station, shift, load
 // and number of pilots, even when the feed lookup takes several blocks.
-export async function verifyDelivery(r:Rescue,n:NeedReport,feeds:AllocRow[],active?:()=>boolean) {
+export async function verifyDelivery(r:PowerRequest,n:NeedReport,feeds:AllocRow[],active?:()=>boolean) {
   if (!feeds.length) return;
   if (feeds.reduce((v,f)=>v+f.power,0n)>n.target.raw || n.facts!==(await demand(r)).facts) throw Error('Power changed');
   // A replacement feed of equal power leaves every station reading intact.
@@ -120,7 +129,7 @@ export function improvement(n:NeedReport,f:AllocRow) {
   if (flow && flow.change>0n) return {share:flow.share,margin:n.margin+flow.change};
 }
 
-async function options(r:Rescue,n:NeedReport) {
+async function options(r:PowerRequest,n:NeedReport) {
   const [pilot,list]=await Promise.all([helper(r),lcd.list<RawAllocation>('allocation','Allocation')]);
   const ids=[...new Set(list.filter(a=>a.controller===r.playerId && validId(a.id,'6-') &&
     (!a.destinationId || a.destinationId===n.target.id)).map(f=>f.id))];
@@ -141,7 +150,7 @@ async function options(r:Rescue,n:NeedReport) {
   return {connected,choices,canRoute:pilot.canRoute,height:pilot.height};
 }
 
-export async function supplyCheck(r:Rescue,active?:()=>boolean) {
+export async function supplyCheck(r:PowerRequest,active?:()=>boolean) {
   if (r.owner===r.playerId) throw Error('Check incoming power instead');
   const at=Date.now();
   const n=await demand(r);
@@ -152,9 +161,10 @@ export async function supplyCheck(r:Rescue,active?:()=>boolean) {
 export type SupplyCheck=Awaited<ReturnType<typeof supplyCheck>>;
 type Choice=NonNullable<SupplyCheck['routes']>['choices'][number];
 
-export async function chooseFeed(r:Rescue,check:SupplyCheck,choice:Choice,active:()=>boolean) {
+export async function chooseFeed(r:PowerRequest,check:SupplyCheck,choice:Choice,active:()=>boolean) {
   const {n,routes,at}=check;
-  const fresh=()=>active() && !r.call.closed && at<=Date.now() && Date.now()<Math.min(r.call.until,at+45000) &&
+  const chat='call' in r;
+  const fresh=()=>active() && !(chat && r.call.closed) && at<=Date.now() && Date.now()<Math.min(chat?r.call.until:r.shift.until,at+45000) &&
     (!n.rig || live.now()<n.rig.deadline);
   if (r.playerId===r.owner || !routes?.choices.includes(choice) || !fresh()) throw Error('Call changed');
   const {f,lease,agreement}=choice;
@@ -167,5 +177,5 @@ export async function chooseFeed(r:Rescue,check:SupplyCheck,choice:Choice,active
         now.sourceObjectId!==f.sourceObjectId || now.power!==f.power || !improvement(next,now)) return false;
     if (lease && (!terms || (await rental(now,terms.Agreement,pilot.height))?.facts!==lease.facts)) return false;
     return fresh();
-  });
+  },chat?r.address:r.operator);
 }

@@ -321,7 +321,7 @@ export async function saveRoster<P, F, G>(snap: Omit<RosterSnapshot<P, F, G>, 'a
   let size = 128;
   const stop = () => version !== rosterVersion || size > MAX_BYTES;
   for (const key of parts) {
-    await batches<unknown>(snap[key], 768, rows => {
+    await batches<unknown>(snap[key], 512, rows => {
       const block = JSON.stringify(rows);
       const chunk = new Blob([block]);
       size += Math.max(chunk.size, block.length * 2) + 16;
@@ -332,21 +332,45 @@ export async function saveRoster<P, F, G>(snap: Omit<RosterSnapshot<P, F, G>, 'a
   await put(ROSTER_KEY, { at, height:snap.height, chunks } satisfies Packed, week, 'roster', size, at);
 }
 
-/** The last roster saved, if any and younger than maxAgeMs (default a week). */
-export async function loadRoster<P, F, G>(maxAgeMs = 7 * 86_400_000): Promise<RosterSnapshot<P, F, G> | null> {
+/** Read into a private index as the chunks arrive. Publish only if every
+ * chunk was consumed and the cache is still current. */
+export async function readRoster<P, F, G>(
+  consume: (rows: RosterSnapshot<P, F, G>) => void | Promise<void>,
+  superseded = () => false,
+  maxAgeMs = 7 * 86_400_000,
+) {
   const version = rosterVersion;
-  const stop = () => version !== rosterVersion;
+  const stop = () => version !== rosterVersion || superseded();
   const e = await cache.entry<RosterSnapshot<P, F, G> | Packed>(ROSTER_KEY, 'roster');
-  if (!e || stop() || Date.now() - e.v.at > maxAgeMs) return null;
-  if (!('chunks' in e.v)) return e.v; // small snapshots and earlier releases
+  if (!e || stop() || Date.now() - e.v.at > maxAgeMs) return false;
+  if (!('chunks' in e.v)) { await consume(e.v); return !stop(); } // small snapshots and earlier releases
   const { at, height, chunks } = e.v;
-  const roster: RosterSnapshot<P, F, G> = { at, height, players: [], fleets: [], guilds: [] };
   for (const key of parts) {
-    for (const chunk of chunks[key]) {
-      const text=await chunk.text();
-      if (stop()) return null;
-      roster[key].push(...JSON.parse(text));
+    // Start the next read just before decoding this one. Only one Blob
+    // read is in flight and a live scan can safely retire the prefetch.
+    const read = (i: number) => chunks[key][i]?.text().catch(() => null);
+    let pending = read(0);
+    for (let i = 0; i < chunks[key].length; i++) {
+      const text = await pending;
+      if (stop() || !text) return false;
+      pending = read(i + 1);
+      const rows = JSON.parse(text);
+      if (!Array.isArray(rows)) return false;
+      await consume({ at, height, players: [], fleets: [], guilds: [], [key]: rows });
+      if (stop()) return false;
     }
   }
-  return roster;
+  return !stop();
+}
+
+/** The last roster saved, if any and younger than maxAgeMs (default a week). */
+export async function loadRoster<P, F, G>(maxAgeMs = 7 * 86_400_000): Promise<RosterSnapshot<P, F, G> | null> {
+  let snapshot: RosterSnapshot<P, F, G> | null = null;
+  const ok = await readRoster<P, F, G>(r => {
+    if (!snapshot) { snapshot = r; return; }
+    snapshot.players.push(...r.players);
+    snapshot.fleets.push(...r.fleets);
+    snapshot.guilds.push(...r.guilds);
+  }, undefined, maxAgeMs);
+  return ok ? snapshot : null;
 }

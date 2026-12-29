@@ -1,4 +1,4 @@
-/** Drop the live connection while the player has something at stake.
+/** Lock the phone or drop the connection with a target in sight.
  * No keys, writes or external reads. In particular the fixture keeps the
  * target unchanged so a new lock must be the player's decision. */
 import assert from 'node:assert/strict';
@@ -39,6 +39,24 @@ async function run(site,w,h,mobile) {
     const fire=mode==='list'?'review-fire':'commit-fire';
     const button=`$('[data-k="${fire}"]')`;
     const lock=mode==='list'?'lock':'pin-'+id;
+    const scan='(v.station || v.field.reader || v.field).arena';
+    await tap(lock);
+    await wait(button+' && !'+button+'.disabled');
+    // A brief lock can leave the socket connected. The previous press
+    // might release immediately on waking, before the HUD can redraw.
+    assert.equal(await read(`(()=>{
+      const trigger=${button};
+      f.beforeSleep=${scan};
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      if (!trigger.disabled) return false;
+      trigger.click();
+      return x.live.state==='live' && !v.firing && !v.pending;
+    })()`),true,mode+' must retire Fire synchronously across a short phone lock');
+    await wait(`${scan} && ${scan}!==f.beforeSleep && !!$('[data-k="${lock}"]') && !${button}`);
+    assert.ok(await read("!$('.hl-pin[data-state=locked]') && !f.orders.length"));
     await tap(lock);
     await wait(button+' && !'+button+'.disabled');
     assert.equal(await read(`(()=>{
@@ -153,6 +171,17 @@ async function run(site,w,h,mobile) {
     await tap('tab-now');
     await read('f.away()');
     await wait("v.p.fleet.status==='away'");
+    // A real dynamic import always yields. A lock before the first
+    // asset resolves must not deliver us to orbit after waking.
+    assert.ok(await read(`(async()=>{
+      const trip=v.engage();
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await trip;
+      return !v.field && !v.deployment && !f.orders.length;
+    })()`),'an interrupted first approach stays on the bridge');
     await tap('play-raid');
     await wait("!!$('.voyage[data-field=raid] .hr-strip')");
     await tap('pin-5-4');
@@ -160,7 +189,7 @@ async function run(site,w,h,mobile) {
     await testLock('raid','5-89');
     assert.deepEqual(retained,[],'old aim survived interrupted contact');
     assert.deepEqual(b.problems,[]);
-    console.log(w+' × '+h+' · restored 5/6, 13 shield, replaced Lookout, interrupted departure, fresh aim at home and away');
+    console.log(w+' × '+h+' · restored 5/6, 13 shield, replaced Lookout, interrupted departure, fresh aim after phone lock and disconnect in home, Tactics and raid');
   } finally {await b.close();}
 }
 const site=await serveSite();

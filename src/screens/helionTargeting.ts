@@ -2,9 +2,9 @@
  * field and raid scenes can load these without loading the list interface. */
 import { live, txEvents, type LiveTx } from '../chain/live';
 import { audio } from '../core/audio';
-import { AMBITS, AMBIT_NAME, counterReach, type Ambit } from '../data/catalogue';
+import { AMBIT_NAME, guardReplies, type Ambit } from '../data/catalogue';
 import { currentReading } from '../game/bridge';
-import { DefenseGrid, readArena, volleys, type Arena, type Volley } from '../game/bridgeFight';
+import { combatFacts, DefenseGrid, readArena, volleys, type Arena, type Volley } from '../game/bridgeFight';
 import { guardDuty } from '../game/bridgeYard';
 import type { Review } from '../game/bridgeReadiness';
 import { formatDecimal, gridHealth } from '../game/economy';
@@ -30,7 +30,7 @@ export interface OrderHost {
   vault:()=>void;
   recall:()=>void;
   fight:(id?:string,origin?:string)=>void;
-  step:(kind:'mine'|'refine',id:string)=>void;
+  step:(kind:'mine'|'refine',id:string,visitor?:string)=>void;
   send:(review:Review)=>void;
 }
 
@@ -89,11 +89,19 @@ export function leaving(p:PlayerState,s:OwnedStruct,lost:(id:string)=>boolean) {
   return {risk,text:risk?' Leaves '+name+' exposed. Last interceptor.':
     ' Leaves '+name+(n?' with '+n+' interceptor'+(n===1?'':'s')+'.':'. No block lost.')};
 }
-export function guardLine(unit:Pick<OwnedStruct,'type'|'ambit'>,ward:OwnedStruct) {
-  const t=unit.type!, from=unit.ambit as Ambit;
-  const reach=AMBITS.filter(a=>counterReach(t,from,a)).map(a=>AMBIT_NAME[a]);
+type Escort = Pick<OwnedStruct,'type'|'ambit'>;
+const replies=(unit:Escort,ward:OwnedStruct)=>guardReplies(unit.type!,unit.ambit as Ambit,ward.ambit as Ambit)
+  .filter(a=>!ward.hidden || a===ward.ambit);
+export function guardLine(unit:Escort,ward:OwnedStruct) {
+  const from=unit.ambit as Ambit;
+  const reach=replies(unit,ward).map(a=>AMBIT_NAME[a]);
   const action=from===ward.ambit?'Can intercept in '+AMBIT_NAME[from]:'Different layers. Cannot intercept';
-  return action+' · '+(reach.length?'Counters '+reach.join(', '):'No counterfire')+'.';
+  return (ward.built?'':'Once built · ')+action+' · '+(reach.length?'Can counter shots from '+reach.join(', '):'No counterfire')+'.';
+}
+export function postGuard(unit:OwnedStruct,ward:OwnedStruct):Review {
+  const block=unit.ambit===ward.ambit, secondary=!block && !replies(unit,ward).length;
+  const label=block?'Assign guard':secondary?'Assign anyway':'Assign counterfire';
+  return {order:{kind:'defend',id:unit.id,ward:ward.id},label,secondary};
 }
 
 export class HelionTargeting {
@@ -179,8 +187,11 @@ export class HelionTargeting {
         if (ctl.signal.aborted) return;
         if (!this.grid.scan(next)) return;
         const old=this.arena;
-        if (old && this.picks.length && this.picks.some(id=>JSON.stringify(old.structs.get(id))!==JSON.stringify(next.structs.get(id)))) {
-          this.picks=[]; this.report='Target status changed. Pick the targets again.'; this.shotAt=Date.now();
+        // The target's own row can stay identical while a guard goes dark
+        // or the defending fleet brings a cannon online. Retire list locks
+        // on the same formation changes as the world and the final review.
+        if (old && this.picks.length && JSON.stringify(combatFacts(old))!==JSON.stringify(combatFacts(next))) {
+          this.picks=[]; this.report='Battle changed. Aim again.'; this.shotAt=Date.now();
         }
         this.roster=next;
       } else {

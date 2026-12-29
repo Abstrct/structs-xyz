@@ -12,6 +12,7 @@ import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
 import { act, buildable, exploreConfirmed, reservedSlots } from '../game/actions';
 import { replicants, type Role } from '../game/replicants';
+import { settingsError } from '../wallet/queue';
 import { pow } from '../pow/pow';
 import { MSGS } from '../wallet/schema.gen';
 import { displayName, worldName } from '../game/helionNames';
@@ -231,8 +232,14 @@ function suggest(raw: string, nav: (h: string) => void, placesOnly: boolean): Cm
   if (verb === 'say' && arg) V(`say ${arg}`, 'Draft it in comms (you press send)', () => { mountCommsDock().draft(text.slice(4)); }, 'Comms');
   if (('comms'.startsWith(verb) || 'chat'.startsWith(verb)) && verb.length > 1 && !arg) V('chat', 'Open the comms dock', () => { mountCommsDock().open(); }, 'Comms');
   if (('targets'.startsWith(verb) && verb.length > 1) || (verb === 'raid' && !arg)) V('targets', 'Raid planner · Scout planets and check your fleet', async () => { (await import('./targets')).openTargets(nav); }, 'War');
-  if (verb === 'autopilot') V(`autopilot ${replicants.doctrine.commanderAutopilot ? 'off' : 'on'}`, 'Commander autopilot', async () => { await (await import('./replicantReview')).reviewRules({ commanderAutopilot: !replicants.doctrine.commanderAutopilot }); });
-  if ((verb === 'pow' || verb === 'hash')) V(pow.settings.enabled ? 'pow pause' : 'pow resume', pow.settings.enabled ? 'Pause the hashers' : 'Resume hashing', () => pow.save({ enabled: !pow.settings.enabled }), 'Engine');
+  if (verb === 'autopilot') {
+    const commanderAutopilot=!replicants.doctrine.commanderAutopilot;
+    V(`autopilot ${commanderAutopilot ? 'on' : 'off'}`, 'Commander autopilot', async () => { await (await import('./replicantReview')).reviewRules({ commanderAutopilot }); });
+  }
+  if (verb === 'pow' || verb === 'hash') {
+    const {enabled}=pow.settings;
+    V(enabled ? 'pow pause' : 'pow resume', enabled ? 'Pause the hashers' : 'Resume hashing', () => { if (!pow.save({ enabled: !enabled })) toast(settingsError,'warn'); }, 'Engine');
+  }
   if (verb === 'lock') V('lock', 'Lock the vault now', () => wallet.lock(), 'Vault');
   if (('vault'.startsWith(verb) || 'unlock'.startsWith(verb) || 'wallet'.startsWith(verb)) && verb) V('vault', 'Open the vault', () => openVault(), 'Vault');
   if ('queue'.startsWith(verb) && verb && verb.length > 1) V('queue', 'Open the ops dock', () => openOps('queue'), 'Vault');

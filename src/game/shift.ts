@@ -2,6 +2,7 @@ import type { PlayerState } from './empire';
 import { homePosition, visitorCount, type Arrival } from './homeworld';
 import { ordersFor, rigRun, type Track } from './landfall';
 import type { TxJob } from '../wallet/queue';
+import { machineName, worldName } from './helionNames';
 
 export type Lead = {
   focus: Track | 'orbit' | 'power';
@@ -39,7 +40,7 @@ export function colonyLeads(p: PlayerState, arrival: Arrival | undefined, queue:
     action:'Inspect orbit', urgent:true,
   });
   if (!p.online) result.push({ focus:'power', title:'Your grid is offline', detail:'Check supply and draw before restarting the colony.', action:'Check grid', urgent:true });
-  if (f.status === 'away') result.push({ focus:'raid', title:'Fleet away at ' + f.locationId,
+  if (f.status === 'away') result.push({ focus:'raid', title:'Fleet over ' + worldName(f.locationId,p),
     detail:'Take command at the target or review a return home.', action:'View fleet' });
   const reset = () => new Date(Number(p.day!.deadline)*1000)
     .toLocaleString(undefined, {weekday:'short', hour:'numeric', minute:'2-digit'});
@@ -71,7 +72,7 @@ export function colonyLeads(p: PlayerState, arrival: Arrival | undefined, queue:
   if (!result.length && done?.rig) {
     const mine = done.kind === 'mine';
     result.push({focus:done.kind, title:(mine ? 'Extractor' : 'Refinery') + ' step secured',
-      detail:'Daily drill on ' + done.rig.id + ' · Production resets ' + reset(),
+      detail:'Daily drill on ' + machineName(done.rig.id,p,'your rig') + ' · Production resets ' + reset(),
       drill:'/mastery/' + (mine ? 'mine-blaster' : 'machine-chemical-romance') + '/' + done.rig.id,
       action:mine ? 'Mine Blaster' : 'Refinery drill'});
   }

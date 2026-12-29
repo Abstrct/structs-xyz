@@ -1,3 +1,4 @@
+import { buttons, note, row, tag } from './helionTools';
 import { lcd } from '../chain/lcd';
 import { store } from '../chain/store';
 import { h, portrait } from '../core/dom';
@@ -14,10 +15,7 @@ import { wallet } from '../wallet/wallet';
 import '../styles/helionCrew.css';
 import '../styles/helionGuilds.css';
 
-const note=(text:string)=>h('p',null,text);
-const tag=(text:string)=>h('span',{class:'hl-tag'},text);
-const row=(...items:HTMLElement[])=>h('div',{class:'hc-actions'},items);
-const button=(key:string,label:string,run:()=>void)=>h('button',{class:'hl-tool','data-k':'guild-'+key,onclick:run},label);
+const button=buttons('guild-');
 
 export function showGuilds(aside:HTMLElement,p:PlayerState,host:{
   valid:()=>boolean; crew:()=>void; vault:()=>void; orders:()=>void; hall:()=>void;

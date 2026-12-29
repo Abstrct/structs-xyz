@@ -10,7 +10,7 @@ Every sentence in that opening needs a source. Preserve the silence when there i
 
 The first year plan asked whether the player could make each move in Helion. The next question is whether a second person sees the consequences, understands who caused them and can act on the same world.
 
-The [Both shores review](BOTH-SHORES.md) follows those consequences through eight private encounters. Use the [offline pairs](../HELION-STUDIO.md#both-shores) to ask what people expect the other pilot to see.
+The [Both shores review](BOTH-SHORES.md) follows those consequences through fourteen private encounters. Use the [offline pairs](../HELION-STUDIO.md#both-shores) to ask what people expect the other pilot to see.
 
 ## What to try next
 
@@ -24,12 +24,12 @@ The six builds below now have local exercises. [Two fronts](FRONTIER.md), [Homec
 
 - **Combat and QA** · Repeat the [station outage](BOTH-SHORES.md#what-a-power-cut-looks-like-in-battle) with two people. Pause after the lights go out. Ask each pilot whether the next shot will draw a reply and whether the ore is open to a raid. Then let the officer restore power while the attacker is still aiming.
 - **Engine and mobile** · On a physical phone, record a cold start, the first Fleet switch and a switch after ten minutes. Compare the moment the alarm appears with the first frame where a target can be selected. The [desktop measurements](BOTH-SHORES.md#how-quickly-can-i-get-back-to-the-fight) show where to look for missed taps and late callbacks.
-- **Roster and crew** · Open a saved, busy sky and immediately look for a pilot whose fleet just moved. Track the first usable command, the first correct position and the last name loaded separately. Preserve the two intervening fleet movements while shortening the [saved roster delay](BOTH-SHORES.md#opening-a-busy-sky).
+- **Roster and crew** · Open a saved, busy sky and immediately look for a pilot whose fleet just moved. Track the first usable command, the first correct position and the last name loaded separately. Preserve the two intervening fleet movements while shortening the [saved roster delay](BUSY-SKY.md).
 
 ### Conditions for a useful run
 
 - Run the [busy shift](../HELION-STUDIO.md#repeat-the-busy-shift) on a quiet reference desktop and a physical phone before interpreting hesitation as confusion. On a loaded development Mac, two ten-minute runs completed 46 desktop loops and 45 phone-size loops without losing the rendering context. Browser callbacks averaged 44.4 and 43.4 per second respectively. The longest gaps were 2.77 seconds in defenses and 5.45 seconds in orbit. Capture a trace if a stall recurs, including the transition into the scene and a blank-page comparison. Both current samples used the same desktop GPU.
-- Separate a missing receipt from a quiet night. The [return search](../../src/game/helionReturn.ts) checks the latest 64 transactions in the absence. When that page fills, it also looks for up to 32 attacks and 32 completed raids in the same interval. It keeps up to eight personal reports, with a confirmed ore loss among the first three. A change in roster alone cannot tell us who fired.
+- Separate a missing report from a quiet night. The [return search](../../src/game/helionReturn.ts) checks the latest 64 transactions in the absence. When that page fills, it also looks for up to 32 attacks, 32 completed raids and, when a fleet has moved, 32 fleet moves in the same interval. It keeps up to eight personal reports, with a confirmed ore loss among the first three. A change in roster alone cannot tell us who fired. Compare a withdrawal with an empty raid, then drop the first report and let the player check again.
 - During [membership review](../../src/screens/helionAdmissions.ts), test a withdrawn request and a changed station. A withdrawal and identical resubmission between two reads can look like one request. Ask the protocol team for a stable application revision before claiming the two can always be distinguished.
 
 ## Next six builds

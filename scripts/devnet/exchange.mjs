@@ -79,11 +79,11 @@ export async function exchangeGuard(world,seller,market) {
   const payout=market.handover?31000n:bid;
   // Only the public-facing result after a fresh reload. Never capture
   // setup, preparation, sale documents or any form of order review.
-  async function resultFrame(ui,client,name) {
+  async function resultFrame(ui,client,name,scene='.fd-arrival') {
     const folder=process.env.STUDIO_DEPOT_SHOTS;
     if (!market.handover || !folder) return;
     await sleep(450);
-    assert.ok(await ui.read(`!!$('.voyage[data-mode=command]') && !!$('.fd-arrival') &&
+    assert.ok(await ui.read(`!!$('.voyage[data-mode=command]') && !!$('${scene}') &&
       !$('.confirm-back,.toasts .toast,.vault-back,.trade-station input,.trade-station code') &&
       !/structs1|seed phrase|nonce|proof|password/i.test(document.body.innerText)`));
     writeFileSync(folder+'/'+name+'.jpg',await client.shot('jpeg',91));
@@ -228,7 +228,27 @@ export async function exchangeGuard(world,seller,market) {
     await seller.until(`a.screens().live.field?.inspectedId==='${flagship}'`);
     await seller.press('order-cover');
     await seller.until(`!!$('[data-k="cover-yard"]')`);
+    stage='comparing replacement options in the released berth';
+    const vacancy='[data-k="pin-'+home+':land:0"]';
+    assert.match(await seller.until(`$('${vacancy}')?.title`),/Breakaway · Replace · Land/);
+    assert.equal(await seller.read(`$('${vacancy}').dataset.state`),'risk');
+    assert.match(await seller.read("$('.hf-info').innerText"),/Breakaway sold/i);
+    await resultFrame(seller,browser,'reef-vacancy',vacancy);
+    await seller.click(vacancy);
+    await seller.until("$('[data-k=pin-escort-9]')?.textContent.includes('Replace')");
+    await seller.press('pin-escort-9');
+    await seller.until("!!$('[data-k=commit-build]')");
+    await seller.press('field-back');
+    await seller.press('field-back');
+    await seller.press('cover-yard');
+    const offer=await seller.until(`$('[data-k="depot:escort:12-1:9"]')?.textContent`);
+    assert.ok(offer.includes('0.039 guild tokens'));
+    assert.ok(offer.includes((market.handover?'0.008':'0.007')+' guild tokens above sale price'));
+    await seller.press('depot:reassess');
+    await seller.until(`!!$('${vacancy}') && !$('.hl-drawer')`);
     assert.ok(await seller.read("!a.txq.active.length"));
+    await shipment(seller,ship,'Sell',payout);
+    await inventory(1n);
 
     stage='joining the second private pilot';
     other=await openBrowser({w:390,h:844,mobile:true},{siteBase:base,

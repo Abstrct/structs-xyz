@@ -1,29 +1,59 @@
 /** Compare the last manned watch with the first complete reading back.
  * A change is an observation. Only a successful transaction can identify
  * the participants in a replay. Neither can trigger an order. */
-import { LCD_URL } from '../chain/lcd';
-import { txEvents, type LiveTx } from '../chain/live';
+import { LCD_URL, type RawFleet, type RawPlanet } from '../chain/lcd';
+import { live, txEvents, type LiveTx } from '../chain/live';
 import { tradePower } from './economy';
-import { AMBITS, type Ambit, typeOf } from '../data/catalogue';
+import { AMBITS, AMBIT_FLAG, type Ambit, typeOf } from '../data/catalogue';
+import { layerPads, type Yard } from './fieldSlots';
+import type { TxJob } from '../wallet/queue';
 import type { PlayerState } from './empire';
 import { voyagePosition } from './voyage';
 import { encounters, firstVisitor, ownerMatches, type VoyageSignal } from './voyageNetwork';
 import { rememberContacts } from './helionMemory';
 import { machineName, pilotName } from './helionNames';
+import { heldShift, releasedShift } from './raidHome';
+import { harborAlert } from './helionLife';
 
-type Hull = {id:string; type:number; site:string; hp:number; guards:string[]};
+type Hull = {id:string; type:number; site:string; hp:number; guards:string[]; ambit?:Ambit; slot?:number};
+type Vacancy = {id:string; type:number; site:string; yard:Yard; ambit:Ambit; slot:number; layout:string};
 interface Reading {
   height:number; at:number; planet:string; fleet:string; ore:number;
   command:string; station:string; grid:string; home:boolean; front:string; hulls:Hull[]; layout:string;
-  pads?:string; retryAt?:number; raider?:string; flag?:string;
+  pads?:string; retryAt?:number; raider?:string; flag?:string; visiting?:string;
+  held?:ReturnType<typeof heldShift>;
 }
 export interface ReturnReport {
   replay?:ReturnType<typeof import('./harborBattle').lastStand>;
   intervention?:ReturnType<typeof import('./harborBattle').intervention>;
+  history?:'checking'|'missing'|'partial'|'searched'|'found';
+  shift?:Reading['held'];
+  vacancies?:Vacancy[];
   since:number; lines:string[]; inspect?:string; rebuild?:boolean; station?:string; expanded?:boolean; receipts:VoyageSignal[];
 }
 const ship=(id:string)=>typeof id==='string' && /^5-[1-9]\d{0,19}$/.test(id);
 const natural=(n:number)=>Number.isSafeInteger(n) && n>=0;
+
+function layout(site:RawFleet|RawPlanet) {
+  const widths=[];
+  for (const a of AMBITS) {
+    const row=site[a], capacity=(site as Partial<Record<`${Ambit}Slots`,string>>)[`${a}Slots`];
+    if (!Array.isArray(row) || !row.length && capacity!=='0' || Number(capacity ?? row.length)!==row.length) return;
+    widths.push(row.length);
+  }
+  return widths.join(',');
+}
+
+// A new order can reserve a berth while the log is open. Check the same
+// position again on tap. Never substitute the next available pad.
+export function vacantPad(p:PlayerState,mark:Vacancy,jobs:TxJob[]) {
+  const point=voyagePosition(p);
+  if (p.account<0 || point?.cover!=='Guarded' || p.structs.has(mark.id)) return;
+  const {yard,ambit,slot}=mark, site=point[yard];
+  if (site.id!==mark.site || layout(site)!==mark.layout) return;
+  const pad=layerPads(p,yard,ambit,jobs)[slot];
+  if (pad?.types.length) return pad;
+}
 
 function read(p:PlayerState,old?:Reading):Reading|undefined {
   const point=voyagePosition(p);
@@ -34,10 +64,11 @@ function read(p:PlayerState,old?:Reading):Reading|undefined {
   // Older watches can have just the fleet. Once the surface is known,
   // a partial planet must never replace its last verified layout.
   const surface=old?.planet===w.id && old.pads || AMBITS.some(a=>w[a]);
+  const formation=layout(f), pads=surface?layout(w):undefined;
+  if (!formation || surface && !pads) return;
   for (const site of surface?[f,w]:[f]) for (const a of AMBITS) {
-    const kind=site===f?'fleet':'planet';
-    const row=site[a], capacity=(site as Partial<Record<`${Ambit}Slots`,string>>)[`${a}Slots`];
-    if (!Array.isArray(row) || !row.length && (site===f || capacity!=='0') || Number(capacity ?? row.length)!==row.length) return;
+    const kind=site===f?'fleet':'planet', row=site[a];
+    if (site===f && !row.length) return;
     for (const [i,id] of row.entries()) {
       if (id==='') continue;
       const s=p.structs.get(id);
@@ -51,14 +82,34 @@ function read(p:PlayerState,old?:Reading):Reading|undefined {
     const site=s.locationId===f.id?f:w;
     if ((s.typeId===1?f.commandStruct:site[s.ambit as Ambit]?.[s.slot])!==s.id) return;
     if (!Array.isArray(s.defenders) || !s.defenders.every(ship)) return;
-    hulls.push({id:s.id,type:s.typeId,site:s.locationId,hp:s.health,guards:[...s.defenders].sort()});
+    hulls.push({id:s.id,type:s.typeId,site:s.locationId,hp:s.health,guards:[...s.defenders].sort(),
+      ambit:s.ambit as Ambit,slot:s.slot});
   }
   const visitor=w.locationListStart?firstVisitor(p):undefined;
   return {height:p.readHeight,at:p.readAt,planet:p.planetId,fleet:p.fleetId,ore:p.ore,
-    raider:visitor?.owner,flag:visitor?.commandStruct,
+    held:heldShift(p,live.now(),point.visitors),
+    raider:visitor?.owner,flag:visitor?.commandStruct,visiting:point.away?f.locationId:undefined,
     home:!point.away,front:point.planet.locationListStart || '',command:f.commandStruct,station:p.substationId,
     grid:p.gridPending?'':String(p.connectionCapacity),hulls,
-    layout:AMBITS.map(a=>f[a].length).join(','),pads:surface?AMBITS.map(a=>w[a].length).join(','):undefined};
+    layout:formation,pads};
+}
+
+// A cleared orbit can arrive a reading before production catches up.
+// Only this part of a return can wait. Never extend the history search.
+function waitingForShift(p:PlayerState,shift:Reading['held'],report:ReturnReport) {
+  const now=live.now(), home=p.planet!.Planet;
+  if (!shift || (p.day && (p.day.day!==shift.day || p.day.deadline!==shift.deadline)) ||
+      !(Number(shift.deadline)*1000>now) || home.locationListCount!=='0' || home.locationListStart || home.locationListLast) return;
+  const work=releasedShift(p,shift,now);
+  if (!work) {
+    const s=p.structs.get(shift.id), v=p.steps.get(shift.id);
+    return s?.built && !s.destroyed && s.health>0 && s.locationId===p.planetId &&
+      (!v || p.retainedSteps?.has(s.id) || (v.attempt===shift.attempt && harborAlert(p,now)));
+  }
+  report.shift=shift;
+  const {rig,step}=work;
+  report.lines.push(step.solvedToday?machineName(rig.id,p)+' · Step credited':
+    'Orbit clear · '+machineName(rig.id,p)+' at '+step.progress+'/'+step.required);
 }
 
 function compare(p:PlayerState,old:Reading,next:Reading) {
@@ -74,12 +125,20 @@ function compare(p:PlayerState,old:Reading,next:Reading) {
   }
   // A sale, scrap or battle can all remove a hull. Only describe the roster change.
   for (const kind of ['fleet','planet'] as const) {
-    const fleet=kind==='fleet', key=fleet?'layout':'pads';
-    if (!next[key] || old[key]!==next[key]) continue;
+    const fleet=kind==='fleet', key=fleet?'layout':'pads', shape=next[key];
+    if (!shape || old[key]!==shape) continue;
     const missing=old.hulls.filter(h=>h?.site===old[kind] && h.type!==1 &&
       ship(h.id) && natural(h.hp) && h.hp>0 && natural(h.type) && typeOf(h.type)?.category===kind && !p.structs.has(h.id));
     if (missing.length) other.push((missing.length===1?typeOf(missing[0].type).defaultCosmeticName:
       missing.length+(fleet?' ships':' installations'))+(fleet?' · No longer in formation':' · No longer on this world'));
+    // Older watches have no coordinates. An empty space elsewhere on the
+    // same layer cannot tell us where this ship or installation stood.
+    if (missing.length===1) {
+      const {id,type,site,ambit,slot}=missing[0];
+      if (ambit && AMBITS.includes(ambit) && (typeOf(type).possibleAmbit & AMBIT_FLAG[ambit]) &&
+          slot!==undefined && natural(slot) && (fleet?p.fleet!:p.planet!.Planet)[ambit]?.[slot]==='')
+        (report.vacancies??=[]).push({id,type,site,ambit,slot,yard:kind,layout:shape});
+    }
   }
   const losses=lines.length+other.length;
   // The flagship often reports last. Inspect it first, then the weakest survivor.
@@ -107,45 +166,52 @@ function compare(p:PlayerState,old:Reading,next:Reading) {
     report.station=next.station;
     lines.push('Grid share · '+tradePower(BigInt(old.grid))+' → '+tradePower(p.connectionCapacity));
   }
+  const pending=waitingForShift(p,old.held,report);
   // Offer the ward for inspection. A change of duty alone does not
   // warrant a battle search or imply that an interceptor is ready.
-  // A returning fleet and a fuller hold warrant one look. An extractor
-  // could have finished in the meantime, so only a receipt can name a raid.
-  const arrival=old.home===false && next.home && next.ore>old.ore;
+  // Even an empty hold can hide a completed raid. A full one could
+  // just as easily be a mining payout. Only a receipt can name a raid.
+  const arrival=old.home===false && next.home;
   const departed=old.raider && ship(old.flag || '') && old.front!==next.front;
   const history=old.retryAt || losses || report.inspect || next.ore<old.ore || arrival || departed;
   report.inspect??=assignment;
-  return lines.length || old.retryAt || departed?{report,history,departed}:undefined;
+  return lines.length || history || pending?{report,history,departed,pending}:undefined;
 }
 
 /** Read a quiet interval once. If unrelated activity filled the page,
  * look for fighting and cargo separately inside the same watch. Fetch
  * whole transactions so a visitor defeating a rival remains one event.
  * No pilot identifiers in search queries, live alerts or automatic FX. */
-export async function missedEncounters(p:PlayerState,from:number,to:number,signal:AbortSignal,shots:LiveTx[]=[]) {
+export async function missedEncounters(p:PlayerState,from:number,to:number,signal:AbortSignal,moved=false) {
   const start=Date.now();
   async function search(action='',cancel=signal) {
     const q=encodeURIComponent('tx.height>'+from+' AND tx.height<='+to+
       (action?" AND message.action='/structs.structs.Msg"+action+"'":''));
-    const res=await fetch(LCD_URL+'/cosmos/tx/v1beta1/txs?query='+q+'&order_by=ORDER_BY_DESC&limit='+(action?32:64),
+    const limit=action?32:64;
+    const res=await fetch(LCD_URL+'/cosmos/tx/v1beta1/txs?query='+q+'&order_by=ORDER_BY_DESC&limit='+limit,
       {signal:cancel,redirect:'error'});
     if (!res.ok) return;
     const {tx_responses:rows,total}=await res.json();
-    if (Array.isArray(rows)) return {rows:rows.slice(0,action?32:64),total:Number(total)};
+    if (Array.isArray(rows)) return {rows:rows.slice(0,limit),more:rows.length>=limit || Number(total)>rows.length};
   }
   const first=await search();
-  if (!first || signal.aborted) return [];
-  const {rows,total}=first;
+  if (!first || signal.aborted) return;
+  const {rows}=first;
+  let partial=first.more;
+  const shots:LiveTx[]=[];
+  const withdrawals:{planetId:string;fleetId:string}[]=[];
   // Leave time to display the first page even if one index is unavailable.
-  if ((rows.length===64 || total>rows.length) && Date.now()-start<5000) {
+  if (partial && Date.now()-start<5000) {
     const timeout=AbortSignal.timeout(2000);
     const cancel=AbortSignal.any?.([signal,timeout]) ?? timeout;
-    const extra=await Promise.all(['StructAttack','PlanetRaidComplete'].map(k=>search(k,cancel).catch(()=>undefined)));
-    if (signal.aborted) return [];
+    const actions=['StructAttack','PlanetRaidComplete'];
+    if (moved) actions.push('FleetMove');
+    const extra=await Promise.all(actions.map(k=>search(k,cancel).catch(()=>undefined)));
+    if (signal.aborted) return;
+    partial=extra.some(result=>!result || result.more);
     for (const result of extra) if (result) rows.push(...result.rows);
   }
   const seen=new Set<string>(), records:VoyageSignal[]=[];
-  let theft:VoyageSignal|undefined;
   for (const t of rows) {
     const height=Number(t?.height),time=Date.parse(t?.timestamp);
     if (!natural(height) || height<=from || height>to || !natural(time) || time>Date.now()+60000 ||
@@ -153,32 +219,58 @@ export async function missedEncounters(p:PlayerState,from:number,to:number,signa
         !/^[a-f\d]{64}$/i.test(t.txhash)) continue;
     const hash=t.txhash.toUpperCase();
     if (seen.has(hash)) continue;
+    let tx:LiveTx,direct:VoyageSignal[];
+    try {
+      tx={hash,height,time,...txEvents(t)};
+      direct=encounters(p,tx);
+    } catch { partial=true; continue; }
     seen.add(hash);
-    const tx={hash,height,time,...txEvents(t)};
-    const direct=encounters(p,tx);
+    if (moved) for (const {type,data} of tx.events) {
+      if (type!=='EventRaid') continue;
+      const raid=data?.eventRaidDetail ?? data;
+      if (raid?.status==='attackerRetreated' || raid?.status==='5' || raid?.status===5)
+        withdrawals.push({planetId:raid.planetId,fleetId:raid.fleetId});
+    }
     if (direct.some(s=>s.id.startsWith('shot:')) ||
         tx.events.some(e=>e.type==='EventRaid') && tx.events.some(e=>e.type==='EventAttack')) shots.push(tx);
     for (const item of direct) {
       const row={...item,urgent:false,title:item.id.startsWith('shot:')?'Recorded exchange':item.title};
-      if (item.urgent && item.id.startsWith('theft:') && height>(theft?.height ?? 0)) theft=row;
       records.push(row);
     }
   }
+  return {items:recent(records),shots,partial,withdrawals};
+}
+
+function recent(records:VoyageSignal[]) {
   records.sort((a,b)=>b.height!-a.height!);
   // The log shows three rows. A long burst mustn't bury who took the ore.
-  if (theft && records.indexOf(theft)>2) records.splice(2,0,...records.splice(records.indexOf(theft),1));
+  const theft=records.findIndex(r=>r.cargo?.loss && r.cargo.amount!=='0');
+  if (theft>2) records.splice(2,0,...records.splice(theft,1));
   return records.slice(0,8);
+}
+
+type Interval={old:Reading;next:Reading;report:ReturnReport;departed:boolean;withdrew?:boolean;visitorLeft?:boolean;provisional?:boolean};
+const watchKey=(p:PlayerState)=>'xyz.helion.watch.1:'+LCD_URL+':'+p.playerId+':'+p.account+':'+p.address;
+
+function visitorHit(clip:ReturnReport['intervention']) {
+  const shot=clip?.beats[0];
+  if (shot && [shot.from,shot.to].every(a=>ownerMatches({owner:a.pilot!,id:a.location})))
+    return pilotName(shot.from.pilot!,'A visitor')+' destroyed '+pilotName(shot.to.pilot!,'the raider')+'’s flagship.';
 }
 
 export class ReturnWatch {
   report?:ReturnReport;
   unread=false;
+  sighting?:ReturnReport & {unread:boolean};
+  private duel?:{old:Reading;tx:LiveTx;checking?:boolean};
   private key='';
   private last?:Reading;
   private savedAt=0;
   private retry?:Reading;
   private resuming=true;
   private request?:AbortController;
+  private interval?:Interval;
+  private pending?:ReturnReport;
 
   // Until the first receipt search settles, keep the original watch on
   // disk too. A second interruption consumes the retry, even on reload.
@@ -192,18 +284,142 @@ export class ReturnWatch {
     // unchanged refreshes were kept in memory for the past minute.
     if (!this.resuming && !this.retry && this.last && this.last.at>this.savedAt) this.save();
     this.resuming=true;
+    this.duel=undefined;
+    this.pending=undefined;
+    if (this.report?.history==='checking') this.report.history='missing';
     this.request?.abort();
     this.request=undefined;
     if (this.retry) {this.last=this.retry;this.retry=undefined;}
   }
 
+  // The owner isn't a participant. Pair the defeat with the flagship
+  // observed before the shot, then wait for the colony to confirm a change.
+  witness(tx:LiveTx) {
+    const old=this.last;
+    if (this.resuming || !old?.raider || !ship(old.flag || '') || tx.height<old.height ||
+        globalThis.document?.hidden || !tx.events.some(e=>e.type==='EventAttack')) return;
+    for (const {type,data} of tx.events) {
+      if (type!=='EventRaid') continue;
+      const r=data?.eventRaidDetail ?? data;
+      if (r?.planetId===old.planet && r.fleetId===old.front && ['attackerDefeated','1'].includes(String(r.status))) {
+        this.duel={old,tx};
+        return;
+      }
+    }
+  }
+
+  private confirm(p:PlayerState,next:Reading,valid:()=>boolean,changed:()=>void) {
+    const duel=this.duel;
+    if (!duel || duel.checking || next.height<duel.tx.height) return;
+    const {old,tx}=duel, w=p.planet!.Planet;
+    if (Date.now()-tx.time>60_000) {this.duel=undefined;return;}
+    if (next.front===old.front || !['active','0'].includes(w.status) ||
+        (next.front ? !next.raider || w.locationListCount==='0' : w.locationListCount!=='0' || w.locationListLast)) return;
+    duel.checking=true;
+    void import('./harborBattle').then(({intervention})=>{
+      if (this.duel!==duel || !valid() || this.last?.front===old.front) return;
+      const clip=intervention(p,tx,old), line=visitorHit(clip);
+      if (!line) return;
+      this.sighting={since:tx.time,lines:[line],receipts:[],intervention:clip,unread:true};
+      changed();
+    }).catch(()=>{}).finally(()=>{if(this.duel===duel) this.duel=undefined;});
+  }
+
+  // Manual checks keep the original absence bounded, even if the colony
+  // has since changed again. Never infer that a quiet log means no raid.
+  check(p:PlayerState,report:ReturnReport,valid:()=>boolean,changed:()=>void) {
+    const span=this.interval;
+    if (!span || span.report!==report || this.report!==report || this.request ||
+        report.history==='found' || globalThis.document?.hidden || !valid() ||
+        this.key!==watchKey(p) || p.fleetId!==span.next.fleet || p.planetId!==span.next.planet ||
+        p.readHeight<span.next.height) return false;
+    void this.lookup(p,span,valid,changed);
+    return true;
+  }
+
+  private async lookup(p:PlayerState,span:Interval,valid:()=>boolean,changed:()=>void) {
+    const {old,next,report,departed}=span;
+    const req=this.request=new AbortController();
+    const timer=setTimeout(()=>req.abort(),8000);
+    report.history='checking';
+    const current=()=>this.request===req && this.interval===span && this.key===watchKey(p) &&
+      p.planetId===next.planet && p.fleetId===next.fleet && valid();
+    try {
+      const back=old.home===false && next.home && /^2-[1-9]\d{0,19}$/.test(old.visiting || '') && old.visiting!==old.planet;
+      const result=await missedEncounters(p,old.height,next.height,req.signal,departed || back);
+      if (!result || !current() || req.signal.aborted) return;
+      const {items,shots,partial,withdrawals}=result;
+      const withdrew=(id:string,world:string)=>withdrawals.some(r=>r.fleetId===id && r.planetId===world);
+      // A fleet can leave without returning to its own world. Never infer
+      // destination, lost cargo, or a defender's involvement from its move.
+      if (back && !span.withdrew && withdrew(old.fleet,old.visiting!)) {
+        span.withdrew=true;
+        report.lines.push('Your fleet withdrew.');
+      }
+      if (departed && !span.visitorLeft && old.raider && old.raider!==p.playerId && old.front!==p.fleetId &&
+          ownerMatches({owner:old.raider,id:old.front}) && withdrew(old.front,old.planet)) {
+        span.visitorLeft=true;
+        const line=pilotName(old.raider,'A visitor')+' withdrew from orbit.';
+        if (report.shift && report.lines.length===1) report.lines.unshift(line);
+        else report.lines.push(line);
+      }
+      if (items.length) {
+        if (!report.lines.length) report.lines.push('Stored ore · '+next.ore);
+        // Keep a known theft visible even if a second page only has shots.
+        const seen=new Set(items.map(s=>s.id));
+        report.receipts=recent([...items,...report.receipts.filter(s=>!seen.has(s.id))]);
+        rememberContacts(p.playerId,items);
+      }
+      report.history=partial?'partial':report.receipts.length || span.visitorLeft || span.withdrew?'found':'searched';
+      if (!shots.length || !(departed || report.rebuild && old.front)) return;
+      const {lastStand,intervention}=await import('./harborBattle');
+      if (!current() || req.signal.aborted) return;
+      if (report.rebuild) report.replay??=shots.map(tx=>lastStand(p,tx,old)).find(Boolean);
+      if (departed && !report.intervention) {
+        const hits=shots.map(tx=>intervention(p,tx,old)).filter(Boolean);
+        const line=hits.length===1 && visitorHit(hits[0]);
+        if (line) {
+          report.intervention=hits[0]!;
+          report.lines.splice(3,0,line);
+          if (!partial) report.history='found';
+        }
+      }
+    } catch { /* Keep observed changes and any usable encounters. */ }
+    finally {
+      clearTimeout(timer);
+      const show=current();
+      if (this.request===req) {
+        this.request=undefined;
+        if (this.retry) {this.retry=undefined;this.save();}
+      }
+      if (show) {
+        if (report.history==='checking') report.history='missing';
+        if (span.provisional && report.lines.length>1) {
+          report.lines.shift();
+          span.provisional=false;
+        }
+        // A failed search shouldn't erase a chance to check a change of
+        // orbit. Don't invent an encounter to make the retry reachable.
+        if (!report.lines.length && (report.history==='missing' || report.history==='partial')) {
+          if (departed) report.lines.push('The first fleet in orbit changed.');
+          else if (old.home===false && next.home) report.lines.push('Fleet back home');
+          span.provisional=!!report.lines.length;
+        }
+      }
+      if (show && report.lines.length) {
+        if (!this.report) {this.report=report;this.unread=true;}
+        changed();
+      }
+    }
+  }
+
   observe(p:PlayerState,valid:()=>boolean,changed:()=>void) {
     if (p.account<0 || !p.address || globalThis.document?.hidden || !valid()) return;
-    const key='xyz.helion.watch.1:'+LCD_URL+':'+p.playerId+':'+p.account+':'+p.address;
+    const key=watchKey(p);
     if (key!==this.key) {
       this.away();
       this.key=key;
-      this.last=this.report=undefined;
+      this.last=this.report=this.sighting=this.interval=undefined;
       this.unread=false;
       try { this.last=JSON.parse(localStorage.getItem(key) || 'null'); } catch { /* No previous watch. */ }
       this.savedAt=this.last?.at || 0;
@@ -212,7 +428,7 @@ export class ReturnWatch {
     // report or its in-flight replay alive.
     if (this.last && (this.last.planet!==p.planetId || this.last.fleet!==p.fleetId)) {
       this.away();
-      this.report=undefined;
+      this.last=this.report=this.sighting=this.interval=undefined;
       this.unread=false;
     }
     const next=read(p,this.last);
@@ -226,53 +442,37 @@ export class ReturnWatch {
     if (this.resuming && old && next.height>old.height) {
       const changes=compare(p,old,next);
       if (changes) {
-        const {report,history,departed}=changes;
+        const {report,history,departed,pending}=changes;
+        if (pending) {
+          this.pending=report;
+          next.held=old.held;
+        }
         // Another change may have cancelled the original difference.
         // In that case show nothing unless we find a verified encounter.
+        this.interval=undefined;
         this.report=report.lines.length?report:undefined;
         this.unread=!!this.report;
         if (history) {
           if (!old.retryAt) this.retry={...old,retryAt:next.height};
-          const req=this.request=new AbortController();
-          const timer=setTimeout(()=>req.abort(),8000);
-          const finish=()=>{
-            if (this.request===req && this.retry) {this.retry=undefined;this.save();}
-          };
-          const shots:LiveTx[]=[];
-          void missedEncounters(p,old.height,next.height,req.signal,shots).then(async items=>{
-            finish();
-            const current=()=>!req.signal.aborted && this.request===req && this.key===key &&
-              p.planetId===next.planet && p.fleetId===next.fleet && valid();
-            if (!current()) return;
-            if (items.length) {
-              if (!report.lines.length) {
-                report.lines.push('Stored ore · '+next.ore);
-                this.report=report;this.unread=true;
-              }
-              report.receipts=items;
-              rememberContacts(p.playerId,items);
-              changed();
-            }
-            if (!shots.length || !(departed || report.rebuild && old.front)) return;
-            const {lastStand,intervention}=await import('./harborBattle');
-            if (!current()) return;
-            if (report.rebuild) report.replay=shots.map(tx=>lastStand(p,tx,old)).find(Boolean);
-            if (departed) {
-              const hits=shots.map(tx=>intervention(p,tx,old)).filter(Boolean);
-              const shot=hits.length===1 && hits[0]?.beats[0];
-              if (shot && [shot.from,shot.to].every(a=>ownerMatches({owner:a.pilot!,id:a.location}))) {
-                report.intervention=hits[0]!;
-                report.lines.splice(3,0,pilotName(shot.from.pilot!,'A visitor')+' destroyed '+pilotName(shot.to.pilot!,'the raider')+'’s flagship.');
-                if (!this.report) {this.report=report;this.unread=true;}
-              }
-            }
-            if (report.replay || report.intervention) changed();
-          }).catch(()=>{ /* Keep observed changes. */ }).finally(()=>{clearTimeout(timer);finish();});
+          this.interval={old,next,report,departed:!!departed};
+          void this.lookup(p,this.interval,valid,changed);
+        }
+      }
+    } else if (this.pending) {
+      const report=this.pending;
+      if (waitingForShift(p,old?.held,report)) next.held=old?.held;
+      else {
+        this.pending=undefined;
+        if (report.shift) {
+          this.report=report;
+          this.unread=true;
+          changed();
         }
       }
     }
     if (!old || next.height>old.height) this.resuming=false;
     this.last=next;
+    if (this.duel) this.confirm(p,next,valid,changed);
     // Advance the in-memory checkpoint even when throttling disk writes.
     if (old && next.at-this.savedAt<60000 && old.height<=next.height &&
         JSON.stringify({...old,height:next.height,at:next.at})===JSON.stringify(next)) return;

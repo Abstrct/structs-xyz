@@ -8,8 +8,15 @@ import { parseArgs } from 'node:util';
 
 const scenarios = [
   ['fronts','duel','Check home with a shot lined up. Return to the wounded ships, finish the raid and compare the two holds.','--fronts'],
+  ['manual-fronts','duel','Finish the extractor on its pad, then switch sides. Return to the breach and finish the raid from orbit.','--manual-fronts'],
   ['relief','duel','Lyra arrives at Morning Star while Vela has a lock over Sundown. Release aim, stay, recall and defend home through counterfire.','--relief'],
   ['intervention','duel','Lyra displaces Vela while Nova is away. Replay the last shot and check the current visitor.','--intervention'],
+  ['live-intervention','duel','Lyra destroys Vela’s flagship while Nova is aiming. Retire the old lock, verify the shot and find Lyra in orbit.','--live-intervention'],
+  ['withdrawal','duel','Lose the first report on return. Recover a withdrawal without attributing a theft or a kill.','--withdrawal'],
+  ['return-shift','duel','Follow a withdrawal to the held extractor. Inspect it, then earn the first mining credit on Sundown.','--return-shift'],
+  ['blockade','duel','Start mining with Vela overhead. Watch both shores and verify the same attempt earns credit after recall.','--blockade'],
+  ['deferred','duel','Resume a queued shift after Vela arrives. No attempt during the blockade, then one credit on recall.','--deferred'],
+  ['cancel-finish','duel','Cancel the last order during a siege. Wait through the withdrawal and finish at the machine for one credit.','--cancel-finish'],
   ['duel','duel','Cut power at Sundown during aim. Fire without a counter, restore power, answer and recall.'],
   ['lookout','lookout','Free power for Greybox and restore the colony’s shield and cannon.'],
   ['invitation','invitation','Check the invitation, station and new power share before joining Horizon.'],
@@ -18,6 +25,7 @@ const scenarios = [
   ['crossing','campaign','Exhaust a colony, cancel once, reload during departure and build a refinery at the next shore.','--crossing'],
   ['admission','admission','Visit an applicant’s world, check the depot warning on both sides and verify the new station share and stopped trade.'],
   ['team','helperTeam','Watch two helpers under a power cut, pause one and account for work already started.'],
+  ['team-power','helperTeam','Choose an idle feed held by a paused pilot and verify the station gain and the only new signature.','--power'],
   ['helper','helper','Pause one producer during construction and check the completed job.'],
   ['help-call','helpCall','Ask for help, visit a working rig and distinguish an answer from a completed shift.'],
   ['help-power','helpCall','Connect a spare feed, verify the recipient’s share, then watch the first credit.','--power'],

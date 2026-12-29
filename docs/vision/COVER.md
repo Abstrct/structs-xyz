@@ -32,6 +32,20 @@ Open [Guard drill](http://127.0.0.1:5199/?drill) with the [practice host](../HEL
 
 Breakaway’s armor costs the escort less health. Longshot can hit the bomber. Each Land escort keeps Greybox intact. Skylight can answer from Space but cannot intercept on Land. No guard completes the refinery’s shift. The [controlled comparison](../../scripts/helionPractice.test.mjs) tests these staged outcomes, including an interrupted build and a reset during approach. A live attack can miss or hit a different ship.
 
+## Reading the fight from either coast
+
+During aim, follow the solid shield line to the hull that could take the hit. A dashed arrow points back at the shooter. Leviathan can answer from Water while Skylight shields Spearpoint in Space. These shapes stay distinct in still, grayscale phone captures. When the grid goes dark both paths disappear. On impact the caption names the actual recipient and shows its hull change. Compare the [home crossfire](../../scripts/studio/helionField.mjs) and [away interception](../../scripts/studio/helionRaid.mjs) with `STUDIO_FIELD_SHOTS` and `STUDIO_HELION_RAID_SHOTS` set to capture directories.
+
+The [touch comparison](../../scripts/studio/helionCombatTiming.mjs) against `c67aa99` found a mixed result. Median time from releasing Fleet to the first submitted draw with fresh targets went from 124 to 112 ms locally and from 342 to 344 ms with 80 ms added per detail read. Local lock time rose from 49 to 55 ms. Both versions made 17 reads per return without duplicates. These are four warm trips per setting in desktop Chrome with phone emulation and 4× CPU slowdown. Confirm on a physical phone before drawing conclusions.
+
+## Following the empty berth
+
+Return after a night away. If one known ship or installation is gone, look for its old layer in the log. **View Air berth** or **View Land pad** takes the pilot straight to that opening in the world. Try a replacement, or back out without spending a charge. The [return check](../../src/game/helionReturn.ts) needs a matching layout and a guarded home. Another order can claim the position while the log is open. In that case Helion leaves the choice with the pilot. A vacant pad alone tells us nothing about who fired.
+
+Inspect the hull marked **Cover at risk** before accepting a bid. If another guard can still intercept, its callsign appears beside the price. After selling the last escort, follow **Replace guard** to the split amber shield. Tap the opening to try a design there. **Find escort** checks that same berth and compares offers in the currency of the sale. A different guild’s tokens have no implied exchange rate.
+
+The [shipyard exercise](../../scripts/studio/shipment.mjs) follows a Breakaway guarding another Breakaway. Two earlier berths are empty. Check that the replacement uses the position recorded at handover and that both the delivery and the exposed ship are still reachable. An arrival leaves the post open until a guard is assigned. A cross-layer sale or missing position cannot mark a berth. These cues use the pilot’s retained receipts on this browser.
+
 ## The next studio session
 
 Start with the shipbuilder pair in [First move](../HELION-STUDIO.md#first-move). Repeat the choice with the game running. A power cut keeps a posted guard in formation but prevents interception and counterfire. Check that **Grid offline** clears only after power returns. A stale reading should leave the decision open.

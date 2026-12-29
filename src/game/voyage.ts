@@ -1,6 +1,7 @@
 /** The live game reads the commander and order book. A choice is a place to
  * review an action. No choice advances the clock or changes the read model. */
-import { LCD_URL, type ProductionView } from '../chain/lcd';
+import { lcd, LCD_URL, type ProductionView, type WorkView } from '../chain/lcd';
+import { validId } from './depotId';
 import { blocksToDuration } from '../core/util';
 import { AMBITS } from '../data/catalogue';
 import type { TxJob } from '../wallet/queue';
@@ -41,6 +42,73 @@ export function workDelay(opens:string | undefined,height:number) {
   return positive(left) && positive(height)?'~'+blocksToDuration(left):'';
 }
 
+// A shield change can move the opening without restarting the breach.
+// Keep any work already done, but hide the clock until the reads agree.
+function breachHeight(r:WorkView,shield?:string) {
+  const h=reading(r.height), opens=reading(r.firstLegalHeight);
+  if (h && opens && h>=Number(r.startHeight) && opens>=Number(r.startHeight) &&
+      (shield==null || r.displayedShield===shield) && r.status===(h<opens?'waiting':'eligible')) return h;
+}
+
+export function raidClock(p:PlayerState,height:number,shield?:string) {
+  const r=raidReport(p);
+  if (!r) return;
+  if (r.status==='queued') return {status:r.status};
+  const seen=breachHeight(r,p.target?.planetAttributes?.planetaryShield);
+  if (!seen || shield!=null && shield!==r.displayedShield) return;
+  const blocked=p.gridPending?'Checking station power.':!p.online?'Restore power to finish the raid.':'';
+  const wait=blocked?'':workDelay(r.firstLegalHeight,Math.max(height,p.readHeight,seen));
+  const line=blocked || (r.status==='eligible'?'Hold until the ore is secure · Check Orders':
+    wait?'Earliest breach in '+wait:'Holding position · Check Orders');
+  return {status:r.status,start:r.startHeight,blocked,wait,line};
+}
+
+// Observe only the first visitor to a vulnerable home. This public time
+// belongs to the defender's display, never to the pilot's own raid job.
+// A promotion can inherit the same start, a shield change a new minimum.
+export class HomeBreach {
+  private watch?:{key:string;read:AbortController;opens?:string;height:number;until:number;expires?:number};
+  clear() {this.watch?.read.abort();this.watch=undefined;}
+  time(p:PlayerState|undefined,height:number,draw:()=>void) {
+    const a=p?.planet?.planetAttributes, start=a?.blockStartRaid;
+    const home=p && start && reading(start) && voyagePosition(p);
+    const front=home && home.planet.locationListStart;
+    if (!p || p.account<0 || !home || !validId(front,'9-') || front===p.fleetId ||
+        home.planet.locationListCount==='0' || !['active','0'].includes(home.planet.status) ||
+        home.cover==='Guarded' || home.cover==='Unknown') {
+      if (this.watch) this.clear();
+      return '';
+    }
+    const key=[p.playerId,p.planetId,p.fleetId,front,start,a?.blockRaiderArrived,a?.planetaryShield].join('/');
+    const now=Date.now();
+    if (this.watch?.key!==key || this.watch.until<=now) {
+      // Start the next scan before expiry. The warning stays in place
+      // during a slow refresh only for the same visitor and shield.
+      const prior=this.watch?.key===key?this.watch:undefined;
+      this.clear();
+      const {planetId,readHeight}=p;
+      const watch:NonNullable<typeof this.watch>=this.watch={height:0,...prior,key,read:new AbortController(),until:now+8000};
+      void lcd.raidWork(front,watch.read.signal).then(r=>{
+        if (this.watch!==watch) return;
+        const h=breachHeight(r,a?.planetaryShield);
+        if (r.category!=='raid' || r.objectId!==front || r.planetId!==planetId ||
+            r.startHeight!==start || !h || h<Math.max(readHeight,watch.height)) {
+          if (watch.opens) {watch.opens=undefined;draw();}
+          return;
+        }
+        watch.opens=r.firstLegalHeight;watch.height=h;
+        watch.expires=Date.now()+20000;
+        watch.until=watch.expires-3000;
+        draw();
+      }).catch(()=>{});
+    }
+    const {opens,height:seen}=this.watch;
+    if (!opens || now>=(this.watch.expires || 0)) return '';
+    const left=workDelay(opens,Math.max(height,p.readHeight,seen));
+    return left?'Earliest breach in '+left:'Breach possible now';
+  }
+}
+
 /** An unread planet is not an empty vein. A missing ship record is not a
  * destroyed ship. A commander without power can still have fleet cover. */
 export function voyagePosition(p:PlayerState) {
@@ -61,7 +129,7 @@ export function voyagePosition(p:PlayerState) {
 }
 
 export function stepMatches(p:PlayerState, id:string|undefined, typeId:number, step?:ProductionView) {
-  return !!step && (typeId===14 || typeId===15) && step.kind===typeId-13 && id===step.structId && step.playerId===p.playerId &&
+  return !!step && (typeId===14 || typeId===15) && step.kind===typeId-13 && id===step.structId && !p.retainedSteps?.has(id) && step.playerId===p.playerId &&
     step.planetId===p.planetId && !!p.day && (!step.job || step.job.day===p.day.day) &&
     !['destroyed','building','unbound','invalid_location'].includes(step.activationBlocker) &&
     positive(step.required) && count(step.progress) && step.progress<step.required;
@@ -71,7 +139,7 @@ export function deadline(ms:number) {
   if (ms>0 && ms<60_000) return Math.ceil(ms/1000)+' sec';
   const minutes = Math.ceil(ms/60_000);
   if (minutes < 1) return 'Due now';
-  return minutes < 60 ? minutes+' min' : Math.floor(minutes/60)+'h '+minutes%60+'m';
+  return minutes < 60 ? minutes+' min' : Math.floor(minutes/60)+'h'+(minutes%60?' '+minutes%60+'m':'');
 }
 
 /** Stable ids let an open scene survive a block. A passive change never
@@ -79,7 +147,8 @@ export function deadline(ms:number) {
 export interface VoyageChange {
   cleared:boolean; returned:boolean; gainedOre:boolean; gainedAlpha:boolean; restored:boolean;
 }
-export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string[] = [], turn?:VoyageChange, arrivedFrom?:string): VoyageBeat[] {
+export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string[] = [], turn?:VoyageChange, arrivedFrom?:string,
+    height=p.readHeight,breach=''): VoyageBeat[] {
   const mine = p.account >= 0;
   const pending = mine ? ordersFor(p,jobs) : [];
   const moving = pending.some(job=>job.msgs.some(m=>/\.(MsgFleetMove|MsgPlanetExplore)$/.test(m.typeUrl)));
@@ -156,7 +225,8 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     const run = rigs.filter(r=>known(r) && ['held','ready','running','power'].includes(r.phase))
       .sort((a,b)=>(a.required-a.progress)-(b.required-b.progress))[0];
     const machine = run?.rig?.type?.defaultCosmeticName || (run?.kind==='mine' ? 'Extractor' : 'Refinery');
-    const need=run?.phase==='power'?load+BigInt(run.rig?.type?.passiveDraw || 0)-supply:0n;
+    // An interrupted, still-online machine already contributes to the load.
+    const need=run?.phase==='power'?load+(run.rig?.online?0n:BigInt(run.rig?.type?.passiveDraw || 0))-supply:0n;
     const delay = run ? run.progress+'/'+run.required+' steps. '+(need>0n?watts(need)+' short. ':'')+'Clear orbit to finish. '+deadline(reset)+' to reset.'
       : 'Clear orbit to finish a shift or trade at the depot.';
     const actions = [map];
@@ -167,15 +237,13 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     // Even an empty hold needs a visitor check before a rebuild (92).
     add('orbit','orbit',exposed && p.ore ? 100 : run ? 96 : 93,'Home orbit',
       run ? machine+' on hold' : visitors<2?'Fleet over '+worldName(planet.id,p):visitors+' fleets in orbit',
-      hold+' '+delay,[cargo,defence,hull],actions,undefined,run?.rig?.id);
+      hold+' '+(breach?breach+'. ':'')+(run || !breach?delay:''),[cargo,defence,hull],actions,undefined,run?.rig?.id);
   }
   if (away) {
     const at = fleet.locationId;
-    const raid = raidReport(p);
+    const raid = raidClock(p,height);
     const active = raid?.status==='eligible' || raid?.status==='waiting';
-    const wait=raid?.status==='waiting' && workDelay(raid.firstLegalHeight,p.readHeight);
-    const line = active && p.gridPending ? 'Checking station power before the raid can finish.'
-      : active && !p.online ? 'Restore power to finish the raid.'
+    const line = raid?.blocked ? raid.blocked
       : raid?.status==='eligible' ? 'The raid can finish now. Hold orbit until your fleet secures the haul.'
       : raid?.status==='waiting' ? 'The raid clock is running. Hold orbit.'
       : raid?.status==='queued' ? 'Another fleet is ahead. Returning gives up this place in the queue.'
@@ -184,8 +252,9 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
     if (mine && active) actions.push(work);
     actions.push(sortie);
     add('fleet','battle',active?88:77,'Away fleet',(raid?.status==='queued'?'Waiting at ':'Orbiting ')+worldName(at,p),
-      line+' '+hold,[hull,cargo,wait ? ['Min. hold',wait] :
-        ['Raid',raid?.status==='eligible'?'Open':raid?.status==='queued'?'In line':raid?.status==='waiting'?'Holding':'Unconfirmed']],actions,command);
+      line+' '+hold,[hull,cargo,raid?.wait ? ['Min. hold',raid.wait] :
+        ['Raid',raid?.blocked?(p.gridPending?'Power check':'No power'):raid?.status==='eligible'?'Open':
+          raid?.status==='queued'?'In line':raid?.status==='waiting'?'Holding':'Unconfirmed']],actions,command);
   } else if (!guarded) {
     const unknown = cover==='Unknown';
     const line = unknown ? 'No current hull report. Check the flagship before trusting the hold or planning a flight.'

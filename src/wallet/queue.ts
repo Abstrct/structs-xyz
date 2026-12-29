@@ -38,6 +38,8 @@ export type Lane = 'immediate' | 'action';
 
 export interface TxJob {
   review?: OrderReview;
+  /** Local work identity, never sent as part of the message. */
+  work?: {challenge:string;deadline:number;manual?:string};
   id: string;
   account: number;
   label: string;
@@ -87,6 +89,7 @@ export interface TxJob {
 
 export interface EnqueueOpts {
   review?: OrderReview;
+  work?: TxJob['work'];
   account?: number; label?: string; lane?: Lane; chargeCost?: number; playerId?: string;
   source?: string; memo?: string; maxAttempts?: number; front?: boolean;
 }
@@ -95,14 +98,22 @@ type Fn = (jobs: TxJob[]) => void;
 type DoneFn = (job: TxJob) => void;
 
 const KEY = 'structs.txq.v1';
+const PAUSE = 'structs.txq.paused';
 const KEEP_DONE = 200;
+export const storageError='Couldn’t save this order. Free up storage and try again.';
+export const settingsError='Couldn’t save this change. Check device storage and try again.';
 
 /** Battery reader: charge available to a player right now, or null when unknown. */
 export type ChargeOf = (playerId: string) => number | null;
 
 class TxQueue {
   jobs: TxJob[] = [];
-  paused = false;
+  // A storage event or signer change must not clear a local safety stop.
+  private localPause = false;
+  private sharedPause = false;
+  get paused() { return this.localPause || this.sharedPause; }
+  set paused(p: boolean) { this.localPause = p; }
+  get sharedPauseFailed() { return this.localPause && !this.sharedPause; }
   private listeners = new Set<Fn>();
   private doneL = new Set<DoneFn>();
   private seq = new Map<number, { accountNumber: bigint; sequence: bigint }>();
@@ -111,10 +122,16 @@ class TxQueue {
   private running = false;
   private kick: (() => void) | null = null;
   chargeOf: ChargeOf = () => null;
+  // A completion can wait in storage across a change of day or fleet.
+  // null = clear, string = wait, false = permanently superseded.
+  checkWork:(j:TxJob)=>string|null|false=()=>'Checking progress';
+  // A terminal receipt can still be the only thing preventing a duplicate.
+  keepWork:(j:TxJob)=>boolean=j=>j.source==='pow';
   private frozen = false;
 
   constructor() {
     if (typeof window === 'undefined') return;
+    this.readPause();
     this.load();
     live.onBlock(() => { if (leader.isLeader) void this.checkPending(); this.wake(); });
     live.onTx((tx) => { if (leader.isLeader && tx.hash && this.jobs.some((j) => j.status === 'pending' && j.hash === tx.hash)) void this.checkPending(); });
@@ -122,9 +139,10 @@ class TxQueue {
     const follow = () => { if (wallet.unlocked) leader.want(); else leader.resign(); };
     wallet.onChange(() => { follow(); this.wake(); });
     follow();
-    leader.onChange((on) => { if (on) { this.load(); this.drainInbox(); this.emitLocal(); this.wake(); } });
+    leader.onChange((on) => { if (on) { this.readPause(); this.load(); this.drainInbox(); this.emitLocal(); this.wake(); } });
     // Other tabs: the signer's queue changed (mirror it) or someone handed us moves (sign them).
     window.addEventListener('storage', (e) => {
+      if (e.key === PAUSE) { this.readPause(); this.emitLocal(); this.wake(); }
       if (e.key === KEY && !leader.isLeader) this.mirror();
       if (e.key === INBOX && leader.isLeader) { this.drainInbox(); this.wake(); }
     });
@@ -141,23 +159,41 @@ class TxQueue {
 
   /* ── Tabs: one signer, the others hand it their moves ─────────────── */
 
-  /** Apply a change here and, when another tab is the signer, hand it the same change. */
+  /** Only the signer can say whether a cancellation beat the broadcast. */
   private op(o: QueueOp) {
-    applyOp(this.jobs, o);
-    if (leader.isLeader) { this.emit(); this.wake(); return; }
+    if (leader.isLeader) {
+      const cancelled = applyOp(this, o);
+      if (cancelled) safeEach(this.doneL, f => f(cancelled));
+      this.emit();
+      this.wake();
+      return true;
+    }
+    // Only show a follower's change after it reached the signer inbox.
+    // Dropping its oldest item could also discard a cancellation.
     try {
       const inbox = JSON.parse(localStorage.getItem(INBOX) || '[]') as QueueOp[];
+      if (inbox.length>=200) return false;
       inbox.push(o);
-      localStorage.setItem(INBOX, JSON.stringify(inbox.slice(-200)));
-    } catch { /* storage blocked: this tab's view still shows it */ }
+      localStorage.setItem(INBOX, JSON.stringify(inbox));
+    } catch { return false; }
+    if (o.op !== 'cancel') applyOp(this, o);
     this.emitLocal();
+    return true;
   }
 
   private drainInbox() {
     let ops: QueueOp[] = [];
-    try { ops = JSON.parse(localStorage.getItem(INBOX) || '[]'); localStorage.removeItem(INBOX); } catch { return; }
+    try {
+      const text = localStorage.getItem(INBOX);
+      if (!text) return;
+      ops = JSON.parse(text);
+      localStorage.removeItem(INBOX);
+    } catch { return; }
     if (!ops.length) return;
-    for (const o of ops) applyOp(this.jobs, o);
+    for (const o of ops) {
+      const cancelled = applyOp(this, o);
+      if (cancelled) safeEach(this.doneL, f => f(cancelled));
+    }
     this.emit();
   }
 
@@ -186,10 +222,11 @@ class TxQueue {
       account: idx, label: o.label || list.map((m) => humanMsg(m.typeUrl)).join(' + '),
       msgs: list, memo: o.memo, lane: o.lane ?? 'immediate', chargeCost: o.chargeCost, playerId: o.playerId ?? acct?.playerId,
       ...(o.review ? { review: o.review } : {}),
+      ...(o.work ? { work: o.work } : {}),
       source: o.source ?? 'you', status: 'queued', attempts: 0, maxAttempts: o.maxAttempts ?? 4, createdAt: now, updatedAt: now, proto: PROTO_REF,
     };
     job.signer = acct?.address;
-    this.op({ op: 'add', job, front: !!o.front });
+    if (!this.op({ op: 'add', job, front: !!o.front })) throw Error(storageError);
     return job;
   }
 
@@ -216,30 +253,61 @@ class TxQueue {
   cancel(id: string) {
     const j = this.jobs.find((x) => x.id === id);
     if (!j || !['queued', 'waiting'].includes(j.status)) return false;
-    this.op({ op: 'cancel', id });
-    safeEach(this.doneL, (f) => f(j));
-    return true;
+    return this.op({ op: 'cancel', id });
   }
 
   retry(id: string) {
     const j = this.jobs.find((x) => x.id === id);
-    if (!j || !this.canRetry(j)) return;
-    this.op({ op: 'retry', id });
+    return !!j && this.canRetry(j) && this.op({ op: 'retry', id });
   }
 
   /** Failed or cancelled, of known outcome, and prepared for the chain protocol this client speaks. */
-  canRetry(j: TxJob) { return ['failed', 'cancelled'].includes(j.status) && !j.unknown && j.proto === PROTO_REF; }
+  canRetry(j: TxJob) { return canRetry(j); }
 
-  move(id: string, delta: number) { this.op({ op: 'move', id, delta }); }
+  move(id: string, delta: number) { return this.op({ op: 'move', id, delta }); }
 
-  clearDone() { this.op({ op: 'clear' }); }
+  clearDone() { return this.op({ op: 'clear' }); }
 
   /** Which tab signs: this one, another one, or none (every vault locked). */
   get signerHere() { return leader.isLeader; }
 
-  setPaused(p: boolean) { this.paused = p; this.emit(); this.wake(); }
+  // Any tab may pause all orders. Keep the flag separate so a spectator
+  // never has to save its own, possibly older, copy of the signer's queue.
+  setPaused(p: boolean) {
+    let saved=true;
+    try {
+      if (p) localStorage.setItem(PAUSE, '1'); else localStorage.removeItem(PAUSE);
+      this.localPause = false;
+      this.sharedPause = p;
+    } catch { this.localPause = p; saved=false; }
+    this.emitLocal();
+    this.wake();
+    return saved;
+  }
+
+  private readPause() {
+    try { this.sharedPause = localStorage.getItem(PAUSE) === '1'; } catch { /* local only */ }
+  }
+
+  // Another tab can pause or cancel during an awaited read, before its
+  // storage event reaches us. A new signer owns a fresh copy of the job.
+  private waitForResume(j: TxJob) {
+    if (!leader.isLeader || !this.jobs.includes(j)) return true;
+    this.drainInbox();
+    if (j.status !== 'signing') return true;
+    if (!this.paused) this.readPause();
+    if (!this.paused) return false;
+    this.set(j, { status: 'waiting', attempts: j.attempts - 1, waitReason: 'Orders paused' });
+    return true;
+  }
 
   get active() { return this.jobs.filter((j) => ['queued', 'waiting', 'signing', 'pending'].includes(j.status)); }
+  // Completions go to the front, other orders to the back. Show live
+  // orders in queue order, followed by the most recent outcomes.
+  get display() {
+    return this.active.concat(this.jobs.filter(finished)
+      .sort((a,b)=>b.updatedAt-a.updatedAt));
+  }
 
   /* ── The pump ─────────────────────────────────────────────────────── */
 
@@ -281,6 +349,7 @@ class TxQueue {
       if (j.proto !== PROTO_REF) { this.fail(j, `Prepared for an older chain version (${j.proto || 'before v0.22'}): not sent. Make the move again.`); continue; }
       const why = this.blockedBy(j);
       if (why) { if (j.waitReason !== why || j.status !== 'waiting') this.set(j, { status: 'waiting', waitReason: why }); continue; }
+      if (this.holdWork(j)) continue;
       await this.send(j);
       return true;
     }
@@ -306,6 +375,20 @@ class TxQueue {
     return null;
   }
 
+  private holdWork(j:TxJob) {
+    if (j.source!=='pow') return false;
+    const wait=this.checkWork(j);
+    if (wait===null && !this.paused && leader.isLeader && wallet.unlocked) return false;
+    const attempts=j.attempts-Number(j.status==='signing');
+    if (wait===false) {
+      this.set(j,{status:'cancelled',attempts,waitReason:undefined,error:j.work?undefined:'Cancelled'});
+      safeEach(this.doneL,f=>f(j));
+    } else if (j.status!=='waiting' || j.waitReason!==wait) {
+      this.set(j,{status:'waiting',attempts,waitReason:wait || 'Orders paused'});
+    }
+    return true;
+  }
+
   private async send(j: TxJob) {
     this.set(j, { status: 'signing', waitReason: undefined, attempts: j.attempts + 1 });
     let sent = false;
@@ -315,6 +398,7 @@ class TxQueue {
         (!review || (review.reviewActor(j,wallet.account(j.account),wallet.active,wallet.primary) &&
           Number.isSafeInteger(j.createdAt) && j.createdAt<=Date.now()+1000 && Date.now()-j.createdAt<=120_000));
       const changed = () => new ChainTxError(-5, 'client', 'Order review expired or the situation changed. Review the move again.');
+      if (this.waitForResume(j)) return;
       if (review && !approved()) throw changed();
       const key = wallet.key(j.account);
       const checkKey = () => {
@@ -337,6 +421,7 @@ class TxQueue {
       const tip = live.height && Date.now() - live.lastBlockAt < 15_000 ? live.height : (await lcd.latestHeight()).height;
       const timeoutHeight = BigInt(tip + TX_LIFETIME_BLOCKS);
       checkKey();
+      if (this.waitForResume(j)) return;
       if (review && !approved()) throw changed();
       // Proofs are judged at the inclusion height, but simulation runs a block behind and would
       // refuse a proof that is valid next block. Their gas is small and fixed; skip the dry run.
@@ -350,16 +435,23 @@ class TxQueue {
         // The ante handler or the message itself refused: the same reason the real tx would fail with.
         throw new ChainTxError(-2, 'simulate', stripCosmosTail(msg.replace(/^.*?message index: \d+: /, '').replace(/: unknown request$/, '')));
       }
-      if (review && (!await review.matchesReview(j) || !approved())) throw changed();
+      if (review && !await review.matchesReview(j)) throw changed();
+      if (this.waitForResume(j)) return;
+      if (review && !approved()) throw changed();
       checkKey();
+      if (this.holdWork(j)) return;
       const bytes = signTx(key, j.msgs, { chainId: cid, ...s, timeoutHeight }, { ...fee0, gas }, j.memo);
       const hash = toHex(sha256(bytes)).toUpperCase();
       // The broadcasting marker. Before it, a refusal leaves the move provably unsent; so check here
       // that the vault still holds this job's key (it may have been forgotten or replaced meanwhile).
       checkKey();
       this.set(j, { hash, signedSeq: s.sequence.toString(), chainId: cid, accountNumber: s.accountNumber.toString(), timeoutHeight: timeoutHeight.toString(), txBytes: toB64(bytes), checkAfter: undefined, checkFails: 0 });
-      // The marker must be on disk before the bytes leave, or a reload would sign this move again.
-      if (!this.saved && storageWorks()) throw new ChainTxError(-4, 'client', 'Couldn’t save the transaction before sending (storage full?): not sent');
+      // Even a tiny probe can fail at quota while a prior queued copy
+      // survives. Never broadcast unless this exact marker reached disk.
+      if (!this.saved) {
+        j.hash = j.txBytes = j.signedSeq = undefined;
+        throw new ChainTxError(-4, 'client', storageError);
+      }
       const prev = this.sentAt.get(j.account);
       const same = prev && (live.height ? prev.height === live.height : Date.now() - prev.at < SLOW_BLOCK_MS);
       this.sentAt.set(j.account, { height: live.height, at: same ? prev!.at : Date.now(), n: same ? prev!.n + 1 : 1 });
@@ -368,6 +460,7 @@ class TxQueue {
       s.sequence += 1n;
       this.set(j, { status: 'pending', pendingSince: Date.now() });
     } catch (e) {
+      if (!sent && !j.hash && this.waitForResume(j)) return;
       if (e instanceof RetryNow) { this.set(j, { status: 'queued', attempts: j.attempts - 1, hash: undefined }); return; }
       if (e instanceof WalletLockedError) { this.set(j, { status: 'waiting', waitReason: 'wallet locked', attempts: j.attempts - 1 }); return; }
       const ce = e instanceof ChainTxError ? e : null;
@@ -482,9 +575,12 @@ class TxQueue {
     if (this.frozen) { this.saved = false; return; }
     this.saved = false;
     try {
-      const done = this.jobs.filter((j) => ['success', 'failed', 'cancelled'].includes(j.status));
-      const keep = new Set(done.slice(-KEEP_DONE));
-      this.jobs = this.jobs.filter((j) => !['success', 'failed', 'cancelled'].includes(j.status) || keep.has(j));
+      const done = this.jobs.filter(finished);
+      // Priority jobs start at the front. Retain by time, not position.
+      if (done.length>KEEP_DONE) {
+        const old = new Set(done.sort((a,b)=>b.updatedAt-a.updatedAt).slice(KEEP_DONE));
+        this.jobs = this.jobs.filter(j=>!old.has(j) || this.keepWork(j));
+      }
       localStorage.setItem(KEY, JSON.stringify(this.jobs));
       this.saved = true;
     } catch { /* storage full or blocked: the queue still works this session */ }
@@ -501,7 +597,7 @@ class TxQueue {
     if (bad.length && !quarantine(JSON.stringify(bad))) this.frozen = true;
     for (const j of jobs) {
       // A tab closed mid-sign: if the hash was computed it may have landed — check it; else re-queue.
-      if (j.status === 'signing') { j.status = j.hash ? 'pending' : 'queued'; j.updatedAt = Date.now(); }
+      if (leader.isLeader && j.status === 'signing') { j.status = j.hash ? 'pending' : 'queued'; j.updatedAt = Date.now(); }
       if (j.status === 'pending') j.pendingSince = Date.now();
       // Prepared for an older protocol and never signed: refused, never signed as it stands.
       if ((j.status === 'queued' || j.status === 'waiting') && !j.hash && j.proto !== PROTO_REF) {
@@ -517,13 +613,6 @@ class RetryNow extends Error {}
 const INBOX = 'structs.txq.inbox';
 const FROZEN = 'saved queue unreadable: signing paused';
 
-/** Whether this browser keeps the queue at all (private modes may refuse every write: then a reload
- * starts empty and can't sign anything twice). */
-let works: boolean | null = null;
-function storageWorks(): boolean {
-  if (works == null) try { localStorage.setItem('structs.txq.probe', '1'); localStorage.removeItem('structs.txq.probe'); works = true; } catch { works = false; }
-  return works;
-}
 /** Saved queue records this client couldn't read, kept as found (never cleared, not even by logout). */
 export const QUARANTINE = 'structs.txq.quarantine.v1';
 
@@ -549,17 +638,36 @@ function quarantine(text: string): boolean {
 }
 type QueueOp = { op: 'add'; job: TxJob; front: boolean } | { op: 'cancel'; id: string } | { op: 'retry'; id: string } | { op: 'move'; id: string; delta: number } | { op: 'clear' };
 
+// Cancelled work has its own Finish action, validated against the current assignment.
+function canRetry(j: TxJob) {
+  if (j.unknown || j.proto!==PROTO_REF || j.source==='pow' && !j.work) return false;
+  return j.status === 'failed' || (j.status === 'cancelled' && !j.work);
+}
+const finished=(j:TxJob)=>['success','failed','cancelled'].includes(j.status);
+
 /** The queue's changes as data, so a tab that doesn't sign can hand them to the one that does. */
-function applyOp(jobs: TxJob[], o: QueueOp) {
+function applyOp(q:TxQueue, o: QueueOp) {
+  const {jobs}=q;
   const now = Date.now();
   if (o.op === 'add') { if (!jobs.some((j) => j.id === o.job.id)) { if (o.front) jobs.unshift(o.job); else jobs.push(o.job); } return; }
-  if (o.op === 'clear') { const keep = jobs.filter((j) => !['success', 'failed', 'cancelled'].includes(j.status)); jobs.splice(0, jobs.length, ...keep); return; }
+  if (o.op === 'clear') { q.jobs=jobs.filter(j=>!finished(j) || q.keepWork(j)); return; }
   const i = jobs.findIndex((j) => j.id === o.id);
   if (i < 0) return;
   const j = jobs[i];
-  if (o.op === 'cancel' && ['queued', 'waiting'].includes(j.status)) Object.assign(j, { status: 'cancelled', error: 'Cancelled', updatedAt: now });
-  if (o.op === 'retry' && ['failed', 'cancelled'].includes(j.status) && !j.unknown && j.proto === PROTO_REF) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, updatedAt: now });
-  if (o.op === 'move') { const k = i + o.delta; if (k >= 0 && k < jobs.length) [jobs[i], jobs[k]] = [jobs[k], jobs[i]]; }
+  if (o.op === 'cancel' && !j.hash && ['queued', 'waiting', 'signing'].includes(j.status)) {
+    if (j.status === 'signing') j.attempts--;
+    Object.assign(j, { status: 'cancelled', error: 'Cancelled', waitReason: undefined, updatedAt: now });
+    return j;
+  }
+  if (o.op === 'retry' && canRetry(j)) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, updatedAt: now });
+  if (o.op === 'move' && (o.delta===1 || o.delta===-1)) {
+    const waiting=(job:TxJob)=>job.status==='queued' || job.status==='waiting';
+    if (!waiting(j)) return;
+    for (let k=i+o.delta; jobs[k]; k+=o.delta) if (waiting(jobs[k])) {
+      [jobs[i],jobs[k]]=[jobs[k],j];
+      break;
+    }
+  }
 }
 
 const PER_BLOCK = 4;

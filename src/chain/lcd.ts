@@ -11,7 +11,7 @@ export class LcdError extends Error {
   constructor(message: string, status: number, code?: number) { super(message); this.status = status; this.code = code; }
 }
 
-async function get<T>(path: string, timeoutMs = 20000, signal?: AbortSignal): Promise<T> {
+export async function get<T>(path: string, timeoutMs = 20000, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
   const ctl = new AbortController();
   const abort = () => ctl.abort();

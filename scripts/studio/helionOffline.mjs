@@ -32,6 +32,7 @@ const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg
   '.mp3':'audio/mpeg','.webmanifest':'application/manifest+json'};
 let site,probes=0,gate,slow,failed=false,mode='drop',first=true,upgrade=false,checks=0;
 let dropStyles=false,resumeStyle;
+let dropOpening=false,openingSheet;
 let dropField=false,fieldSheet,releaseField,restoredField=false;
 const missedStyles=new Set();
 const downloads=new Set(),duplicates=new Set(),sentinel='structs-shell-/other-project/-keep';
@@ -54,6 +55,10 @@ const host=createServer(async(req,res)=>{
     if (/^(?:(?:live|helion|index)\.html|sw\.js|manifest\.webmanifest|icon(?:-\d+)?\.(?:png|svg)|(?:assets|fonts|img|sound)\/(?:[\w-]+\/)*[\w.-]+\.[\w]+)$/.test(path) &&
         types[extname(path)] && existsSync(join(site.dir,path))) {
       const immutable=path.startsWith('assets/');
+      if (dropOpening && immutable && path.endsWith('.css') && file(site.dir,path).includes('.voyage .vy-head{')) {
+        openingSheet=path;
+        return res.writeHead(503,{'content-type':'text/css','cache-control':'no-store'}).end();
+      }
       if (immutable && path.endsWith('.css') && (dropStyles || dropField && file(site.dir,path).includes('.hf-hud'))) {
         if (dropField) {
           fieldSheet=path;
@@ -126,13 +131,14 @@ async function stored(build) {
   })()`);
 }
 
-async function guest() {
+async function guest(startLive=false) {
   const b=await openBrowser({w:390,h:844,mobile:true,dpr:1},{siteBase:base,
     flags:['--mute-audio','--disable-background-networking','--proxy-server=http://127.0.0.1:1','--proxy-bypass-list=127.0.0.1',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
     init:`if (location.origin==='${origin}') {
       (${offline})();localStorage.setItem('structs.muted','1');
       if ('caches' in window && !localStorage.getItem('seeded')) {
+        if (${startLive}) localStorage.setItem('structs.settings',JSON.stringify({startIn:'live'}));
         localStorage.setItem('seeded','1');
         window.seeded=Promise.all([
           caches.open('${sentinel}').then(c=>c.put('/other-project/test',new Response('keep'))),
@@ -236,6 +242,32 @@ try {
   assert.equal(await b.evaluate('location.href'),base+'live');
   assert.deepEqual(b.problems.filter(s=>!s.startsWith('log:')),[]);
   console.log('Installed launch recovered both ways with one visited view');
+  // Lose a sheet on the very first opening, before the worker controls
+  // the guest. Retrying Live should complete installation without a reload.
+  await b.close();
+  b=await guest(true);
+  mode='online';dropOpening=true;
+  await open('',site,'helion');
+  dropOpening=false;
+  assert.ok(openingSheet,'Miss the first Live stylesheet');
+  await wait('Incomplete installation',`(async()=>{
+    const cache=await caches.open('structs-shell-${base}|${site.id}');
+    const staged=await cache.match('${base}.shell-pending');
+    return !!navigator.serviceWorker.controller && !!staged && (await staged.json()).includes('${base}${openingSheet}') &&
+      !await cache.match('${base}');
+  })()`);
+  const opening=await b.evaluate('performance.timeOrigin');
+  await click('.hl-live');
+  await wait('First Live retry',`!!document.querySelector('.voyage[data-mode=watch] [data-k=tab-home]')`);
+  await stored(site);
+  assert.equal(await b.evaluate('performance.timeOrigin'),opening);
+  await b.restart(()=>{mode='drop';});
+  assert.ok(!(await b.send('Network.clearBrowserCache')).error);
+  await open('',site,'live');
+  assert.ok(await b.evaluate(`location.href==='${base}live' && !window.__structs.txq.jobs.length &&
+    getComputedStyle(document.querySelector('.voyage .vy-head')).position==='absolute'`));
+  assert.deepEqual(b.problems.filter(s=>!s.startsWith('log:')),[]);
+  console.log('First install · a successful Live retry now survives an offline restart');
   // A cold, previously unseen world can also lose all its JavaScript.
   // Restore the same release and try the same button without navigating
   // to another page between the two presses.

@@ -113,7 +113,7 @@ equal(rack.visible,false,'never truncate a longer run into a full display');
 meter(7,6,'credited');
 equal(rack.visible,false,'malformed progress must not light the bank');
 const signals=new Set<string>();
-for (const mode of ['idle','running','held','credited'] as const) {
+for (const mode of ['idle','running','ready','held','credited'] as const) {
   meter(5,6,mode);
   ok(rack.visible && rack.count>8 && rack.count<=rack.instanceMatrix.count);
   deepEqual(rack.instanceMatrix.array.slice(0,8*16),positions.slice(0,8*16),'A signal cannot move a credit');
@@ -126,7 +126,7 @@ for (const mode of ['idle','running','held','credited'] as const) {
   meter(5,6,mode);
   equal(rack.instanceMatrix.version,sent,'A static cue needs no animation or repeated buffer updates');
 }
-equal(signals.size,4,'Every signal has a distinct silhouette without colour');
+equal(signals.size,5,'Every signal has a distinct silhouette without colour');
 meter(11,12,'running');
 equal(rack.count,rack.instanceMatrix.count,'The longest bank and both chevrons fit in one draw');
 meter(0,6,'credited');

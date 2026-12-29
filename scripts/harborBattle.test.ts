@@ -5,7 +5,7 @@ import type { RawPlayer, StructFull } from '../src/chain/lcd';
 import { txEvents, type LiveTx } from '../src/chain/live';
 import type { Arena } from '../src/game/bridgeFight';
 import type { OwnedStruct, PlayerState } from '../src/game/empire';
-import { harborBeats, raidBeats, lastStand } from '../src/game/harborBattle';
+import { beatCaption, harborBeats, raidBeats, lastStand } from '../src/game/harborBattle';
 import { RaidWatch } from '../src/game/raidWatch';
 
 // Real receipt. A cruiser fires at a bomber. A one-HP interceptor takes
@@ -35,6 +35,14 @@ assert.deepEqual(beats.filter(b=>b.kind==='counter').map(b=>b.from.ambit),['wate
 assert.equal(beats[2].mount,'AA-Cannons');
 assert.equal(beats[3].mount,'Plasma Bomb');
 assert.deepEqual(beats.filter(b=>b.kind==='counter').map(b=>[b.to.before,b.to.after]),[[3,2],[2,2],[2,1]]);
+{
+  const shot=beats[2];
+  const names=new Map([[shot.from.id,'Cruiser'],[shot.to.id,'Bomber'],[shot.guard!.id,'Escort']]);
+  const caption=(landed:boolean)=>beatCaption(shot,landed,s=>names.get(s.id)!).replaceAll('\u00a0',' ');
+  assert.equal(caption(false),'Cruiser → Bomber','keep the intended target in view until impact');
+  assert.equal(caption(true),'Escort took the hit for Bomber · 1 → 0 HP · Destroyed');
+  assert.match(beatCaption(beats[1],true,()=> 'Ship'),/No damage/);
+}
 assert.deepEqual(harborBeats(p,tx),beats);
 assert.deepEqual(tx,copy);
 assert.equal(harborBeats(player('1-2136','9-2136','9-61'),tx)[2].from.side,'home');
@@ -208,6 +216,34 @@ console.log('Raid battle passed interception, pilot perspective, planetary fire 
 // Leaving the orbit screen releases every target. The same visit still
 // knows which ships actually took damage when the pilot was at home.
 const visitor={...raider,readHeight:tx.height,account:0,address:'captain'};
+{
+  const watch=new RaidWatch(visitor), f=structuredClone(arena);
+  const id='5-14';
+  f.structs.set(id,{Struct:{id,locationId:orbit,owner:defender},structAttributes:{status:'3',isOnline:false}} as StructFull);
+  assert.equal(watch.scan(f),true);
+  const update=(n:number,delta:number,attributeId:string,...values:string[]):LiveTx=>({
+    ...tx,height:tx.height+delta,hash:n.toString(16).padStart(64,'0'),
+    events:values.map(value=>({type:'EventStructAttribute',data:{structAttributeRecord:{attributeId,value}}})),
+  });
+  const key='1-'+id;
+  assert.equal(watch.receive(visitor,update(1,1,'1-5-99','7')),undefined,'another rig');
+  assert.equal(watch.receive(visitor,update(2,1,'2-'+id,'7')),undefined,'a different attribute');
+  assert.equal(watch.receive(visitor,update(3,1,key,'7','3')),undefined,'only the final state matters');
+  assert.equal(watch.receive(visitor,update(4,1,key,'7 watts')),undefined);
+  const start=update(5,3,key,'7');
+  assert.deepEqual(watch.receive(visitor,start),[],'rig started with no change to station share');
+  assert.equal(watch.receive(visitor,start),undefined,'same report');
+  assert.equal(watch.receive(visitor,update(6,2,key,'3')),undefined,'older stop');
+  assert.equal(watch.scan(f),false,'stale reading cannot rearm weapons');
+  const started=structuredClone(f);
+  Object.assign(started.structs.get(id)!.structAttributes!,{isOnline:true,status:'7'});
+  assert.equal(watch.scan(started),true);
+  assert.equal(watch.grid.pending,false);
+  assert.deepEqual(watch.receive(visitor,update(7,4,key,'3')),[]);
+  assert.deepEqual(watch.receive(visitor,update(8,4,key,'7')),[],'another change in the same block');
+  assert.equal(watch.scan(f),false);
+  assert.equal(watch.scan({...f,readAt:Date.now()+10000}),true,'an entirely new scan can settle a gap');
+}
 {
   const orbit=new RaidWatch(visitor);
   const f=structuredClone(arena);

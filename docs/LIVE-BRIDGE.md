@@ -16,6 +16,8 @@ Choose **My bridge** or **Watch live** on Helion, open **Base → Live bridge**,
 4. The visitor leaves. When the queue and production readings agree, **Orbit clear** leads back to the machine or the current step. The open window and current step determine which move is possible.
 5. **Log** keeps observations separate from network events and orders. If the hold grows, the refinery becomes a consideration. A balance change alone cannot identify a miner, thief or sender.
 
+If a ship or machine went missing while you were away, open **Log**. When your flagship is guarding home and Helion can still find that exact opening, select **View Air berth** or **View Land pad** to see what fits. You can compare replacements without starting a build. If someone filled the opening, the shortcut goes away.
+
 The inspection stays open if another event arrives. Use **Now** to follow the new priority, or **Reports** to see other machines and contacts, including units outside the camera. Drag to orbit, scroll to zoom, press **R** to center, **H** to hide controls and **L** for the log. **Esc** closes the current layer. Number keys select the displayed options.
 
 ## Playing from the bridge
@@ -39,13 +41,33 @@ Tap empty space or press **Esc** to step back. **Now** returns to current events
 
 ![A simulated receipt confirms a shot over Nova’s home planet](helion-firing.jpg)
 
-**Orders** shows what your crew is building, mining, refining or raiding, including time estimates and failed orders. Keep Helion open while your crew works. If automatic completion is off, press **Finish** when a task is ready. You can cancel an unsent order here.
+**Read the line of visitors before you launch.** If Iris leads the line at Rill, arriving behind her puts her fleet between you and the colony. Only adjacent fleets are in reach. A gun that covers the flagship’s layer still has to wait for a clear shot. Scout again if someone moves. An occupied orbit can be confirmed before the pilot’s name is known.
+
+At Rill, two Spearpoints can belong to different pilots. Look at the name over a visiting flagship or tap a ship to check its pilot. In **Tactics → Battle**, changing **Inspect** drops a single-target lock. Returning to the same ship takes a fresh lock.
+
+**Orders** shows what your crew is building, mining, refining or raiding, including time estimates and failed orders. Keep Helion open while your crew works. With automatic completion off, select a **Ready** machine and press **Finish shift** or **Finish build**. In enemy orbit, **Finish raid** appears when the breach is open and your crew is ready. **Orders** also offers **Finish**.
+
+Cancelling an unsent completion leaves the work in place. When the way clears, you choose when to finish that attempt. Resuming orders or clearing the recent list won’t send it. The next shift follows your usual setting. Another crew member with permission can still finish the work.
+
+If you play in two tabs, wait for **Cancelled** before counting on a stop. The tab sending the order checks for a cancellation again as it prepares the move. If the move has already left, follow its result in **Orders**. In a shared work list, **For Nova · via Vela** means the work belongs to Nova and Vela is helping.
+
+If you assigned a linked field key, **Finish** stays with your machine. **For Nova · via Beacon** identifies the pilot and key. Opening that result keeps Nova in command. Vela can see work she has agreed to finish for Nova in her own drawer. Her **Defend** and **Inspect** buttons still lead to her own colony.
+
+Turning off **Auto-submit** leaves completed work for you to finish. Two tabs choosing **Finish** on the same attempt share one completion. If the game cannot save a record of a move, it holds back the send. Check **Orders** before retrying after a storage problem.
+
+Waiting moves appear ahead of finished ones. **Earlier** and **Later** skip receipts. **Clear** can leave a recent completion visible while the crew checks its outcome. This keeps the same work from being sent twice. After upgrading, check **Orders** for work waiting on **Finish**. An older completion that was never sent can need your decision again.
+
+**Pause** in **Base → Moves in Progress** holds unsent orders for every commander in this browser, including orders to finish work. The pause follows you across tabs and reloads, even when another tab takes over signing. Orders already sent can still land. If the browser blocks storage, the pause applies only to the current tab.
+
+When **Orders** shows a pause icon, open it to check the queue. Cancel any moves you no longer want, then choose **Resume orders**. Each commander’s pending moves still have to pass their usual checks. A helper you paused under **Replicants** stays paused. That helper can finish a ship or shift already underway while new standing orders wait.
 
 Helion asks before you scrap an unfinished build, interrupt active production, abandon a raid or leave your colony. Resuming work for all commanders on a device also asks for confirmation.
 
 ## Recognize a pilot
 
 **Mora’s fleet is at home.** In **Guild**, select **View formation** to inspect how your guildmate arranged her defenses. The command bar disappears when you visit another pilot. Select **My bridge** to return to your own rig. If you started from a guild request, **Return to call** takes you to that request when the same commander and lobby are still present.
+
+Two visitors can fight each other above your world. If the game can confirm who destroyed the leading flagship, the **Log** offers the last shot. Replay it or check who holds orbit now. You still choose your own target. A pilot who drove off a raider may want the same ore.
 
 The chart looks up names for at most four visible destinations. A world without a name can be identified by its owner. Charts, ship labels and the log use names. A search still accepts an exact identifier. For sensitive choices that need identity checks, expand **Check identities** before accepting.
 

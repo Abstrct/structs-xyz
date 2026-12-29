@@ -32,6 +32,7 @@
 .voyage .hf-key small,.voyage .hf-plans small { display:block; color:#c6e4ed; font-size:12px; font-weight:600; margin-top:3px }
 .voyage .hf-key:not(:disabled)>span { white-space:nowrap }
 .voyage .hf-key .hl-glyph { color:var(--ice) }
+.voyage .hf-key [aria-label=charge] svg { vertical-align:-.16em }
 .voyage .hf-key.hot { color:var(--fire); background:linear-gradient(135deg,#853f373f,#8437296e); border-color:#ff9b6688 }
 .voyage .hf-key.hot .hl-glyph { color:#ffa664 }
 .voyage .hf-key.prime { color:#151634; background:linear-gradient(110deg,#ffe196,#ffad52); box-shadow:inset 0 -3px #833d2e61; border-color:#ffe5b4 }
@@ -43,6 +44,14 @@
 .voyage .hf-pages { align-items:center; gap:6px }
 .voyage .hf-pages b { font-size:12px; color:var(--ice); white-space:nowrap }
 .voyage .hf-icon.next svg { transform:rotate(180deg) }
+/* Let the longer action names wrap inside the rail before the buttons
+   can crowd the rig's result or escape the right edge of the screen. */
+@media (min-width:781px), (max-height:480px) {
+  .voyage[data-field=unit] .hf-bar:has(>:nth-child(5)) { flex-wrap:wrap; max-width:63vw; gap:6px }
+  .voyage[data-field=unit] .hf-bar:has(>:nth-child(5)) .hf-key { min-width:min-content; overflow-wrap:normal; padding-inline:8px }
+  .voyage[data-field=unit] .hf-bar:has(>:nth-child(5)) .hf-key>span { white-space:normal; text-wrap:balance }
+  .voyage[data-field=unit] .hf-bar:has(>:nth-child(5)) .hl-glyph { display:none }
+}
 .voyage .hf-layers button { flex-direction:column; gap:4px; min-width:80px; padding:7px 9px; font-size:14px }
 .voyage .hf-layers button>i { display:flex; justify-content:center; gap:3px }
 .voyage .hf-layers i i { width:9px; height:4px; background:#91b6c7; border-radius:1px }
@@ -143,6 +152,7 @@
 @media (max-width:600px) {
   .voyage[data-field] .hl-pin[data-ambit]:not([data-state=open]) { padding-inline:3px }
   .voyage[data-field] .hl-pin[data-ambit]:not([data-state=open]) b { font-size:10px; letter-spacing:-.015em }
+  .voyage[data-field] .hl-pin[data-ambit][data-state=blocked] b { gap:1px; letter-spacing:-.025em }
 }
 @media (min-width:601px) {
   .voyage[data-field] .hl-pin:not([data-state=open]) { flex-direction:column; padding:4px 7px; gap:2px }
@@ -154,6 +164,7 @@
 .voyage[data-field] .hl-pin[data-kind=struct][data-state=locked] { border-color:var(--ice); background:#0a4f62f5; box-shadow:0 0 12px #4cffe544 }
 .voyage[data-field] .hl-pin[data-kind=struct][data-state=locked] b { color:var(--ice) }
 .voyage[data-field=guard] .hl-pin { max-width:min(41vw,156px) }
+.voyage:is([data-field=planet],[data-field=unit],[data-field=browse]) .hl-pin { max-width:102px }
 @media (max-width:400px) {
   .voyage .hf-key[data-k^=drill-] { flex-direction:column; gap:2px; min-height:44px; padding:2px; overflow-wrap:normal }
 }

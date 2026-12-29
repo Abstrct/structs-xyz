@@ -1,3 +1,6 @@
+@import "./title.css";
+@import "./combat-call.css";
+
 /* The Dreamcast pass over the watch screens: Battle Replays (combat.ts), the Power Grid (grid.ts)
  * and the live Galaxy's HUD (galaxy.ts, not its title). Loaded after dc.css; every rule is scoped
  * to its screen, since the sheet stays on the page once any of the three has been opened.

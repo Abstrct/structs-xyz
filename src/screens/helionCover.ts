@@ -12,11 +12,11 @@ import { critical } from '../game/helionLife';
 import { ordersFor } from '../game/landfall';
 import type { FieldPiece } from '../gfx/voyage';
 import { hullName } from '../game/callsign';
-import { arrivedHull } from '../ui/economy/depotArrival';
+import { arrivedHull, exposedWard } from '../ui/economy/depotArrival';
 import { txq } from '../wallet/queue';
 import { bar, check, info, key, unit } from './helionControls';
 import { guardStatus, type FieldHost, type Picture } from './helionField';
-import { guardLine, leaving } from './helionTargeting';
+import { guardLine, leaving, postGuard } from './helionTargeting';
 
 const ready=(s:OwnedStruct)=>s.built && s.online && s.health>0;
 
@@ -26,7 +26,7 @@ function formation(p:PlayerState,ward:OwnedStruct,layer:Ambit,berth:string,types
   return JSON.stringify([p.playerId,p.account,p.address,p.planetId,p.fleetId,p.fleet?.commandStruct,p.guildId,p.day?.day,
     p.fleet && p.structs.get(p.fleet.commandStruct)?.status,p.planet?.Planet.locationListStart,
     p.planet?.Planet.locationListLast,p.planet?.Planet.locationListCount,
-    ward.id,ward.typeId,ward.locationId,ward.slot,layer,ward.health,ward.status,berth,types,
+    ward.id,ward.typeId,ward.locationId,ward.slot,layer,ward.health,ward.status,ward.protectedStructIndex,berth,types,
     ward.defenders.map(id=>{
       const g=p.structs.get(id);
       return [id,g?.ambit,g?.locationId,g?.protectedStructIndex,g?.health,g?.status];
@@ -35,14 +35,15 @@ function formation(p:PlayerState,ward:OwnedStruct,layer:Ambit,berth:string,types
 
 export class HelionCover {
   private site='';
+  private siteFacts='';
   private ticket={id:'',shown:''};
   private pick='';
   private page=0;
   private comparing=false;
   private drill?:{from:Ambit;test:number;facts:string;hulls:number[]};
   constructor(private host:FieldHost,private leave:()=>void,private update:()=>void,
-    public idea?:{typeId:number;ward:string}) {}
-  clear() {this.ticket={id:'',shown:''};this.drill=undefined;this.pick=this.site=''; this.page=0;this.idea=undefined;this.comparing=false;}
+    public idea?:{typeId:number;ward:string},private opening='') {}
+  clear() {this.ticket={id:'',shown:''};this.drill=undefined;this.pick=this.site=this.siteFacts=this.opening=''; this.page=0;this.idea=undefined;this.comparing=false;}
   steer(key:string) {
     const d=this.drill;
     if (!d || !d.hulls.length || !key.startsWith('Arrow')) return false;
@@ -70,14 +71,17 @@ export class HelionCover {
     const guards=together?[...p.structs.values()].filter(s=>s.id!==ward.id && s.locationId===fleet.id &&
       s.type?.canDefend && !s.destroyed && !(s.status&(32|256)) && !this.host.lost(s.id) &&
       (posted(s) || (ready(s)?wards(p,s.id).some(w=>w.id===ward.id):same(s)))):[];
-    // Only an observed purchase from this very formation gets a pennant.
-    // A second ship of the same type in the same berth is never evidence.
-    const latest=this.ticket.id && home && currentReading(p) && arrivedHull(p,txq.jobs,this.ticket.id);
+    const fresh=home && currentReading(p);
+    const sale=fresh ? exposedWard(p,txq.jobs,ward.id) : undefined;
+    // Returning to a sold escort's post after a reload loses the local
+    // ticket. Only a later delivery receipt at that exact site can replace it.
+    const match=this.ticket.id || (sale?.slot!=null && {ambit:layer,slot:sale.slot,after:sale.job.height!});
+    const latest=fresh && match && arrivedHull(p,txq.jobs,match);
     const arrived=latest && !p.planet?.Planet.locationListStart &&
       Date.now()-latest.job.updatedAt<120_000 &&
       guards.find(s=>s.id===latest.id && same(s) && ready(s) && !s.protectedStructIndex);
-    if (arrived && this.ticket.shown!==this.ticket.id) {
-      this.ticket.shown=this.ticket.id;
+    if (arrived && latest && this.ticket.shown!==latest.job.id) {
+      this.ticket.shown=latest.job.id;
       if (!this.pick) this.page=0;
     }
     const rank=(s:OwnedStruct)=>s===arrived?-1:Number(!same(s))*8+Number(!ready(s))*4+Number(!posted(s))*2+Number(!!s.protectedStructIndex);
@@ -103,6 +107,7 @@ export class HelionCover {
     // survives a comparison with a different hull, never a changed berth.
     const pads=home?layerPads(p,'fleet',layer,txq.jobs):[];
     const facts=()=>formation(p,ward,layer,this.site,pads.find(x=>x.id===this.site)?.types || []);
+    const plan=(site:string)=>{this.pick='';this.site=site;this.siteFacts=facts();};
     const practice=(test:number)=>key('cover-drill','Test cover','shield',()=>{
       this.drill={test,from:'air',facts:facts(),hulls:[]};this.update();
     });
@@ -160,20 +165,29 @@ export class HelionCover {
       return true;
     };
 
+    const starting=pads.find(x=>x.starting);
+    const openings=pads.filter(x=>x.types.some(id=>typeOf(id).canDefend));
+    const vacant=sale && !starting && !status && !lock && openings.find(x=>x.slot===sale.slot);
+    // A tap in Fleet can arrive after the berth was filled. Start a
+    // plan only if this is still the opening at the exposed ship.
+    if (this.opening) {
+      if (vacant && vacant.id===this.opening) plan(vacant.id);
+      this.opening='';
+    }
     // Keep the exact chosen berth through every refresh. Never silently
     // shift a build to a different position under the same action button.
     if (this.site) {
       const pad=pads.find(x=>x.id===this.site);
       const designs=pad?.types.map(typeOf).filter(t=>t?.canDefend);
-      if (!pad || !designs?.length) {
+      if (!pad || !designs?.length || facts()!==this.siteFacts) {
         this.clear();
-        return draw('Berth changed','Choose a new escort.',key('cover-retry','Check fleet','refresh',this.update));
+        return draw(designs?.length?'Formation changed':'Berth changed','Choose a new escort.',key('cover-retry','Check fleet','refresh',this.update));
       }
       let selected;
       for (const t of designs) {
         const id='escort-'+t.id;
         if (bind({id,typeId:t.id,ambit:layer,built:false,side:'own',intercept:true,state:'preview',
-          health:t.maxHealth,label:t.defaultCosmeticName,value:t.id===pick?'Crew pick':'Preview'},id)) selected=t;
+          health:t.maxHealth,label:t.defaultCosmeticName,value:t.id===pick?'Crew pick':t.id===sale?.design?'Replace':'Preview'},id)) selected=t;
       }
       if (!selected) return draw('Build a guard','Choose a '+where+' ship to intercept attacks on '+name+'.');
       return draw(selected.defaultCosmeticName,guardLine({type:selected,ambit:layer},ward)+' '+formatDraw(selected.buildDraw)+' to build · '+
@@ -181,8 +195,7 @@ export class HelionCover {
           order:{kind:'build',ambit:layer,typeId:selected.id,slot:pad.slot},label:'Build '+selected.defaultCosmeticName}));
     }
 
-    const starting=pads.find(x=>x.starting);
-    const count=starting?3:4;
+    const count=starting || vacant ? 3 : 4;
     const pages=Math.ceil(guards.length/count);
     this.page=Math.min(this.page,Math.max(0,pages-1));
     let selected:OwnedStruct|undefined;
@@ -190,6 +203,9 @@ export class HelionCover {
       pieces.push({id:starting.id,typeId:starting.starting,ambit:layer,label:typeOf(starting.starting).defaultCosmeticName,
         value:'Starting',state:'blocked',built:false});
       entries.set(starting.id,this.host.orders);
+    } else if (vacant && sale) {
+      pieces.push({id:vacant.id,ambit:layer,label:sale.retired,value:'Replace',state:'risk'});
+      entries.set(vacant.id,()=>plan(vacant.id));
     }
     for (const s of guards.slice(this.page*count,this.page*count+count)) {
       const piece=unit(s,'own',s===cover && !this.pick?'locked':'ready');
@@ -226,9 +242,9 @@ export class HelionCover {
         if (guard) guard.value='Last guard';
       }
       return draw(hullName(p,s),guardLine(s,ward)+text,
-        check(this.host,p,{order:{kind:'defend',id:s.id,ward:ward.id},label:'Assign guard'}));
+        check(this.host,p,postGuard(s,ward)));
     }
-    const berth=pads.find(x=>x.types.some(id=>typeOf(id).canDefend));
+    const berth=vacant || openings[0];
     if (lock) return draw('Guard called','Waiting for the fleet to confirm the assignment.',orders);
     const compare=(!cover || wounded) && !starting && berth && berth.slot<4 && p.account>=0 &&
       !ordersFor(p,txq.jobs).length && formation(p,ward,layer,berth.id,berth.types);
@@ -240,12 +256,14 @@ export class HelionCover {
         if (a && controls(a) && currentReading(a) && f?.status==='onStation' && f.locationId===a.planetId &&
             !ordersFor(a,txq.jobs).length && w && !w.destroyed && (w.built || w.materialized) && w.health>0 && w.ambit===layer &&
             !this.host.lost(w.id) && !w.defenders.some(this.host.lost)) {
-          const site=layerPads(a,'fleet',layer,txq.jobs).find(x=>x.types.some(id=>typeOf(id).canDefend));
+          const site=layerPads(a,'fleet',layer,txq.jobs).find(x=>x.id===berth.id);
           const here=w.locationId===a.planetId?a.planet?.Planet:w.locationId===f.id?f:undefined;
           if (site && here?.owner===a.playerId && here.id===w.locationId &&
               (w.id===f.commandStruct || here[layer]?.[w.slot]===w.id) &&
+              (!sale || exposedWard(a,txq.jobs,ward.id)?.job.id===sale.job.id) &&
               compare===formation(a,w,layer,site.id,site.types))
-            return {name,layer,pick,ticket:this.ticket,slot:site.slot,types:site.types.filter(id=>typeOf(id).canDefend)};
+            return {name,layer,pick,ticket:this.ticket,slot:site.slot,types:site.types.filter(id=>typeOf(id).canDefend),
+              sale:sale && {retired:sale.retired,denom:sale.denom,paid:sale.paid}};
         }
         expired=true;
       });
@@ -261,9 +279,11 @@ export class HelionCover {
       guards.some(same)?'Check the '+where+' ships. Your guard must be online.':
       !berth?'No open berth in '+where+'. Other layers can’t intercept here.':
       guards.length?'Other layers can counter in range but can’t intercept here.':'A ship in '+where+' can take hits for '+name+'.';
-    return draw(wounded?'Guard wounded':cover?'Guard on station':'Find cover',pick?'Crew pick · '+typeOf(pick).defaultCosmeticName+'. '+hint:hint,
+    return draw(wounded?'Guard wounded':cover?'Guard on station':sale?sale.retired+' sold':'Find cover',
+      pick?'Crew pick · '+typeOf(pick).defaultCosmeticName+'. '+hint:
+      vacant?'Build an escort in the empty berth or find one ready for duty.':hint,
       more,
-      starting?orders:(!cover || wounded) && berth && key('cover-build','Build escort','build',()=>{this.site=berth.id;this.update();},'cool'),
+      starting?orders:(!cover || wounded) && berth && key('cover-build','Build escort','build',()=>{plan(berth.id);this.update();},'cool'),
       yard || undefined,
       (cover || !guards.length && !berth) && done());
   }

@@ -36,14 +36,33 @@ export type Salvo = { kind:'fire'; id:string; weapon:WeaponSystem; targets:strin
 // share in a receipt changes who can answer it. Never use it to arm a shot.
 export class DefenseGrid {
   private latest=new Map<string,{height:number,share:bigint,until:number}>();
+  private switches=new Map<string,{height:number,on:boolean,until:number}>();
   pending=false;
   receive(f:Arena|undefined,tx:LiveTx) {
-    if (!f?.needs) return false;
+    if (!f) return false;
     let changed=false;
     const seen=new Set<string>();
     for (let i=tx.events.length-1;i>=0;i--) {
       const e=tx.events[i], g=e?.type==='EventGrid' && gridRecord(e.data);
-      if (!g || g.field!=='connectionCapacity' || !gridAmount(g.value)) continue;
+      // A machine can start or stop without changing the station share.
+      // Treat the final online bit as a reason to rescan, never as a lock.
+      if (e?.type==='EventStructAttribute') {
+        const r=e.data?.structAttributeRecord ?? e.data;
+        const id=/^1-(5-[1-9]\d*)$/.exec(r?.attributeId)?.[1];
+        if (!id || seen.has(id) || !/^\d{1,5}$/.test(r?.value)) continue;
+        const a=f.structs.get(id)?.structAttributes, old=this.switches.get(id);
+        if (!a || old && tx.height<old.height) continue;
+        seen.add(id);
+        const on=!!(Number(r.value)&4);
+        let until=old?.until || 0;
+        if (on!==(until?old!.on:!!a.isOnline)) {
+          this.pending=changed=true;
+          until=Date.now()+9000;
+        }
+        this.switches.set(id,{height:tx.height,on,until});
+        continue;
+      }
+      if (!f.needs || !g || g.field!=='connectionCapacity' || !gridAmount(g.value)) continue;
       const id=g.objectId, old=this.latest.get(id);
       if (seen.has(id) || old && tx.height<old.height) continue;
       seen.add(id);
@@ -74,6 +93,12 @@ export class DefenseGrid {
       }
       if (!present) this.latest.delete(id);
     }
+    for (const [id,s] of this.switches) {
+      const a=f.structs.get(id)?.structAttributes;
+      if (!a || a.isDestroyed) this.switches.delete(id);
+      else if (s.until>f.readAt && !!a.isOnline!==s.on) return false;
+    }
+    for (const s of this.switches.values()) s.until=0;
     for (const g of this.latest.values()) g.until=0;
     this.pending=false;
     return true;
@@ -136,6 +161,11 @@ export async function readArena(planetId:string, signal?:AbortSignal, previous?:
   const host=pilot(resident)?request(()=>lcd.player(resident!,look?.signal)).catch(()=>undefined):undefined;
   const station=fleet(guard)?request(()=>lcd.fleet(guard!,look?.signal)).catch(()=>undefined):undefined;
   const leader=fleet(front) && front!==guard?request(()=>lcd.fleet(front!,look?.signal)).catch(()=>undefined):undefined;
+  // The sixth connection can check a second visitor in the same round.
+  // Only the fresh forward and backward links decide whether it belongs.
+  const behind=front && hint?.fleets.find(f=>f.id===front)?.locationListBackward;
+  const second=fleet(behind) && behind!==guard && behind!==front?
+    request(()=>lcd.fleet(behind!,look?.signal)).catch(()=>undefined):undefined;
   const supply=resident && hint?.pilots.get(resident)?.substationId;
   if (resident!==empire.commander?.playerId && supply && validId(supply,'4-'))
     void source.readStation(supply,powerSignal(look?.signal)).catch(()=>{});
@@ -190,7 +220,7 @@ export async function readArena(planetId:string, signal?:AbortSignal, previous?:
     }
     return p;
   }
-  const formation=(id:string)=>id===guard?station:id===front?leader:read(()=>lcd.fleet(id,signal));
+  const formation=(id:string)=>id===guard?station:id===front?leader:id===behind?second:read(()=>lcd.fleet(id,signal));
   async function home() {
     const owner = await commander(w.owner);
     if (!owner?.fleetId) return;
@@ -341,10 +371,21 @@ export async function readArena(planetId:string, signal?:AbortSignal, previous?:
   return field;
 }
 
-export function friendly(p:PlayerState,f:Field,ownerId:string):boolean {
+export function friendly(p:PlayerState,f:Field,ownerId:string,linked=friendlyRoster()):boolean {
   const owner = (f as Partial<Arena>).pilots?.get(ownerId);
   return ownerId === p.playerId || !owner || owner.id !== ownerId ||
-    (!!p.guildId && p.guildId === owner.guildId) || friendlyRoster()(ownerId,owner.guildId);
+    (!!p.guildId && p.guildId === owner.guildId) || linked(ownerId,owner.guildId);
+}
+
+/** Never invite a lock which review would veto for risking an ally.
+ * Take one roster per preview, even for a vault with many helpers. */
+export function aimRules(p:PlayerState,f:Field) {
+  const linked=friendlyRoster();
+  const ally=(id:string)=>friendly(p,f,f.structs.get(id)?.Struct.owner || '',linked);
+  return {ally,blocked(shooter:string,target:string,w:WeaponSystem) {
+    if (ally(target)) return 'Friendly pilot';
+    return attackBlock(f,shooter,target,w) || (f.structs.get(target)?.structDefenders?.some(ally)?'Friendly guard':null);
+  }};
 }
 
 function placed(f:Field,id:string) {
@@ -415,7 +456,7 @@ export function fireBlock(p:PlayerState,f:Field,o:Salvo,jobs:TxJob[]):string {
 
 /** Bind the review to the orbit, pilots and combat facts. Advancing a
  * block, updating a portrait or earning charge does not change a choice. */
-export function fireKey(p:PlayerState,f:Field,o:Salvo):string {
+export function combatFacts(f:Field) {
   const arena = f as Partial<Arena>, w = f.planet;
   const actors = [...(arena.pilots?.keys() || [])].sort().map(id=>{
     const a = arena.pilots!.get(id)!;
@@ -426,13 +467,19 @@ export function fireKey(p:PlayerState,f:Field,o:Salvo):string {
     return [id,s.id,s.owner,s.type,s.locationType,s.locationId,s.operatingAmbit,s.slot,
       x?.health,x?.status,x?.isBuilt,x?.isOnline,x?.isHidden,x?.isDestroyed,x?.isLocked,x?.protectedStructIndex,guards || []];
   });
-  return JSON.stringify([
-    o.kind,o.id,o.weapon,o.targets,p.playerId,p.account,p.address,p.planetId,p.fleetId,p.guildId,p.lastAction,p.online,
+  return [
     w.id,w.status,w.owner,w.locationListStart,w.locationListLast,w.locationListCount,w.locationListExtra,AMBITS.map(a=>w[a]),
     Object.entries(arena.attributes || {}).filter(([key])=>!key.startsWith('ore') && !key.startsWith('blockStartOre')).sort(),
     f.fleets.map(x=>[x.id,x.owner,x.status,x.locationType,x.locationId,x.locationListForward,x.locationListBackward,
       x.commandStruct,AMBITS.map(a=>x[a])]),
     arena.issue,actors,units,
+  ];
+}
+
+export function fireKey(p:PlayerState,f:Field,o:Salvo):string {
+  return JSON.stringify([
+    o.kind,o.id,o.weapon,o.targets,p.playerId,p.account,p.address,p.planetId,p.fleetId,p.guildId,p.lastAction,p.online,
+    ...combatFacts(f),
   ]);
 }
 

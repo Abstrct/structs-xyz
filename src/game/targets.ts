@@ -1,12 +1,12 @@
 /* The raid planner. The index is a shortlist only. Scout the selected planet from the
  * LCD and recheck both fleets before an order can leave the browser. */
-import { LCD_URL, lcd, num, type RawFleet, type RawPlayer, type StructFull } from '../chain/lcd';
+import { get as readLcd, lcd, num, type RawFleet, type RawPlayer, type StructFull } from '../chain/lcd';
 import { powered, readPower } from './gridPower';
 import { galaxy } from '../chain/galaxy';
 import { store } from '../chain/store';
 import { live } from '../chain/live';
 import { empire, type OwnedStruct, type PlayerState } from './empire';
-import { gridsOfType, planetAttributeAll } from '../chain/reader';
+import { gridsOfType, planetAttributeAll, shared } from '../chain/reader';
 import { wallet } from '../wallet/wallet';
 import { AMBITS, canTargetAmbit, hasWeapon, WEAPON_SYSTEMS, type Ambit } from '../data/catalogue';
 import { ageFor, OPENING_BITS, raidRange } from '../pow/work';
@@ -59,8 +59,11 @@ export function rankTargets(list: Target[], sort: Sort): Target[] {
 type Stores = { ore: Map<string, number>; last: Map<string, number>; shield: Map<string, number> };
 const numbers = (m: Map<string, string | undefined>) => new Map([...m].map(([k, v]) => [k, Number(v || 0)]));
 
-async function fromIndex(): Promise<Stores | null> {
-  const [grid, shields] = await Promise.all([gridsOfType('player', ['ore', 'lastAction']), planetAttributeAll('planetaryShield')]);
+async function fromIndex(preview?: AbortSignal): Promise<Stores | null> {
+  const [grid, shields] = await Promise.all([
+    gridsOfType('player', ['ore', 'lastAction'], undefined, preview),
+    planetAttributeAll('planetaryShield', undefined, preview),
+  ]);
   if (!grid || !shields) return null;
   return {
     ore: numbers(new Map([...grid].map(([k, g]) => [k, g.ore]))),
@@ -71,16 +74,16 @@ async function fromIndex(): Promise<Stores | null> {
 
 /** Keys are sorted by attribute and object type. The public node may cap a page
  * below the requested limit, so continue until the prefix actually ends. */
-async function readPrefix(prefix: string, planet = false): Promise<Map<string, number>> {
+async function readPrefix(prefix: string, preview?: AbortSignal, planet = false): Promise<Map<string, number>> {
+  type Page = Partial<Record<'planetAttributeRecords' | 'gridRecords', {attributeId: string; value: string}[]>> &
+    {pagination?: {next_key?: string}};
   const values = new Map<string, number>(), seen = new Set<string>();
   let key = btoa(prefix);
   while (key) {
     if (seen.has(key)) throw new Error('Incomplete scan. Refresh to try again.');
     seen.add(key);
     const path = planet ? 'planet_attribute' : 'grid';
-    const r = await fetch(LCD_URL + '/structs/' + path + '?pagination.limit=8000&pagination.key=' + encodeURIComponent(key), { signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error('LCD ' + r.status);
-    const body = await r.json();
+    const body = await readLcd<Page>('/structs/' + path + '?pagination.limit=8000&pagination.key=' + encodeURIComponent(key), undefined, preview);
     for (const rec of body[planet ? 'planetAttributeRecords' : 'gridRecords'] || []) {
       if (!rec.attributeId.startsWith(prefix)) return values;
       values.set(rec.attributeId.slice(prefix.indexOf('-') + 1), Number(rec.value));
@@ -90,8 +93,8 @@ async function readPrefix(prefix: string, planet = false): Promise<Map<string, n
   return values;
 }
 
-async function fromLcd(): Promise<Stores> {
-  const [ore, last, shield] = await Promise.all([readPrefix('0-1-'), readPrefix('11-1-'), readPrefix('0-2-', true)]);
+async function fromLcd(preview?: AbortSignal): Promise<Stores> {
+  const [ore, last, shield] = await Promise.all([readPrefix('0-1-', preview), readPrefix('11-1-', preview), readPrefix('0-2-', preview, true)]);
   return { ore, last, shield };
 }
 
@@ -110,9 +113,10 @@ export function friendlyRoster() {
   return (playerId: string, guildId: string) => mine.has(playerId) || allies.has(guildId);
 }
 
-export async function targets(): Promise<Target[]> {
-  await store.loadCore();
-  const { ore, last, shield } = (await fromIndex()) ?? (await fromLcd());
+export async function targets(preview?: AbortSignal): Promise<Target[]> {
+  await shared(store.loadCore(), preview);
+  const { ore, last, shield } = (await fromIndex(preview)) ?? (await fromLcd(preview));
+  preview?.throwIfAborted();
   const friendly = friendlyRoster(), occupied = new Set<string>();
   for (const f of store.fleets.values()) if (f.status === 'away' && f.locationId) occupied.add(f.locationId);
   const snap = galaxy.ready ? galaxy.snap : null;

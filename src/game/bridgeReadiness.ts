@@ -12,7 +12,7 @@ import { ordersFor } from './landfall';
 import { friendlyRoster, raidBlock, type Scout } from './targets';
 
 export type Operation = YardOrder | (Salvo & {planet:string}) | {kind:'launch';target:Scout} | {kind:'explore'};
-export interface Review { order:Operation; label:string; arena?:Arena }
+export interface Review { order:Operation; label:string; arena?:Arena; secondary?:boolean }
 
 export function cost(p:PlayerState,o:Operation) {
   if (o.kind==='build') return typeOf(o.typeId).buildCharge;

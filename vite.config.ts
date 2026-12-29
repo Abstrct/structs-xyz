@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, parseSync, type Plugin } from 'vite';
+import { defineConfig, parseSync, Visitor, type Plugin } from 'vite';
 
 // The game needs no CORS from its own server (Vite's default would answer every localhost origin),
 // and no other site may frame it, where a click could land on something it can't see.
@@ -115,6 +115,56 @@ function gameShaders(): Plugin {
   };
 }
 
+// Three selects built-in programs by a material's runtime name, so the
+// bundler cannot see which ones are unreachable. Remove only these entries
+// from the two registries. Keep standard, physical and clearcoat shading.
+// RoomEnvironment in the lobby also needs Lambert shading.
+const unusedMaterials = new Set(['MeshPhongMaterial', 'MeshToonMaterial',
+  'MeshMatcapMaterial', 'MeshNormalMaterial', 'MeshDepthMaterial', 'MeshDistanceMaterial', 'ShadowMaterial']);
+// The codex pedestal uses clearcoat. No material uses thin-film colors
+// or refracts the scene. These three includes are entirely inside the
+// corresponding feature guards. Three resolves includes before GLSL
+// checks the guards, so keep their keys and supply empty strings.
+const unusedOptics = new Set(['iridescence_fragment', 'transmission_fragment', 'transmission_pars_fragment']);
+function checkOptics(code: string, id: string) {
+  if (!/\.(?:[jt]sx?|mjs)$/.test(id)) return;
+  if (id.includes('/node_modules/') ? !id.includes('/three/examples/') : !id.includes('/src/')) return;
+  const flag = /\bUSE_(?:IRIDESCENCE\w*|TRANSMISSION\w*|THICKNESSMAP|DISPERSION)\b/;
+  const option = /\b(?:iridescence\w*|transmission(?:Map)?|dispersion|thicknessMap)\b/;
+  const fail = () => { throw new Error('Restore transmission and iridescence in gameMaterials() before using them in ' + id); };
+  if (flag.test(code)) fail();
+  if (!option.test(code)) return;
+  // Keep chat copy such as "Incoming transmission" and comments intact.
+  const check = (name:unknown) => {
+    if (typeof name==='string' && /^\w+$/.test(name) && option.test(name)) fail();
+  };
+  new Visitor({
+    Identifier(node) { check(node.name); },
+    Literal(node) { check(node.value); },
+    TemplateElement(node) { check(node.value.cooked); },
+  }).visit(parseSync(id, code).program);
+}
+function gameMaterials(code: string, id: string) {
+  const programs = new Set([...unusedMaterials].map(name => name.replace(/^Mesh|Material$/g,'').toLowerCase()));
+  const chunks = /^(?:(?:meshphong|meshtoon|meshmatcap|meshnormal|depth|distance|shadow)_(?:frag|vert)|lights_(?:toon|phong)_(?:pars_)?fragment|gradientmap_pars_fragment|shadowmask_pars_fragment)$/;
+  const parts: string[] = [];
+  let start = 0;
+  for (const node of parseSync(id, code).program.body) {
+    if (node.type !== 'VariableDeclaration') continue;
+    for (const { id, init } of node.declarations) {
+      if (id.type !== 'Identifier' || !['ShaderLib','ShaderChunk'].includes(id.name) || init?.type !== 'ObjectExpression') continue;
+      parts.push(code.slice(start, init.start), '{');
+      const fields = init.properties.filter(p => p.type !== 'Property' || p.computed || p.key.type !== 'Identifier' ||
+        !(id.name === 'ShaderLib' ? programs.has(p.key.name) : chunks.test(p.key.name)));
+      parts.push(fields.map(p => id.name==='ShaderChunk' && p.type==='Property' && !p.computed &&
+        p.key.type==='Identifier' && unusedOptics.has(p.key.name) ? p.key.name+':""' :
+        code.slice(p.start, p.end)).join(',\n'), '}');
+      start = init.end;
+    }
+  }
+  return parts.join('') + code.slice(start);
+}
+
 /** Worlds are made from recipes. We never read or write Three's scene
  * file format. Its serializers keep the geometry and curve registries
  * reachable even when no loader is imported. Keep math types intact:
@@ -124,6 +174,29 @@ function rendererAssets(): Plugin {
   return {
     name: 'structs-renderer-assets', apply: 'build', enforce: 'pre',
     transform(code, id) {
+      checkOptics(code, id);
+      // Helion renders to a canvas. The normal animation loop belongs to
+      // WebGLRenderer itself. Skip the unused headset session, controller
+      // and depth-camera code, keeping its off-session interface for the
+      // background, reflections, loop setup and renderer disposal.
+      if (id.endsWith('/node_modules/three/build/three.module.js')) {
+        // Contact shadows are drawn by the game. Three's shadow pass is
+        // disabled on every scene. Keep its defaults for context restore,
+        // mirror passes and shader selection without creating unused maps.
+        return gameMaterials(code,id).replace(/^(var|const) (shadowmap_pars_(?:fragment|vertex)) = ("[^"\r\n]+");$/gm,
+          (source, kind, name, quoted) => {
+            // Skip the disabled shadow samplers in every physical material.
+            // These chunks end with one guard, verified by shaders.test.
+            // Nested #endif lines can be indented or flush left.
+            const shader: string = JSON.parse(quoted);
+            const start = shader.indexOf('\n#ifdef USE_SHADOWMAP\n'), end = shader.trimEnd();
+            if (start<0 || !end.endsWith('\n#endif')) return source;
+            return kind + ' ' + name + ' = ' + JSON.stringify(shader.slice(0,start+1)+shader.slice(end.length)) + ';';
+          }).replace('new WebXRManager( _this, _gl )',`Object.assign(new EventDispatcher(), {
+          enabled:false, isPresenting:false, getEnvironmentBlendMode(){}, setAnimationLoop(){}, dispose(){}
+        })`).replace('new WebGLShadowMap( _this, objects, capabilities )',
+          '{enabled:false,autoUpdate:true,needsUpdate:false,type:PCFShadowMap,render(){}}');
+      }
       if (!isCore(id)) return;
       const assets = new Set(['Object3D', 'Material', 'Texture', 'TextureSource', 'LightShadow',
         'Skeleton', 'BufferGeometry', 'BufferAttribute', 'InterleavedBuffer', 'InterleavedBufferAttribute']);
@@ -151,6 +224,8 @@ function rendererAssets(): Plugin {
           if (!isCore(id)) continue;
           const loader = mod.renderedExports.find(name => name === 'ObjectLoader' || name === 'MaterialLoader');
           if (loader) throw new Error('Remove rendererAssets() before using Three’s ' + loader);
+          const material = mod.renderedExports.find(name => unusedMaterials.has(name));
+          if (material) throw new Error('Restore the built-in shader for ' + material + ' in gameMaterials()');
         }
       }
     },
@@ -195,11 +270,61 @@ function staticImports(): Plugin {
   };
 }
 
+// Most optional views have just one or two lazy imports. Vite gives
+// each view its own index and lookup function. Inline those small lists
+// in place, retaining every JS and CSS preload in exactly the same order.
+function shortPreloads(): Plugin {
+  const header = /^const __vite__mapDeps=\(i,m=__vite__mapDeps,d=\(m\.f\|\|\(m\.f=(\[[^\]]*\])\)\)\)=>i\.map\(i=>d\[i\]\);\n?/;
+  return {
+    name: 'structs-short-preloads', apply: 'build', enforce: 'post',
+    augmentChunkHash(chunk) { return chunk.dynamicImports.length ? 'short-preloads-1' : ''; },
+    generateBundle: {
+      order:'post',
+      handler(output,bundle) {
+        if (output.sourcemap || output.format!=='es') return;
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type!=='chunk') continue;
+          const match=header.exec(chunk.code);
+          if (!match) continue;
+          try {
+            const deps:unknown[]=JSON.parse(match[1]);
+            if (!deps.every(file=>typeof file==='string' && Object.hasOwn(bundle,file))) continue;
+            const body=chunk.code.slice(match[0].length);
+            const parsed=parseSync('preloads.js',body);
+            if (parsed.errors.length) continue;
+            // An identical string in a message, regular expression or
+            // member call is not a reference to Vite's list helper.
+            let code='', start=0;
+            new Visitor({CallExpression(node) {
+              if (node.callee.type!=='Identifier' || node.callee.name!=='__vite__mapDeps' ||
+                  node.optional || node.arguments.length!==1) return;
+              const list=node.arguments[0];
+              if (list.type!=='ArrayExpression') return;
+              const paths=[];
+              for (const id of list.elements) {
+                if (id?.type!=='Literal' || typeof id.value!=='number' ||
+                    !Number.isInteger(id.value) || id.value<0 || id.value>=deps.length) return;
+                paths.push(deps[id.value]);
+              }
+              code+=body.slice(start,node.start)+JSON.stringify(paths);
+              start=node.end;
+            }}).visit(parsed.program);
+            code+=body.slice(start);
+            // Repeated paths compress well in transit. Keep the index for
+            // long lists that would noticeably increase parsing work.
+            if (code.length<=chunk.code.length*1.02 && !code.includes('__vite__mapDeps')) chunk.code=code;
+          } catch { /* Keep Vite's original output if the helper format changes. */ }
+        }
+      },
+    },
+  };
+}
+
 export default defineConfig({
   // Absolute: screens live at real paths (/codex/5), so asset URLs must not be relative to them.
   // Under a base path the app adds it itself (src/core/base.ts).
   base: BASE,
-  plugins: [siteEnvPlugin(), catalogue(), gameShaders(), rendererAssets(), staticImports(), offlineShell()],
+  plugins: [siteEnvPlugin(), catalogue(), gameShaders(), rendererAssets(), staticImports(), shortPreloads(), offlineShell()],
   build: {
     modulePreload: {
       resolveDependencies(file, deps, { hostType, hostId }) {
@@ -238,7 +363,9 @@ export default defineConfig({
           { name: 'range', test: /\/src\/(sim\/(battleLink|trials)|game\/(practice|watch\/return))\.ts$/, includeDependenciesRecursively: false },
           // Share one request for movement, target selection and attack
           // when entering the field, scouting or preparing a launch.
-          { name: 'aim', test: /\/src\/(game\/(bridgeOrders|bridgeReadiness|bridgeFight|helionMove)|screens\/helionTargeting)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'aim', test: /\/src\/(game\/(bridgeOrders|bridgeReadiness|bridgeFight|helionMove)|screens\/helion(Targeting|Controls))\.ts$/, includeDependenciesRecursively: false },
+          // Ship the naming checks on the same request as the naming form.
+          { name: 'homeName', test: /\/src\/(game|screens)\/homeName\.ts$/, includeDependenciesRecursively: false },
           // Both battle views need the receipt decoder and the same weapon effects.
           { name: 'combat', test: /\/src\/(game\/harborBattle|gfx\/harborFire)\.ts$/, includeDependenciesRecursively: false },
           // Both fronts share targeting. Crew, orders and supplies share a
@@ -253,6 +380,9 @@ export default defineConfig({
           { name: 'lexicon', test: /\/src\/(ui|data)\/glossary\.ts$/, includeDependenciesRecursively: false },
           { name: 'feeds', test: /\/src\/ui\/economy\/(crewShare|deliveryReview|depotRisk|rentalExit|data)\.ts$/, includeDependenciesRecursively: false },
           { name: 'reports', test: /\/src\/game\/watch\/(scout|brief|store)\.ts$/, includeDependenciesRecursively: false },
+          // A live crew dispatch always reads the calls. Keep the two
+          // together so the first signal costs one request.
+          { name: 'calls', test: /\/src\/game\/helion(Crew|Dispatch)\.ts$/, includeDependenciesRecursively: false },
           { name: 'client', test: /\/src\/(game\/(empire|economy|record|actions|depotId)|chain\/(commander|vault)|chat\/matrix|guild\/session|ui\/(icons|vault|keepFocus)|core\/(nav|touch)|pow\/pow)\.ts$/, priority: 1 },
         ] },
       },

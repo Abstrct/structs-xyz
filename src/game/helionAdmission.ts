@@ -9,7 +9,7 @@ import {inactiveStep} from '../wallet/productionReview';
 import {validId} from './depotId';
 import {depotRisk} from '../ui/economy/depotRisk';
 import {applicantPower,power} from './guildMove';
-import type {Application} from './helionCrew';
+import type {Application,MembershipReview} from './helionCrew';
 import {shiftMode} from './helionLife';
 
 export async function admission(a:Application,entry:string,approve:boolean) {
@@ -43,10 +43,10 @@ export async function admissionImpact(r:PowerCall,station:string,before:bigint,a
   const {step,deadline}=n.rig;
   const fresh=()=>r.current() && at<=Date.now() && Date.now()<Math.min(at+45000,r.call.until) && live.now()<deadline;
   if (!fresh() || !(inactiveStep(step) || shiftMode(step,false)==='running')) return;
-  const rig=typeOf(13+step.kind).defaultCosmeticName;
+  const label=n.name+'’s '+typeOf(13+step.kind).defaultCosmeticName;
   return {
-    fresh,atRisk:n.margin>=0n && next.margin<0n,
-    text:' '+n.name+'’s '+rig+(step.online?'':' at startup')+' · '+marginText(n.margin)+' → '+marginText(next.margin)+'.',
+    fresh,atRisk:n.margin>=0n && next.margin<0n,request:r,label,
+    text:' '+label+(step.online?'':' at startup')+' · '+marginText(n.margin)+' → '+marginText(next.margin)+'.',
     unchanged:async()=>fresh() && (await demand(r)).facts===n.facts && fresh(),
   };
 }
@@ -66,4 +66,25 @@ export async function admissionWarning(calls:Iterable<PowerCall>,station:string,
     if (seen.size===3) break;
   }
   return reports.find(r=>r.fresh());
+}
+
+// An officer can leave the drawer while waiting to sign. Bind the exact
+// warning to the decision without persisting the request or caller. A reload
+// loses the in-memory evidence and needs a new decision. Normal admissions
+// (including officers without a lobby) remain independent of chat.
+type Impact=NonNullable<Awaited<ReturnType<typeof admissionImpact>>>;
+const watches=new Map<string,{decision:string;impact:Impact}>();
+export function watchAdmission(review:MembershipReview,impact?:Impact):MembershipReview {
+  if (!impact || !review.approve) return review;
+  const watch=crypto.randomUUID(),plan={...review,watch};
+  watches.set(watch,{decision:JSON.stringify(plan),impact});
+  // Allow a short wait for a confirmed posting. The sign-time reading
+  // still expires after 45 seconds or at the end of the call or shift.
+  if (typeof window!=='undefined') window.setTimeout(()=>watches.delete(watch),120000);
+  return plan;
+}
+
+export function watchedRig(plan:MembershipReview) {
+  const entry=plan.watch && watches.get(plan.watch);
+  if (entry && entry.decision===JSON.stringify(plan)) return entry.impact;
 }

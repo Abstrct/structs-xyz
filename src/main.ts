@@ -36,9 +36,8 @@ import { session } from './guild/session';
 import { grass } from './grass/grass';
 import { mountCommsDock } from './ui/comms/dock';
 import { onGuilds, guilds } from './guild/directory';
-import { loadRoster, saveRoster, cache } from './cache/idb';
+import { readRoster, saveRoster, cache } from './cache/idb';
 import { comms } from './chat/matrix';
-import type { RawFleet, RawGuild, RawPlayer } from './chain/lcd';
 import { currentRoute, goTo, interceptLinks, normalizeRoute, setPageMeta } from './core/nav';
 import { asset, withBase } from './core/base';
 import { withStyles } from './core/sceneAssets';
@@ -645,7 +644,7 @@ async function boot() {
   applySettings(engine, loadSettings());
   // Instant boot: last visit's roster paints first; the live read replaces it.
   store.onRosterRead = (snap) => { void saveRoster(snap).catch(()=>{ /* optional cache */ }); };
-  void loadRoster<RawPlayer, RawFleet, RawGuild>().then(r => r ? store.hydrate(r) : undefined).catch(() => { /* no cache */ });
+  void store.hydrate(readRoster).catch(() => { /* no cache */ });
   onGuilds((list) => store.setGuildNames(list.map((g) => ({ id: g.id, name: g.meta?.name, tag: g.meta?.tag }))));
   void guilds().catch(() => { /* names fall back to ids */ });
   const grassOn = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GRASS_URL !== 'off';
@@ -706,7 +705,7 @@ async function boot() {
   // The bridge is a responsive DOM overlay. The voyage observes its
   // changing bounds, so a delayed typeface needn't hold up the first
   // draw or hide an incoming raid. Canvas screens still wait to measure.
-  if (currentRoute() !== '/live') await Promise.race([fonts, fontDeadline]);
+  if (openingScreen?.name !== 'live') await Promise.race([fonts, fontDeadline]);
   buildTopbar();
   ui();
   engine.start();

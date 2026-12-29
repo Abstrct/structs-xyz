@@ -95,6 +95,33 @@ await roster;
 assert.equal(starts.length, 7, 'A wallet notification does not duplicate in-progress reads');
 assert.equal(game.ownerOf('5-1')?.playerId, '1-1');
 
+// A deep link to a crew member competes with twenty helpers. Moving on
+// leaves an independent work watch alive, without lending it priority.
+{
+  const helpers=Array.from({length:20},(_,i)=>'1-'+(20+i));
+  for (const helper of helpers) game.watch(helper);
+  waiting(20,21,22,23);
+  game.watch('1-39',true);
+  game.unwatch('1-39',true);
+  game.watch('1-41',true);
+  game.unwatch('1-41',true);
+  game.watch('1-42',true);
+  const commander=game.refresh('1-7');
+  await finish(20);
+  waiting(21,22,23,7);
+  await finish(21);
+  waiting(22,23,7,42);
+  game.unwatch('1-42',true);
+  assert.ok(pending.get('1-42')!.signal?.aborted);
+  await finish(42);
+  waiting(22,23,7,24);
+  await finish(7);await commander;
+  for (let n=22;n<40;n++) await finish(n);
+  assert.ok(game.players.has('1-39') && !game.players.has('1-41') && !game.players.has('1-42'));
+  for (const helper of helpers) game.unwatch(helper);
+  waiting();
+}
+
 // The clock can change even when the fleet and destination remain the same.
 {
   const saved = { planet: lcd.planet, raidWork: lcd.raidWork };
@@ -221,6 +248,82 @@ await turn();
 waiting(8);
 await finish(8);
 game.unwatch(guest);
+
+// A slow world and a slow hull must leave room for the rest of the
+// formation. Keep one coherent reading and count the planet in the limit.
+{
+  const saved={planet:lcd.planet,struct:lcd.struct,production:lcd.production,buildWork:lcd.buildWork};
+  const row=Array.from({length:11},(_,i)=>'5-'+(80+i));
+  const requests:string[]=[];
+  let inFlight=0,peak=0;
+  let reportPlanet!:()=>void, reportHull!:()=>void;
+  const planet=new Promise<void>(resolve=>{reportPlanet=resolve;});
+  const hull=new Promise<void>(resolve=>{reportHull=resolve;});
+  const hold=async (id:string,gate?:Promise<void>)=>{
+    requests.push(id);
+    peak=Math.max(peak,++inFlight);
+    await gate;
+    inFlight--;
+  };
+  lcd.planet=async id=>{
+    const result=await saved.planet(id);
+    if (id==='2-8') result.Planet.land=row;
+    else await hold(id,planet);
+    return result;
+  };
+  lcd.struct=async id=>{
+    await hold(id,id===row[0]?hull:undefined);
+    return {Struct:{id,owner:guest,locationId:id==='5-8'?'9-8':'2-8',
+      type:id==='5-8'?'1':id==='5-80'?'14':id==='5-81'?'15':'19'},
+      structAttributes:{status:'3',health:'2'}} as StructFull;
+  };
+  lcd.production=async id=>{
+    const today=id==='5-81';
+    return {window:{day:today?'41':'40',height:today?'302':'301',deadline:today?'411':'410'},
+      production:{structId:id,solvedToday:!today,job:null}} as Awaited<ReturnType<typeof lcd.production>>;
+  };
+  game.watch(guest);
+  await finish(8);
+  assert.deepEqual(requests,['2-1',...row,'5-8']);
+  assert.equal(peak,8,'no ninth request even with a slow planet');
+  assert.ok(!game.players.has(guest));
+  reportPlanet();
+  await turn();
+  assert.ok(!game.players.has(guest),'no partial formation');
+  reportHull();
+  await turn();
+  const p=game.players.get(guest)!;
+  assert.deepEqual([...p.structs.keys()],[...row,'5-8']);
+  assert.equal(p.day?.day,'41');
+  assert.deepEqual([...p.retainedSteps!],['5-80'],'yesterday’s solved step cannot claim today’s credit');
+  const struct=lcd.struct;
+  let interrupted=false;
+  lcd.struct=async id=>{
+    if (interrupted && id==='5-83') throw Error('No reading');
+    const result=await struct(id);
+    if (id==='5-82') result.structAttributes!.status='1';
+    return result;
+  };
+  lcd.buildWork=async id=>{
+    if (interrupted) throw Error('No clock');
+    return {objectId:id,startHeight:'305'} as Awaited<ReturnType<typeof lcd.buildWork>>;
+  };
+  const again=async()=>{
+    const done=game.refresh(guest);
+    await finish(8);await done;
+    return game.players.get(guest)!;
+  };
+  const good=await again();
+  assert.equal(good.builds.get('5-82')?.startHeight,'305');
+  interrupted=true;
+  const gap=await again();
+  assert.equal(gap.builds.get('5-82'),good.builds.get('5-82'),'retain the worker while waiting');
+  assert.deepEqual([...gap.unreadWork!].sort(),['5-82','5-83'],'neither retained work nor an unread slot can settle');
+  interrupted=false;
+  assert.equal((await again()).unreadWork?.size,0,'a current reading releases the hold');
+  game.unwatch(guest);
+  Object.assign(lcd,saved);
+}
 
 // Keep the real LCD transport but hold its responses locally. A spectator
 // leaving mid-batch frees one of the four slots and never starts batch two.
@@ -437,6 +540,7 @@ let observed = false;
 const stolen = game.refresh('1-1').then(() => { observed = true; });
 advance(141);
 event('EventOreTheft', { victimPlayerId: '1-1', thiefPlayerId: '1-70', amount: '1' });
+assert.ok(held.workPending,'the previous report cannot clear a queued order while a receipt is unresolved');
 assert.ok(pending.get('1-1')!.signal!.aborted);
 await finish(1, 9);
 assert.equal(pilot(), held);
@@ -446,6 +550,7 @@ advance(142);
 await finish(1, 4);
 await stolen;
 assert.equal(pilot().readHeight, 141);
+assert.ok(!pilot().workPending);
 assert.equal(pilot().ore, 4);
 waiting();
 

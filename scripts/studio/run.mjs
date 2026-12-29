@@ -98,7 +98,7 @@ async function bundle() {
     ['bridge with return', routeBytes('voyage','src/game/helionReturn.ts'), b.liveGzKB],
     ['homeworld naming', routeBytes('voyage','src/screens/homeName.ts'), b.liveGzKB],
     ['pilot reports', routeBytes('voyage','src/screens/helionDirectory.ts'), b.directoryGzKB],
-    ['support drawer', routeBytes('voyage','src/screens/helionSupply.ts'), b.supportGzKB],
+    ['support and orders drawers', routeBytes('voyage','src/screens/helionSupply.ts'), b.supportGzKB],
     ['guild invitations', routeBytes('voyage','src/screens/helionGuilds.ts','src/ui/economy/depotData.ts'), b.crewGzKB],
     // The crew drawer includes joining, shift reports, escort and scout responses.
     ['crew drawer', routeBytes('voyage','src/screens/helionCrew.ts'), b.crewGzKB],

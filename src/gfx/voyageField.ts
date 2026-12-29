@@ -3,6 +3,7 @@
  * the caller. Resizing, hovering and aiming never change their order. */
 import * as THREE from 'three';
 import { AMBITS } from '../data/catalogue';
+import { AimLines } from './aimLines';
 import type { RaidStage } from './raidStage';
 import type { HelionBay, PortDetail } from './helionBay';
 import type { FramedUnit } from './voyageTactics';
@@ -10,7 +11,7 @@ import { ice, ember } from './helionKit';
 
 export interface FieldPiece {
   id:string; label:string; value:string; typeId?:number; health?:number; ambit?:string;
-  built?:boolean; online?:boolean; hidden?:boolean; powerCut?:boolean;
+  built?:boolean; online?:boolean; hidden?:boolean; powerCut?:boolean; held?:boolean;
   side?:'own'|'ally'|'target';
   state?:'open'|'blocked'|'selected'|'ready'|'locked'|'preview'|'critical'|'risk';
   intercept?:boolean; guards?:string[]; counters?:string[]; exposed?:boolean; forecast?:string; cannon?:boolean;
@@ -50,7 +51,8 @@ function signal() {
         float w = max(.007,fwidth(r));
         float a = atan(p.y,p.x+.000001);
         float light, fill;
-        if (mode == 0.) {
+        vec3 base=vec3(.009,.045,.097);
+        if (mode <= 0.) {
           fill = .3*(1.-smoothstep(.5,1.,r));
           if (layer == 1.) {
             // A single satellite coasts along the tilted orbit.
@@ -72,12 +74,23 @@ function signal() {
             light=(1.-smoothstep(.022,.022+w,abs(d-.68)))*1.3;
             light+=step(.49,q.y)*step(q.y,.6)*step(q.x,.58)*step(0.,sin(31.*p.x));
             fill+=.36*step(d,.68);
+            if (mode<0. && d<.68) {
+              // Upper deck lit along both edges. A dark contact patch
+              // anchors the tracks even against a bright horizon.
+              base=vec3(.085,.136,.204)*(.6+.4*smoothstep(.22,.52,r));
+              base*=.4+.6*step(.03,abs(fract(p.x*5.)-.5));
+              fill=1.;
+            }
           } else if (layer == 4.) {
             // A broken waterline and the widening bow wake.
             float d=r+.035*sin(5.*a+time*2.);
             light=(1.-smoothstep(.024,.024+w,abs(d-.81)))*(.7+.3*sin(14.*a-time));
             light+=.95*pow(max(0.,cos(23.*d-time*5.)),6.)*(1.-r);
             fill+=.2*(1.-r);
+            if (mode<0. && d<.81) {
+              base=vec3(.01,.25,.34)*(.3+smoothstep(.23,.87,r));
+              fill=.95;
+            }
           } else {
             light=1.-smoothstep(.017,.017+w,abs(r-.84));
           }
@@ -99,7 +112,7 @@ function signal() {
           fill = 0.;
         }
         float k = light * intensity;
-        vec3 col = mix(vec3(.009,.045,.097),tint*(1.5+focus*.8),min(1.,k));
+        vec3 col = mix(base,tint*(1.5+focus*.8),min(1.,k));
         gl_FragColor = vec4(col,clamp(fill+k,0.,1.));
         // Square sights when exposed, a broken halo beyond range.
         if (reach>1.5) {
@@ -205,6 +218,8 @@ export class VoyageField {
   readonly root = new THREE.Group();
   private slots:Pad[]=[];
   private active=0;
+  private shields?:AimLines;
+  private vertical=false;
   hover='';
   view?:FieldView;
   raid?:RaidStage;
@@ -223,6 +238,9 @@ export class VoyageField {
   }
   dispose() {
     this.clear();
+    this.shields?.geometry.dispose();
+    this.shields?.material.dispose();
+    this.shields=undefined;
     for (const s of this.slots) s.dispose();
     this.slots=[];
   }
@@ -230,6 +248,7 @@ export class VoyageField {
     // An empty formation can still own a stage. Smaller formations park
     // the remaining pads outside the render tree until the next switch.
     if (!this.root.parent) this.root.traverse(release);
+    if (this.shields && !this.shields.parent) release(this.shields);
     for (let i=this.active;i<this.slots.length;i++) {
       release(this.slots[i].lamp);
       release(this.slots[i].icon);
@@ -239,6 +258,7 @@ export class VoyageField {
     const i=this.active++;
     const s=this.slots[i]??=new Pad();
     s.place(piece,hull,!this.view || this.view.kind==='planet');
+    s.lamp.material.uniforms.mode.value=hull && (this.view?.kind==='guard' || this.view?.kind==='fleet') ? -1 : 0;
     this.root.add(s.lamp,s.icon);
     return s;
   }
@@ -253,7 +273,7 @@ export class VoyageField {
 
   /** Project a grid onto the ground plane or the formation plane. Keep
    * 40px beneath each model clear for its world-space control. The lead
-   * moves above its wing on portrait screens rather than shrinking the fleet. */
+   * can use its own row on portrait screens. */
   arrange(w:number,h:number,open:number,bay:HelionBay) {
     const key=[w,h,open].join('/');
     if (key===this.layout || !this.view) return;
@@ -271,19 +291,30 @@ export class VoyageField {
       return;
     }
     const ground=this.view.kind==='planet';
-    const hasLead=!!this.view.lead && count>1;
     const targets=this.view.kind==='guard'||this.view.kind==='attack';
-    const n=count-Number(hasLead);
-    // A guard's name, hull and range need more than a third of a
-    // small screen. Keep the ward above the escorts on compact phones.
     const tall=ratio<1.08 || this.view.kind==='guard' && w<560;
-    const wide=w>=count*122 && ratio>count*.54;
+    // Sort positions only. Keep the same slot, tap and navigation order.
+    // A ward above or below the entire wing has a row of its own. A ward
+    // between layers shares the grid so a tank never flies over a ship.
+    const altitude=(s:Pad)=>['space','air','water','land'].indexOf(s.piece.ambit!);
+    const wing=tall && count>2 && this.view.kind==='guard' && this.slots.slice(0,count);
+    const lower=wing && wing.some(s=>altitude(s)<altitude(wing[0]));
+    if (wing) wing.sort((a,b)=>lower?altitude(b)-altitude(a):altitude(a)-altitude(b));
+    const hasLead=!!this.view.lead && count>1 && (!wing || wing[0]===this.slots[0]);
+    const n=count-Number(hasLead);
+    const wide=!wing && w>=count*122 && ratio>count*.54;
     const cols=wide && !hasLead ? count : min(n,2);
     const rows=Math.ceil(n/cols);
     const strip=hasLead && tall && count>=3;
-    const band=strip && this.view.kind==='guard' && area<248 ? .3 : .36;
+    const compact=wing && area<248;
+    const band=compact ? (lower ? .4 : .3) : .36;
     const length=hasLead ? strip?2:count===2?2.4:3.2 : max(cols,1.8);
     const width=this.width=length*4.05;
+    if (this.view.kind==='attack' && this.view.pieces.some(s=>s.forecast)) {
+      this.vertical=tall;
+      this.root.add(this.shields??=new AimLines());
+      this.shields.halfWidth=width/w*.88;
+    }
     const height=width/ratio, distance=height/open/.728;
     const pitch=this.pitch=ground ? rows>1 ? .72 : .307 : .14;
     const depth=this.depth=ground ? rows>1?max(2.6,height*.39):.56 : 0;
@@ -291,7 +322,7 @@ export class VoyageField {
     for (let i=0;i<count;i++) {
       const s=this.slots[i], {lamp,icon,hull,frame}=s;
       const lead=hasLead && i===0;
-      const j=i-Number(hasLead);
+      const j=(wing?wing.indexOf(s):i)-Number(hasLead);
       let cw=1/cols,ch=1/rows, x=(j%cols+.5)*cw,y=(Math.floor(j/cols)+.5)*ch;
       if (n===3 && !wide && j===2) x=.5;
       if (lead) {
@@ -315,6 +346,14 @@ export class VoyageField {
           x=j%2 ? .84 : .16;cw=.315;
           if (n===3 && j===1) y=.5;
         }
+      }
+      if (lower) y=1-y;
+      // Leave the bottom row room for a two-line nameplate on short screens.
+      if (compact && !hasLead && rows>2) y*=.9;
+      // On a tall display put the airborne partner above the deck.
+      // Compact windows need the full height for both hit areas.
+      if (count===2 && this.view.kind==='guard' && area>270) {
+        y+=Math.sign(altitude(s)-altitude(this.slots[1-i]))*min(.18,.25/ratio,(area-270)/400);
       }
       const tag=min(41,area*ch*.36);
       const maxH=height*(ch-tag/area);
@@ -364,8 +403,22 @@ export class VoyageField {
       intercept:active[0]?.piece.intercept===true,
     };
   }
+  // A tap on the bright upper arc should select the same hull. Never
+  // steal a direct hit, an overlapping sight or empty sky with this aid.
+  guardPick(ray:THREE.Raycaster) {
+    if (this.view?.kind!=='guard') return;
+    let hit:string|undefined;
+    for (let i=0;i<this.active;i++) {
+      const {icon,piece,hull}=this.slots[i];
+      if (!hull || !icon.material.visible || !ray.intersectObject(icon).length) continue;
+      if (hit) return;
+      hit=piece.id;
+    }
+    return hit;
+  }
   update(camera:THREE.Camera,t:number,dt:number,still:boolean) {
     this.raid?.draw(t,still,camera);
+    if (this.shields?.parent) this.shields.draw(camera,this.slots,this.hover,this.width,this.vertical);
     for (let i=0;i<this.active;i++) this.slots[i].update(camera,this.hover,t,dt,still);
   }
 }

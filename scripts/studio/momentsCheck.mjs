@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { openBrowser, sleep } from './cdp.mjs';
 
 const shores=process.argv.includes('--shores');
-const count=shores?8:6;
+const count=shores?14:6;
 const page=pathToFileURL('studio/reports/'+(shores?'both-shores':'first-move')+'/index.html').href;
 const shots=process.env.STUDIO_MOMENTS_SHOTS;
 if (shots) mkdirSync(shots,{recursive:true});
@@ -42,6 +42,8 @@ for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
     };
     await b.send('Page.navigate',{url:page});
     await wait(home);
+    assert.equal(await read("document.querySelector('main>small').textContent"),
+      count+(shores?' encounters':' viewpoints')+' / '+(2*count)+' moments');
     await read(`(()=>{
       window.testBlobs=[];
       URL.createObjectURL=blob=>(testBlobs.push(blob),'blob:test');
@@ -55,9 +57,16 @@ for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
       for (let j=0;j<2;j++) {
         await wait("document.querySelector('.turn img')?.naturalWidth && document.querySelector('.turn button:enabled')");
         await fit();
-        assert.ok(await read(`[...document.images].every(img=>Math.abs(img.width*img.naturalHeight/img.naturalWidth-img.height)<3)`),'Distorted image');
+        const bad=await read(`[...document.images].filter(img=>!(Math.abs(img.width*img.naturalHeight/img.naturalWidth-img.height)<3))
+          .map(img=>[img.width,img.height,img.naturalWidth,img.naturalHeight,img.parentElement.className])`);
+        assert.deepEqual(bad,[],'Distorted image at '+w+', pair '+i+', frame '+(j+1)+' '+JSON.stringify(bad));
+        assert.ok(await read(`[...document.images].every(img=>img.closest('.shot').classList.contains('wide')===
+          (img.naturalWidth>img.naturalHeight))`),'Choose layout before enabling controls');
         if (mobile && w>h)
           assert.ok(await read("document.querySelector('.turn img').getBoundingClientRect().bottom<=innerHeight"),'Cropped landscape frame');
+        if (mobile && w<h)
+          assert.ok(await read("document.querySelector('.turn .row').getBoundingClientRect().bottom<=innerHeight"),
+            'Scroll needed to reach the choices for pair '+i+', frame '+(j+1));
         if (i===1 || i===count || shores && i===2) await snap('frame-'+i+'-'+j);
         if (j) {
           if(i===1) {

@@ -9,9 +9,16 @@ import { found } from './privateGuild.mjs';
 
 const relief=process.argv.includes('--relief');
 const night=process.argv.includes('--night');
-const fronts=process.argv.includes('--fronts');
-const intervention=process.argv.includes('--intervention');
-if ([intervention,fronts,night,relief,process.argv.includes('--last-stand')].filter(Boolean).length>1)
+const manual=process.argv.includes('--manual-fronts');
+const fronts=manual || process.argv.includes('--fronts');
+const liveIntervention=process.argv.includes('--live-intervention');
+const intervention=liveIntervention || process.argv.includes('--intervention');
+const returnShift=process.argv.includes('--return-shift');
+const withdrawal=returnShift || process.argv.includes('--withdrawal');
+const cancelFinish=process.argv.includes('--cancel-finish');
+const deferred=cancelFinish || process.argv.includes('--deferred');
+const blockade=deferred || process.argv.includes('--blockade');
+if ([intervention,fronts,night,relief,withdrawal,blockade,process.argv.includes('--last-stand')].filter(Boolean).length>1)
   throw Error('Run each duel separately.');
 const cargo=fronts || night || process.argv.includes('--cargo');
 const shots=process.env.STUDIO_DUEL_SHOTS;
@@ -86,23 +93,41 @@ async function deploy(p,world,pilot,destination='Sundown') {
 // or pausing the game clock. Remember frames even if a receipt was fast.
 async function observe(p) {
   await p.read(`(()=>{window.duel=[];
+    window.openings=[];
     const v=a.screens().live;
     const capture=()=>{
+      if (v.danger && window.openings.at(-1)?.text!==v.danger && v.dock.textContent.includes(v.danger))
+        window.openings.push({text:v.danger,opens:v.breach.watch?.opens});
       const b=v.world.battle?.active || v.field?.stage?.beat;
       if (b && window.duel.at(-1)?.id!==b.id) window.duel.push({id:b.id,from:b.from.id,to:b.to.id,damage:b.damage,destroyed:!!b.to.destroyed});
       requestAnimationFrame(capture);
     };capture()})()`);
 }
 
-// Put real ore at stake. Build the extractor and run all three shifts before
-// the ships meet. No credits or dummy results supplied by the test.
-async function storeOre(p,world,planet) {
+async function extractor(p,planet) {
+  if (manual) await p.read('a.pow.save({autoSubmit:false})');
   await p.press('play-build');
   await p.press(await p.until(`$('[data-k^="pin-${planet}:"][data-state="open"]')?.dataset.k`));
   await p.press('plan-14');
   await p.press('commit-build');
   await p.committed('MsgStructBuildInitiate');
-  const id=await p.until('[...p.structs.values()].find(s=>s.typeId===14 && s.built)?.id',180000);
+  if (manual) {
+    const rig=await p.until('[...p.structs.values()].find(s=>s.typeId===14 && !s.built)?.id');
+    await p.press('pin-'+rig);
+    const build=await p.until("$('[data-k^=finish-build]:enabled')?.dataset.k",180000);
+    assert.equal(await p.read("a.txq.jobs.some(j=>j.source==='pow')"),false);
+    await p.press(build);
+    await p.committed('MsgStructBuildComplete');
+    await p.read("a.pow.save({autoSubmit:true})");
+    await p.press('field-back');
+  }
+  return p.until('[...p.structs.values()].find(s=>s.typeId===14 && s.built)?.id',180000);
+}
+
+// Put real ore at stake. Build the extractor and run all three shifts before
+// the ships meet. No credits or dummy results supplied by the test.
+async function storeOre(p,world,planet) {
+  const id=await extractor(p,planet);
   const step='p.steps.get('+JSON.stringify(id)+')';
   await p.press('pin-'+id);
   for (let n=1;n<=3;n++) {
@@ -124,6 +149,79 @@ async function recall(pilot) {
   await pilot.committed('MsgFleetMove');
 }
 
+// Cancelling a solved step withdraws permission to finish it. Let the
+// ordinary twelve-block retry delay pass on both sides of a withdrawal.
+async function cancelledShift(home,away,{browser,query},rig,queued,id) {
+  const read=async()=>(await query('production/struct/'+rig)).production;
+  const held=await read();
+  assert.ok(held.underRaid && held.job?.challenge && held.job.step===1);
+  const unsent=async underRaid=>{
+    assert.deepEqual(await home.read(`${queued}.map(j=>[j.id,j.status,j.attempts,!!j.hash])`),[[id,'cancelled',0,false]]);
+    const step=await read();
+    assert.equal(step.underRaid,underRaid);
+    assert.equal(step.solvedToday,false);
+    assert.equal(step.progress,0);
+    assert.equal(step.attempt,held.attempt);
+    assert.equal(step.job?.challenge,held.job.challenge);
+    assert.equal(await home.read('p.ore'),0);
+  };
+  await home.press('cancel-'+id);
+  await home.until(`a.txq.paused && ${queued}[0]?.status==='cancelled'`);
+  await unsent(true);
+  await home.press('resume');
+  await home.click('.confirm-back .btn:not(.ghost)');
+  const siege=await home.until('!a.txq.paused && a.pow.settings.autoSubmit && a.live.height');
+  await home.until('a.live.height>='+String(siege+13));
+  await unsent(true);
+  await sample(home,browser,'sundown-cancelled');
+  await recall(away);
+  const step=`p.steps.get('${rig}')`;
+  const clear=`!p.planet.Planet.locationListStart && p.online && !p.workPending &&
+    !p.retainedSteps?.has('${rig}') && ${step}?.online && !${step}.submissionBlocker &&
+    !${step}.underRaid && !a.txq.paused && a.txq.signerHere && a.pow.settings.autoSubmit`;
+  const open=await home.until(`${clear} && a.live.height`);
+  await home.until(`${clear} && a.live.height>=${open+13}`);
+  await unsent(false);
+  const finish=await home.until("$('.ho-orders [data-k^=submit-]:enabled')?.dataset.k");
+  assert.equal(await home.read(`$('${k(finish)}').textContent`),'Finish');
+  await sample(home,browser,'sundown-finish');
+  // Leave Orders for the actual machine. A tap on the hull is inspection
+  // only. The button on that rig finishes this attempt in place.
+  await home.press('Close');
+  await home.press('play-build');
+  await home.press('pin-'+rig);
+  const here=finish.replace('submit-','finish-');
+  await home.until(`$('${k(here)}')?.textContent.includes('Finish shift')`);
+  await home.until(`a.screens().live.world.pool.get('${rig}')?.mode==='ready'`);
+  assert.match(await home.read("$('.hf-info').textContent"),/Step 1\/3 · .+ left/);
+  await unsent(false);
+  await sample(home,browser,'sundown-ready');
+  await home.press(here);
+  const height=await home.committed('MsgStructOreMinerComplete');
+  await home.until(`${step}?.solvedToday && !a.txq.active.length`);
+  const orders=await home.read(`${queued}.map(j=>({
+    id:j.id,status:j.status,attempts:j.attempts,signed:!!j.hash,work:j.work,rig:j.msgs[0].value.structId
+  }))`);
+  const original=orders.find(j=>j.id===id), paid=orders.find(j=>j.id!==id);
+  assert.equal(orders.length,2);
+  assert.ok(original?.work?.challenge && paid);
+  assert.equal(original.work.manual,undefined,'the queued completion was automatic');
+  assert.deepEqual(original,{id,status:'cancelled',attempts:0,signed:false,work:original.work,rig});
+  // Only a deliberate Finish after this specific cancellation can
+  // release the same attempt. An earlier choice must never release it.
+  assert.deepEqual(paid,{id:paid.id,status:'success',attempts:1,signed:true,work:{...original.work,manual:id},rig});
+  const credit=await read();
+  assert.equal(credit.playerId,home.pilot);
+  assert.equal(credit.attempt,held.attempt);
+  assert.equal(credit.progress,1);
+  assert.equal(credit.solvedToday,true);
+  assert.equal(await home.read("a.txq.jobs.filter(j=>j.review?.kind==='mine').length"),1);
+  await home.until(`a.screens().live.world.pool.get('${rig}')?.mode==='credited' &&
+    $('.hf-info')?.textContent.includes('1/3 done') && !$('[data-k^=finish-]')`);
+  await sample(home,browser,'sundown-counted');
+  console.log('Cancelled completion · no retry through the siege or 13 clear blocks. Finish credited the same shift once at block '+height+'.');
+}
+
 await privateWorld(async world=>{
   const {browser,base,query,receipt}=world;
   const {first,second,officer}=await found(world);
@@ -141,6 +239,7 @@ await privateWorld(async world=>{
     await p.until("!!$('[data-k=commit-fire]:enabled')",15000);
     await p.press('commit-fire');
     await p.committed('MsgStructAttack');
+    const breach=last && await query('work/raid/'+await away.read('p.fleetId'));
     // Once a wreck is removed the old struct query is unavailable.
     // For the final shot require both destruction receipts and a cleared berth.
     const after=last?0:await health(to);
@@ -158,6 +257,7 @@ await privateWorld(async world=>{
       await away.until("!!$('[data-k=rejoin-raid]') && p.fleet.status==='away' && p.ore===0",5000);
     }
     await Promise.all([home.until('!a.screens().live.world.battle?.active'),away.until('!a.screens().live.field?.stage?.beat')]);
+    return breach;
   };
   try {
     await other.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
@@ -206,7 +306,7 @@ await privateWorld(async world=>{
           const story="a.screens().live?.returning";
           await home.until(story+`?.last?.flag==='${raider}' && `+story+'.last.hulls.some(s=>s.id===p.fleet.commandStruct && s.hp===2)');
           let height,hash;
-          await browser.restart(async()=>{
+          const displace=async()=>{
             await ally.press('commit-fire');
             height=await ally.committed('MsgStructAttack');
             hash=await ally.read("a.txq.jobs.find(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgStructAttack'))).hash");
@@ -215,20 +315,42 @@ await privateWorld(async world=>{
             assert.equal((await query('fleet/'+fleet)).Fleet.commandStruct,'');
             assert.equal((await query('planet/'+worldId)).Planet.locationListStart,thirdFleet);
             assert.equal(await health(guard),2);
-          });
-          await browser.send('Page.navigate',{url:base+'/live'});
+          };
+          if (liveIntervention) {
+            const orders=await home.read('a.txq.jobs.map(j=>j.id)');
+            await home.until(`!!$('${k('pin-'+raider)}') && !a.screens().live.field.reader.loading`);
+            await home.press('pin-'+raider);
+            await home.until("!!$('[data-k=commit-fire]')");
+            await displace();
+            assert.deepEqual(await home.read('a.txq.jobs.map(j=>j.id)'),orders,'The new visitor cannot inherit an order');
+          } else {
+            await browser.restart(displace);
+            await browser.send('Page.navigate',{url:base+'/live'});
+          }
           await home.until(`p?.playerId==='${home.pilot}' && p.planet?.Planet.locationListStart==='${thirdFleet}'`);
-          const clip=await home.until(story+'?.report?.intervention',25000);
+          const report=story+(liveIntervention?'?.sighting':'?.report');
+          const clip=await home.until(report+'?.intervention',25000);
           assert.equal(BigInt(clip.height),height);
           assert.deepEqual(clip.beats.map(b=>[b.id,b.from.id,b.to.id,b.to.destroyed]),
             [[hash.toUpperCase()+':0:0',incoming,raider,true]]);
-          assert.equal(await home.read(story+'.report.receipts.length'),0,'No personal shot while away');
-          await home.until("$('[data-k=notice]')?.textContent.includes('While away · Lyra destroyed Vela’s flagship')");
+          assert.equal(await home.read(report+'.receipts.length'),0,'The two visitors fought each other');
+          const line='Lyra destroyed Vela’s flagship';
+          if (liveIntervention) {
+            assert.equal(await home.read(`a.screens().live.watch.receipts.some(s=>s.id.includes('${hash.toUpperCase()}'))`),false);
+            await home.until(`!!$('${k('pin-'+incoming)}') && !$('[data-k=commit-fire]') &&
+              $('[data-k=notice]')?.textContent.includes('${line}')`,16000);
+            assert.equal(await home.read(`window.duel.some(b=>b.id.startsWith('${hash.toUpperCase()}'))`),false,'Replay by choice');
+            await sample(home,browser,'sundown-live-rivals');
+            await home.press('tab-now');
+          }
+          await home.until(`$('[data-k=notice]')?.textContent.includes('${liveIntervention?'':'While away · '}${line}')`);
+          if (liveIntervention) assert.doesNotMatch(await home.read("$('[data-k=notice]').textContent"),/While away/);
           assert.ok(await home.read("!!$('[data-k=Log].vy-new') && $('.voyage').dataset.report==='orbit'"));
           const now='[p.ore,p.fleet.commandStruct,p.planet.Planet.locationListStart,a.txq.jobs.length]';
           const before=await home.read(now);
           await home.press('notice');
-          await home.until("!!$('[data-k=return-intervention]')");
+          const replay=liveIntervention?'live-intervention':'return-intervention';
+          await home.until(`!!$('${k(replay)}')`);
           assert.match(await home.read("$('.hl-drawer').innerText"),/Lyra destroyed Vela’s flagship/i);
           assert.match(await home.read("$('[data-k=return-orbit]').innerText"),/Lyra over Sundown/i);
           await sample(home,browser,'sundown-two-rivals');
@@ -237,7 +359,7 @@ await privateWorld(async world=>{
           assert.equal(await home.read(`(async()=>{
             await a.empire.refresh(p.playerId);
             const replaced=p!==a.empire.commander;
-            $('[data-k=return-intervention]').click();
+            $('${k(replay)}').click();
             return replaced;
           })()`),true);
           const battle='a.screens().live.world.battle';
@@ -255,7 +377,8 @@ await privateWorld(async world=>{
           await home.until(`${pin}?.offsetWidth && !$('${k('pin-'+raider)}')`);
           assert.deepEqual(await home.read(`((el)=>[el.querySelector('span').textContent,el.dataset.state,
             el.getAttribute('aria-label'),el.scrollWidth<=el.clientWidth])(${pin})`),
-            ['Lyra','ready','Lyra · 6/6 · Land',true],'Name the new visitor before Nova locks a target');
+            ['Lyra','ready','Lyra · 6/6 · Land · In range · Spearpoint may counter',true],
+            'Name the new visitor and the danger before Nova locks a target');
           assert.match(await home.read("$('.hf-info p').textContent"),/Lyra’s Spearpoint/);
           assert.equal(await home.read("!!$('[data-k=commit-fire]')"),false);
           await home.until('a.screens().live.world.damage?.smoke.count===12');
@@ -278,7 +401,14 @@ await privateWorld(async world=>{
         await away.press('home-alarm');
         await away.until("!!$('[data-k=raid-stay]') && !$('[data-k=commit-fire]')");
         assert.match(await away.read("$('.hf-hud').innerText"),/Morning Star/i);
+        assert.match(await away.read(`$('${k('pin-'+raider)}').textContent`),/Vela/);
+        assert.match(await away.read(`$('${k('pin-'+guard)}').textContent`),/Nova/);
         await ally.until("/Vela’s fleet is away/i.test($('.hf-hud')?.innerText)");
+        await away.until("/Earliest breach in|Breach possible now/.test($('.hf-info')?.textContent)",12000);
+        const opening=await query('work/raid/'+thirdFleet);
+        assert.equal(opening.planetId,origin);
+        assert.equal(opening.objectId,thirdFleet);
+        assert.equal(opening.firstLegalHeight,await away.read('a.screens().live.breach.watch?.opens'));
         await Promise.all([sample(away,other,'morning-choice'),sample(ally,third,'inlet-orbit')]);
         await away.press('raid-stay');
         await away.until("!!$('.hr-strip') && !a.screens().live.field.source && !$('[data-k=commit-fire]')");
@@ -289,6 +419,7 @@ await privateWorld(async world=>{
         await away.committed('MsgFleetMove');
         await home.until('!p.planet.Planet.locationListStart');
         await away.until(`p.fleet.locationId==='${origin}' && p.planet.Planet.locationListStart==='${thirdFleet}'`);
+        await away.until("!a.screens().live.danger");
         assert.equal((await query('fleet/'+fleet)).Fleet.locationId,origin);
         assert.equal((await query('fleet/'+thirdFleet)).Fleet.locationId,origin);
         assert.equal(await health(guard),6);
@@ -332,11 +463,166 @@ await privateWorld(async world=>{
       return;
     }
     if (cargo) await storeOre(home,world,worldId);
+    const rig=(returnShift || blockade) && await extractor(home,worldId);
+    const queued="a.txq.jobs.filter(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgStructOreMinerComplete')))";
+    if (deferred) {
+      // Pause exactly between the worker queuing a genuine completion
+      // and its first chance to sign. No fabricated work or receipts.
+      await home.read(`(()=>{const off=a.txq.onChange(()=>{
+        if (${queued}.length) {off();a.txq.setPaused(true);}
+      });})()`);
+      await home.press('pin-'+rig);
+      await home.press('order-step');
+      await home.committed('MsgStructActivate');
+      await home.until(`a.txq.paused && ${queued}.length===1`,180000);
+      assert.deepEqual(await home.read(`${queued}.map(j=>[j.attempts,!!j.hash])`),[[0,false]]);
+    }
+    if (rig) {
+      await home.press('tab-now');
+      await home.until(`p.steps.get('${rig}')?.hasOre && a.txq.active.length===${deferred?1:0}`);
+    }
     await Promise.all([observe(home),observe(away)]);
     await deploy(away,worldId,nick);
     await home.until(`p.planet.Planet.locationListStart==='${fleet}'`);
     await home.until("$('.hl-dock').innerText.includes('Vela') && !$('.hl-pin[data-kind=slot]')");
     await Promise.all([sample(home,browser,'sundown-alert'),sample(away,other,'morning-approach')]);
+    if (deferred) {
+      await home.until(`p.steps.get('${rig}')?.submissionBlocker==='under_raid'`);
+      const before=await home.read(queued+'[0].id');
+      await home.press('play-orders');
+      if (cancelFinish) {
+        await cancelledShift(home,away,world,rig,queued,before);
+        assert.deepEqual([...browser.problems,...other.problems],[]);
+        return;
+      }
+      await home.press('resume');
+      await home.click('.confirm-back .btn:not(.ghost)');
+      await home.until(`!a.txq.paused && ${queued}[0]?.waitReason==='Orbit blocked' &&
+        $('.ho-orders')?.textContent.includes('Orbit blocked')`);
+      const height=await home.read('a.live.height');
+      await home.until('a.live.height>='+String(height+3));
+      assert.deepEqual(await home.read(`${queued}.map(j=>[j.id,j.status,j.attempts,!!j.hash])`),[[before,'waiting',0,false]]);
+      assert.equal((await query('production/struct/'+rig)).production.progress,0);
+      await sample(home,browser,'sundown-waiting');
+      await recall(away);
+      await home.until(`p.steps.get('${rig}')?.solvedToday && !a.txq.active.length`,90000);
+      assert.deepEqual(await home.read(`${queued}.map(j=>[j.id,j.status,j.attempts])`),[[before,'success',1]]);
+      assert.equal((await query('production/struct/'+rig)).production.progress,1);
+      assert.equal(await home.read("a.txq.jobs.filter(j=>j.review?.kind==='mine').length"),1);
+      assert.deepEqual([...browser.problems,...other.problems],[]);
+      console.log('Paused completion · zero attempts during the blockade. The original order landed once after recall.');
+      return;
+    }
+    if (blockade) {
+      // Both pilots watch the same machine. The held step must survive a
+      // withdrawal, but never post a credit while the visitor is present.
+      const step=`p.steps.get('${rig}')`,read=()=>query('production/struct/'+rig);
+      await home.press('pin-'+rig);
+      const start='start-held-'+fleet;
+      await home.until(`!!$('${k(start)}') && !!$('[data-k=rig-defend]')`);
+      assert.match(await home.read("$('.hf-info').textContent"),/clear orbit for credit.*500 W to run/i);
+      assert.doesNotMatch(await home.read("$('.hl-dock').textContent"),/Build Lasersword.*Started/);
+      await away.press('raid-surface');
+      await away.press('pin-'+rig);
+      await away.until("$('.hf-info')?.textContent.includes('Rig idle')");
+      const works=`a.screens().live.world.pool.get('${rig}')?.industry?.root.visible`;
+      assert.equal(await away.read('!!'+works),false);
+      await sample(home,browser,'sundown-choice');
+      await home.press(start);
+      await home.committed('MsgStructActivate');
+      await home.until(step+"?.online && "+step+"?.submissionBlocker==='under_raid' && $('.hf-info').textContent.includes('Mining 1/3')");
+      await away.until("$('.hf-info')?.textContent.includes('Mining · Orbit blocks credit')",6500);
+      await away.until(works,2500);
+      const {production:held}=await read();
+      assert.equal(held.playerId,home.pilot);
+      assert.equal(held.submissionBlocker,'under_raid');
+      assert.equal(held.solvedToday,false);
+      assert.equal(held.progress,0);
+      assert.equal(held.job.step,1);
+      assert.equal(await home.read("!!$('[data-k^=start-held-],[data-k=order-step]')"),false);
+      await Promise.all([sample(home,browser,'sundown-held'),sample(away,other,'morning-blockade')]);
+      await recall(away);
+      await home.until(step+"?.solvedToday && !p.planet.Planet.locationListStart && $('.hf-info')?.textContent.includes('1/3 done')",180000);
+      const {production:credit}=await read();
+      assert.equal(credit.attempt,held.attempt);
+      assert.equal(credit.progress,1);
+      assert.equal(credit.solvedToday,true);
+      assert.equal(credit.underRaid,false);
+      assert.equal(await home.read("a.txq.jobs.filter(j=>j.review?.kind==='mine').length"),1);
+      assert.equal(await home.read('p.ore'),0);
+      assert.doesNotMatch(await home.read("$('.hl-dock').textContent"),/Starting step|Mine.*Started/);
+      await sample(home,browser,'sundown-released');
+      assert.deepEqual([...browser.problems,...other.problems],[]);
+      console.log('Blockade · both pilots saw the rig come online. One held attempt credited after Vela left with no second activation.');
+      return;
+    }
+    if (withdrawal) {
+      // A quiet withdrawal with no net damage. Fail only the first history
+      // read, then check the same interval against the actual private node.
+      const story="a.screens().live?.returning";
+      await home.until(story+`?.last?.flag==='${raider}'`);
+      if (rig) await home.until(story+`?.last?.held?.id==='${rig}'`);
+      const before=await home.read('[p.ore,p.structs.get(p.fleet.commandStruct).health]');
+      await browser.restart(async()=>{
+        await recall(away);
+        await away.until('p.fleet.status==="onStation" && p.fleet.locationId===p.planetId');
+        assert.equal((await query('fleet/'+fleet)).Fleet.locationId,origin);
+        assert.ok(!(await query('planet/'+worldId)).Planet.locationListStart);
+      });
+      await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{
+        const read=window.fetch.bind(window);
+        window.absence=[];
+        window.fetch=(...args)=>{
+          const target=decodeURIComponent(String(args[0]?.url || args[0]));
+          if (target.includes('/cosmos/tx/v1beta1/txs?query=tx.height>') && target.includes(' AND tx.height<=') &&
+              !target.includes('message.action=') && window.absence.push(target)===1) {
+            return Promise.resolve(new Response('',{status:503}));
+          }
+          return read(...args);
+        };
+      })()`});
+      await browser.send('Page.navigate',{url:base+'/live'});
+      await home.until(`p?.playerId==='${home.pilot}' && `+story+"?.report?.history==='missing' && !!$('[data-k=Log].vy-new')",25000);
+      const jobs=await home.read("a.txq.jobs.map(j=>j.id)");
+      await home.press('Log');
+      await home.until("$('[data-k=return-status]')?.textContent.includes('Battle reports unavailable')");
+      assert.doesNotMatch(await home.read("$('.hl-drawer').innerText"),/withdrew|destroyed|stole|took .* ore/i);
+      await sample(home,browser,'sundown-silence');
+      await home.press('return-status');
+      await home.until("$('.hl-drawer')?.innerText.includes('Vela withdrew from orbit.')",20000);
+      const queries=await home.read('window.absence');
+      assert.equal(queries.length,2);
+      assert.equal(queries[0],queries[1]);
+      assert.deepEqual(await home.read('[p.ore,p.structs.get(p.fleet.commandStruct).health]'),before);
+      assert.deepEqual(await home.read("a.txq.jobs.map(j=>j.id)"),jobs);
+      assert.equal(await home.read(story+'.report.receipts.length'),0);
+      assert.deepEqual(await home.read(story+'.report.lines'),rig?
+        ['Vela withdrew from orbit.','Orbit clear · Lasersword at 0/3']:['Vela withdrew from orbit.']);
+      assert.ok(await home.read("!$('[data-k=return-stand],[data-k=return-intervention],[data-k=return-orbit]')"));
+      await sample(home,browser,'sundown-withdrawal');
+      if (rig) {
+        await home.press('return-shift');
+        await home.until("!!$('[data-k=order-step]:enabled') && $('.hf-info h2')?.textContent==='Lasersword'");
+        assert.deepEqual(await home.read('a.txq.jobs.map(j=>j.id)'),jobs,'An inspection cannot restart a rig');
+        assert.equal((await query('production/struct/'+rig)).production.solvedToday,false);
+        await sample(home,browser,'sundown-resume');
+        await home.press('order-step');
+        await home.committed('MsgStructActivate');
+        await home.until(`p.steps.get('${rig}')?.solvedToday && !a.txq.active.length`,180000);
+        const credit=(await query('production/struct/'+rig)).production;
+        assert.equal(credit.playerId,home.pilot);
+        assert.equal(credit.planetId,worldId);
+        assert.equal(credit.progress,1);
+        assert.equal(credit.solvedToday,true);
+        await home.until("$('.hf-info')?.textContent.includes('1/3 done')");
+        assert.doesNotMatch(await home.read('document.body.innerText'),/starting step|start mining · started/i);
+        await sample(home,browser,'sundown-credit');
+        console.log('Sundown · inspected the interrupted rig, then started it and earned the first credit.');
+      }
+      assert.deepEqual([...browser.problems,...other.problems],[]);
+      console.log('Sundown · confirmed a withdrawal after an interrupted return. No shot, cargo change or automatic order.');
+      return;
+    }
     const fire=fireAt(home,away);
     await away.press('pin-'+raider);
     if (!cargo && !process.argv.includes('--last-stand')) {
@@ -418,7 +704,7 @@ await privateWorld(async world=>{
           assert.equal(Number((await query('player/'+home.pilot)).gridAttributes.ore || 0),0);
         });
         // Ask the real LCD for just one row on the initial page. The
-        // reported total should trigger both narrow history searches.
+        // reported total should trigger the narrow history searches.
         // Refresh the same pilot while the first response is in flight.
         await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{
           const real=window.fetch.bind(window);
@@ -431,7 +717,7 @@ await privateWorld(async world=>{
             const response=await real(...args);
             if (narrow) {
               const rows=(await response.clone().json()).tx_responses;
-              window.recoveredPages.push([target.includes('MsgStructAttack')?'attack':'cargo',rows.map(r=>r.height)]);
+              window.recoveredPages.push([target.includes('MsgStructAttack')?'attack':target.includes('MsgFleetMove')?'move':'cargo',rows.map(r=>r.height)]);
             } else if (history) {
               window.firstPageSize=(await response.clone().json()).tx_responses.length;
               const app=window.__structs, old=app.empire.commander;
@@ -452,7 +738,7 @@ await privateWorld(async world=>{
         const recovered=await home.read(story+'.report');
         assert.equal(await home.read('window.firstPageSize'),1);
         const pages=await home.read('window.recoveredPages');
-        assert.equal(pages.length,2);
+        assert.deepEqual(pages.map(([kind])=>kind).sort(),['attack','cargo','move']);
         for (const [kind,height] of [['attack',final],['cargo',haul]])
           assert.ok(pages.some(([name,heights])=>name===kind && heights.includes(String(height))));
         assert.ok(recovered.rebuild);
@@ -492,16 +778,33 @@ await privateWorld(async world=>{
         console.log('Cold return · matched both private receipts, manual harbor replay, unchanged hold, flagship berth reached.');
         return;
       }
-      await fire(away,raider,guard,true);
+      if (manual) await away.read('a.pow.save({autoSubmit:false})');
+      const breach=await fire(away,raider,guard,true);
       const homeFleet=await home.read('p.fleetId');
       await home.until("!!$('[data-k=field-rebuild]') && !p.fleet.commandStruct",20000);
       assert.equal((await query('fleet/'+homeFleet)).Fleet.commandStruct,'');
       assert.match(await home.read("$('.hf-info').textContent"),/Spearpoint lost/);
+      // With accelerated blocks the last counter can outlast a breach.
+      // Compare the actual frames during and after impact to the live read.
+      assert.ok(['waiting','eligible'].includes(breach.status));
+      assert.equal(breach.planetId,worldId);
+      await home.until('window.openings.length>0',5000);
+      assert.equal(breach.firstLegalHeight,await home.read('window.openings[0].opens'));
+      console.log('Sundown · the defender saw the breach window before resolution.');
       await sample(home,browser,'sundown-loss');
       await sample(away,other,'morning-last-stand');
       if (cargo) {
+        if (manual) {
+          await away.press('rejoin-raid');
+          const finish=await away.until("$('[data-k^=finish-raid]:enabled')?.dataset.k",180000);
+          assert.equal(await away.read("a.txq.jobs.some(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgPlanetRaidComplete')))"),false);
+          assert.equal(await home.read('p.ore'),1);
+          await sample(away,other,'sundown-open');
+          await away.press(finish);
+        }
         await away.until('p.ore===1 && p.fleet.locationId===p.planetId',180000);
         await home.until('p.ore===0 && !p.planet.Planet.locationListStart');
+        await home.until('!a.screens().live.danger');
         await away.committed('MsgPlanetRaidComplete');
         for (const [pilot,ore] of [[home,0],[away,1]]) {
           const state=await query('player/'+pilot.pilot);

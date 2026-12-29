@@ -17,6 +17,7 @@ function installCoverage(comms,newRoom) {
   if (!txq.paused || f.p.address!=='fixture') throw Error('Local commander required');
   const me='@1-340:chat.invalid',vela='@1-510:chat.invalid',lyra='@1-509:chat.invalid',alias='#guild:chat.invalid';
   const room=newRoom('!guild:chat.invalid','join');
+  for (const userId of [me,vela,lyra]) room.members.set(userId,{userId,membership:'join'});
   f.posts=[];
   f.receive=(id,sender,action,replyTo)=>{
     room.timeline.push({id:'$'+id,sender,body:'Guild Watch · '+action,replyTo,kind:'text',msgtype:'m.text',ts:Date.now()});
@@ -63,7 +64,14 @@ function installCoverage(comms,newRoom) {
     Object.assign(f.observation.production,{solvedToday:false,progress:5,nextStep:6,attempt:'7',
       hasOre:true,job:null,activationBlocker:'',submissionBlocker:'inactive'});
     const grid=f.admissionGrid={capacity:'350000',load:'0',structsLoad:'0'};
+    f.permissions=String(512+2048);
+    f.signing=here=>{
+      if (here) delete txq.signerHere;
+      else Object.defineProperty(txq,'signerHere',{value:false,configurable:true});
+    };
+    const feed={id:'6-4',controller:f.p.playerId,sourceObjectId:f.p.playerId,destinationId:'',type:'static'};
     const reads={
+      '/structs/allocation':{Allocation:[feed]},'/structs/allocation/6-4':{Allocation:feed,gridAttributes:{power:'400000'}},
       '/structs/fleet-depot/by-substation/4-5':f.depotFeed={depots:[{
         depot:{id:'12-5',substationId:'4-5',listings:[{typeId:'9',stock:'1',ask:'10',bid:'1',maximum:'1'}]},
         supply:'300000',draw:'300000',height:'120',guildId:'0-5',denom:'uguild.0-5',vaultAddress:'structs1fixture',
@@ -81,10 +89,23 @@ function installCoverage(comms,newRoom) {
     const read=window.fetch;
     window.fetch=async(r,o={})=>{
       if ((o.method || r.method || 'GET')!=='GET') throw Error('Unexpected write');
-      const value=reads[new URL(r.url || r,location.href).pathname];
+      const path=new URL(r.url || r,location.href).pathname;
+      if (f.handoff && path==='/structs/player/1-620') {f.handoff=false;f.signing(false);}
+      if (path.endsWith('/blocks/latest')) return Response.json({block:{header:{height:'1001',time:new Date().toISOString()}}});
+      const value=reads[path];
       return value ? Response.json(value):read(r,o);
     };
     txq.enqueue=(msg,{review})=>{f.orders.push({msg,review});return {id:'local'};};
+    f.accepted=()=>{
+      const [{msg,review}]=f.orders;
+      Object.assign(reads['/structs/player/1-620'].Player,{guildId:f.p.guildId,guildRank:'10',substationId:'4-5'});
+      Object.assign(reads['/structs/substation/4-5'].gridAttributes,{connectionCount:'4',connectionCapacity:'225000'});
+      reads['/structs/guild_membership_application']={GuildMembershipApplication:[]};
+      // The pilot's actual need has already moved on from the forecast.
+      grid.load='2000';
+      for (const settle of txq.doneL) settle({id:'local',review,account:f.p.account,signer:f.p.address,
+        msgs:[msg],status:'success',label:'Approve Nimbus',updatedAt:Date.now()});
+    };
     txq.paused=false;
     f.home(false);
   };
@@ -170,12 +191,12 @@ async function run(site, w, h, mobile, joined) {
     assert.match(await read("$('.confirm-back details').textContent"),/1-341/);
     return named('.confirm-back');
   };
-  const view=async name=>{
+  const view=async(name,orders=0)=>{
     await sleep(250);
     assert.ok(await read("location.pathname.endsWith('/live') && !!$('.voyage[data-mode=command] .hl-drawer')"));
     assert.ok(await read("$('.hl-drawer').scrollWidth <= $('.hl-drawer').clientWidth + 1"),name+' overflows at '+w);
     await named('.hl-drawer');
-    assert.equal(await read("f.orders.length"),0);
+    assert.equal(await read("f.orders.length"),orders);
     if(shots)writeFileSync(shots+'/'+name+'-'+w+'.jpg',await b.shot('jpeg',90));
   };
   async function joinedLobby() {
@@ -190,7 +211,7 @@ async function run(site, w, h, mobile, joined) {
     await tap('crew-read-$power');
     await tap('crew-rig-check');
     await until("$('.hc-rig')?.innerText.includes('Raid holds')");
-    assert.match(await named('.hc-card'),/No volunteer.*Vela.*Lyra.*Standing down.*Greybox.*5\/6/s);
+    assert.match(await named('.hc-card'),/From Vela.*No volunteer.*Lyra.*Standing down.*Greybox.*5\/6/s);
     await view('call');
     await tap('crew-compare');
     assert.match(await named('.hc-card'),/Your colony.*free.*Replying sends no power/);
@@ -219,6 +240,18 @@ async function run(site, w, h, mobile, joined) {
     await view('result');
     await tap('crew-back');
     assert.ok(await read("$('.hc-crew').innerText.includes('No calls match')"),'preserve the filters and move filled requests out');
+    await tap('crew-mine');
+    assert.match(await named('.hc-crew'),/My watch · 1.*Rill.*You volunteered/s);
+    assert.equal(await read("document.querySelectorAll('.hc-call').length"),1);
+    await view('my-watch');
+    await tap('crew-read-$power');
+    await tap('crew-$power-watch');
+    await until("location.pathname.endsWith('/live/1-510') && !!$('.voyage[data-mode=watch]')");
+    await read('f.home(false)');
+    await tap('Return to call');
+    await tap('crew-back');
+    assert.equal(await read("$('[data-k=crew-mine]')?.ariaPressed"),'true','Follow my offer after visiting the other shore');
+    await tap('crew-unfilled');
     await tap('crew-filter-Power needed');
     await tap('crew-read-$scout');
     await tap('crew-chart');
@@ -234,6 +267,28 @@ async function run(site, w, h, mobile, joined) {
     await tap('crew-back');
     await read('f.admission()');
     await tap('crew-Members');
+    const otherTab=async()=>{
+      await until("!$('.confirm-back') && $('.hc-crew')?.innerText.includes('where you unlocked your commander')");
+      assert.match(await named('.hc-status'),/Vela’s Greybox/);
+      assert.deepEqual(await read('[f.orders.length,x.txq.signerHere]'),[0,false]);
+    };
+    await until('x.txq.signerHere');
+    await read('f.signing(false)');
+    await tap('crew-approve-1-620');
+    await otherTab();
+    // A denial has no supply consequences and needs no local call evidence.
+    await tap('crew-deny-1-620');
+    await until("!!$('.confirm-back .danger')");
+    assert.match(await named('.confirm-back'),/Deny Nimbus/i);
+    await press('.confirm-back .ghost');
+    await read('f.signing(true)');
+    // Repeat with another tab taking over during the final station check.
+    await tap('crew-approve-1-620');
+    await until("!!$('.confirm-back button.solid')");
+    await read('f.handoff=true');
+    await press('.confirm-back button.solid');
+    await otherTab();
+    await read('f.signing(true)');
     await tap('crew-approve-1-620');
     await until("!!$('.confirm-back button.solid')");
     assert.match(await named('.confirm-back'),/Nimbus.*Harbor.*300\sW.*225\sW.*30\sW free.*Vela’s Greybox at startup · 25 W spare → 50 W short.*75 W short.*sabotaged/s);
@@ -261,7 +316,26 @@ async function run(site, w, h, mobile, joined) {
     assert.equal(record.msg.typeUrl,'/structs.structs.MsgGuildMembershipRequestApprove');
     assert.equal(record.msg.value.playerId,'1-620');
     assert.doesNotMatch(JSON.stringify(record),/chat.invalid|Vela|\$urgent|5-771|1-510/,'The order carries no call or caller');
-    assert.deepEqual(await read('[f.posts.length,x.txq.jobs.length]'),[1,0]);
+    assert.equal(await read("!!$('[data-k=crew-affected]')"),false);
+    await read('f.accepted()');
+    await until("!!$('[data-k=crew-affected]')");
+    assert.match(await named('.hc-crew'),/Nimbus joined .*Check Vela’s Greybox.*No open requests/is);
+    await view('member-joined',1);
+    await tap('crew-affected');
+    await until("$('.hc-power')?.innerText.includes('52 W short')");
+    assert.match(await named('.hc-card'),/From Vela.*Harbor.*4 connected.*225\sW.*52 W short.*Another 232\sW/s);
+    assert.match(await named('.hc-power'),/315 W each · 38 W spare for Vela.*252 W each · 25 W short for Vela/s);
+    assert.match(await named('.hc-power'),/Resume orders to connect power/);
+    assert.equal(await read("!!$('[data-k=supply-route-6-4]')"),false);
+    await read('x.txq.paused=false,x.empire.emit()');
+    await until("!!$('[data-k=supply-route-6-4]')");
+    await view('member-power',1);
+    await tap('supply-route-6-4');
+    await until("!!$('.confirm-back button.solid')");
+    assert.match(await named('.confirm-back'),/Connect 400 W.*Harbor.*38 W spare for Vela.*Vela still needs to start the rig/is);
+    await press('.confirm-back button:not(.solid)');
+    await read('x.txq.paused=true');
+    assert.deepEqual(await read('[f.posts.length,x.txq.jobs.length,f.orders.length]'),[1,0,1]);
     assert.deepEqual(b.problems,[]);
     console.log(w+' × '+h+' · isolated lobby fixture · grouped calls, volunteer, visit, credit, chart, session and rechecked shared station passed');
   }
@@ -367,11 +441,79 @@ async function run(site, w, h, mobile, joined) {
       Object.defineProperty(x.pow,'active',{configurable:true,value:[task,{...task,playerId:'1-341',account:1}]});
       return true;
     })()`);
+    await read('x.txq.setPaused(true)');
+    const cues = '[data-k="play-orders"],.hl-tools [data-k="Orders"]';
+    const shortcuts = `[...document.querySelectorAll('${cues}')].map(b=>[b.getAttribute('aria-label'),b.title])`;
+    await until(`${shortcuts}.length===2 && ${shortcuts}.every(([label,tip])=>label==='Orders' && tip.includes('paused'))`);
     await tap('play-orders');
     await until("!!$('[data-k=inspect-mine-demo-5-14]')");
     assert.equal(await read("document.querySelectorAll('.ho-orders [data-k^=inspect-]').length"),1);
     assert.match(await named('.ho-orders'),/Lasersword · Mining 2\/3 · Land/);
+    await tap('resume');
+    await until("$('.confirm-back')?.innerText.includes('every commander')");
+    assert.equal(await read('x.txq.paused'),true,'resume still needs approval');
+    await press('.confirm-back button.danger');
+    await until(`!x.txq.paused && !$('.confirm-back') && ${shortcuts}.every(([label,tip])=>label===tip)`);
+    assert.deepEqual(await read('x.replicants.roster.map(a => x.replicants.paused(a))'), [true, false]);
+    // Another document on this origin pauses all orders. Let the browser
+    // deliver a real storage event while the original drawer stays open.
+    await read(`(() => {
+      const other = document.createElement('iframe');
+      other.hidden = true;
+      document.body.append(other);
+      other.contentWindow.localStorage.setItem('structs.txq.paused', '1');
+      other.remove();
+      return true;
+    })()`);
+    await until("x.txq.paused && !!$('.ho-orders [data-k=resume]')");
+    // Keep the queue and work card consistent when another tab pauses
+    // just before dispatch. Only expose a display row for this repaint.
+    const paused=await read(`(()=>{
+      const q=x.txq,t=x.pow.active[0];
+      if (!q.paused || q.jobs.length || f.orders.length) throw Error('Need a paused, empty queue');
+      t.status='submitting'; t.jobId='held';
+      q.jobs.push({id:t.jobId,playerId:t.playerId,account:t.account,source:'pow',status:'queued',
+        msgs:[{typeUrl:'/structs.structs.MsgStructOreMinerComplete',value:{structId:t.objectId}}],updatedAt:Date.now()});
+      try {
+        q.emitLocal();
+        return $('.ho-orders').textContent;
+      } finally {
+        q.jobs.pop();t.status='idle';delete t.jobId;q.emitLocal();
+      }
+    })()`);
+    assert.equal(paused.split('Waiting for orders to resume').length,3,'one message on the machine and another on its order');
+    assert.doesNotMatch(paused,/Finishing…/);
     await view('work');
+    // A linked key acts for Nova. An old key at the same index, a
+    // different helper and a stranger's rig must stay out of the drawer.
+    await read(`(()=>{
+      const t=x.pow.active[0],q=x.txq;
+      x.wallet.accounts.push({index:3,role:'key',address:'relay',label:'Beacon'});
+      x.pow.settings.signers={[t.playerId]:3};
+      t.account=3;
+      const work={playerId:t.playerId,account:3,signer:'relay',source:'pow',status:'queued',updatedAt:1,
+        msgs:[{typeUrl:'/structs.structs.MsgStructOreMinerComplete',value:{structId:t.objectId}}]};
+      q.jobs.push({...work,id:'relay'},{...work,id:'replaced',signer:'expired'},
+        {...work,id:'other',playerId:'1-341'},...Array.from({length:44},(_,i)=>({
+          ...work,id:'history'+i,account:0,signer:f.p.address,status:'success',updatedAt:100+i
+        })));
+      q.emitLocal();
+    })()`);
+    await until("!!$('.ho-orders [data-k=cancel-relay]')");
+    const linked=await named('.ho-orders');
+    assert.match(linked,/via Beacon.*Lasersword/s);
+    assert.equal(await read("document.querySelectorAll('.ho-orders [data-k^=cancel-]').length"),1);
+    assert.match(await read("$('.ho-orders [data-k=cancel-relay]').closest('.ho-job').innerText"),/via Beacon/i);
+    await tap('Close');
+    await read("x.screens().live.showOrders(f.p.playerId,3)");
+    await until("!!$('.ho-orders [data-k=cancel-relay]')");
+    assert.equal(await read("x.wallet.activeIndex"),0,'opening a linked receipt leaves the commander in charge');
+    await read(`(()=>{
+      x.txq.jobs=[]; x.pow.active[0].account=0;
+      delete x.pow.settings.signers;
+      x.wallet.accounts.pop();
+      x.txq.emitLocal();
+    })()`);
     await tap('inspect-mine-demo-5-14');
     await until("!$('.hl-drawer') && !!$('[data-k=pin-5-14]')");
     assert.deepEqual(await read('x.replicants.roster.map(a => x.replicants.paused(a))'), [true, false]);

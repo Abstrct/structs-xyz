@@ -85,7 +85,9 @@ Use two guest profiles for the crew exercise. The [relay](../scripts/studio/heli
 
 The incoming power check reads one page of at most 16 recent connections and verifies up to two candidate feeds against current ownership and station data. A blank result leaves the supplier unknown. The [yard check](../src/ui/economy/depotRisk.ts) reads up to 32 depots on the affected station when its share would fall. A partial list or inconsistent supply leaves depot power unverified. A warning predicts the effect of one decision at current stock levels. Another pilot can still change the outcome before settlement.
 
-The [return watch](../src/game/helionReturn.ts) checks 64 recent transactions and shows up to eight encounters. A full or truncated page can trigger two narrower searches, each limited to 32 transactions in the same interval. One looks for attacks, the other for completed raids. A confirmed loss of ore keeps a place in the three visible rows. Older actions can still fall outside this window. A partial surface reading waits for the next complete layout. Replays never issue orders.
+The [return watch](../src/game/helionReturn.ts) checks 64 recent transactions and shows up to eight encounters. A full or truncated page can trigger narrower searches for attacks and completed raids, plus fleet movements when a known visitor leaves the front of the queue or the player returns from a raid. Each search is limited to 32 transactions in the original absence. A confirmed loss of ore keeps a place in the three visible rows even after a second search. Older actions can still fall outside this window. A partial surface reading waits for the next complete layout. Replays never issue orders.
+
+In [the withdrawal](../scripts/devnet/duel.mjs), Vela leaves without firing. Drop the first history response. The returning pilot can see that the queue changed and use **Check again** from the ship log. The retry should identify Vela, leave the hold untouched and offer no replay. Compare this to **intervention**, where the final shot belongs to Lyra and a new ship is already overhead. A search with no matches, an unavailable report and a partial report have different wording. None proves that last night was peaceful.
 
 When testing a return, hold back the full colony reading while a faster event changes the hold or damages an escort. Reopening the game must preserve the pilot’s previous watch until the next complete reading. Test both a hidden tab and a reload. Drop just the station response too. The cargo comparison should still work, and the power panel should wait for a new reading before recommending a shutdown.
 
@@ -106,7 +108,7 @@ These are stills. Compare the results with the same person's choices in the play
 
 ## Both shores
 
-Can two people agree on what just changed? This [second observer sheet](../scripts/studio/shores.mjs) pairs 16 stills from eight private games. In some pairs the camera changes pilots. In others it stays with the same commander until the decision plays out. Ask each person to explain the first view before revealing the second. Compare their predictions with what each pilot can actually do.
+Can two people agree on what just changed? This [second observer sheet](../scripts/studio/shores.mjs) pairs 28 stills from fourteen private games. In some pairs the camera changes pilots. In others it stays with the same commander until the decision plays out. Ask each person to explain the first view before revealing the second. Compare their predictions with what each pilot can actually do.
 
 | Encounter | Listen for |
 | --- | --- |
@@ -114,6 +116,12 @@ Can two people agree on what just changed? This [second observer sheet](../scrip
 | The call from home | Checking home preserves the raid. Recalling the fleet ends it. |
 | One load of ore | The empty hold and the chance to build a refinery belong to different pilots. |
 | The missing shift | The last hit has already landed. Replaying it leaves the berth empty. |
+| A quiet harbor | A gap in the reports leaves the cause unknown. The second reading shows a withdrawal. |
+| Back to Lasersword | Orbit clears first. Nova inspects the extractor, starts mining and earns one credit. |
+| An engine in the dark | Vela sees the extractor start. Work can begin under blockade, but the step cannot count until orbit clears. |
+| An empty socket | The diamond means ready. Only the first lit socket confirms a credit. |
+| A shot from behind | The new visitor took out the old one. Nova still needs to choose a target. |
+| The open breach | The ore remains at Sundown until Vela finishes the raid. |
 | Standing orders | A paused pilot can finish a ship already under construction. |
 | The spare feed | Connecting power helps the caller. The next move belongs to the rig owner. |
 | A place in Horizon | A recruit can have power to spare while the shared depot loses protection. |
@@ -128,13 +136,17 @@ npm run studio:helion-shores
 npm run test:helion-shores
 ```
 
-Open `studio/reports/both-shores/index.html` offline. For a shorter capture, use `npm run test:devnet:studio -- --recheck --only=intervention,relief,fronts,night,team,help-power,admission,handover` and `npm run studio:helion-shores -- --recheck`. All eight cases must pass in that run. The sheet copies only the named gameplay stills. Use the same tap, zoom and local save procedure as [First move](#first-move). Ask the players to repeat their decisions in a playable session before drawing conclusions about attention, timing or difficulty.
+Open `studio/reports/both-shores/index.html` offline. For a shorter capture, use `npm run test:devnet:studio -- --recheck --only=intervention,relief,fronts,night,withdrawal,return-shift,blockade,cancel-finish,live-intervention,manual-fronts,team,help-power,admission,handover` and `npm run studio:helion-shores -- --recheck`. All fourteen cases must pass in that run. The sheet copies only the named gameplay stills. Use the same tap, zoom and local save procedure as [First move](#first-move). Ask the players to repeat their decisions in a playable session before drawing conclusions about attention, timing or difficulty.
 
 ## Five seconds over the harbor
 
 Run `npm run test:helion-layers` and open the generated `studio/reports/layers/index.html` locally. Choose **Phone** or **Desktop**, leave **Grayscale** on and press **Show a frame**. After five seconds name both ships’ layers, whether the escort can intercept and which primary weapons can reach Spearpoint. Use **Reveal** to check your answer. **Compare all four layers** opens the stills together. There are no sounds or network requests.
 
-The [capture script](../scripts/studio/layerRead.mjs) uses the actual 3D guard preview. **Balanced flight** gives four matching and four mixed formations in random order. A second and third flight rotate the mismatches. **Same layer** isolates the four distinct horizons. **All formations** crosses each flagship layer with each escort layer. Mixed groups appear in the orbital overview. Read the individual ship badges. The two hypothetical attackers stay constant. Longshot fires from Land into Air and Space. Leviathan fires from Water into Space and Water. The [catalogue](../src/data/catalogue.ts) determines the answers. This is a readability test. It does not measure a stranger’s first attempt until someone runs it with them.
+The [capture script](../scripts/studio/layerRead.mjs) uses the actual 3D guard preview. **Balanced flight** gives four matching and four mixed formations in random order. A second and third flight rotate the mismatches. **Same layer** isolates the four distinct horizons. **All formations** crosses each flagship layer with each escort layer. In a pair over the harbor, the higher ship appears above the lower one when the display has room. Read the individual ship badges. A square deck marks Land and a wake marks Water. The two hypothetical attackers stay constant. Longshot fires from Land into Air and Space. Leviathan fires from Water into Space and Water.
+
+Ask about a third shot after the reveal. If Spearpoint dives into Water, can Breakaway answer Archer on Land? Archer can fire across the water, but its artillery prevents a reply. Breakaway can neither intercept that shot nor fire back. The order is legal and still costs charge. A later move into Land can make the assignment useful. The [guard checks](../scripts/guardDrill.test.ts) compare 64 guard positions against the field rules. The preview lists a layer if at least one weapon there can draw a reply. An individual shot can still bypass the guard.
+
+Reverse the order of selection. The pier should stay under the tank and the ship should stay over the inlet. Look for **Assign guard** on a matching layer, **Assign counterfire** when the escort can only shoot back, and a subdued **Assign anyway** when neither helps yet. Cut the power. Both the recommendation and target should disappear. Restore it and make a fresh selection.
 
 | Formation | What to look for | Threat |
 | --- | --- | --- |
@@ -216,6 +228,10 @@ The same world should give each player a useful move. These are findings from is
 - Keep the private notebook separate from recorded exchanges. Test a return visit, a note edit, a note removal and a commander change. The game only offers a replay for a recorded shot.
 
 ## Verification and release
+
+**Two tabs** · Queue a mining step and cancel it in the other tab while the first prepares to send. The second must wait for the first tab’s answer. Once cancelled, clear the history and change tabs. The rig should still offer **Finish** when the blockade lifts. Change the helper before sending. The old assignment must never earn a new signature. The [queue test](../scripts/queuePause.test.ts) also checks an interrupted handoff and a cancellation that arrives too late. The [work test](../scripts/work.test.ts) simulates a stalled save and a missed completion.
+
+**Renderer coverage** · The production [material filter](../vite.config.ts) drops seven unused built-in shader programs. The lobby environment uses Lambert lighting. Keep Lambert alongside Standard and Physical. Clearcoat remains available. Three unused iridescence and transmission includes keep their registry keys with empty bodies. The build checks for references to the omitted features. [Shader tests](../scripts/shaders.test.ts) load the production registries and check retained programs, uniform names and nested shader includes. Restore the corresponding material and chunks before adding a new shading model, enabling shadow maps or using these optics.
 
 **Browser evidence** · The [six profiles](../scripts/studio/run.mjs) share a set of desktop and phone playthroughs. Check the report from a single build for the current pass count. A player, guild response, market or order inside these Chrome fixtures is simulated. The controller checks use synthetic gamepad inputs. Neither test supplies a human success rate.
 
@@ -303,6 +319,8 @@ npm run studio:helion-compare -- before.json after.json --combat
 unset STUDIO_CPU_THROTTLE STUDIO_DPR STUDIO_LAPS STUDIO_RTT_MS
 ```
 
+Repeat the pair with `STUDIO_VISITORS=2` on both runs. Iris arrives behind Nova over Rill while Lyra threatens Nova’s home. The escort’s health changes during every trip. The first selectable formation must show the new health, the correct fleet order and power for both visitors. Iris and Vela draw from the same station. Expect three pilot reads, three fleet reads, one station read and at most six simultaneous requests. The comparison rejects pairs with different visitor counts.
+
 The two alarm readings answer different questions. The first measures how quickly a new threat appears during combat. The second starts when the player taps **Fleet** with an existing threat at home. Check when the alarm reappears and when fresh targets become available. Both timings end at frame submission. Add `--json` for measured fields only. The comparator rejects instrumented runs and mismatched test settings.
 
 Use the same current harness, host, browser, GPU backend and viewport on both builds. Set `STUDIO_DIST` to each production directory in turn. Use a fresh output folder for each build. This example writes the candidate measurements.
@@ -320,7 +338,19 @@ The [comparison](../scripts/studio/helionCompare.mjs) accepts either pair separa
 
 To put the page under CPU pressure, repeat both profiles with `STUDIO_CPU_THROTTLE=4` and `--control`, using separate output directories. This leaves the host GPU in place. For touch input at phone size, use `--touch` in place of `--phone` on both builds. Both modes write the phone report, so give touch its own directory. The comparison rejects mismatched input modes. With 20 or fewer clicks in a phase, the reported p95 is its slowest sample. Compare elapsed time and the number of pauses per thousand callbacks before comparing counts.
 
-Inspect the first trip to orbit separately. The renderer can prepare a confirmed destination before the pilot opens the field. The [projection check](../scripts/helionProjection.test.ts) verifies that the first shader compilation and terrain generation happen on different frames, that reflections skip this work, and that returning to the same world reuses its maps. The [harbor exercise](../scripts/studio/helionLife.mjs) forces a WebGL context loss with models offscreen. Check that the fleet, labels and release of cached resources survive recovery. Run it separately from the timed comparisons.
+Inspect the first trip to orbit separately. The renderer can prepare a confirmed destination before the pilot opens the field. The [projection check](../scripts/helionProjection.test.ts) separates sky upload, shader compilation and terrain generation across main views. A reflection skips this work. Switching pilots or losing the WebGL context invalidates the prepared destination. The [harbor exercise](../scripts/studio/helionLife.mjs) forces a context loss with models offscreen. Check that the fleet, labels and release of cached resources survive recovery. Run it separately from the timed comparisons.
+
+Each profiled phase retains its eight most expensive frames in `slowest`. Sort by `elapsed` to include work triggered directly by a tap between draws. Read the timings as nested calls. A tap or update can include a paint, which can include layout and labels. A draw can include sky upload or globe preparation. Adding every column would count the same work twice. Compare the times with `lateCallbacks` to locate browser delays outside the measured functions.
+
+For repeated first visits, run one lap per fresh browser profile. Give each trial its own `STUDIO_ENDURANCE_DIR`.
+
+```sh
+STUDIO_DIST=dist STUDIO_ENDURANCE_DIR=studio/reports/opening-1 STUDIO_CPU_THROTTLE=4 npm run test:helion-endurance -- --touch --opening
+```
+
+In `phone-opening-profile.json`, read `profile.arrival`. Both `firstDrawMs` and `targetsMs` start at delivery of the Fleet click. The first stops when the orbit view draws, the second when the defender’s flagship label is visible. `lockMs` starts at the target click and ends with a draw that has Fire enabled. All three end at CPU submission. This run uses a local defender, never presses Fire and excludes the delay before the browser dispatches the click.
+
+Use `npm run studio:helion-compare -- studio/reports/opening-1 studio/reports/opening-2` to compare two visits. The **first orbit** row lists all three clocks. The table of frame gaps uses the timestamps supplied by the browser. **Callback arrivals** measures when the game actually received each callback. A 17 ms frame interval can accompany a 70 ms wait for the callback. Read the total, then the count after the first minute to separate an opening hitch from a problem that persists. The detailed list keeps the eight longest delays. The total includes every delay over 50 ms.
 
 The `choice` phase includes the home alarm, a look at home and the return to enemy defenses. The comparison breaks out four rows from `frontSwitches`. Each covers callbacks from the indicated click up to the next click. These rows overlap the phase totals. Older reports leave them blank.
 

@@ -6,7 +6,7 @@ import { pilotName } from '../game/helionNames';
 import { audio } from '../core/audio';
 import { AMBIT_NAME, typeOf } from '../data/catalogue';
 import type { PlayerState } from '../game/empire';
-import { harborBeats, type HarborActor, type HarborBeat } from '../game/harborBattle';
+import { beatCaption, harborBeats, type HarborActor, type HarborBeat } from '../game/harborBattle';
 import { HarborFire } from './harborFire';
 import { finishHull } from './helionFinish';
 import type { Craft } from './voyage';
@@ -114,14 +114,7 @@ export class HarborBattle {
       b.kind==='cannon' ? 'Planetary fire' : b.from.side==='home' ? 'Opening fire' : 'Incoming fire';
   }
   get caption() {
-    const b=this.active!, hit=receiver(b);
-    const line=b.kind==='recoil' ? name(hit) : name(b.from)+' → '+name(b.to);
-    if (!this.landed) return line;
-    if (b.miss) return b.miss==='planet' ? name(b.from)+' was stopped short of '+name(b.to) :
-      name(b.to)+' evaded '+name(b.from);
-    const health=hit.before!=null && hit.after!=null ? hit.before===hit.after ? 'No damage' :
-      hit.before+'\u00a0→\u00a0'+hit.after+'\u00a0HP' : b.damage+' damage';
-    return (b.guard ? name(hit)+' took the hit for '+name(b.to) : line)+' · '+health+(hit.destroyed?' · Destroyed':'');
+    return beatCaption(this.active!,this.landed,name);
   }
   get label() {
     const c=this.current!;

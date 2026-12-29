@@ -1,3 +1,6 @@
+@import "./academy.css";
+@import "./forge.css";
+
 /* The Dreamcast pass over the Lab and the Learn screens: the ops pages, the Code Lab, the Academy
  * and the Unit Guide. Loaded after dc.css, so equal-specificity rules here win. The kit's rules
  * apply: a picture and a number first, a label of one or two words, and every explanation one

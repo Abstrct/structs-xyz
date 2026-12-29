@@ -53,13 +53,25 @@ const listing = (depot:string, type:number) => '/economy/depot/'+depot+'-sell-'+
 const modes = ['Build', 'Buy', 'Sell', 'Import'] as const;
 type Mode = typeof modes[number];
 const seen=new WeakSet<object>();
-export function delivery(p:PlayerState,station=false) {
+function receipts(p:PlayerState) {
   const arrived=arrivedHull(p,txq.jobs), loss=exposedWard(p,txq.jobs);
-  const item=loss && (!arrived || loss.job.height!>arrived.job.height!)?
-    {...loss,hint:loss.retired+' sold · '+tokens(loss.paid)+(loss.unguarded?' · Unguarded':' · No interceptor')}:arrived;
-  if (!item || (!station && (seen.has(item.job) || Date.now()-item.job.updatedAt>120_000))) return;
-  const {id,name,type,hint,job}=item;
-  return {id,label:'Inspect '+name,hint,type,sale:'unguarded' in item?(item.unguarded?'Last guard sold':'Last interceptor sold'):'',dismiss:()=>{seen.add(job);}};
+  // A new purchase can arrive while the former ward is still exposed.
+  // Keep both routes at the station until someone actually takes guard duty.
+  const out=[];
+  if (arrived && (!loss || arrived.job.height!>=loss.job.height!)) out.push({...arrived,sale:''});
+  if (loss) out.push({...loss,sale:loss.unguarded?'Last guard sold':'Last interceptor sold',
+    hint:loss.retired+' sold · '+tokens(loss.paid)+(loss.unguarded?' · Unguarded':' · No interceptor')});
+  return out.map(({id,name,type,hint,sale,job})=>({id,label:'Inspect '+name,hint,type,sale,job,dismiss:()=>{seen.add(job);}}));
+}
+export function delivery(p:PlayerState) {
+  const item=receipts(p)[0];
+  if (!item) return;
+  const {job,...card}=item;
+  if (!seen.has(job) && Date.now()-job.updatedAt<=120_000) return card;
+}
+function inspectCard(key:string,tag:string,risk:boolean,item:{type:number;label:string;hint:string},onclick:()=>void) {
+  return h('button',{class:'fd-arrival','data-k':'depot:'+key,'data-risk':String(risk),onclick},
+    portrait(item.type),h('span',{class:'hl-tag'},tag),h('b',null,item.label),h('small',null,item.hint));
 }
 
 /** A dispatch changes with the live hull and the player's local test record.
@@ -86,14 +98,14 @@ export function mountDepot(ctx: EcoCtx) {
   let viewingHull=false;
   const show = (...content: HTMLElement[]) => {
     const owner=ctx.bridge && !ctx.arg && !viewingHull && ctx.current?.() && empire.commander;
-    const item=owner && ctx.me?.address===owner.address && delivery(owner,true);
-    if (item && owner) content.unshift(h('button',{class:'fd-arrival','data-k':item.sale?'depot:exposed':'depot:delivery',onclick:()=>{
-      const current=empire.commander;
-      if (current && delivery(current,true)?.id===item.id && current.playerId===owner.playerId) {
-        item.dismiss();
-        ctx.navigate('/live/'+current.playerId+'/'+item.id);
-      } else ctx.repaint();
-    }},portrait(item.type),h('span',{class:'hl-tag'},item.sale || 'Latest delivery'),h('b',null,item.label),h('small',null,item.hint)));
+    if (owner && ctx.me?.address===owner.address) content.unshift(...receipts(owner).map(item=>
+      inspectCard(item.sale?'exposed':'delivery',item.sale || 'Latest delivery',!!item.sale,item,()=>{
+        const current=empire.commander;
+        if (current && ctx.current?.() && receipts(current).some(x=>x.job===item.job && x.id===item.id)) {
+          item.dismiss();
+          ctx.navigate('/live/'+current.playerId+'/'+item.id);
+        } else ctx.repaint();
+      })));
     if (!ctx.bridge && trip?.via === 'depot' && ctx.arg === (trip.depot ? trip.depot + '-' : '') + 'hull-' + trip.hull) {
       content.unshift(button('‹ Back to Watch', 'watch', () => returnToYard(trip.hull), 'secondary'));
     }
@@ -303,15 +315,22 @@ function escorts(ctx:EcoCtx,bridge:NonNullable<EcoCtx['bridge']>) {
   const layer=AMBIT_NAME[ward.layer];
   let found=false;
   board.append(h('b',{class:'hl-tag'},layer+' escorts for '+ward.name));
+  const sale=ward.sale;
+  if (sale) board.append(say(sale.retired+' sold for '+tokens(sale.paid)+'.'));
   const cards=h('div',{class:'fd-cards'});
-  for (const d of cache) for (const row of d.rows) {
+  const yards=sale ? [...cache].sort((a,b)=>Number(b.denom===sale.denom)-Number(a.denom===sale.denom)) : cache;
+  for (const d of yards) for (const row of d.rows) {
     const t=typeOf(row.typeId), key='escort:'+d.id+':'+t.id;
     if (!d.powered || !row.sell || !t.canDefend || ambitOf(t.id)!==ward.layer || !ward.types.includes(t.id)) continue;
     if (ward.pick===t.id) found=true;
+    // Other guilds pay in their own currency. Only compare like for like.
+    const gap=sale && sale.denom===d.denom ? row.ask-sale.paid : undefined;
+    const delta=gap==null ? '' : gap===0n ? 'Matches sale price' :
+      tokens(gap>0n?gap:-gap)+(gap>0n?' above':' below')+' sale price';
     if (selected) {
       if (selected!==key) continue;
       const current=()=>!!ctx.current?.() && drafts.get('escort')===key && !!bridge.escort?.()?.types.includes(t.id);
-      return board.append(say(yardName(d)),detail({...ctx,current},cache,d,row,empire.commander || undefined,
+      return board.append(say(yardName(d)+(delta?' · '+delta:'')),detail({...ctx,current},cache,d,row,empire.commander || undefined,
         {key,mode:'Buy',back,exact:false,switchMode:()=>{}}));
     }
     cards.append(h('button',{class:'fd-card','data-k':'depot:'+key,onclick:()=>{
@@ -319,6 +338,7 @@ function escorts(ctx:EcoCtx,bridge:NonNullable<EcoCtx['bridge']>) {
       ctx.repaint();
     }},portrait(t.id),h('strong',null,t.defaultCosmeticName),ward.pick===t.id && h('small',{class:'hl-tag'},'Crew pick'),
     h('span',null,yardName(d)+' · '+tokens(row.ask)),
+    gap!=null && h('small',{class:gap>0n?'fd-bid warn':'fd-bid'},delta),
     h('small',null,powerText(BigInt(t.buildDraw))+' to build · '+powerText(BigInt(t.passiveDraw))+' online')));
   }
   if (ward.pick && !found) board.append(say('Crew pick · '+typeOf(ward.pick).defaultCosmeticName+' unavailable.'));
@@ -390,7 +410,7 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     h('div', { class: 'fd-ticket' }, tabs, actions));
   const price=(n:bigint)=>ctx.bridge?tokens(n):n+' '+d.denom;
   const offer = mode === 'Sell'
-    ? bid ? `Depot pays ${price(row.bid)} · buying ${row.take}` : 'No open bid'
+    ? bid ? `Depot pays ${price(row.bid)} per ship` : 'No open bid'
     : offline ? `Activate · ${t.activateCharge} charge · ${powerText(BigInt(t.passiveDraw))}`
     : mode === 'Build' ? `Build · ${t.buildCharge} charge · ${powerText(BigInt(t.buildDraw))}`
     : row.sell ? `Price · ${price(row.ask)} · ${row.sell} available` : 'No stock for sale';
@@ -401,7 +421,7 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     const other=buyers(ctx,all,d.id,row.typeId);
     if (other) manifest.append(other);
   }
-  if (mode === 'Sell' || (mode === 'Buy' && !row.sell)) {
+  if (mode === 'Sell' && !ctx.bridge || mode === 'Buy' && !row.sell && !escort) {
     actions.append(button('Build this design', 'build-design', () => switchMode('Build'), 'secondary'));
   }
   if (!me) {
@@ -459,14 +479,19 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     actions.append(msg, btn);
   };
   const callSign = (s:OwnedStruct) => ctx.bridge && p ? hullName(p,s) : t.defaultCosmeticName;
+  const name = (id:string) => {
+    const ship=p?.structs.get(id);
+    return p && ship ? hullName(p,ship) : ctx.bridge ? 'another ship' : id;
+  };
   const postFor = (hull: OwnedStruct) => hull.protectedStructIndex && p ?
     formation(p.structs.get('5-'+hull.protectedStructIndex),p.fleetId,p.structs) : undefined;
   const loss = (hull: OwnedStruct, post:ReturnType<typeof postFor>) => {
     const ward = hull.protectedStructIndex ? '5-' + hull.protectedStructIndex : '';
-    const name = (id: string) => p?.structs.get(id)?.type?.defaultCosmeticName || (ctx.bridge ? 'another ship' : id);
+    const other=post?.blocks.find(id=>id!==hull.id);
     return (ward ? name(ward) + ' loses this guard. ' : 'No guard duty. ') +
       (post?.guards.length===1 ? 'No other guards are assigned. ' :
-        lastInterceptor(post,hull.id) ? 'This is its last interceptor. ' : '') +
+        lastInterceptor(post,hull.id) ? 'This is its last interceptor. ' :
+        other ? name(other)+' can still intercept. ' : '') +
       (hull.defenders.length ? 'Released guards · ' + hull.defenders.map(name).join(', ') + '. ' : '') +
       'Frees ' + powerText(BigInt(t.passiveDraw)) + (ctx.bridge ? ' and a ' : ' and ') + AMBIT_NAME[ambit] + (ctx.bridge ? ' berth.' : ' slot ' + (hull.slot + 1) + '.');
   };
@@ -497,9 +522,10 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     confirmActor();
     const at = Date.now();
     const reviewed = order.kind === 'sell' && hull ? saleReview(me, d, order, hull, offer, at,post) : undefined;
+    if (reviewed && hull && ctx.bridge) reviewed.callsign=callSign(hull);
     if (active ? !active() : !ctx.host.isConnected) throw new Error('Listing refreshed. Please review the current price.');
     const sell = order.kind === 'sell', importing = order.kind === 'import';
-    const label = ctx.bridge ? (sell?'Sell ':importing?'Import ':'Buy ')+t.defaultCosmeticName : sell ? 'Sell ' + order.structId : importing ? 'Import ' + order.quantity + ' × ' + t.type : 'Buy ' + t.type;
+    const label = ctx.bridge ? (sell?'Sell ':importing?'Import ':'Buy ')+(reviewed?.callsign || t.defaultCosmeticName) : sell ? 'Sell ' + order.structId : importing ? 'Import ' + order.quantity + ' × ' + t.type : 'Buy ' + t.type;
     const cost = ctx.bridge?price(total)+' ('+yardName(d)+')':price(total);
     const subject=ctx.bridge ? hull ? callSign(hull) : t.defaultCosmeticName : t.type;
     const from=ctx.bridge ? yardName(d) : d.id;
@@ -570,7 +596,7 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     if (why) return blocked(why);
     if (t.buildLimit && hulls.length >= t.buildLimit) return blocked('You have reached this type’s build limit.');
   } else {
-    if (mode === 'Sell' && bid) {
+    if (mode === 'Sell' && bid && !ctx.bridge) {
       actions.append(say(`Depot · ${row.stock}/${row.maximum} stored · needs ${tradePower(4n * BigInt(t.passiveDraw))} of ${tradePower(d.supply - d.draw)} spare.`));
     }
     if (!d.powered || !(mode === 'Sell' ? bid : row.sell)) {
@@ -626,19 +652,26 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     const eligible = hulls.filter(s => s.online && s.built && s.health === t.maxHealth && p.fleet?.[ambit]?.[s.slot] === s.id);
     if (!eligible.length) { actions.append(say('You need an undamaged ship of this type online at home. Building a ship does not reserve a bid.')); return manifest; }
     const pick = select(ctx, key + 'hull', eligible.map(s => [s.id, ctx.bridge
-      ? callSign(s) + ' · ' + (s.protectedStructIndex ? 'Guarding '+(p.structs.get('5-'+s.protectedStructIndex)?.type?.defaultCosmeticName || 'an ally') : 'No guard duty')
+      ? callSign(s) + ' · ' + (s.protectedStructIndex ? 'Guarding '+name('5-'+s.protectedStructIndex) : 'No guard duty')
       : s.id + ' · ' + AMBIT_NAME[ambit] + ' ' + (s.slot + 1)]), { label: 'Retire hull' });
     pick.sel.onchange = () => { stop(); pick.sel.blur(); ctx.repaint(); };
     const ship = pick.sel.value, prefix = key + ship;
     const ref = field(ctx, prefix + ':block', { label: 'Reference block', mode: 'numeric' });
     const proof = field(ctx, prefix + ':proof', { label: 'Sale proof', mode: 'text' });
     const nonce = field(ctx, prefix + ':nonce', { label: 'Nonce', mode: 'numeric' });
-    if (!ctx.bridge || eligible.length>1) actions.append(pick.el);
+    // A damaged twin still has a callsign. Show which ship can leave
+    // even when only one of the pair qualifies for a sale.
+    if (!ctx.bridge || hulls.length>1) actions.append(pick.el);
     const hull=eligible.find(s=>s.id===ship)!, post=postFor(hull);
     if (hull.protectedStructIndex && !post?.guards.includes(hull.id))
       return blocked('Check guard duty again before selling.', 'Check guard duty', '/live/'+pid+'/'+ship);
-    actions.append(say(loss(hull,post)),
-      button('Keep on patrol', 'keep', () => ctx.navigate('/live/' + pid + '/' + ship)));
+    const ward=ctx.bridge && post && p.structs.get('5-'+hull.protectedStructIndex);
+    if (ward && post) {
+      const risk=post.guards.length===1 || lastInterceptor(post,hull.id);
+      actions.append(inspectCard('ward',risk?'Cover at risk':'Guard duty',risk,
+        {type:ward.typeId,label:'Inspect '+name(ward.id),hint:loss(hull,post)},()=>ctx.navigate('/live/'+pid+'/'+ward.id)));
+    } else actions.append(say(loss(hull,post)));
+    actions.append(button('Keep on patrol', 'keep', () => ctx.navigate('/live/' + pid + '/' + ship)));
     if (ctx.bridge && visit) {
       const unlock=prefix+':prepare', open=ctx.drafts.get(unlock)==='1';
       const focus=JSON.stringify([pid,me.account,me.address,d.id,ship,hull.protectedStructIndex,hull.defenders,post]);

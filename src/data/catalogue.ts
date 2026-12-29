@@ -125,6 +125,13 @@ export function counterReach(t:StructType,from:Ambit,to:Ambit) {
   return (from===to?t.counterAttackSameAmbit:t.counterAttack)>0 &&
     WEAPON_SYSTEMS.some(w=>canTargetAmbit(t,w,from,to));
 }
+/** An escort needs an answerable shot at its ward. For example, Archer
+ * can shell Water from Land but never draws return fire. */
+export function guardReplies(t:StructType,from:Ambit,ward:Ambit):Ambit[] {
+  return AMBITS.filter(layer=>counterReach(t,from,layer) && STRUCT_TYPES.some(a=>
+    a.attackCounterable && (a.possibleAmbit & AMBIT_FLAG[layer]) && WEAPON_SYSTEMS.some(w=>
+      hasWeapon(a,w) && weaponField(a,w,'Counterable') && canTargetAmbit(a,w,layer,ward))));
+}
 export function reachLabel(t: StructType, ws: WeaponSystem): string {
   const mask = weaponField(t, ws, 'Ambits') || 0;
   if (mask & AMBIT_FLAG.local) return 'Its own layer';

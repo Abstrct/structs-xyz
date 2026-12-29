@@ -5,6 +5,20 @@ body.voyage-mode #ui { inset:0 !important }
 /* The live camera has its own accessible report during a home exchange. */
 body.voyage-mode .notice-urgent { top:calc(var(--bridge-top,50px) + 4px) }
 body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { display:none }
+/* Keep an incoming raid off the order under the player's finger. Wide
+   views have room beside the drawer. Narrow ones can borrow its title
+   without moving the decision, Back or Close. */
+body.voyage-mode:has(.hl-drawer) > .notice-urgent { right:496px }
+@media(max-width:879px) {
+  body.voyage-mode:has(.hl-drawer) > .notice-urgent:not(:empty) {
+    --side:max(24px,env(safe-area-inset-left),env(safe-area-inset-right));
+    top:max(12px,env(safe-area-inset-top)); right:calc(var(--side) + 52px);
+    width:calc(min(100vw,480px) - 2 * var(--side) - 52px - var(--back,0px));
+    font-size:13px; padding:5px 8px;
+  }
+  body.voyage-mode:has(.hl-drawer header [data-k=Back]) > .notice-urgent { --back:52px }
+  body.voyage-mode:has(> .notice-urgent:not(:empty)) .hl-drawer>header h2 { opacity:0 }
+}
 .voyage .hl-dock:has([data-k=skip-harbor]) { grid-template-columns:1fr auto; gap:12px }
 .voyage [data-k=skip-harbor] { justify-self:end }
 @media(max-width:560px) {
@@ -20,9 +34,14 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
 .voyage .vy-name strong { font:900 clamp(21px,1.9vw,35px)/1 var(--face); text-transform:uppercase }
 .voyage .vy-name span { color:var(--ice); font-size:11px; text-transform:uppercase; font-weight:800; letter-spacing:.11em }
 .voyage .vy-name .is-stale { color:var(--fire) }
-.voyage .vy-name>*,.voyage .hl-face b,.voyage .hl-pin span,.voyage .hl-event span,.voyage .hl-meter b {
+.voyage .vy-name>*,.voyage .hl-face b,.voyage .hl-pin span,.voyage .hl-event span {
   max-width:100%; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.voyage .hl-meter b { max-width:14vw }
+.voyage .hl-meter b { white-space:nowrap }
+.voyage .hl-meter b+b { display:none }
+@media(max-width:1180px) {
+  .voyage .hl-meter b:has(+b) { display:none }
+  .voyage .hl-meter b+b { display:block }
+}
 .voyage .hl-face { max-width:clamp(75px,7vw,118px) }
 .voyage .hl-portrait.pfp { height:auto; flex-shrink:0 }
 .voyage .hl-dock { grid-template-columns:minmax(0,1fr) minmax(350px,.72fr) }
@@ -81,7 +100,6 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
   .voyage .vy-name strong { font-size:18px }
   .voyage .vy-name span { font-size:9px; letter-spacing:.03em }
   .voyage .hl-head { gap:7px }
-  .voyage .hl-meter b { max-width:11vw }
   .voyage .vy-head nav { width:100%; justify-content:space-between }
   .voyage .vy-head nav button { flex:1; font-size:13px; padding:3px 5px; gap:5px }
   .voyage .hl-head .hl-tools .hl-tool { width:36px; min-width:36px }
@@ -94,14 +112,12 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
   .voyage .vy-head nav button { font-size:12px; flex-direction:column; gap:3px; min-height:46px }
   .voyage .vy-name { max-width:26vw }
   .voyage .hl-head .vy-deck { display:none }
-  .voyage .hl-meter b { max-width:14vw }
   .voyage .hl-meter { font-size:13px }
   .voyage .hl-facts { row-gap:4px }
 }
 @media (max-width:370px) {
   .voyage .hl-meters { gap:5px }
   .voyage .hl-head .hl-tools .hl-tool { width:32px; min-width:32px }
-  .voyage .hl-meter b { max-width:11vw }
   .voyage .vy-name span { font-size:8px }
   .voyage .vy-head nav button { padding:2px; font-size:11px }
 }
@@ -151,11 +167,9 @@ body.voyage-mode > .toasts { top:var(--bridge-top); bottom:auto; margin:0 }
 @media (max-width:720px) {
   .voyage .hl-pin { flex-direction:column; justify-content:center; font-size:12px; gap:1px; line-height:1.1; max-width:98px; min-width:66px; padding:3px 7px }
   .voyage .hl-pin b { font-size:11px }
-  .voyage .hl-meter b { max-width:13vw }
   /* A tactical order spends charge. Keep its balance beside the hold,
      including while a commander inspects a build or a firing line. */
   .voyage:not([data-field]) .hl-meter.hl-charge { display:none }
-  .voyage:not([data-field]) .hl-meter:nth-child(2) b { max-width:22vw }
   .voyage[data-field] .hl-charge .hl-glyph { color:var(--fire) }
 }
 @media (max-width:430px) {

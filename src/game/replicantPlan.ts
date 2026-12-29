@@ -162,7 +162,8 @@ export function preview(engine: Replicants, a: VaultAccount, role = roleOf(a)) {
     last?.status==='failed'?'failed':raid?'raid':jobs.length?'working':paused?'paused':
       decision.kind==='blocked'?decision.reason:'routine';
   const exception=!['working','paused','report','routine'].includes(state);
-  return { a, p, role, paused, jobs, last, decision, gate, exception, state, history, interrupted, until };
+  // Never attach a different colony's balance or work to this pilot.
+  return { a, p:mismatch?undefined:p, role, paused, jobs, last, decision, gate, exception, state, history, interrupted, until };
 }
 
 export async function dispatchNext(engine: Replicants, a: VaultAccount) {

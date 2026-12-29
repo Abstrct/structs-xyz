@@ -1,6 +1,6 @@
 /** Calls live in the joined guild lobby. Chat event identity binds replies.
  * The author's words can establish a request, never a fleet order or payout. */
-import type { Msg as ChatEvent } from '../chat/model';
+import type { Msg as ChatEvent, Room } from '../chat/model';
 import type { GuildWatch, Outgoing } from '../chat/format';
 import type { Msg } from '../wallet/encode';
 import { lcd, LCD_URL, type RawGuild } from '../chain/lcd';
@@ -13,12 +13,13 @@ export const needs=['Scout orbit','Power needed','Escort design'] as const;
 export type Need = typeof needs[number];
 export const answers=['I can help','Standing down','Check my report','Call closed','Thanks, crew · Call closed'] as const;
 export type Answer = typeof answers[number];
-type Reply = {sender:string; action:Answer; at:number};
+type Reply = {sender:string; action:Answer; at:number; unavailable?:boolean};
 export type EscortIdea={typeId:number;layer:'land'|'water'};
 export type OrbitScan={count:number;at:number};
 export interface Call {
   id:string; sender:string; body:string; need:Need; world:string; rig?:string;
   until:number; openedAt?:number; day?:string; subject?:string; closed:boolean; thanked:boolean; replies:Reply[];
+  unavailable?:boolean;
   scan?:OrbitScan & {sender:string};
   idea?:EscortIdea & {sender:string};
 }
@@ -115,23 +116,37 @@ function request(m:ChatEvent,guild:string):Call|undefined {
   return {id:m.id,sender:m.sender,body:m.body,need:need as Need,world,rig,day,until,closed:false,thanked:false,replies:[]};
 }
 
-export function calls(timeline:ChatEvent[],guild:string,now:number) {
+export const openCall=(c:Call,now:number)=>!c.closed && !c.unavailable && c.until>now;
+
+/** A departure ends a promise, even after a rejoin. Keep the message in
+ * its original thread. Only the joined lobby can establish availability. */
+export function calls(source:ChatEvent[] | Room,guild:string,now:number) {
+  const room=Array.isArray(source)?undefined:source;
+  const timeline=Array.isArray(source)?source:source.timeline;
   const seen=new Set<string>(), byId=new Map<string,Call>();
+  const left=new Set<string>(), unavailable=new Set<string>();
   const events:ChatEvent[]=[];
   // A later redaction, edit or pending echo cannot resurrect an earlier version.
   for(let i=timeline.length-1;i>=0;i--){
     const m=timeline[i];
     if (seen.has(m.id) || !/^\$[^\s]{1,256}$/.test(m.id)) continue;
     seen.add(m.id);
+    if (m.kind==='system' && m.sys?.type==='m.room.member' && m.sys.target &&
+        (m.sys.membership==='leave' || m.sys.membership==='ban')) left.add(m.sys.target);
     if (m.kind!=='text' || m.msgtype!=='m.text' || m.pending || m.failed || m.edited || m.local || m.stamp || m.thread ||
         typeof m.body!=='string' || m.body.length>180 || !m.body.startsWith(prefix) ||
         !/^@[^\s:]+:[^\s]+$/.test(m.sender) || !Number.isSafeInteger(m.ts) || m.ts<=0 || m.ts>now+60_000) continue;
+    if (left.has(m.sender) || room && room.members.get(m.sender)?.membership!=='join') unavailable.add(m.id);
     events.push(m);
   }
   for(const m of events.reverse()){
     if (!m.replyTo) {
       const call=m.html===undefined && request(m,guild);
-      if (call) { call.openedAt=m.ts;byId.set(m.id,call); }
+      if (call) {
+        call.openedAt=m.ts;
+        if (unavailable.has(m.id)) call.unavailable=true;
+        byId.set(m.id,call);
+      }
       continue;
     }
     const call=byId.get(m.replyTo);
@@ -151,19 +166,19 @@ export function calls(timeline:ChatEvent[],guild:string,now:number) {
       if (call.sender===m.sender) { call.closed=true; call.thanked=action.startsWith('Thanks'); }
     } else if (m.sender!==call.sender) {
       call.replies=call.replies.filter(r=>r.sender!==m.sender);
-      call.replies.push({sender:m.sender,action,at:m.ts});
+      call.replies.push({sender:m.sender,action,at:m.ts,unavailable:unavailable.has(m.id)});
     }
   }
   return [...byId.values()].reverse().sort((a,b)=>
-    Number(a.closed || a.until<=now)-Number(b.closed || b.until<=now) || a.until-b.until);
+    Number(openCall(b,now))-Number(openCall(a,now)) || a.until-b.until);
 }
 
 /** Only a current offer covers a call. A report is a lead, and a withdrawn
  * offer must put the world back on the watch even if someone else replied. */
-export const volunteers=(c:Call)=>c.replies.filter(r=>r.action==='I can help');
+export const volunteers=(c:Call)=>c.replies.filter(r=>r.action==='I can help' && !r.unavailable);
 export function coverage(all:Call[],now:number,need?:Need,unfilled=false) {
   const groups=new Map<string,Call[]>();
-  const live=all.filter(c=>!c.closed && c.until>now && (!need || c.need===need))
+  const live=all.filter(c=>openCall(c,now) && (!need || c.need===need))
     .map(c=>({c,covered:!!volunteers(c).length}))
     .sort((a,b)=>Number(a.covered)-Number(b.covered) || a.c.until-b.c.until);
   for(const {c,covered} of live) {
@@ -176,12 +191,12 @@ export function coverage(all:Call[],now:number,need?:Need,unfilled=false) {
 }
 
 export function choices(call:Call,me:string,now:number):Answer[] {
-  if (call.closed || now>=call.until) return [];
+  if (!openCall(call,now)) return [];
   if (call.sender===me) return call.scan || call.idea || call.replies.some(r=>r.action!=='Standing down')?
     ['Thanks, crew · Call closed','Call closed']:['Call closed'];
   const mine=call.replies.find(r=>r.sender===me);
   // Read older “Check my report” replies, but offer only real reports now.
-  return mine?.action==='I can help'?['Standing down']:['I can help'];
+  return mine?.action==='I can help' && !mine.unavailable?['Standing down']:['I can help'];
 }
 
 export function answer(call:Call,roomId:string,action:Answer|OrbitScan|EscortIdea,names:Labels={}):Outgoing {
@@ -262,7 +277,7 @@ export function membershipReview(actor:Actor,desk:Desk,a:Application,approve:boo
     applicant:a.playerId,proposer:a.proposer,override:a.substationId || '',entry:desk.entry,
     entryRank:desk.entryRank,right:desk.right,rank:desk.rank,approve,facts,yard};
 }
-export type MembershipReview=NonNullable<ReturnType<typeof membershipReview>>;
+export type MembershipReview=NonNullable<ReturnType<typeof membershipReview>> & {watch?:string};
 
 /** Run after the decision and again after any queue delay or reload. The
  * station comes from the request, falling back to the guild's entry point. */
@@ -276,8 +291,9 @@ export async function membershipStillReady(plan:MembershipReview,msg:Msg) {
     if (!a || !desk.right || desk.right!==plan.right || desk.rank!==plan.rank ||
         desk.entry!==plan.entry || desk.entryRank!==plan.entryRank || a.proposer!==plan.proposer ||
         (a.substationId || '')!==plan.override || !plan.facts) return false;
-    const {admission}=await import('./helionAdmission');
+    const {admission,watchedRig}=await import('./helionAdmission');
     const current=await admission(a,desk.entry,plan.approve);
-    return current.facts===plan.facts && current.risk?.id===plan.yard;
+    return current.facts===plan.facts && current.risk?.id===plan.yard &&
+      (plan.watch===undefined || !!await watchedRig(plan)?.unchanged());
   } catch { return false; }
 }

@@ -1,7 +1,8 @@
 /* The live feed's narration of raw chain events, offline. */
-import { store, type FeedItem } from '../src/chain/store';
+import { occupiedSlots, store, type FeedItem } from '../src/chain/store';
 import { live } from '../src/chain/live';
-import { lcd, LcdError } from '../src/chain/lcd';
+import { lcd, LcdError, type RawPlayer, type RawFleet, type RawGuild } from '../src/chain/lcd';
+import { readRoster, saveRoster } from '../src/cache/idb';
 
 let failures = 0;
 const check = (c: unknown, m: string) => { if (!c) { failures++; console.error('FAIL', m); } };
@@ -9,6 +10,9 @@ const items: FeedItem[] = [];
 store.onFeed((i) => items.push(i));
 const ingest = (events: { type: string; data: unknown }[], extra: Record<string, unknown> = {}) =>
   (store as unknown as { ingest(tx: unknown): void }).ingest({ height: 100, hash: 'H', events, time: Date.now(), ...extra });
+
+check(occupiedSlots({space:['5-1',''],air:['','5-2'],land:['5-3'],water:['','5-4','5-5']} as RawFleet) === 5 &&
+  occupiedSlots({land:['','5-1']} as RawFleet) === 1, 'fleet and planet surveys skip empty berths and missing layers');
 
 // Before the roster loads, nobody counts as a new commander and no world as a discovery.
 ingest([{ type: 'EventPlayer', data: { id: '1-7', name: 'Early' } }, { type: 'EventPlanet', data: { id: '2-888888', owner: '1-7', status: 'active' } }]);
@@ -139,6 +143,16 @@ globalThis.fetch = async (url, init) => {
 reconnect();
 const failed = await store.loadCore().then(() => false, () => true);
 check(aborted === 2 && failed && store.playerPlanet('1-1') === '2-333', 'a failed reconnect cancels both other requests without erasing the old board');
+aborted = 0;
+globalThis.fetch = async (url, init) => {
+  if (String(url).includes('/player?')) return Response.json({ Player: [alice, null] });
+  return new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener('abort', () => {
+    aborted++;
+    reject(init!.signal!.reason);
+  }, { once:true }));
+};
+const corrupt = await store.loadCore().then(() => false, () => true);
+check(corrupt && aborted === 2 && store.playerPlanet('1-1') === '2-333', 'a failed staging batch stops the other pages without exposing its earlier rows');
 globalThis.fetch = async () => Response.json(roster);
 await store.loadCore();
 check(store.playerPlanet('1-1') === '2-10' && !store.homeOf.has('2-333'), 'a later call can retry the failed refresh');
@@ -214,11 +228,82 @@ check(await lcd.list('planet', 'Planet').then(() => false, error => error instan
     await warming;
     check(store.playerPlanet('1-1')==='2-81' && store.members('0-7')===1 && !store.homeOf.has('2-10'),
       'a warm start keeps early movement events');
+
+    // Page two can arrive while the last player on page one has not
+    // yet been indexed. A later correction must stay later.
+    const amended = { ...alice, planetId:'2-82' };
+    let pause!: () => void, resume!: () => void;
+    const paused = new Promise<void>(resolve => { pause = resolve; });
+    const ready = new Promise<void>(resolve => { resume = resolve; });
+    Object.defineProperty(globalThis, 'scheduler', { configurable:true, value:{
+      postTask() { pause(); return ready; },
+    } });
+    let paged = false;
+    globalThis.fetch = async url => {
+      if (!String(url).includes('/player?')) return Response.json(roster);
+      if (String(url).includes('pagination.key=')) {
+        paged = true;
+        return Response.json({Player:[amended]});
+      }
+      return Response.json({Player: [...rows.slice(1), alice], pagination: {next_key: 'two'}});
+    };
+    store.onRosterRead = null;
+    reconnect();
+    await paused;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(paged && store.playerPlanet('1-1') === '2-81', 'the next page may arrive while the visible index stays intact');
+    resume();
+    await store.loadCore();
+    check(paged && store.playerPlanet('1-1') === amended.planetId && !store.homeOf.has('2-10'),
+      'a later page wins even when the previous page yields');
   } finally {
     if (clock) Object.defineProperty(performance,'now',clock); else Reflect.deleteProperty(performance,'now');
     if (scheduler) Object.defineProperty(globalThis,'scheduler',scheduler); else Reflect.deleteProperty(globalThis,'scheduler');
     store.onRosterRead=null;
   }
+}
+
+// Restore a saved sky while newer movement reports arrive. Neither the
+// first decoded pages nor a losing restore may appear as a complete crew.
+{
+  const reserve = Array.from({length:700}, (_, i)=>({id:'1-'+(100+i), guildId:'0-9'}));
+  await saveRoster({ players:[alice,...reserve], fleets:roster.Fleet, guilds:[] });
+  const empty = () => {
+    store.coreLoaded = false;
+    store.players.clear(); store.guilds.clear(); store.fleets.clear();
+    store.byAddress.clear(); store.homeOf.clear();
+  };
+  empty();
+  let publishes = 0, moves = 0;
+  const off = store.onCore(() => { publishes++; });
+  await store.hydrate((stage, stop) => readRoster<RawPlayer, RawFleet, RawGuild>(async part => {
+    await stage(part);
+    check(!store.coreLoaded && !store.players.has('1-100') && !store.members('0-9'), 'no half-loaded crew during restore');
+    if (moves < 2) {
+      const i = ++moves;
+      ingest([
+        { type:'EventPlayer', data:{ ...alice, primaryAddress:'new'+i, guildId:'0-'+(i+1), planetId:'2-10'+i } },
+        { type:'EventFleet', data:{ id:'9-1', owner:'1-1', status:'away', locationId:'2-50'+i } },
+      ]);
+    }
+    check(store.fleets.get('9-1')?.locationId === '2-50'+moves, 'a live movement is visible between chunks');
+  }, stop));
+  check(publishes === 1 && moves === 2 && store.members('0-9') === 700 && store.members('0-3') === 1 &&
+    store.homeOf.get('2-102') === alice.id && !store.homeOf.has('2-101') && !store.homeOf.has('2-10') &&
+    store.byAddress.get('new2') === alice.id && !store.byAddress.has('new1') && !store.byAddress.has(alice.primaryAddress) &&
+    store.fleets.list('away')?.get('9-1')?.locationId === '2-502', 'one coherent publication includes the last two live moves');
+  empty();
+  let decoded = 0;
+  globalThis.fetch = async () => Response.json(roster);
+  await store.hydrate((stage, stop) => readRoster<RawPlayer, RawFleet, RawGuild>(async part => {
+    decoded++;
+    await stage(part);
+    reconnect();
+    await store.loadCore();
+  }, stop));
+  off();
+  check(decoded === 1 && publishes === 2 && store.players.size === 1 && store.playerPlanet('1-1') === '2-10' &&
+    !store.members('0-9'), 'a fresh scan beats a partly decoded snapshot without a second publication');
 }
 
 if (failures) { console.error(failures + ' failure(s)'); process.exit(1); }

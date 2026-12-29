@@ -6,7 +6,6 @@
  *   /academy/career              the mission ladder
  *   /academy/glossary            every word, explained */
 import '../styles/learn.css';
-import '../styles/academy.css';
 import '../styles/dc-lab.css';
 import type { Engine } from '../core/engine';
 import { h } from '../core/dom';

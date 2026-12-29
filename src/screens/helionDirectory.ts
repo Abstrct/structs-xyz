@@ -1,6 +1,11 @@
 /** Secondary bridge views load only when the player asks for them. */
+import { tag } from './helionTools';
+import { AMBIT_NAME, typeOf } from '../data/catalogue';
+import { vacantPad } from '../game/helionReturn';
 import { chartName, displayName, machineName, pilotName, reportText, worldName } from '../game/helionNames';
 import { store } from '../chain/store';
+import { live } from '../chain/live';
+import { releasedShift } from '../game/raidHome';
 import { gridHealth, powerReserve } from '../game/economy';
 import { replicants } from '../game/replicants';
 import { h } from '../core/dom';
@@ -8,21 +13,60 @@ import { controls, currentReading, priorities, type Priority } from '../game/bri
 import { encountersWith, notebook, pilotNote, remembered, replayPath, savePilotNote, scoutContact } from '../game/helionMemory';
 import { resumeShift } from '../game/helionShift';
 import { voyagePosition } from '../game/voyage';
-import { firstVisitor } from '../game/voyageNetwork';
+import { firstVisitor, ownerMatches } from '../game/voyageNetwork';
 import { togglePalette } from '../ui/reference';
 import { icon } from '../ui/icons';
 import { txq } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
 import type { VoyageScreen } from './voyage';
+import { matches, pilotSearch, results } from './helionSearch';
 import '../styles/helionDirectory.css';
 
 const pilots=/^1-[1-9]\d*$/;
 const glyph=(i:string,size=19)=>h('span',{class:'hl-glyph',html:icon(i,size)});
-const tag=(s:string)=>h('span',{class:'hl-tag'},s);
 const row=(i:string,label:string,hint:string,run:()=>void,key=label)=>h('button',{class:'hl-row','data-k':key,onclick:run},
   glyph(i),h('span',null,label,hint && h('small',null,hint)),glyph('play',13));
 
 type Host=ReturnType<VoyageScreen['directory']>;
+
+// Only the visible pilots need live fleet updates. A new query or a
+// replacement roster retires the previous scan, even when sizes match.
+function watchPilots(aside:HTMLElement,host:Host) {
+  const input=h('input',{class:'input',type:'search',placeholder:'Pilot or world name','aria-label':'Find a player'});
+  const list=h('div');
+  aside.append(tag('Public worlds'),input,list);
+  const visible=new Set<(id:string)=>void>();
+  return pilotSearch(input,function*(q){
+    const exact=pilots.test(q)?q:store.homeOf.get(q);
+    const ids:string[]=exact && pilots.test(exact)?[exact]:[];
+    for (const x of store.players.values()) {
+      yield;
+      if (x.id===exact || !pilots.test(x.id)) continue;
+      if (q?matches(q,x.id,x.name,x.planetId):x.planetId) ids.push(x.id);
+      if (ids.length===30) break;
+    }
+    visible.clear();
+    const items:HTMLElement[]=ids.map(id=>{
+      const x=store.players.get(id), visit=()=>host.go('/live/'+id);
+      if (!x) return row('eye','Watch this pilot','Request the public report',visit,'watch-'+id);
+      const home=x.planetId?displayName(chartName(x.planetId),'Homeworld'):'No planet';
+      const el=row('planet',pilotName(id),home,visit,'watch-'+id);
+      const update=()=>{
+        const f=store.fleets.get(x.fleetId);
+        let hint=home;
+        if (f && f.id===x.fleetId && f.owner===id && ownerMatches(f) && f.locationType==='planet' && /^2-[1-9]\d*$/.test(f.locationId)) {
+          if (f.status==='onStation' && f.locationId===x.planetId) hint+=' · Fleet at home';
+          if (f.status==='away' && f.locationId!==x.planetId) hint+=' · Fleet over '+worldName(f.locationId,host.p);
+        }
+        el.querySelector('small')!.textContent=hint;
+      };
+      visible.add(fleet=>{if (fleet===x.fleetId) update();});
+      update();
+      return el;
+    });
+    results(input,list,items,'No matching pilots.');
+  },id=>{for (const changed of visible) changed(id);}).close;
+}
 
 // Keep the current ship, machine or empty berth selected while looking
 // around. Only an explicit request for a plan changes the camera.
@@ -90,7 +134,7 @@ export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
         host.choose('home','','',true);
         host.hide();
       },'watch-harbor'));
-    if (owner) aside.append(tag('Tactics'),h('div',{class:'vy-tactics'},
+    if (owner && p.planetId) aside.append(tag('Tactics'),h('div',{class:'vy-tactics'},
       ...(['build','defend','battle'] as const).map(mode=>row(mode==='defend'?'shield':mode,
         mode==='build'?'Build':mode==='defend'?'Guard':'Fire','',()=>host.start(mode),'list-'+mode))));
     aside.append(h('details',{class:'vy-more'},h('summary',null,'Destinations'),
@@ -114,22 +158,9 @@ export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
     for (const k of Object.keys(priorities) as Priority[]) if (k==='replicants'?p?.account===0:k!=='power'||p && p.account>=0) aside.append(row(journal.priority===k?'check':'target',priorities[k],hints[k],
       ()=>{journal.save(k); host.choose('now');},'goal-'+k));
   } else if (panel==='pilots') {
-    if (wallet.active?.playerId) aside.append(route('base','My bridge',pilotName(wallet.active.playerId),'/live'));
+    if (wallet.active?.playerId) aside.append(route('base','My bridge',pilotName(wallet.active.playerId,'Return to command'),'/live'));
     else aside.append(row('key','Sign in or enlist','Command your own world',()=>host.vault()));
-    const input=h('input',{class:'input',type:'search',placeholder:'Pilot or world name','aria-label':'Find a player'});
-    const results=h('div');
-    const show=()=>{
-      const q=input.value.trim().toLowerCase();
-      const list=[...store.players.values()].filter(x=>pilots.test(x.id) && (!q?!!x.planetId:
-        [x.name,x.id,x.planetId,chartName(x.planetId)].some(v=>v?.toLowerCase().includes(q)))).sort((a,b)=>
-        Number(b.id===q || b.planetId===q)-Number(a.id===q || a.planetId===q)).slice(0,30);
-      results.replaceChildren(...list.map(x=>route('planet',pilotName(x.id),x.planetId?displayName(chartName(x.planetId),'Visit homeworld'):'No planet','/live/'+x.id)));
-      if (pilots.test(q) && !list.some(x=>x.id===q)) results.prepend(route('eye','Watch this pilot','Request the public report','/live/'+q));
-      if (!results.childElementCount) results.append(h('p',null,store.coreLoaded?'No matching pilots.':'Waiting for the public roster…'));
-    };
-    input.addEventListener('input',show);
-    show();
-    aside.append(tag('Public worlds'),input,results);
+    return watchPilots(aside,host);
   } else if (panel==='scenes' && p) {
     for (const t of ['home','fleet','guild','sector'] as const) {
       const records=host.reports(t);
@@ -178,22 +209,27 @@ export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
         h('div',{class:'hl-row'},glyph('ore'),h('span',null,title,h('small',null,line))));
     }
     return stop;
-  } else if (panel==='log' && journal && p) {
-    const pastWatch=host.returning;
-    const recorded=pastWatch?.receipts.slice(0,3) || [];
-    if (pastWatch && controls(p)) {
+  } else if (panel==='log') {
+    if (!journal || !p) {
+      aside.append(h('p',{role:'status'},'Waiting for the first fleet report…'),
+        row('eye','Watch a player','Follow a public world',()=>host.open('pilots')));
+      return;
+    }
+    const recorded=host.returning?.receipts || [];
+    for (const pastWatch of [host.sighting,host.returning]) if (pastWatch && controls(p)) {
+      const present=pastWatch===host.sighting;
       const {inspect,rebuild,lines,since}=pastWatch;
-      aside.append(tag('While away · '+age(since)),
+      aside.append(tag((present?'Home orbit':'While away')+' · '+age(since)),
         h('div',{class:'hl-row'},h('span',null,lines[0],lines.length>1 && h('small',null,lines.slice(1,4).join(' · ')))));
       if (lines.length>4) {
-        const more=h('details',{class:'vy-more',open:pastWatch.expanded},
+        const more=h('details',{class:'vy-more','data-k':'return-more',open:pastWatch.expanded},
           h('summary',null,'More changes'),lines.slice(4).map(line=>h('p',null,line)));
         more.ontoggle=()=>{pastWatch.expanded=more.open;};
         aside.append(more);
       }
       // A fresh visitor can require attention even without a recording.
       // Never infer the current opponent from the last shot.
-      const colony=host.colony(), front=colony && firstVisitor(colony);
+      const colony=(present || !host.sighting) && host.colony(), front=colony && firstVisitor(colony);
       if (front) {
         const {id,owner}=front;
         aside.append(row('shield','Check orbit',pilotName(owner,'A visitor')+' over '+worldName(p.planetId,p),()=>{
@@ -220,18 +256,57 @@ export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
           host.choose(stand?'home':'now','','',true);
           stage.replay(clip);
           host.paint();
-        },stand?'return-stand':'return-intervention'));
+        },stand?'return-stand':present?'live-intervention':'return-intervention'));
       }
       if (inspect && p.structs.has(inspect) && !p.structs.get(inspect)?.destroyed)
         aside.append(row('shield','Inspect '+machineName(inspect,p,'ship'),'Check health and guards',
           ()=>{if (host.samePilot()) host.recover(inspect);},'return-inspect'));
+      const shift=()=>{
+        const now=host.colony(), mark=pastWatch.shift;
+        if (mark && now && !host.battle?.fallen.has(mark.id)) return releasedShift(now,mark,live.now());
+      };
+      const work=shift();
+      if (work && work.rig.id!==inspect) aside.append(row('back','Return to '+machineName(work.rig.id,p),
+        work.step.solvedToday?'Review the credit':'Check the interrupted shift',()=>{
+          if (shift()) host.recover(work.rig.id);
+          else if (host.samePilot()) host.choose('now');
+        },'return-shift'));
+      for (const mark of pastWatch.vacancies || []) {
+        const opening=()=>{
+          const now=host.colony();
+          if (now && !host.battle?.fallen.has(now.fleet?.commandStruct || '')) return vacantPad(now,mark,txq.jobs);
+        };
+        if (!opening()) continue;
+        const place=mark.yard==='fleet'?'berth':'pad';
+        aside.append(row('build','View '+AMBIT_NAME[mark.ambit]+' '+place,
+          typeOf(mark.type).defaultCosmeticName+' was here · See what fits',()=>{
+            if (!aside.isConnected || !host.samePilot()) return;
+            const pad=opening();
+            if (pad) host.recover(pad.id,pad.yard);
+            else host.choose('now');
+          },'return-'+place));
+      }
       if (pastWatch.station && pastWatch.station===p.substationId)
         aside.append(row('power','Check colony power',reserve(),()=>{
           if (host.samePilot()) host.open('supply');
         },'return-power'));
-      for (const s of recorded)
-        aside.append(row('book',reportText(s.line,p),'Recorded · '+age(s.at)+' · Encounters',
-          ()=>{if (host.samePilot()) host.open('history',s.playerId);},'record-'+s.id));
+      const status=pastWatch.history;
+      if (status && (status!=='found' || recorded.length)) {
+        const line={
+          checking:'Looking for encounters…',missing:'Battle reports unavailable',
+          partial:'Some battle reports are missing',searched:'No matching encounter found',found:'Recorded encounters',
+        }[status];
+        if (status==='checking' || status==='found') aside.append(
+          h('div',{class:'hl-tag',role:'status',tabIndex:-1,'data-k':'return-status'},line));
+        else aside.append(row('refresh',line,'Check again',()=>{
+          if (aside.isConnected && host.samePilot()) host.checkHistory(pastWatch);
+        },'return-status'));
+      }
+      const records=pastWatch.receipts.map(s=>row(s.cargo?'ore':'book',reportText(s.line,p),age(s.at)+' · View pilot history',
+        ()=>{if (host.samePilot()) host.open('history',s.playerId);},'record-'+s.id));
+      aside.append(...records.slice(0,3));
+      if (records.length>3) aside.append(h('details',{class:'vy-more','data-k':'return-records'},
+        h('summary',null,'More encounters ('+(records.length-3)+')'),records.slice(3)));
     }
     aside.append(tag(displayName(p.name,pilotName(p.playerId))+' · Observations'));
     const battle=host.battle, exchange=battle?.recent;
@@ -283,7 +358,7 @@ export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
     }
     if (losses.length || contacts.length) aside.append(tag('History'));
     const entries=journal.entries(p,store.feed,txq.jobs);
-    if (!entries.length) aside.append(h('p',null,'Watching for changes around your planet.'));
+    if (!entries.length) aside.append(h('p',null,p.account<0?'Watching for changes around this planet.':'Watching for changes around your planet.'));
     for (const e of entries) {
       const caption=[e.source,age(e.at)].filter(Boolean).join(' · ');
       if (e.path) aside.append(route('news',reportText(e.text,p),caption,e.path));

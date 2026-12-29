@@ -9,6 +9,8 @@ import type { TxJob } from './queue';
 
 export interface StepReview {
   operator?:string;
+  /** Only an explicit start at the rig may accept a known blockade. */
+  visitor?:string;
   kind:'mine'|'refine'; player:string; home:string; id:string;
   day:string; deadline:string; height?:string; attempt:string; progress:number; required:number;
 }
@@ -71,7 +73,8 @@ export async function matchesReview(job:TxJob) {
     return (await import('../game/bridgeOrders')).verifyQueued(job,r);
   }
   if (r.kind==='mine' || r.kind==='refine')
-    return msg.typeUrl.endsWith('.MsgStructActivate') && msg.value.structId===r.id && stepStillReady(r);
+    return msg.typeUrl==='/structs.structs.MsgStructActivate' && msg.value.structId===r.id &&
+      (r.visitor===undefined || job.source==='you' && !r.operator) && stepStillReady(r);
   if (r.kind!=='return' || !msg.typeUrl.endsWith('.MsgFleetMove') || msg.value.fleetId!==r.id ||
       msg.value.destinationLocationId!==r.home) return false;
   const [{Player:p},f,{Planet:w}]=await Promise.all([lcd.player(r.player),lcd.fleet(r.id),lcd.planet(r.home)]);

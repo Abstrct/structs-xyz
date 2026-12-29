@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { NatsParser, NatsWs, type NatsOp, type NatsState } from '../src/grass/nats';
 import { parseGrass, subjectMatches, grassMatches, Ring, nextTip, MAX_LEAP, RESYNC_AFTER, type GrassEvent } from '../src/grass/grass';
 import { describe, statusChange, groupOf, hrefFor } from '../src/grass/describe';
-import { cache, cached, saveRoster, loadRoster } from '../src/cache/idb';
+import { cache, cached, saveRoster, readRoster, loadRoster } from '../src/cache/idb';
 import { buildLoginMessage, buildLoginRequest, GuildApi, GuildApiError, qs } from '../src/guild/api';
 import { deriveKey, verifyBytes, fromHex, toHex, addressOf, signBytes } from '../src/wallet/keys';
 
@@ -145,6 +145,25 @@ const restored = await loadRoster<typeof crowded.players[number], typeof crowded
 ok(restored?.at === crowded.at && restored.height === 43 && restored.players.length === 827 &&
   restored.players[768].name === '✧ 海 768' && restored.fleets[826].air[1] === '5-826' &&
   restored.guilds[0].id === '0-4' && !(await loadRoster(-1)), 'large roster chunks keep names, tails, time and height');
+{
+  let reads = 0, stages = 0;
+  const text = Blob.prototype.text;
+  try {
+    Blob.prototype.text = function () {
+      // The second chunk fails after a fresher live report wins. A
+      // discarded prefetch must not turn into an unhandled rejection.
+      return ++reads === 2 ? Promise.reject(new Error('stale blob')) : text.call(this);
+    };
+    const done = await readRoster(() => { stages++; }, () => stages > 0);
+    ok(!done && reads === 2 && stages === 1, 'a live roster stops a pending restore with just one chunk prefetched');
+  } finally { Blob.prototype.text = text; }
+  const cleared = await readRoster(async () => { await cache.clear('roster'); });
+  ok(!cleared && !(await loadRoster()), 'a clear during indexing discards every staged batch');
+  await cache.set('galaxy-roster', { at: Date.now(), chunks: {
+    players: [new Blob(['[{"id":"1-1"}]'])], fleets: [new Blob(['null'])], guilds: [],
+  } }, 1000, 'roster');
+  ok(!(await loadRoster()), 'a malformed later chunk cannot publish a partial snapshot');
+}
 const writing = saveRoster(crowded);
 await saveRoster({players: [], fleets: [], guilds: [], height: 44});
 await writing;

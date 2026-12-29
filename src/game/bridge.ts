@@ -1,6 +1,6 @@
 /** Choices made on the live bridge. A preference only breaks ties below
  * emergencies. Previous observations, feed items and orders stay separate. */
-import { inactiveStep, stepStillReady } from '../wallet/productionReview';
+import { inactiveStep, sameBlockade, stepStillReady } from '../wallet/productionReview';
 import { LCD_URL } from '../chain/lcd';
 import { live } from '../chain/live';
 import type { FeedItem } from '../chain/store';
@@ -42,6 +42,7 @@ export function orderStatus(j:TxJob) {
       j.review?.kind==='mine' || j.review?.kind==='refine')) return 'Started';
   if (j.status==='waiting') {
     const why=j.waitReason || '';
+    if (j.source==='pow' && ['Checking progress','Orbit blocked','Restore power'].includes(why)) return why;
     if (/^charging \d+\/\d+$/.test(why)) return cap(why);
     if (/account not in/.test(why)) return 'Select the original commander';
     if (/wallet/.test(why)) return 'Unlock your commander';
@@ -52,6 +53,7 @@ export function orderStatus(j:TxJob) {
   }
   if (j.status==='failed') {
     const why=j.error || '';
+    if (j.code===-4) return 'Couldn’t save · Check device storage';
     if (/power/i.test(why)) return 'Failed · Check power';
     if (/charge/i.test(why)) return 'Failed · Let charge recover';
     if (/expired|situation changed/i.test(why)) return 'Order expired · Check the situation';
@@ -116,37 +118,37 @@ export function currentReading(p:PlayerState) {
     p.readHeight>0 && Date.now()-p.readAt<60_000 && p.readAt<=Date.now()+1000;
 }
 type Rig = 'mine'|'refine';
-export function readyStep(p:PlayerState, kind:Rig, id:string) {
+export function readyStep(p:PlayerState, kind:Rig, id:string,visitor?:string) {
   if (!controls(p) || !currentReading(p) || p.retainedSteps?.has(id)) return;
   const orders=ordersFor(p,txq.jobs);
   if (orders.some(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgPlanetExplore')))) return;
   const run=rigRun(p,kind,orders,live.now());
   const s=run.rig, step=run.step;
   if (run.phase!=='ready' || !s?.type || s.id!==id || !step || step.kind!==(kind==='mine'?1:2) ||
-      !stepMatches(p,id,s.typeId,step) || !p.day?.day || !step.attempt || !inactiveStep(step) || !p.planet ||
-      p.planet.Planet.owner!==p.playerId || p.planet.Planet.id!==p.planetId ||
-      Number(p.planet.Planet.locationListCount)>0 || p.planet.Planet.locationListStart) return;
+      !stepMatches(p,id,s.typeId,step) || !p.day?.day || !step.attempt || !inactiveStep(step,!!visitor) || !p.planet ||
+      p.planet.Planet.owner!==p.playerId || p.planet.Planet.id!==p.planetId) return;
+  const world=p.planet.Planet;
+  if (visitor ? !sameBlockade(world,visitor,p.fleetId) : Number(world.locationListCount)>0 || world.locationListStart) return;
   return { player:p.playerId, account:p.account, address:p.address, home:p.planetId, id:s.id, kind, day:p.day!.day,
+    ...visitor?{visitor}:{},
     deadline:p.day!.deadline, attempt:step.attempt, progress:step.progress, required:step.required,
     charge:s.type.activateCharge, draw:s.type.passiveDraw };
 }
 
-export async function reviewStep(p:PlayerState, kind:Rig, id:string, active:()=>boolean) {
-  const plan=readyStep(p,kind,id);
+export async function reviewStep(p:PlayerState, kind:Rig, id:string, active:()=>boolean,visitor?:string) {
+  const plan=readyStep(p,kind,id,visitor);
   if (!plan || !active() || document.hidden || !wallet.unlocked) return;
   try {
     const review={...plan,height:p.day!.height};
     const ready=await stepStillReady(review);
     const current=empire.commander;
     if (!active() || document.hidden || !wallet.unlocked) return;
-    if (!ready || !current || JSON.stringify(readyStep(current,kind,id))!==JSON.stringify(plan)) {
+    if (!ready || !current || JSON.stringify(readyStep(current,kind,id,visitor))!==JSON.stringify(plan)) {
       toast('Production changed. Check the machine before trying again.','warn');
       void empire.refresh(plan.player);
       return;
     }
-    act.activate(current,current.structs.get(id)!,'you',review);
-    toast((kind==='mine'?'Mining':'Refining')+' · Starting step '+(plan.progress+1)+' of '+plan.required,'player');
-    return true;
+    return act.activate(current,current.structs.get(id)!,'you',review);
   } catch {
     if (active()) {
       toast('Couldn’t start the machine. Check Orders and try again.','warn');

@@ -17,6 +17,20 @@ export interface HarborBeat {
   weapon:string; mount?:string; miss?:'evade'|'planet'; damage:number; projectiles?:number;
 }
 
+/** Trace the intended shot first. At impact, identify who actually took
+ * the hit. A guard's health never belongs to the hull it protected. */
+export function beatCaption(b:HarborBeat,landed:boolean,name:(actor:HarborActor,short?:boolean)=>string) {
+  const hit=b.guard || b.to;
+  const line=b.kind==='recoil'?name(hit):name(b.from)+' → '+name(b.to);
+  if (!landed) return line;
+  if (b.miss) return b.miss==='planet'?name(b.from)+' was stopped short of '+name(b.to):
+    name(b.to)+' evaded '+name(b.from);
+  const health=hit.before!=null && hit.after!=null ? hit.before===hit.after?'No damage':
+    hit.before+'\u00a0→\u00a0'+hit.after+'\u00a0HP':b.damage+' damage'+(hit.after!=null?' · '+hit.after+' HP':'');
+  const who=b.guard?name(hit)+' took the hit for '+name(b.to,!!hit.pilot && hit.pilot===b.to.pilot):line;
+  return who+' · '+health+(hit.destroyed?' · Destroyed':'');
+}
+
 // The LCD sends uints as strings. Never coerce null, a blank or false to 0 HP.
 function amount(value:unknown) {
   if (typeof value==='string' && /^(0|[1-9]\d{0,9})$/.test(value)) return Number(value);

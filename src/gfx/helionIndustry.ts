@@ -266,12 +266,14 @@ export class HelionIndustry {
       else this.refine(t,warning);
     } else this.reel?.pose(0);
 
-    // A single steady pilot light sits above each ready machine.
-    if (mode==='idle') {
+    // A single cool lamp invites a start. A pair of steady warm lights
+    // and a stopped motor mean the pilot can finish the shift here.
+    if (mode==='idle' || mode==='ready') {
       const [x,y,z]=this.reel?[0,1.508,0]:[-.4,1.556,-.2];
-      this.block(x,y+.022,z,.135,.048,.135,dark);
-      this.block(x,y+.088,z,.084,.09,.084,plasma,3.7);
-      this.haze(x,y+.088,z,.52,plasma,.74);
+      const ready=mode==='ready', color=ready?0xffdb75:plasma;
+      this.block(x,y+.022,z,ready?.32:.135,.048,.135,dark);
+      for (const dx of ready?[-.095,.095]:[0]) this.block(x+dx,y+.088,z,.084,.09,.084,color,3.7);
+      this.haze(x,y+.088,z,.52,color,.74);
     }
     // Mount the gate on the plinth face above the credit lamps. The near
     // facet differs for the two machines because their workings face out.

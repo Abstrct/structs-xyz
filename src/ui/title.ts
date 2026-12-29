@@ -10,7 +10,6 @@ import { live } from '../chain/live';
 import { store } from '../chain/store';
 import { formatInt } from '../core/util';
 import type { CombatRecord } from '../chain/combat';
-import '../styles/title.css';
 
 export function titleFrame(opts: {
   started: boolean;

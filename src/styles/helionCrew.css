@@ -19,7 +19,7 @@
   text-align:left;border:1px solid var(--edge);border-left:3px solid var(--ice);border-radius:7px;
   background:#051931b5;color:white;padding:10px;margin:10px 0 0;cursor:pointer }
 .helion .hc-call strong { font-size:16px;font-family:inherit }
-.helion .hc-crew .hl-tool:is([data-k$="-I can help"],[data-k$="-Thanks, crew · Call closed"]) { color:var(--ink);background:var(--fire) }
+.helion .hc-crew :is(.hc-offer [data-k=crew-supply],.hc-card:not(.hc-offer) .hl-tool:is([data-k$="-I can help"],[data-k$="-Thanks, crew · Call closed"])) { color:var(--ink);background:var(--fire) }
 .helion .hc-call span { grid-column:1/-1;color:#c5d7eb;font-size:14px }
 .helion .hc-call time { font-size:14px;font-weight:800;color:var(--ice) }
 .helion .hc-call[data-unfilled=true] { border-left-color:var(--fire) }
@@ -28,6 +28,11 @@
 .helion .hc-crew :is(.hc-rig,.hc-scout) { padding:10px 12px;border-radius:7px;background:#081931;margin:10px 0 }
 .helion .hc-crew :is(.hc-rig,.hc-scout) .hl-tag { margin:0 }
 .helion .hc-crew :is(.hc-rig,.hc-scout) p { margin:6px 0 }
+.helion .hc-lamps { display:flex;gap:4px;margin:9px 0 }
+.helion .hc-lamps i { flex:1;height:5px;border-radius:3px;background:#274262 }
+.helion .hc-lamps [data-lit] { background:var(--ice);box-shadow:0 0 8px #80fffc55 }
+.helion .hc-credit { box-shadow:inset 3px 0 var(--ice) }
+.helion .hc-credit .hl-tag::before { content:'✓ ' }
 .helion .hc-scout small { display:block; color:#a9c6e6;font-size:13px }
 .hc-power .hc-balance { color:var(--ice); font-size:14px; font-weight:800 }
 .hc-power .hc-balance[data-short=true] { color:var(--fire) }

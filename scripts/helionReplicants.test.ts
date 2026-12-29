@@ -155,6 +155,7 @@ p.connectionCapacity = 0n;
   assert.equal(report().wait,undefined);
   assert.equal(report().decision.kind,'power');
   assert.equal(report().gate,'Paused');
+  assert.equal(report().exception,false,'A paused pilot can wait to start without needing intervention');
   // Starting the shift books its 500 W. Another connection now takes
   // 20 W of the share while the job and challenge remain online.
   const active={...step,online:true,activationBlocker:'active',submissionBlocker:'',
@@ -167,9 +168,35 @@ p.connectionCapacity = 0n;
   blocked.gridPending=true;
   assert.equal(report().wait,undefined);
   assert.equal(report().decision.text,'Checking station power.');
+  assert.deepEqual(report().work,['Lasersword · 2/3 · Shift started · power unverified']);
   blocked.gridPending=false;
-  assert.equal(report().state,'paused');
+  // A new decision stays paused. The accepted shift is now at risk and
+  // must also be visible in Attention, ahead of routine paused helpers.
+  assert.equal(report().state,'power');
+  assert.equal(report().paused,true);
+  assert.equal(report().gate,'Paused');
+  assert.equal(report().exception,true);
+  assert.deepEqual(report().work,[report().wait]);
   assert.match(report().wait!,/20 W short to finish/);
+  const submitted={...queued,status:'pending',msgs:[{typeUrl:'/structs.structs.MsgStructOreMinerComplete',value:{structId:rig.id}}]} as TxJob;
+  txq.jobs=[submitted];
+  assert.deepEqual(report().jobs,[submitted]);
+  assert.equal(report().exception,true,'A queued completion does not cover the current shortage');
+  assert.match(report().work[0],/20 W short to finish/);
+  assert.equal(report().decision.kind,'blocked');
+  txq.jobs=[];
+  for (const change of [{playerId:'1-99'},{planetId:'2-99'},{structId:'5-99'},{online:false},
+    {job:{...active.job,day:'7'}},{activationBlocker:'bound_elsewhere'}]) {
+    blocked.steps.set(rig.id,{...active,...change});
+    assert.deepEqual(report().work,[],'Never borrow progress from a different pilot, world, shift or assignment');
+  }
+  blocked.steps.set(rig.id,active);
+  blocked.retainedSteps.add(rig.id);
+  assert.deepEqual(report().work,[]);
+  blocked.retainedSteps.clear();
+  blocked.readAt-=90000;
+  assert.deepEqual(report().work,[]);
+  blocked.readAt=Date.now();
   assert.equal(engine.setPaused(owner,[miner],false)[0].ok,true);
   assert.equal(report().state,'power');
   assert.equal(report().decision.kind,'blocked');
@@ -179,6 +206,19 @@ p.connectionCapacity = 0n;
   assert.equal(report().state,'routine');
   assert.equal(report().decision.kind,'hold');
   assert.equal(report().wait,undefined);
+  assert.deepEqual(report().work,['Lasersword · 2/3 · Working · awaiting credit']);
+  const rebound=helperReport(replicants,{...miner,address:'other-signer'});
+  assert.equal(rebound.p,undefined,'A replaced signing account cannot inherit the previous colony');
+  assert.deepEqual(rebound.work,[]);
+  blocked.steps.set(rig.id,{...active,underRaid:true,submissionBlocker:'under_raid'});
+  assert.match(report().work[0],/Raid holds the step/);
+  rig.online=false;
+  const credit={...step,progress:0,solvedToday:true,activationBlocker:'solved_today'};
+  blocked.steps.set(rig.id,credit);
+  assert.deepEqual(report().work,['Mining · Step credited today'],'Zero progress can establish a credited step, never a payout or the responsible machine');
+  day.deadline='1';
+  assert.deepEqual(report().work,[]);
+  day.deadline=reset;
   assert.equal(writes.length,0);
   empire.players.set(p.playerId,p);
 }
@@ -243,6 +283,39 @@ txq.jobs=[{...uncertain,unknown:false}];
 assert.equal(predict(raider).state,'failed');
 txq.jobs = [];
 const station=empire.players.get(raider.playerId!)!;
+{
+  const ship={id:'5-900',typeId:3,type:typeOf(3),locationId:station.fleetId,locationType:'fleet',
+    built:false,online:false,materialized:true,health:3} as OwnedStruct;
+  station.structs.set(ship.id,ship);
+  station.builds=new Map([[ship.id,{startHeight:'490'} as NonNullable<ReturnType<typeof station.builds.get>>]]);
+  engine.setPaused(owner,[raider],true);
+  const report=()=>helperReport(engine,raider);
+  assert.deepEqual(report().work,['Gambit · Under construction']);
+  station.online=false;
+  assert.equal(report().state,'power');
+  assert.equal(report().paused,true);
+  assert.match(report().work[0],/Power short/);
+  station.online=true;
+  ship.built=true;
+  station.builds.clear();
+  const completion={...done,height:station.readHeight,
+    msgs:[{typeUrl:'/structs.structs.MsgStructBuildComplete',value:{structId:ship.id}}]} as TxJob;
+  for (const patch of [{unknown:true},{signer:key.address},{playerId:miner.playerId},{height:station.readHeight+1},
+      {updatedAt:station.readAt+1},{status:'failed' as const}]) {
+    txq.jobs=[{...completion,...patch}];
+    assert.deepEqual(report().work,[],'Never attribute a completion from a different actor or unverified receipt');
+  }
+  txq.jobs=[completion];
+  ship.online=true;
+  assert.deepEqual(report().work,['Gambit · Built · Online']);
+  ship.online=false;
+  assert.deepEqual(report().work,['Gambit · Built · Offline'],'Show current power if the ship later goes offline');
+  ship.destroyed=true;
+  assert.deepEqual(report().work,[]);
+  station.structs.clear();
+  txq.jobs=[];
+  engine.setPaused(owner,[raider],false);
+}
 const fleet=station.fleet;
 station.fleet=null;
 assert.equal(predict(raider).state,'report','No fleet reading should not claim a fleet is away');

@@ -25,6 +25,22 @@ function cadence(frames, taps) {
   };
 }
 
+// rAF passes the timestamp of a frame, even when the callback runs
+// much later. The diagnostic list keeps only the eight longest delays.
+// Count *all* late callbacks, including those after the first minute.
+function delivery(r) {
+  if (!r.lateCallbacks) return null; // older captures
+  if (!Array.isArray(r.lateCallbacks) || !Array.isArray(r.minutes) || !r.minutes.length ||
+      !r.minutes.every(m=>integer(m?.frames,0) && integer(m.late,0,m.frames)) ||
+      r.minutes.reduce((n,m)=>n+m.frames,0)!==r.frames.samples)
+    throw Error('Incomplete callback counts');
+  const late=r.minutes.reduce((n,m)=>n+m.late,0);
+  if (r.lateCallbacks.length!==Math.min(8,late) ||
+      !r.lateCallbacks.every(s=>integer(s?.gapMs,50))) throw Error('Incomplete callback delays');
+  return {late, afterFirstMinute:late-r.minutes[0].late,
+    worstLateMs:late?Math.max(...r.lateCallbacks.map(s=>s.gapMs)):null};
+}
+
 // The profiler counts engine draws separately from animation callbacks. Weight
 // phase means by actual draws, and use the raw byte totals, not rounded rates.
 function profile(rows) {
@@ -52,13 +68,14 @@ function summarize(r) {
   })) : null;
   const combined = r.profile ? {
     ...profile(phases.map(k => r.profile.phases?.[k])),
+    arrival:r.profile.arrival ? fields(r.profile.arrival,['firstDrawMs','targetsMs','lockMs']) : null,
     totals:fields(r.profile.totals, ['TaskDurationMs','ScriptDurationMs','LayoutDurationMs','RecalcStyleDurationMs','LayoutCount','RecalcStyleCount']),
   } : null;
   return {
     laps:r.checkpoints.length, seconds:number(r.checkpoints.at(-1)?.seconds, 'elapsed seconds'),
     ...cadence(r.frames, r.clickToSecondFrame), ...fields(r, ['contextLosses','visibilityChanges']),
     peak:fields(r.peak, ['calls','triangles','geometries','textures']), renderSizes:sizes.length ? Object.fromEntries(sizes) : null,
-    controls, profile:combined,
+    controls, profile:combined, delivery:delivery(r),
     frontSwitches:r.frontSwitches ? map(switches, k => cadence(r.frontSwitches[k], r.frontSwitches[k]?.clickToSecondFrame)) : null,
     phases:map(phases, k => ({
       ...cadence(r.scenes?.[k], r.scenes?.[k]?.clickToSecondFrame),
@@ -85,9 +102,9 @@ function settings(r, profiled) {
 
 export function compare(before, after) {
   const comparisons = [];
-  for (const mode of ['long','quick-profile']) for (const view of ['desktop','phone']) {
-    const profiled = mode === 'quick-profile';
-    const file = view + (profiled ? '-quick-profile' : '') + '.json';
+  for (const mode of ['long','quick-profile','opening-profile']) for (const view of ['desktop','phone']) {
+    const profiled = mode !== 'long';
+    const file = view + (profiled ? '-'+mode : '') + '.json';
     const paths = [join(before, file), join(after, file)];
     if (!paths.some(path => existsSync(path))) continue;
     const [a, b] = paths.map((path, i) => {
@@ -99,9 +116,12 @@ export function compare(before, after) {
       if (String(left[key]) !== String(right[key])) throw Error(file + ' mismatched ' + key);
     }
     if (profiled && a.checkpoints.length !== b.checkpoints.length) throw Error(file + ' mismatched profiled lap counts');
+    if (mode==='opening-profile' && [a,b].some(r=>r.checkpoints.length!==1 ||
+        !(r.profile.arrival?.firstDrawMs>0 && r.profile.arrival.targetsMs>=r.profile.arrival.firstDrawMs && r.profile.arrival.lockMs>0)))
+      throw Error('Missing first approach or lock in '+file);
     comparisons.push({mode, view, ...left, before:summarize(a), after:summarize(b)});
   }
-  if (!comparisons.length) throw Error('No long or quick-profile reports found');
+  if (!comparisons.length) throw Error('No long, quick-profile or opening-profile reports found');
   return {version:1, comparisons};
 }
 
@@ -131,7 +151,9 @@ function combat(path, side) {
   if (!Number.isFinite(cpu) || cpu < 1 || cpu > 20 || !integer(q.rttMs,0,500)) throw Error('Invalid CPU throttle or delay');
   if (warmup !== 1 || !integer(laps,1,30) || !Array.isArray(q.laps) || q.laps.length !== laps)
     throw Error('Invalid combat laps or warmup');
-  const settings = {chrome, gl, viewport:[view.w,view.h], dpr, cpuThrottle:cpu, rttMs:q.rttMs, laps, warmup};
+  const visitors=q.visitors ?? 1;
+  if (![1,2].includes(visitors)) throw Error('Invalid visitor count');
+  const settings = {chrome, gl, viewport:[view.w,view.h], dpr, cpuThrottle:cpu, rttMs:q.rttMs, visitors, laps, warmup};
   const total = (row, key, n = laps) => {
     if (row?.n !== n) throw Error('Invalid ' + key + ' samples');
     return quantiles(row.total,key);
@@ -171,10 +193,10 @@ function table(names, keys, data) {
   for (const line of lines) console.log(line.map((v, i) => i ? v.padStart(widths[i]) : v.padEnd(widths[i])).join('  '));
 }
 
-function printCombat({chrome, gl, viewport, dpr, cpuThrottle, rttMs, laps, warmup, before:a, after:b}) {
+function printCombat({chrome, gl, viewport, dpr, cpuThrottle, rttMs, visitors, laps, warmup, before:a, after:b}) {
   console.log('Before → after. Touch and fixture times end at CPU submission, before presentation.');
   console.log(['Chrome '+chrome, gl, viewport.join('×')+' @ '+dpr+'x', 'CPU '+cpuThrottle+'x', 'detail delay '+rttMs+' ms',
-    laps+' measured laps', warmup+' warmup'].join(' · '));
+    visitors+' visiting fleet'+(visitors===1?'':'s'),laps+' measured laps', warmup+' warmup'].join(' · '));
   table(['p50 ms','p95 ms','max ms'],[0,1,2],[
     ['Touch release / all',a.overall,b.overall],
     ['Rejoin / home alarm',a.rejoinReads.releaseToAlarm,b.rejoinReads.releaseToAlarm],
@@ -196,6 +218,11 @@ function print({mode, view, viewport, dpr, gl, cpuThrottle, input, before:a, aft
   }
   counts(a, b, ['laps','seconds','contextLosses','visibilityChanges']);
   counts(a.peak, b.peak, ['calls','triangles','geometries','textures']);
+  if (a.delivery || b.delivery) {
+    const metric=k=>pair(a.delivery?.[k], b.delivery?.[k]);
+    console.log('Callback arrivals >50 ms',metric('late'),'· after minute one',metric('afterFirstMinute'),
+      '· longest late gap in ms',metric('worstLateMs'));
+  }
   if (a.renderSizes || b.renderSizes) {
     const sizes = r => r.renderSizes && Object.entries(r.renderSizes).map(([size,n]) => size + ' (' + n + ')').join(', ');
     console.log('Canvas size (callbacks) ' + pair(sizes(a), sizes(b)));
@@ -206,6 +233,10 @@ function print({mode, view, viewport, dpr, gl, cpuThrottle, input, before:a, aft
   table(['callbacks','Hz','p95 ms','worst ms','>50 ms','per 1k','clicks','click p95 ms'],
     ['callbacks','callbackHz','callbackP95Ms','callbackWorstMs','hitches','hitchesPer1000','clicks','clickP95Ms'], [...rows, ...fronts, ...blank]);
   if (a.profile) {
+    if (a.profile.arrival || b.profile.arrival)
+      table(['first draw ms','targets ms','lock ms'],['firstDrawMs','targetsMs','lockMs'],[
+        ['first orbit',a.profile.arrival,b.profile.arrival],
+      ]);
     counts(a.profile, b.profile, ['updates','paints','newBuffers','newPrograms','worldBuilds','storageReads','pinWrites']);
     counts(a.profile.totals, b.profile.totals, ['TaskDurationMs','ScriptDurationMs','LayoutCount','RecalcStyleCount']);
     table(['drawn frames','calls/frame','triangles/frame','data B/frame','sub B/frame','total B/frame','pins/update'],
@@ -223,7 +254,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (args.includes('--json')) console.log(JSON.stringify(result));
     else if (combatMode) printCombat(result.comparisons[0]);
     else {
-      console.log('Before → after. Browser callbacks, click to second callback, hitches per 1,000 callbacks. Resource counts are peaks.');
+      console.log('Before → after. Frame timestamps, click to second callback, hitches per 1,000 callbacks. Resource counts are peaks.');
       result.comparisons.forEach(print);
     }
   } catch (error) {

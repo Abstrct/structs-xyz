@@ -380,7 +380,8 @@ for (const [playerId, wrapped] of [['1-9', true], ['1-10', false]] as const) {
   const old={...escort,id:sale.structId,locationId:pilot.fleetId,protectedStructIndex:2};
   const post={ambit:'land',guards:[old.id],blocks:[old.id]};
   const plan={...saleReview(actor,source,sale,old,sold,1,post),operator:actor.address};
-  const data={...details,structId:old.id,payment:{denom:plan.denom,payerId:plan.depot,payeeId:pid,total:'90'}};
+  const data={...details,structId:old.id,operatingAmbit:old.ambit,slot:String(old.slot),
+    payment:{denom:plan.denom,payerId:plan.depot,payeeId:pid,total:'90'}};
   const event={type:'EventFleetDepotShipOut',data:{eventFleetDepotShipOutDetail:data}};
   const out:TxJob={...incoming,review:plan,msgs:[sold.msg],events:[event]};
   const swept=()=>exposedWard(pilot,[out]);
@@ -392,6 +393,33 @@ for (const [playerId, wrapped] of [['1-9', true], ['1-10', false]] as const) {
   assert.equal(swept()?.name,'Spearpoint');
   assert.equal(swept()?.paid,90n);
   assert.equal(swept()?.retired,'Breakaway');
+  assert.equal(swept()?.slot,1);
+  const named={...out,review:{...plan,callsign:'Breakaway B'}};
+  assert.equal(exposedWard(pilot,[named])?.retired,'Breakaway B','retain the sold ship’s callsign after its twin is renamed');
+  assert.equal(exposedWard(pilot,[{...named,review:{...plan,callsign:'5-123'}}])?.retired,'Breakaway');
+  for (const diff of [{operatingAmbit:'space'},{slot:undefined},{slot:'0'}]) {
+    const oldReceipt={...out,events:[{...event,data:{...data,...diff}}]};
+    assert.equal(exposedWard(pilot,[oldReceipt])?.slot,undefined,'a mismatched receipt cannot point at a berth');
+  }
+  const relief={...out,review:undefined,height:801,msgs:[{typeUrl:'/structs.structs.MsgStructDefenseSet',
+    value:{protectedStructId:flagship.id,defenderStructId:'5-48'}}]};
+  assert.equal(exposedWard(pilot,[out,relief]),undefined,'standing down a later guard cannot revive the sale warning');
+  assert.equal(exposedWard(pilot,[out,{...relief,status:'failed'}])?.slot,1);
+  const unrelated={...out,height:801,review:{...plan,hull:{...plan.hull,protectedStructIndex:7}}};
+  assert.equal(exposedWard(pilot,[out,unrelated],flagship.id)?.id,flagship.id,'another sale cannot erase this ward’s gap');
+  assert.equal(exposedWard(pilot,[out],other.id),undefined,'do not transfer a warning to a different hull');
+  const site={ambit:'land',slot:1,after:800} as const, delivery={...details,slot:'1',operatingAmbit:'land'};
+  const order=incoming.msgs[0];
+  const replacement={...incoming,height:801,events:[{type:'EventFleetDepotShipIn',data:delivery}],
+    msgs:[{...order,value:{...order.value,slot:'1',operatingAmbit:'land'}}]};
+  pilot.fleet!.land[1]=hull.id;
+  const reopened=(job:TxJob)=>arrivedHull(pilot,[job],site);
+  assert.equal(reopened(replacement)?.id,hull.id);
+  assert.equal(arrivedHull(pilot,[replacement],{...site,ambit:'air'}),undefined);
+  for (const diff of [{height:800},{msgs:incoming.msgs},{events:incoming.events},
+      {events:[{type:'EventFleetDepotShipIn',data:{...delivery,slot:'0'}}]}])
+    assert.equal(reopened({...replacement,...diff}),undefined,'only a later delivery in the reviewed opening can be highlighted');
+  pilot.fleet!.land[1]='';
   for (const diff of [{height:803},{unknown:true},{account:1},{review:undefined},
     {review:{...plan,post:{...post,guards:[old.id,other.id],blocks:[old.id,other.id]}}},{msgs:[purchase.msg]},{events:[]}])
     assert.equal(exposedWard(pilot,[{...out,...diff}]),undefined);

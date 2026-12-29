@@ -359,7 +359,6 @@ body:has(.screen.battle .battle-top) > .banner { background: rgba(7, 11, 44, 0.5
 }
 /* The results' tip after a loss: where their Command Ship is; Guard, then Drift, when yours fell. */
 .debrief-back .dc-debrief .db-tip { flex-direction: column; align-items: stretch; gap: 4px; border-radius: 18px; padding: 6px 14px; }
-.debrief-back .dc-debrief .db-tip-row { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 800; color: #fff; text-align: left; }
 .debrief-back .dc-debrief .db-tip-ico { display: inline-flex; flex: none; }
 .debrief-back .dc-debrief .db-tip-ico.ambit-space { color: var(--ambit-space, #94a4e4); } .debrief-back .dc-debrief .db-tip-ico.ambit-air { color: var(--ambit-air, #80b2ff); }
 .debrief-back .dc-debrief .db-tip-ico.ambit-land { color: var(--ambit-land, #b3a38c); } .debrief-back .dc-debrief .db-tip-ico.ambit-water { color: var(--ambit-water, #408bff); }

@@ -39,7 +39,7 @@ let lagUntil = 0;
 const LAG_PAUSE_MS = 30_000;
 
 /** A pilot can leave while another still needs this probe or guard list. */
-function shared<T>(read: Promise<T>, signal?: AbortSignal) {
+export function shared<T>(read: Promise<T>, signal?: AbortSignal) {
   if (!signal) return read;
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(signal.reason);
@@ -149,12 +149,23 @@ async function ownersFrom(api: GuildApi, owners: string[], signal?: AbortSignal)
   return out;
 }
 
-async function lcdStructs(ids: string[], signal?: AbortSignal, into = new Map<string, StructFull>()): Promise<Map<string, StructFull>> {
-  for (let i = 0; i < ids.length; i += 8) {
-    const chunk = await Promise.all(ids.slice(i, i + 8).map((id) => lcd.struct(id, signal).catch(() => null)));
-    signal?.throwIfAborted();
-    for (const x of chunk) if (x) into.set(x.Struct.id, x);
-  }
+async function lcdStructs(ids: string[], signal?: AbortSignal, into = new Map<string, StructFull>(), concurrentRead?: Promise<unknown>) {
+  // One slow guard shouldn't hold up the next eight ships. Keep at most
+  // eight reads in flight, including the away planet if still pending.
+  // Publish in slot order regardless of the order in which reads finish.
+  const results: (StructFull|null)[]=[];
+  let next=0;
+  const lane=async (_:unknown,n:number)=>{
+    if (n===7 && concurrentRead) await concurrentRead;
+    while (next<ids.length) {
+      signal?.throwIfAborted();
+      const i=next++;
+      results[i]=await lcd.struct(ids[i],signal).catch(()=>null);
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(ids.length,8)},lane));
+  signal?.throwIfAborted();
+  for (const x of results) if (x) into.set(x.Struct.id,x);
   return into;
 }
 
@@ -162,7 +173,8 @@ async function lcdStructs(ids: string[], signal?: AbortSignal, into = new Map<st
  * it holds them all (src/chain/galaxy.ts; not with `fresh`, which your own empire asks for: its
  * proofs need exact clocks); else from the guild in one call per owner; anything the guild hasn't
  * got (or everything, without a session) from the LCD. */
-export async function structsByIds(ids: Iterable<string>, owners: Iterable<string>, minHeight = live.height, { fresh, signal }: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<Map<string, StructFull>> {
+export async function structsByIds(ids: Iterable<string>, owners: Iterable<string>, minHeight = live.height,
+    { fresh, signal, concurrentRead }: { fresh?: boolean; signal?: AbortSignal; concurrentRead?: Promise<unknown> } = {}): Promise<Map<string, StructFull>> {
   signal?.throwIfAborted();
   const want = [...new Set([...ids].filter(Boolean))];
   if (!want.length) return new Map();
@@ -182,7 +194,7 @@ export async function structsByIds(ids: Iterable<string>, owners: Iterable<strin
       const missing: string[] = [];
       for (const id of want) { const x = all.get(id); if (x) out.set(id, x); else missing.push(id); }
       reads.guild++;
-      if (missing.length) { reads.lcdStructs += missing.length; await lcdStructs(missing, signal, out); }
+      if (missing.length) { reads.lcdStructs += missing.length; await lcdStructs(missing, signal, out,concurrentRead); }
       return out;
     } catch (e) {
       signal?.throwIfAborted();
@@ -190,7 +202,7 @@ export async function structsByIds(ids: Iterable<string>, owners: Iterable<strin
     }
   }
   reads.lcdStructs += want.length;
-  return lcdStructs(want, signal);
+  return lcdStructs(want, signal, undefined, concurrentRead);
 }
 
 /* ── Grid attributes in bulk ────────────────────────────────────────────── */
@@ -200,11 +212,15 @@ type GridField = keyof Grid;
 /** Object type names → the id's leading digit. */
 const OBJECT_TYPES: Record<string, number> = { guild: 0, player: 1, planet: 2, reactor: 3, substation: 4, struct: 5, allocation: 6, infusion: 7, address: 8, fleet: 9, provider: 10, agreement: 11, fleetDepot: 12 };
 
+// A temporary Scout chart can borrow an existing snapshot without
+// starting a walk of every ship, guard, grid and planet on the network.
+const bulkSnapshot = (preview?: AbortSignal) => preview ? galaxy.ready && galaxy.snap : galaxy.want();
+
 /** Grid attributes for every object of a type, as LCD-shaped Grid records keyed by object id:
  * one paged Guild API read per attribute instead of one LCD read per object. Null without a
  * session (or on any error): the caller reads per entity from the LCD as before. */
-export async function gridsOfType(objectType: string, fields: GridField[], minHeight = live.height - 1): Promise<Map<string, Grid> | null> {
-  const snap = galaxy.want();
+export async function gridsOfType(objectType: string, fields: GridField[], minHeight = live.height - 1, preview?: AbortSignal): Promise<Map<string, Grid> | null> {
+  const snap = bulkSnapshot(preview);
   const digit = OBJECT_TYPES[objectType];
   if (snap && digit != null) {
     reads.snapshot++;
@@ -213,14 +229,14 @@ export async function gridsOfType(objectType: string, fields: GridField[], minHe
     for (const id of snap.grid.keys()) if (id.startsWith(prefix)) out.set(id, snap.gridOf(id));
     return out;
   }
-  const api = await guildAt(minHeight);
+  const api = await guildAt(minHeight, preview);
   if (!api) return null;
   try {
     const out = new Map<string, Grid>();
     await Promise.all(fields.map(async (f) => {
       // Ordered by id, which never moves (the default orders by last update, which shifts rows
       // between pages while values change); big pages, so it's usually one.
-      const rows = await api.all<{ object_id: string; val: unknown }>(`grid/attribute-type/${encodeURIComponent(f)}/object-type/${encodeURIComponent(objectType)}`, { limit: 10_000, order: 'id.asc' }, 100_000);
+      const rows = await api.all<{ object_id: string; val: unknown }>(`grid/attribute-type/${encodeURIComponent(f)}/object-type/${encodeURIComponent(objectType)}`, { limit: 10_000, order: 'id.asc' }, 100_000, preview);
       for (const r of rows) {
         const g = out.get(r.object_id) ?? {};
         (g as Record<string, string>)[f] = s(r.val).split('.')[0];
@@ -230,6 +246,7 @@ export async function gridsOfType(objectType: string, fields: GridField[], minHe
     reads.guild++;
     return out;
   } catch (e) {
+    preview?.throwIfAborted();
     console.warn('[reader] guild grid failed, using the LCD', e);
     return null;
   }
@@ -251,8 +268,8 @@ export async function gridsFor(objectType: string, ids: string[], fields: GridFi
 }
 
 /** Planet attributes of one type across every planet (shield, raid clock…), keyed by planet id. */
-export async function planetAttributeAll(attribute: string, minHeight = live.height - 1): Promise<Map<string, string> | null> {
-  const snap = galaxy.want();
+export async function planetAttributeAll(attribute: string, minHeight = live.height - 1, preview?: AbortSignal): Promise<Map<string, string> | null> {
+  const snap = bulkSnapshot(preview);
   const i = (PLANET_ATTRS as readonly string[]).indexOf(attribute);
   if (snap && i >= 0) {
     reads.snapshot++;
@@ -260,15 +277,16 @@ export async function planetAttributeAll(attribute: string, minHeight = live.hei
     for (const [id, a] of snap.pattrs) if (a[i]) out.set(id, String(a[i]));
     return out;
   }
-  const api = await guildAt(minHeight);
+  const api = await guildAt(minHeight, preview);
   if (!api) return null;
   try {
     // This route only orders by last update: one big page covers today's galaxy; past that, a value
     // that changes between pages can be missed (it reads as 0 until the next read).
-    const rows = await api.all<{ object_id: string; val: unknown }>(`planet-attribute/type/${encodeURIComponent(attribute)}`, { limit: 10_000 }, 200_000);
+    const rows = await api.all<{ object_id: string; val: unknown }>(`planet-attribute/type/${encodeURIComponent(attribute)}`, { limit: 10_000 }, 200_000, preview);
     reads.guild++;
     return new Map(rows.map((r) => [r.object_id, s(r.val).split('.')[0]]));
   } catch (e) {
+    preview?.throwIfAborted();
     console.warn('[reader] guild planet attributes failed, using the LCD', e);
     return null;
   }

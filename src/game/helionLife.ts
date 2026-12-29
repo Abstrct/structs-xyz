@@ -3,8 +3,10 @@
 import type { ProductionView } from '../chain/lcd';
 import type { OwnedStruct, PlayerState } from './empire';
 import { deadline, stepMatches } from './voyage';
-
-export type RigMode='off'|'idle'|'running'|'held'|'credited';
+import { shiftMode } from './landfall';
+export { shiftMode } from './landfall';
+// Only the pilot doing the work knows when the crew awaits a manual finish.
+export type RigMode=ReturnType<typeof shiftMode> | 'ready';
 
 /** Use the smoke threshold on the pier, at the berth and when choosing a guard. */
 export const critical=(s:OwnedStruct)=>s.built && !s.destroyed && s.health>0 && s.health*2<=(s.type?.maxHealth || 0);
@@ -19,7 +21,7 @@ export function rigReading(p:PlayerState,s:OwnedStruct,now:number) {
  * day with no streak is a closed shift, never a fresh zero waiting for a tap. */
 export function rigMarker(step:ProductionView) {
   if (step.solvedToday && !step.progress) return 'Done';
-  return step.progress+'/'+step.required+(step.solvedToday?' ✓':'');
+  return step.progress+'/'+step.required+(step.solvedToday?' ✓':' done');
 }
 
 /** Credit lasts until the next day. Zero progress after a credit can also
@@ -33,7 +35,11 @@ export function rigCaption(p:PlayerState,s:OwnedStruct,now:number,ready:boolean)
   if (v.solvedToday) return (v.progress?v.progress+count+' done · '+(visiting?'Next shift':'Resume'):'Done today · Next shift')+' in '+left;
   if (v.activationBlocker==='bound_elsewhere') return 'Another rig has this shift';
   if (v.activationBlocker==='no_ore' || v.submissionBlocker==='no_ore') return v.kind===1?'Vein empty':'Needs ore';
-  if (harborAlert(p,now)) return v.progress+count+' done · Orbit blocked';
+  if (harborAlert(p,now)) {
+    if (!p.gridPending && v.submissionBlocker==='under_raid' && rigMode(s,v,p.online,true)==='held')
+      return (v.kind===1?'Mining ':'Refining ')+v.nextStep+count+' · Clear orbit for credit · '+left+' left';
+    return v.progress+count+' done · Orbit blocked';
+  }
   if (s.online!==v.online) return 'Checking shift';
   if (p.gridPending) return 'Checking station power';
   const mode=rigMode(s,v,p.online,false);
@@ -59,17 +65,6 @@ export function crewStatus(step:ProductionView,powered?:boolean) {
   if (powered===false) return 'Power short · shift on hold';
   if (shiftMode(step,false)!=='running') return 'Switched on · checking shift';
   return powered?'Working · awaiting credit':'Shift started · power unverified';
-}
-
-export function shiftMode(step:ProductionView,blocked:boolean):RigMode {
-  if (!step.attempt) return 'off';
-  if (step.solvedToday) return !step.online && !step.job && (!step.activationBlocker ||
-    step.activationBlocker==='solved_today') ? 'credited' : 'off';
-  if (!step.hasOre || step.nextStep!==step.progress+1) return 'off';
-  if (!step.online) return step.activationBlocker || step.job || step.submissionBlocker!=='inactive' ? 'off' : 'idle';
-  if (!step.job || step.job.step!==step.nextStep || step.activationBlocker!=='active' || (step.submissionBlocker &&
-      !['activation_block','under_raid'].includes(step.submissionBlocker))) return 'off';
-  return blocked || step.underRaid || step.submissionBlocker==='under_raid' ? 'held' : 'running';
 }
 
 export function harborAlert(p:PlayerState,now:number) {

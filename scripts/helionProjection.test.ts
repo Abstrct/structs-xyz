@@ -71,6 +71,36 @@ for (const types of [[8,8,8,8,8],[4,4,4,4,4],[15,8,9,4,1]]) {
     }
   }
 }
+// Borrow Skylight, then bring a spare to the same Land rig. Test the
+// projected positions and actual ray picks, including unsorted mixed rows.
+for (const [w,h,top,bottom] of [[320,568,128,245],[390,844,150,182]]) {
+  scene.resize(w,h);
+  scene.frame(top,bottom);
+  for (const types of [[14,1,4],[14,1,4,3],[14,9,4,7,3],[1,9,13,7,4],[7,9,4],[7,9,4,13],[13,7,9,3,4],[7,4,4,13,7]]) {
+    const levels=types.map(t=>t<5?0:t<8?1:t===13?2:3);
+    const fleet=types.map((typeId,i):FieldPiece=>({
+      id:'5-'+(i+1),typeId,side:'own',label:'Guard',value:'3 HP',
+      ambit:['space','air','water','land'][levels[i]],state:i?'ready':'selected',
+    }));
+    scene.field({kind:'guard',planet:'',lead:fleet[0],pieces:fleet.slice(1)});
+    scene.update(0,true);
+    assert.deepEqual(scene.pins.map(p=>p.id),fleet.map(p=>p.id),'navigation order');
+    const centers=fleet.map(({id},i)=>{
+      const pin=scene.project(id);
+      assert.ok(pin.visible && pin.y>=top && pin.y+43<=h-bottom+1,'missing pin '+id+' in '+types);
+      const pad=scene['board']['slots'][i];
+      const p=pad.icon.position.clone().project(scene.camera);
+      const x=w*(1+p.x)/2,y=h*(1-p.y)/2;
+      assert.equal(scene.pick(x,y),id,'pick '+id+' in '+types+' at '+w);
+      assert.ok(Math.abs(pin.x-x)<4 && y<pin.y,'label follows hull '+id+' in '+types);
+      return y;
+    });
+    for (const [i,y] of centers.entries()) for (const [j,other] of centers.entries()) {
+      if (levels[i]<levels[j]) assert.ok(y<=other+6,'inverted formation '+types+' at '+w);
+    }
+    if (types[0]===14) assert.ok(centers[0]>centers[2]+40,'Lasersword rests below Skylight');
+  }
+}
 scene.release();
 console.log(checked+' guard layouts passed for land, wounded aircraft and mixed layers.');
 
@@ -89,8 +119,28 @@ assert.ok(eye.distanceTo(scene.camera.position)>1,'rotation should immediately r
 
 // Rehearse Engine.releaseContext. Every parked pad and targeting object
 // needs the same cleanup as an active one, without reattaching to the field.
-const pieces=[1,2,3].map(n=>({id:'5-'+n,typeId:n,label:'Ship',value:'Ready'}));
-scene.field({kind:'attack',planet:'',lead:pieces[0],pieces:pieces.slice(1)});
+const pieces=[1,2,3].map((n):FieldPiece=>({id:'5-'+n,typeId:n,label:'Ship',value:'Ready',
+  side:n===1?'own':'target',state:n===1?'selected':'ready'}));
+const locked:FieldPiece={...pieces[1],forecast:'In range',guards:['5-3'],counters:['5-2','5-3'],state:'locked'};
+const escort:FieldPiece={...pieces[2],forecast:'In range',counters:['5-3']};
+const aim=(targets:FieldPiece[])=>{
+  scene.field({kind:'attack',planet:'',lead:pieces[0],pieces:targets});
+  scene.update(0,true);
+  return scene['board']['shields']!;
+};
+const marks=aim([locked,escort]);
+const count=()=>marks.geometry.drawRange.count;
+const complete=count();
+assert.ok(complete>0 && complete<=marks.geometry.attributes.position.count);
+assert.ok(marks.geometry.attributes.position.array.slice(0,complete*3).every(Number.isFinite));
+assert.equal(aim([locked,{...escort,state:'locked'}]),marks,'do not rebuild the sights on a second lock');
+assert.equal(count(),complete,'one arrow per responder even if both targets draw fire');
+aim([{...locked,guards:[]},escort]);
+assert.ok(count()<complete && count()>0,'counterfire without an interceptor remains visible in reduced motion');
+aim([{...locked,counters:[]}]);
+assert.equal(count(),0,'never attach an off-page interceptor to a reused slot');
+aim([{...locked,counters:[],guards:[],powerCut:true},{...escort,powerCut:true,counters:[]}]);
+assert.equal(count(),0,'no lingering traces on a grid failure');
 await scene['effects']({kind:'battle',units:[]},[]);
 const overlay=scene['overlay']!.root;
 const [active,...parked]=scene['board']['slots'];
@@ -105,7 +155,7 @@ for (const pad of [active,...parked]) for (const node of [pad.icon,pad.lamp]) {
   assert.equal(visits.get(node),1,'mounted and parked pads release exactly once');
   assert.equal(!!node.parent,pad===active);
 }
-for (const root of [overlay,scene['radar'],scene['pulse']]) {
+for (const root of [overlay,scene['radar'],scene['pulse'],marks]) {
   assert.ok(!root.parent);
   root.traverse(node=>assert.equal(visits.get(node),1,'docked effects must also release'));
 }
@@ -118,10 +168,11 @@ const away={
   planet:{Planet:{id:'2-3',owner:'1-7'}},structs:new Map(),steps:new Map(),
   fleet:{id:'9-8',owner:'1-7',locationId:'2-9',locationType:'planet',status:'away'},
 } as unknown as PlayerState;
-let programs=0, faces=0;
+let programs=0, faces=0, uploads=0;
+scene['sky'].get('observatory')!.image={};
 const renderer={
   getContext:()=>({getExtension:()=>null,getParameter:()=>'Hardware'}),
-  compile:()=>{programs++;},initTexture:noop,
+  compile:()=>{programs++;},initTexture:()=>{uploads++;},
   coordinateSystem:WebGLCoordinateSystem,domElement:{addEventListener:noop},
   capabilities:{maxCubemapSize:256},xr:{enabled:false},
   getRenderTarget:()=>null,getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,
@@ -141,7 +192,13 @@ scene.observe(away,true);
 scene.release();
 prepare();
 assert.equal(programs,0,'exiting the scene cancels pending work');
+assert.equal(uploads,0);
 scene.observe(away,true);
+prepare();
+assert.equal(uploads,1,'upload the decoded sky by itself');
+assert.equal(programs,0,'defer geometry and shaders');
+prepare(scene.camera.clone());
+assert.equal(programs,0,'reflections do not prepare the globe');
 prepare();
 assert.equal(programs,3,'two terrain passes and the globe');
 prepare(scene.camera.clone());
@@ -152,6 +209,7 @@ assert.equal(faces,0,'a stale read cancels offstage work');
 scene.observe(away,true);
 prepare();
 assert.equal(faces,12,'both cube maps are ready on the next main view');
+assert.ok(scene.approachReady('2-9') && !scene.approachReady('2-10'));
 scene.observe(away,true);
 prepare();
 assert.equal(faces,12,'do not repaint a prepared world');
@@ -159,10 +217,41 @@ assert.equal(programs,3,'prepare the first orbital view only once');
 assert.equal(sizes(),baseline,'no placeholder ship or world enters the scene');
 assert.equal(scene.pins.length,0);
 scene.release();
+assert.ok(!scene.approachReady('2-9'),'changing pilots releases the old approach');
 scene.observe(away,true);
 prepare();
 assert.equal(faces,24,'restore the released maps before returning to the same orbit');
 scene.observe({...away,fleet:{...away.fleet!,locationId:'2-10'}},true);
 prepare();
 assert.equal(faces,36,'a new destination needs its own surface and cloud data');
+assert.ok(scene.approachReady('2-10') && !scene.approachReady('2-9'));
+scene.scene.userData.releaseContext(noop);
+assert.ok(!scene.approachReady('2-10'),'dropped context invalidates a prepared world');
+scene.observe(undefined,false,'2-10');
+prepare();
+assert.equal(uploads,2);
+assert.equal(faces,36);
+prepare();
+assert.equal(faces,48);
+assert.ok(scene.approachReady('2-10'));
 scene.release();
+
+// An unfinished ship can become ready between blocks. A stale report
+// or a change to automatic finishing must retire that prompt again.
+const {live}=await import('../src/chain/live');
+live.state='live';live.lastBlockAt=Date.now();
+const dock={...away,readAt:Date.now(),fleet:{...away.fleet!,status:'onStation',locationId:away.planetId},
+  structs:new Map([['5-1',{id:'5-1',typeId:1,locationId:away.fleetId,ambit:'space',built:false,health:6}]])} as unknown as PlayerState;
+let solved=false;
+const yard=new VoyageWorld(()=>solved);
+function role() {yard.show(dock,'fleet');return yard.pins[0].value;}
+assert.equal(role(),'Building');
+solved=true;
+assert.equal(role(),'Ready');
+live.lastBlockAt=0;
+assert.equal(role(),'Building');
+live.lastBlockAt=Date.now();
+assert.equal(role(),'Ready');
+solved=false;
+assert.equal(role(),'Building');
+yard.release();

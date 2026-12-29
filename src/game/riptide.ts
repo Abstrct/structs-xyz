@@ -72,9 +72,11 @@ export class Rehearsal {
         break;
       case 'preview': {
         const threat=result.locks.length===2?'Both weapons have a shot.':lock+' still has a shot.';
-        this.beat=scene((layer==='air'?'Hold in ':'Move to ')+where,
+        const move=action('move',layer==='air'?'Hold position':'Move · '+ship.moveCharge+' charge',
+          lock?'Take the hit':'Keep both lights');
+        this.beat=scene((layer==='air'?'Hold in ':'Move to ')+where+'?',
           lock?threat+' A hit costs both hull lights.':'No weapon can reach us there. We keep both hull lights.',
-          [action('move',layer==='air'?'Hold position':'Move ship · ⚡ '+ship.moveCharge,'Resolve this shot'),change],
+          lock?[change,move]:[move,change],
           [['Lock',lock||'Broken'],['Breakaway',result.cover?'Can guard':'Out of layer']]);
         break;
       }

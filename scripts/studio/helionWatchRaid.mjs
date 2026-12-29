@@ -116,6 +116,13 @@ async function play(site,w,h,mobile) {
     await inspect('pin-5-96');
     await until("field.inspected==='5-96'");
     await check('shield');
+    await read('trial.working=true');
+    await inspect('raid-surface');
+    await inspect('pin-5-94');
+    await until("field.inspected==='5-94' && hud.includes('Vela · Land · Mining · Orbit blocks credit')");
+    assert.doesNotMatch(await read('hud'),/step \d|\d+\/3 done|\d+%|proof/i);
+    await check('mine');
+    await inspect('raid-surface');
     await read("trial.fire('counter')");
     await until("!!field.stage.beat && /Resume watch/i.test(hud)");
     await check('exchange');

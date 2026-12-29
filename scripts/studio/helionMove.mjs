@@ -79,6 +79,33 @@ async function play(site,w,h,mobile) {
         neighbors.every(e=>{const r=e.getBoundingClientRect();return !r.width || r.right<=meter.left+1 || r.left>=meter.right-1;});
     })()`),'charge meter missing, clipped or overlapping controls');
   };
+  const balances=async tactical=>{
+    for (const [ore,alpha,charge,grams,short] of [
+      [100,1234567,12345,'1.234567 g',['100','1.23g','12.3k']],
+      [123456,999999999999,5000000,'999999.999999 g',['123k','999kg','5M']],
+      [3,1,99999999,'0.000001 g',['3','1μg','99.9M']],
+    ]) {
+      await read(`(()=>{Object.assign(f.p,{name:'Phoenix of the East',ore:${ore},alpha:${alpha}n,
+        readHeight:100000000,lastAction:100000001-${charge}});f.touch()})()`);
+      const full=[String(ore),grams,charge.toLocaleString('en-US')];
+      await wait(`$('.hl-charge').ariaLabel==='Charge ${full[2]}'`);
+      const result=await read(`(()=>{
+        const head=$('.hl-head');
+        const controls=[...head.querySelectorAll('button,.hl-meter')].filter(e=>e.offsetWidth).map(e=>e.getBoundingClientRect());
+        const visible=[...head.querySelectorAll('.hl-meter b')].filter(e=>e.offsetWidth);
+        return {
+          fits:controls.every((r,i)=>r.right<=innerWidth+1 && (!i || r.left>=controls[i-1].right-1)) &&
+            $('.vy-name').offsetWidth>=40 && visible.every(e=>e.scrollWidth<=e.clientWidth+1),
+          labels:[...head.querySelectorAll('.hl-meter')].map(e=>e.ariaLabel),
+          visible:visible.map(e=>e.textContent),
+        };
+      })()`);
+      assert.ok(result.fits,w+' px · balances crowded out a number or pilot control');
+      assert.deepEqual(result.labels,full.map((v,i)=>['Ore','Alpha','Charge'][i]+' '+v));
+      assert.deepEqual(result.visible,(w<=1180?short:full).filter((_,i)=>
+        i===1?!tactical || w>430:i!==2 || tactical || w>720));
+    }
+  };
   const pick=layer=>tap('pin-9-123:'+layer+':command');
   try {
     await b.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
@@ -124,6 +151,10 @@ async function play(site,w,h,mobile) {
     await wait("$('.hf-info').textContent.includes('No guns in range')");
     assert.ok(await read("v.field.reader.exchange.arena.structs.get('5-113').structAttributes.isOnline"));
     await shot('queue');
+    await balances(true);
+    await tap('tab-now');
+    await wait("!!$('.voyage:not([data-field]) .hl-head')");
+    await balances(false);
     assert.deepEqual(b.problems,[]);
     console.log(w+' × '+h+' · charge meter, Longshot, Leviathan, cover, stale scan, dive and visitor order');
   } finally {await b.close();}
@@ -131,5 +162,5 @@ async function play(site,w,h,mobile) {
 const site=await serveSite();
 try {
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(new URL(site.base).hostname));
-  for (const view of [[1360,820,false],[390,844,true],[320,568,true],[844,390,true]]) await play(site,...view);
+  for (const view of [[1360,820,false],[390,844,true],[320,568,true],[431,840,true],[568,320,true],[844,390,true]]) await play(site,...view);
 } finally {await site.close();}

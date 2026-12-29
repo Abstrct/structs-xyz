@@ -17,6 +17,8 @@ import type { Signal } from '../ui/war/signals';
 export interface VoyageSignal {
   id: string;
   playerId?: string;
+  /** A visitor can move independently of the guildmate hosting it. */
+  fleetId?: string;
   name: string;
   pfp?: string;
   title: string;
@@ -31,7 +33,6 @@ export interface VoyageSignal {
   urgent: boolean;
   settled?: boolean;
   marker?: string;
-  shift?: {rig:string; day:string; until:number};
   /** Receipt relative to this pilot. The permanent account names both
    * pilots, even when the live bridge can address the commander as you. */
   cargo?:{amount:string;loss:boolean};
@@ -46,6 +47,7 @@ export interface VoyageNetwork {
   guild: string;
   memberCount: number;
   crew: VoyageSignal[];
+  rigCalls?: {id:string; world:string; rig:string; day:string; until:number; status:string}[];
   nearby: VoyageSignal[];
 }
 
@@ -208,7 +210,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
       const spot = first ? 'first in orbit over ' : 'waiting in orbit over ';
       const line = local ? 'Check their formation before leaving home.' :
         'Check the queue before deciding whether to stay.';
-      nearby.push({...who, id:'orbit:'+w.id+':'+fleet.id, planetId:w.id, title:local?'Visitor at home':'Sharing orbit',
+      nearby.push({...who, id:'orbit:'+w.id+':'+fleet.id, fleetId:fleet.id, planetId:w.id, title:local?'Visitor at home':'Sharing orbit',
         source:mate(fleet.owner)?'Guild fleet':'Visiting fleet',
         line:who.name+'’s fleet is '+spot+worldName(w.id,p)+'. '+line, urgent:local && first && own && fresh,
         at:p.readAt, path:route(w.id), label:'Inspect orbit'});
@@ -265,7 +267,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
       const id = visiting ? f.owner : host && mate(host) ? actor(host) : undefined;
       if (!id || id === p.playerId || covered.has(id)) continue;
       covered.add(id);
-      crew.push({...person(id), id:'fleet:'+f.id+':'+f.locationId, planetId:f.locationId,
+      crew.push({...person(id), id:'fleet:'+f.id+':'+f.locationId, fleetId:f.id, planetId:f.locationId,
         title:visiting?'Fleet away':'Visitor at a guild home', source:'Fleet roster',at:0,urgent:false,
         line:person(f.owner).name+'’s fleet is in orbit over '+worldName(f.locationId,p)+'. Check the other ships there.',
         path:route(f.locationId), label:'Inspect orbit'});
@@ -277,7 +279,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
         const f = store.fleets.get(pilot.fleetId);
         if (!f || f.owner !== pilot.id || !ownerMatches(f) || f.status !== 'onStation' ||
             f.locationType !== 'planet' || f.locationId !== pilot.planetId) continue;
-        crew.push({...person(pilot.id), id:'station:'+f.id+':'+f.locationId, planetId:f.locationId,
+        crew.push({...person(pilot.id), id:'station:'+f.id+':'+f.locationId, fleetId:f.id, planetId:f.locationId,
           title:'On station', source:'Fleet roster',at:0,urgent:false,
           line:person(pilot.id).name+'’s fleet is at home. Compare its formation with yours.',
           path:route(f.locationId), label:'View formation'});
@@ -295,15 +297,22 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
   let p = initial, closed = false, scope = '', previous = '', generation = 0;
   let pulse: PulseEvent[] = [], calls: Signal[] = [];
   let receipts: VoyageSignal[] = [];
-  let requests:(now:number)=>VoyageSignal[]=()=>[];
+  let requests:((now:number)=>ReturnType<typeof import('./helionDispatch').dispatches>)|undefined;
   let stopPulse: (()=>void) | undefined, stopCalls: (()=>void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const shown = new Set<string>();
+  let pending = false;
   const publish = () => {
     if (closed) return;
+    pending = false;
     clearTimeout(timer); timer=undefined;
     const now = Date.now();
     const next = voyageNetwork(p,pulse,calls,now);
-    if (myWatch(p)) next.crew=[...requests(now),...next.crew];
+    if (myWatch(p) && requests) {
+      const {chart,rigCalls}=requests(now);
+      next.crew=[...chart,...next.crew];
+      if (rigCalls.length) next.rigCalls=rigCalls;
+    }
     if (receipts.length) {
       receipts = receipts.filter(r=>sourceWindow(r.at,now) === 'chart');
       const timely = myWatch(p) && live.state === 'live' && now >= live.lastBlockAt && now-live.lastBlockAt < 30_000;
@@ -326,10 +335,24 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
     const key = JSON.stringify(next);
     if (previous === key) return;
     previous = key;
+    shown.clear();
+    for (const s of [...next.crew, ...next.nearby]) {
+      if (s.playerId) shown.add(s.playerId);
+      if (s.fleetId) shown.add(s.fleetId);
+      if (s.planetId) shown.add(s.planetId);
+    }
     onChange(next);
   };
   const schedule = () => {
-    if (!timer && !closed) timer = setTimeout(() => { timer = undefined; publish(); },180);
+    if (!timer && !closed) timer = setTimeout(publish,180);
+  };
+  // The roster and the positions already on screen should be ready for
+  // the next draw. Let the whole transaction finish first so a pilot
+  // changing guild and orbit appears just once, on the right side.
+  const refresh = () => {
+    if (closed || pending) return;
+    pending = true;
+    queueMicrotask(() => { if (pending) publish(); });
   };
   const bind = () => {
     if (closed) return;
@@ -340,7 +363,7 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
       const current = ++generation;
       stopPulse?.(); stopCalls?.();
       stopPulse = stopCalls = undefined;
-      pulse = []; calls = []; receipts = []; requests=()=>[];
+      pulse = []; calls = []; receipts = []; requests=undefined;
       // The public orbit records render even if either optional source
       // is unavailable. A late chunk cannot attach to the next commander.
       if (gid) void import('./watch/pulse').then(({listenPulse}) => {
@@ -365,7 +388,16 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
     publish();
   };
   const off = [
-    store.onCore(schedule), store.onFeed(schedule), store.onChange(schedule),
+    store.onCore(refresh), store.onFeed(schedule), store.onChange(({kind,id}) => {
+      if (shown.has(id)) return refresh();
+      if (kind === 'fleet') {
+        const f = store.fleets.get(id), gid = guild(p);
+        if (f && atPlanet(f) && (f.locationId === p.planetId || f.locationId === p.target?.Planet?.id ||
+          gid && (store.players.get(f.owner)?.guildId === gid ||
+            store.players.get(store.homeOf.get(f.locationId) || '')?.guildId === gid))) return refresh();
+      }
+      schedule();
+    }),
     live.onTx(tx=>{
       const fresh = encounters(p,tx);
       if (!fresh.length || receipts.some(r=>r.id===fresh[0].id)) return;

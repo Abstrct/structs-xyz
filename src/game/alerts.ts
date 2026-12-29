@@ -138,7 +138,9 @@ export function startAlerts() {
   empire.onChange(() => {
     for (const id of wasOnline.keys()) if (!commanded(id)) wasOnline.delete(id);
     for (const p of empire.players.values()) {
-      if (!empire.commands(p.playerId)) continue;
+      // A station refresh temporarily holds orders by clearing online.
+      // Compare only confirmed balances, including after a reconnect.
+      if (!empire.commands(p.playerId) || p.gridPending) continue;
       const before = wasOnline.get(p.playerId);
       wasOnline.set(p.playerId, p.online);
       if (before != null && before !== p.online && !mutedKinds().has('power')) {

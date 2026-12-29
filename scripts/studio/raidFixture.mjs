@@ -40,6 +40,20 @@ export function installRaid(catalogue) {
     if (pathname==='/structs/planet_attribute')
       return Response.json({planetAttributeRecords:[{attributeId:'0-'+rill.id,value:attrs.planetaryShield}]});
     if (pathname==='/structs/work/raid/'+p.fleetId && p.raid) return Response.json(p.raid);
+    if (pathname==='/structs/work/raid/9-506' && p.planet.Planet.locationListStart==='9-506' && p.planet.planetAttributes.blockStartRaid) {
+      const home=p.planet.planetAttributes;
+      return Response.json({category:'raid',objectId:'9-506',planetId:p.planetId,height:String(p.readHeight),
+        startHeight:home.blockStartRaid,status:'waiting',firstLegalHeight:String(p.readHeight+22),displayedShield:home.planetaryShield});
+    }
+    if (pathname==='/structs/production/struct/'+rig.id) {
+      const trial=window.raidTrial;
+      trial.inspections++;
+      const active=trial.working;
+      if (trial.delayRig) await new Promise(resolve=>{trial.finishRig=resolve;});
+      return Response.json({window:{day:'1',deadline:String(Math.floor(live.now()/1000)+60)},production:{
+        playerId:rill.owner,planetId:rill.id,structId:rig.id,kind:1,job:{day:'1',step:1,startHeight:'986',work:'1',challenge:'practice'},attempt:'1',hasOre:active,
+        underRaid:true,online:true,progress:0,nextStep:1,activationBlocker:'active',submissionBlocker:'under_raid'}});
+    }
     const result=await read(request,init);
     if (seized && pathname==='/structs/player/'+rill.owner) {
       const owner=await result.json();
@@ -254,7 +268,7 @@ export function installRaid(catalogue) {
     p.raid.height=String(p.readHeight+1);
     touch();
   }
-  window.raidTrial={sail:()=>move(true),arrive:()=>dock(true),fire,settle:()=>settle(),win,recall:()=>move(false),home:()=>dock(false)};
+  window.raidTrial={inspections:0,sail:()=>move(true),arrive:()=>dock(true),fire,settle:()=>settle(),win,recall:()=>move(false),home:()=>dock(false)};
   if (catalogue) Object.assign(window.raidTrial,{defend,settleDefense:()=>settle(true)});
   touch();
 }

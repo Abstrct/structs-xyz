@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { HarborBeat } from '../game/harborBattle';
 import { WORLD_PALETTES } from './planet';
 import { HarborFire } from './harborFire';
-import { uploadRange } from './stream';
+import { AimLines } from './aimLines';
 import { worldLook } from './helionShore';
 import type { Craft } from './voyage';
 import type { Pad } from './voyageField';
@@ -13,7 +13,6 @@ import type { Pad } from './voyageField';
 const {min,max,sin,cos,PI}=Math;
 const {smoothstep:ease,lerp}=THREE.MathUtils;
 const V=THREE.Vector3;
-const amber=new THREE.Color(1.7,.87,.2), guard=new THREE.Color(.1,1.45,1.6), reply=new THREE.Color(2,.052,.01);
 export const approach=3.9;
 type Berth={pad:Pad;size:number;heading:number;side:number;wing:number;drop:number};
 
@@ -97,10 +96,9 @@ export class RaidStage {
   private fire=new HarborFire(this.root);
   private surface=new THREE.Sphere();
   private stars=traces(185,0x90eaff);
-  private shields=traces(224,0xffffff);
+  private shields=new AimLines();
+  private pads:Pad[]=[];
   private hover='';
-  private across=new V();
-  private forward=new V();
   private coast?:ReturnType<typeof terrain>;
   private berths:Berth[]=[];
   private w=0;
@@ -123,11 +121,6 @@ export class RaidStage {
   get travelling() {return this.travel<approach;}
   constructor(readonly origin:string,private planet:string) {
     this.travel=origin?0:approach;
-    this.shields.material.vertexColors=true;
-    this.shields.material.blending=THREE.NormalBlending;
-    this.shields.geometry.setAttribute('color',new THREE.BufferAttribute(
-      new Float32Array(this.shields.geometry.attributes.position.array.length),3));
-    this.shields.renderOrder=4;
     this.root.add(this.stars,this.shields);
   }
   dispose() {
@@ -153,6 +146,7 @@ export class RaidStage {
   private clearBerths() {
     // Landing lights return to the shared pool when the formation changes.
     for (const {pad} of this.berths) pad.lamp.renderOrder=0;
+    this.pads=[];
     this.berths=[];
   }
   private at(point:THREE.Vector3,x:number,y:number,z:number) {
@@ -163,9 +157,11 @@ export class RaidStage {
     const area=h*open, ratio=w/area;
     const v=this.vertical=ratio<1.32;
     const width=this.w=v?10.8:16.4, height=this.h=width/ratio;
+    this.shields.halfWidth=width/w*.88;
     this.distance=width*h/w/.728;this.pitch=pitch;
     const tag=min(42,area*.16)*width/w;
     this.clearBerths();
+    this.pads=pads;
     let sites=0;
     for (const side of [-1,1]) {
       const line=pads.filter(s=>(s.piece.side==='own'?-1:1)===side);
@@ -255,61 +251,6 @@ export class RaidStage {
     // the extractor under the sights doesn't appear to fire.
     this.at(this.start,this.w*(this.vertical?.21:.12),this.h*(this.vertical?.04:-.29),-1.4);
   }
-  private cover(camera:THREE.Camera) {
-    const {shields,berths,start,end,delta,across,forward}=this;
-    const {position:points,color}=shields.geometry.attributes;
-    const shooter=berths.find(x=>x.pad.piece.side==='own' && x.pad.piece.state==='selected');
-    const locked=berths.some(x=>x.pad.piece.state==='locked');
-    const hover=!locked && berths.find(x=>x.pad.piece.state==='ready' && x.pad.piece.id===this.hover);
-    let n=0;
-    const point=(c:THREE.Color)=>{
-      if (n>=points.count) return;
-      points.setXYZ(n,delta.x,delta.y,delta.z);
-      color.setXYZ(n++,c.r,c.g,c.b);
-    };
-    // A possible reply bends away from the outgoing sightline, even on a
-    // portrait display. Direction stays legible without animation.
-    const arc=(id:string,other:string,c:THREE.Color)=>{
-      if (!id) this.cannon();
-      else if (!this.center(id,start)) return;
-      if (!this.center(other,end)) return;
-      const dashed=c===reply,steps=dashed?19:12;
-      forward.subVectors(end,start).normalize();
-      across.crossVectors(forward,camera.position).normalize();
-      // The low cannon arc clears the middle of the formation. Keep the
-      // dashes still so this can't be confused with a shot in flight.
-      const bow=!id?-.066*(this.vertical?this.w:this.h):dashed?this.w*.076:c===guard?.59:0;
-      for (let i=0;i<steps;i++) for (let j=0;j<2;j++) {
-        const u=(i+(dashed?j*.56:j))/steps;
-        delta.lerpVectors(start,end,u).addScaledVector(across,sin(PI*u)*bow);
-        point(c);
-      }
-      if (dashed) {
-        const r=this.w*(this.vertical?.025:.014);
-        for (const side of [-1,1]) {
-          delta.lerpVectors(start,end,.5).addScaledVector(across,bow);
-          point(c);
-          delta.addScaledVector(forward,-r).addScaledVector(across,r*.65*side);
-          point(c);
-        }
-      }
-    };
-    if (shooter && hover) arc(shooter.pad.piece.id,hover.pad.piece.id,amber);
-    const compare=(x:Berth)=>hover?x===hover:!locked || x.pad.piece.state==='locked';
-    if (shooter && berths.some(x=>compare(x) && x.pad.piece.cannon)) arc('',shooter.pad.piece.id,reply);
-    for (const {pad:{piece}} of berths) {
-      if (piece.guards) for (const id of piece.guards) arc(piece.id,id,guard);
-      // One trace per possible responder, including a counter from a
-      // different layer or a guard also selectable as a target.
-      if (shooter && berths.some(x=>compare(x) && x.pad.piece.counters?.includes(piece.id)))
-        arc(piece.id,shooter.pad.piece.id,reply);
-    }
-    shields.geometry.setDrawRange(0,n);
-    if (n) {
-      uploadRange(points as THREE.BufferAttribute,0,n);
-      uploadRange(color as THREE.BufferAttribute,0,n);
-    }
-  }
   draw(t:number,still:boolean,camera:THREE.Camera) {
     this.course(camera);
     const {travelling,travel,beat:b,vertical:v}=this;
@@ -347,7 +288,10 @@ export class RaidStage {
       pad.label.position.copy(pad.lamp.position).y-=size*.066;
     }
     this.shields.visible=!b && !travelling;
-    if (this.shields.visible) this.cover(camera);
+    if (this.shields.visible) {
+      this.cannon();
+      this.shields.draw(camera,this.pads,this.hover,this.w,v,this.start,this.h);
+    }
     this.fire.clear();
     if (!b) return;
     const {start,end,aim,delta,time,impact}=this, hit=b.guard || b.to;

@@ -1,12 +1,4 @@
-/* Structs XYZ — SUI tokens and the client's chrome.
- * Rules carried over from SUI: nothing is rounded, emphasis is colour and
- * case (never weight), chrome is small uppercase ExtremeHazard, content is
- * DirectiveZero, colour is semantic (teal = us, red = them, gold = neutral).
- * The chrome is glass over the 3D: thin, blurred, lit at the edges and the
- * corners. It frames the scene; it never smothers it. */
-
-@font-face { font-family: 'ExtremeHazard'; src: url('/fonts/ExtremeHazard.woff2') format('woff2'), url('/fonts/ExtremeHazard.ttf') format('truetype'); font-display: swap; }
-@font-face { font-family: 'DirectiveZero'; src: url('/fonts/DirectiveZeroWid.woff2') format('woff2'), url('/fonts/DirectiveZeroWid.ttf') format('truetype'); font-display: swap; }
+/* Structs XYZ — base chrome. Shared colours, type and surfaces live in dc.css. */
 
 :root {
   --text-enemy-inverted: #2E1F3E;
@@ -18,15 +10,7 @@
   --ambit-land: #B3A38C;
   --ambit-water: #408BFF;
 
-  --spacing-xs: 2px; --spacing-sm: 4px; --spacing-md: 8px; --spacing-lg: 12px;
-  --spacing-xl: 16px; --spacing-xxl: 24px; --spacing-xxxl: 32px;
   --hud-z: 50; --popup-z: 2000; --banner-z: 1250; --menu-z: 1000;
-
-  --font-chrome: 'ExtremeHazard', ui-monospace, monospace;
-  --font-content: 'DirectiveZero', ui-monospace, monospace;
-  --font-ticker: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-
-  /* Shared colours, surfaces and shadows come from dc.css. */
 }
 
 * { box-sizing: border-box; scrollbar-width: thin; }

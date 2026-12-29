@@ -1,5 +1,6 @@
 /** A decision on the current bridge. Visiting another player never selects
  * their wallet. The foundry and Operations share every authorization check. */
+import { buttons as tools, row as buttons, tag } from './helionTools';
 import '../styles/helionCrew.css';
 import '../styles/helionHelpers.css';
 import { h, portrait, toast } from '../core/dom';
@@ -8,10 +9,10 @@ import { AMBIT_NAME, type Ambit } from '../data/catalogue';
 import { controls, currentReading, orderLabel, orderStatus } from '../game/bridge';
 import { formatDecimal, gridHealth, powerReserve } from '../game/economy';
 import { blocksToDuration } from '../core/util';
-import { empire, type PlayerState } from '../game/empire';
+import { empire, touchedIds, type PlayerState } from '../game/empire';
 import { displayName, machineName, orderProblem } from '../game/helionNames';
 import { replicants, sameAccount, type Role } from '../game/replicants';
-import { triage } from '../game/replicantPlan';
+import { roleOf, triage } from '../game/replicantPlan';
 import { helperReport, readStation, sharedShift } from '../game/replicantWait';
 import { keepFocus } from '../ui/keepFocus';
 import { helperName, helperText, job, loadout, reviewBirth, reviewPause, reviewRole, reviewRules, roleNames as roles } from '../ui/replicantReview';
@@ -23,14 +24,15 @@ type Host={advanced:()=>void; vault:()=>void; go:(path:string)=>void; rules?:boo
   visit?:(pilot:string,token:string)=>void; returnToken?:string};
 type Report=ReturnType<typeof helperReport>;
 type StationCheck={id:string;loading:boolean;station?:Awaited<ReturnType<typeof readStation>>};
+type Funding={source:VaultAccount;valid:()=>boolean;panel?:ReturnType<typeof import('./helionCrewPower').crewPower>};
 const tabs={crew:'Crew',foundry:'Foundry',orders:'Orders'};
-const filters={all:'All',exceptions:'Attention',paused:'Paused',busy:'Open orders',waiting:'Waiting'};
+const filters={all:'All',exceptions:'Attention',paused:'Paused',work:'Work',busy:'Open orders',waiting:'Waiting'};
 const roleFilters={all:'All jobs',...roles};
 type Filter=keyof typeof filters;
 type JobFilter=keyof typeof roleFilters;
 const matches=(r:Report,key:Filter)=>key==='all' || (key==='exceptions'?r.exception:key==='paused'?r.paused:
-  key==='busy'?!!r.jobs.length:r.state==='report');
-const actorOf=({p,a}:Report)=>p && p.playerId===a.playerId && p.address===a.address && p.account===a.index?p:undefined;
+  key==='work'?!!r.work.length:key==='busy'?!!r.jobs.length:r.state==='report');
+const work=(r:Report)=>r.work.map(line=>h('small',{class:'hrp-work'},line));
 const keyOf=(a:VaultAccount)=>a.address+':';
 const time=(at:number)=>{
   const date=new Date(at);
@@ -44,13 +46,10 @@ let visit=0;
 let bookmark:{token:string;owner:VaultAccount;actor:VaultAccount;scope:string;planet:string;
   filter:Filter;job:JobFilter;scroll:number}|undefined;
 const keys=<T extends object>(dict:T)=>Object.keys(dict) as Array<keyof T>;
-const button=(key:string,text:string,onclick:()=>void,selected?:boolean)=>
-  h('button',{class:'hl-tool','data-k':'rep:'+key,onclick,'aria-pressed':selected?.toString()},text);
-const buttons=(...tools:HTMLElement[])=>h('div',{class:'hc-actions'},tools);
+const button=tools('rep:');
 const card=(...items:HTMLElement[])=>h('section',{class:'hc-card'},items);
 const note=(text:string)=>h('p',null,text.replace(/(\d) g\b/g,'$1\u00a0g'));
 const title=(text:string)=>h('strong',null,text);
-const tag=(text:string)=>h('span',{class:'hl-tag'},text);
 const jobMenu=(role:Role,change:(r:Role)=>void)=>
   buttons(...keys(roles).map(r=>button('role:'+r,roles[r],()=>change(r),r===role)));
 const gateLabel=(gate:string)=>gate==='Queue paused'?'All orders paused':gate==='Vault locked'?'Commander locked':
@@ -58,7 +57,9 @@ const gateLabel=(gate:string)=>gate==='Queue paused'?'All orders paused':gate===
 
 function intent(r:Report,commander:string) {
   const move=r.decision;
-  if (r.wait && move.kind==='blocked') return move.buildShortfall ? move.text+' · '+r.wait : r.wait;
+  if (r.underway && r.paused && move.kind==='blocked' && move.reason==='power')
+    return 'Restore power. Current work can finish while paused.';
+  if (r.wait && !r.rig?.running && move.kind==='blocked') return move.buildShortfall ? move.text+' · '+r.wait : r.wait;
   if (move.kind==='sweep') return 'Send '+formatDecimal(move.amount,6)+' g to '+displayName(commander,'your commander');
   if (move.kind==='build') return 'Build '+(move.type.defaultCosmeticName || move.type.type)+' · '+AMBIT_NAME[move.layer as Ambit];
   if (move.kind==='power') return 'Start '+(move.unit.type?.defaultCosmeticName || 'the machine');
@@ -82,6 +83,7 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
   const picked=new Map<string,VaultAccount>();
   let change:VaultAccount|undefined, detail:VaultAccount|undefined;
   let check:StationCheck|undefined;
+  let funding:Funding|undefined,choosing:VaultAccount|undefined;
   let results:{a:VaultAccount;ok:boolean;text:string}[]=[];
   let scroll=0,focus='',reveal=false;
   let closed=false,busy=false,message='',timer=0;
@@ -144,6 +146,38 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
     if (!results || !active()) return;
     showResults(list,results,stop);
   });
+  // Selecting a source only checks idle feeds. The active wallet stays
+  // on the primary. A later confirmation can use exactly one pilot's key.
+  const fund=async({a,p:target,rig}:Report,source:VaultAccount)=>{
+    choosing=undefined;
+    focus='source';
+    const from=source.playerId && empire.players.get(source.playerId);
+    if (!from || !rig || !target?.day || !active()) {paint();return;}
+    const shift={world:target.planetId,day:target.day.day,until:Number(target.day.deadline)*1000,
+      rig:rig.id,attempt:rig.attempt,station:target.substationId};
+    const pilot=from.name,home=from.substationId,enabled=replicants.doctrine.enabled;
+    const supplier={...source},hold=replicants.paused(a),paused=replicants.paused(supplier);
+    const valid=()=>{
+      const sender=empire.players.get(from.playerId),client=empire.players.get(target.playerId);
+      return current() && detail===a && !change && wallet.unlocked && sameAccount(wallet.account(a.index),a) &&
+        sameAccount(wallet.account(supplier.index),supplier) && replicants.paused(a)===hold && replicants.paused(supplier)===paused &&
+        replicants.doctrine.enabled===enabled && !!sender && sender.address===supplier.address && sender.account===supplier.index &&
+        sender.substationId===home && sender.name===pilot && sender.guildId===guildId && currentReading(sender) &&
+        !!client && client.address===a.address && client.account===a.index && client.planetId===shift.world &&
+        client.day?.day===shift.day && client.substationId===shift.station && client.guildId===guildId && currentReading(client);
+    };
+    const request:Funding=funding={source:supplier,valid};
+    const here=()=>funding===request && valid() && !document.hidden || undefined;
+    paint();
+    try {
+      const {crewPower}=await import('./helionCrewPower');
+      if (!here()) return;
+      request.panel=crewPower({shift,operator:address,pilot,auto:enabled && !hold,owner:target.playerId,guild:guildId,
+        playerId:from.playerId,address:supplier.address,account:supplier.index,home:home || ''},here,paint);
+      await request.panel.refresh();
+      if (here()) root.querySelector('.hc-power')?.scrollIntoView({block:'nearest'});
+    } catch {if (funding===request) {funding=undefined;message='Check the station again.';paint();}}
+  };
   function showResults(list:VaultAccount[],report:{ok:boolean;text:string}[],stop:boolean) {
     results=report.map((r,i)=>({a:list[i],ok:r.ok,text:r.ok?helperText(r.text):
       r.text==='Helper changed'?'Helper changed':r.text==='Vault locked'?'Unlock to resume':'Preference not saved'}));
@@ -173,18 +207,19 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
   };
   const compact=(r:Report)=>{
     const {a}=r;
-    const actor=actorOf(r),world=displayName(actor?.planet?.Planet.name,'');
+    const actor=r.p,world=displayName(actor?.planet?.Planet.name,'');
     return h('div',{class:'hrp-row','data-alert':String(r.exception)},
       h('button',{class:'hrp-open','data-k':'rep:'+keyOf(a)+'report',onclick:()=>openReport(a)},
         portrait(actor?.pfp,'sm player',a.address),
         h('span',null,title(helperName(a)),world && h('span',{class:'hrp-world'},' · '+world),
-          h('small',null,roles[r.role]+(r.paused?' · Paused':'')+' · '+summary(r)))),
+          h('small',null,roles[r.role]+(r.paused?' · Paused':'')+' · '+summary(r)),
+          ...work(r))),
       pickButton(a));
   };
   const helper=(r:Report,reports?:Report[])=>{
     const full=!!reports;
     const {a,paused,gate,jobs,last}=r;
-    const actor=actorOf(r),key=keyOf(a);
+    const actor=r.p,key=keyOf(a);
     const balance=actor && currentReading(actor)?actor.ore+'\u00a0ore · '+formatDecimal(actor.alpha,6)+'\u00a0g':'';
     const label=(j:Report['jobs'][number])=>{
       if (!actor) return 'Helper order';
@@ -197,6 +232,7 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
     const messageTitle=last?.unknown?'Outcome unknown':jobs.length?'Open orders':r.decision.kind==='blocked'?'Waiting':'Next order';
     const box=card(h('div',{class:'hrp-id'},portrait(actor?.pfp,'sm player',a.address),
       h('div',null,title(helperName(a)),h('small',null,[roles[r.role],displayName(actor?.planet?.Planet.name,''),balance].filter(Boolean).join(' · ')))),
+      ...work(r),
       h('div',{class:'hrp-intent','data-held':String(!!gate || r.exception)},
         h('small',null,gate?gateLabel(gate)+' · '+(checking?messageTitle:'Preview'):messageTitle),
         title(last?.unknown?label(last):jobs.length?summary(r):intent(r,p.name || playerId))));
@@ -227,7 +263,7 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
       if (!sameAccount(wallet.account(a.index),a)) return;
       const start=Date.now();
       await empire.refresh(a.playerId);
-      const updated=actorOf(helperReport(replicants,a));
+      const updated=helperReport(replicants,a).p;
       message=updated && currentReading(updated) && updated.readAt>=start?'Colony report updated.':'Waiting for a fresh report.';
       focus=key+'refresh';
     },'Checking the colony…')));
@@ -250,7 +286,8 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
                 watts(station.share)+' to '+watts(flow.share)+'. One more pilot would leave '+watts(flow.next)+' each.'));
             for (const x of rows) box.append(h('div',{class:'hrp-proof'},
               title(helperName(x.a)+' · '+x.rig+(x.gate?' · '+gateLabel(x.gate):'')),
-              h('small',null,gap(x.short)+' · With one more pilot · '+gap(x.after))));
+              h('small',null,gap(x.short)+' · With one more pilot · '+gap(x.after)),
+              ...(!sameAccount(x.a,a)?[button(keyOf(x.a)+'shared','Check '+helperName(x.a),()=>openReport(x.a))]:[])));
           } else if (current) box.append(note(current.loading?'Checking the shared station…':
             shared.capped?'The station limit keeps this rig short.':'Check the station and helper readings again.'));
           if (!current || !current.loading) box.append(buttons(button(key+'station',current?'Check station again':'Compare helpers',async()=>{
@@ -263,6 +300,24 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
           })));
         }
       }
+      if (funding && !funding.valid()) funding=undefined;
+      if (actor?.guildId===guildId && wallet.unlocked && (r.rig && actor.substationId || funding)) {
+        const selecting=choosing===a;
+        const label=(x:VaultAccount)=>helperName(x)+' · '+(x.index?roles[roleOf(x)]:'Commander');
+        box.append(tag('Power for '+helperName(a)),buttons(button('source',selecting?'Cancel':funding?
+          (r.rig?'Change pilot · '+label(funding.source):'Close supply'):'Choose a supply pilot',()=>{
+          funding=undefined;choosing=!selecting && r.rig?a:undefined;focus='source';paint();
+        },selecting)));
+        if (selecting) {
+          const sources=[owner,...replicants.roster].filter(x=>{
+            const p=x.playerId && empire.players.get(x.playerId);
+            return p && p.playerId!==a.playerId && p.address===x.address && p.guildId===guildId && currentReading(p);
+          });
+          box.append(sources.length?buttons(...sources.map(x=>button(keyOf(x)+'supply',label(x),()=>void fund(r,x)))):
+            note('No other pilot has a fresh report.'));
+        }
+        if (funding) box.append(funding.panel?.render() || note('Checking feeds…'));
+      }
       if (a.playerId) {
         const disclosure=h('details',{class:'hc-identity',open:reveal || undefined},
           h('summary',{'data-k':'rep:'+key+'identity'},'Check identity'),note('Pilot '+a.playerId));
@@ -274,7 +329,7 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
       if (r.until>live.height && !last?.unknown) box.append(note('New decisions on hold for about '+blocksToDuration(r.until-live.height)+'.'));
       if (last?.unknown) box.append(note('This order will not be sent again. Inspect the colony before taking action.'));
       const history=[...new Set([...jobs,...(priority?[priority]:[]),...r.history.slice(0,5)])];
-      if (!history.length) box.append(note('No recorded orders for this helper.'));
+      if (!history.length) box.append(note('No orders recorded here for this helper.'));
       for (const j of history) box.append(h('div',{class:'hrp-proof'},title(label(j)),
         h('small',null,time(j.updatedAt)+' · '+(j.unknown?'Outcome unknown':orderStatus(j)))));
       box.append(note(paused?'Future decisions are paused. Existing orders, ongoing work and permissions remain.':
@@ -431,7 +486,15 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
     }
   };
   const refresh=()=>{if (!closed && !timer) timer=window.setTimeout(()=>{timer=0;paint();},150);};
-  const off=[wallet.onChange(refresh),replicants.onChange(refresh),empire.onChange(refresh),live.onState(refresh),txq.onChange(refresh)];
+  // A new connection can change the comparison even when a station cap
+  // leaves every helper's current share unchanged.
+  const retire=()=>{if (check) {check={id:check.id,loading:false};refresh();}};
+  const off=[wallet.onChange(refresh),replicants.onChange(refresh),empire.onChange(refresh),live.onState(refresh),txq.onChange(refresh),
+    live.onReconnect(()=>{retire();funding?.panel?.changed();}),live.onTx(tx=>{
+      funding?.panel?.changed(tx);
+      const id=check && (check.station || check.loading) && check.id;
+      if (id && tx.events.some(e=>touchedIds(e.type,e.data).includes(id))) retire();
+    })];
   document.addEventListener('visibilitychange',refresh);
   document.addEventListener('keydown',innerBack,true);
   headerBack?.addEventListener('click',innerBack,true);

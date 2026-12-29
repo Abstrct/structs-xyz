@@ -47,9 +47,9 @@ async function run(site,w,h,mobile) {
     await b.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
     await b.send('Page.navigate',{url:site.base+'/command'});
     await wait("!$('#boot') && !!$('.lf-guest')");
-    await b.evaluate(`(${setup})(${JSON.stringify(types)}); (${installTactics})(); window.__structs.navigate('/live')`);
+    await b.evaluate(`(${setup})(${JSON.stringify(types)}); (${installTactics})(true); window.__structs.navigate('/live')`);
     await wait("!!$('.voyage[data-mode=command] [data-k=play-build]')");
-    const verify=async (kind,name,expected)=>{
+    const verify=async (kind,name,expected,beforeClear)=>{
       await check();
       await tap('review-'+kind);
       assert.equal(await read("!!$('.confirm-back')"),false,kind+' should take one tap');
@@ -62,6 +62,7 @@ async function run(site,w,h,mobile) {
       assert.equal(job.review.order.kind,kind);
       assert.equal(job.account,0); assert.equal(job.playerId,'1-340');
       for(const [k,v] of Object.entries(expected)) assert.deepEqual(job.msgs[0].value[k],v);
+      await beforeClear?.();
       await patch("f.clear()");
       await sleep(400);
     };
@@ -71,6 +72,81 @@ async function run(site,w,h,mobile) {
       await sleep(200);
     };
     await frame('home');
+    // Lose the flagship and both escorts. A slow scan followed by a
+    // failed read is not evidence that the command berth is free.
+    await patch(`
+      f.roster=f.p.structs; f.p.structs=new Map();
+      f.p.fleet.commandStruct=f.p.fleet.space[0]=f.p.fleet.air[0]='';
+      const original=window.fetch;
+      window.fetch=async(r,o)=>{
+        if(new URL(r.url || r,location.href).pathname==='/structs/planet/'+f.p.planetId)
+          return new Promise(resolve=>{f.failScan=()=>{window.fetch=original;resolve(Response.json({}));};});
+        return original(r,o);
+      }`);
+    await tap('Bridge menu');
+    await tap('list-battle');
+    const status=title=>wait(`$('.ho-summary h2')?.textContent==='${title}'`);
+    const noBuild=async()=>assert.doesNotMatch(await read("$('.ho-actions').innerText"),/build|lock target|recall/i);
+    await status('Scanning orbit');
+    await noBuild();
+    await wait('!!f.failScan');
+    await read('f.failScan()');
+    await status('Scan interrupted');
+    await noBuild();
+    await tap('rescan');
+    await status('Empty flagship berth');
+    assert.match(await read("$('.ho-summary').textContent"),/Lyra’s fleet in orbit/);
+    await frame('empty-berth');
+    await tap('build-first');
+    await wait("$('[data-k=blueprint]')?.value==='1' && !!$('[data-k=review-build]:enabled')");
+    await verify('build','StructBuildInitiate',{structTypeId:1},async()=>{
+      await tap('play-battle');
+      await status('Preparing flagship');
+      await noBuild();
+    });
+    await patch("f.p.fleet.commandStruct='5-1'; f.unit(1,{built:false,status:1,materialized:true})");
+    await tap('rescan');
+    await status('Building flagship');
+    await noBuild();
+    assert.ok(await read("!!$('[data-k=work]') && !$('[data-k=wake]')"));
+    await patch("Object.assign(f.p.structs.get('5-1'),{built:true,status:3})");
+    await tap('rescan');
+    await status('Flagship offline');
+    await frame('flagship-offline');
+    await tap('wake');
+    await wait("$('[data-k=unit]')?.value==='5-1' && !!$('[data-k=review-on]:enabled')");
+    // An undefended installation needs the command berth first too.
+    await patch("f.p.fleet.commandStruct=''; f.p.structs.clear(); f.unit(19,{ambit:'land',status:7,online:true,materialized:true})");
+    await tap('tool-guard');
+    await wait("!!$('[data-k=build-first]')");
+    assert.ok(await read("!$('[data-k=reinforce]')"));
+    await tap('build-first');
+    await wait("$('[data-k=blueprint]')?.value==='1' && $('[data-k=site]')?.value.includes(':land:')");
+    // When that flagship already guards the cannon, a new escort needs
+    // a Land berth. A starfighter cannot intercept for a surface ward.
+    await patch(`
+      f.p.fleet.commandStruct='5-1';
+      f.p.structs.set('5-1',{...f.roster.get('5-1'),protectedStructIndex:19});
+      f.p.structs.get('5-19').defenders=['5-1']`);
+    await tap('play-defend');
+    await select('unit','5-19');
+    await tap('reinforce');
+    await wait("$('[data-k=site]')?.value.includes(':land:') && !!$('[data-k=review-build]:enabled')");
+    assert.ok(['8','9','10'].includes(await read("$('[data-k=blueprint]').value")));
+    // A surviving frigate can still defend and fire without the flagship.
+    await patch(`
+      f.p.fleet.commandStruct=''; f.p.structs.delete('5-1'); f.p.structs.get('5-19').defenders=[];
+      f.p.fleet.space[0]='5-4'; f.p.structs.set('5-4',f.roster.get('5-4'))`);
+    await tap('play-defend');
+    await select('unit','5-19');
+    await wait("!!$('[data-k=reverse]')");
+    await tap('reverse');
+    await wait("$('[data-k=ward]')?.value==='5-19' && !!$('[data-k=review-defend]:enabled')");
+    await tap('play-battle');
+    await wait("$('[data-k=shooter]')?.value==='5-4' && !!$('[data-k=lock]:enabled')");
+    await check();
+    await tap('play-battle');
+    await patch("f.p.structs=f.roster; f.p.fleet.commandStruct='5-1'; f.p.fleet.air[0]='5-7'; f.p.planet.Planet.land[0]=''");
     await tap('Bridge menu');
     await tap('list-build');
     await wait("!!$('[data-k=review-build]')");
@@ -117,26 +193,62 @@ async function run(site,w,h,mobile) {
     };
     await publish('f.home(false)','planet');
     await wait("x.empire.commander.planet.Planet.locationListCount==='0'");
+    // Iris leads an orbit with space for a second fleet. Matching the
+    // flagship's layer would not put Vela in reach on arrival.
+    await patch(`
+      f.touch();
+      Object.assign(x.store.fleets.get('9-518'),{locationId:'2-89',status:'away'});
+      Object.assign(f.target.Planet,{locationListStart:'9-518',locationListLast:'9-518',locationListCount:'1',locationListExtra:'1'})`);
     await tap('play-raid');
     await tap('chart');
     await wait("!!$('.hl-drawer input')");
     await read("(()=>{const el=$('.hl-drawer input');el.value='2-89';el.dispatchEvent(new Event('input'))})()");
     await tap('scan-2-89');
-    await wait("!!$('[data-k=review-launch]')");
+    await wait("!!$('[data-k=review-launch]:enabled')");
+    await frame('queued');
+    assert.match(await read("$('.ho-actions').textContent"),/Iris leads.*adjacent fleets/);
+    assert.doesNotMatch(await read("$('.ho-actions').textContent"),/ships in range/);
+    // A trailing roster cannot keep naming a fleet that moved.
+    await patch("f.touch(); x.store.fleets.get('9-518').locationId='2-82'");
+    await tap('rescan');
+    await wait("$('.ho-actions').textContent.includes('Orbit occupied')");
+    assert.doesNotMatch(await read("$('.ho-actions').textContent"),/Iris/);
+    await patch("f.home(false)");
+    await tap('rescan');
+    await wait("$('.ho-actions').textContent.includes('ships in range') && !!$('[data-k=review-launch]:enabled')");
     await frame('raid');
     assert.match(await read("$('.ho-summary').innerText"),/Vela/i);
     assert.match(await read("$('.voyage').innerText"),/Rill/i);
     await verify('launch','FleetMove',{fleetId:'9-123',destinationLocationId:'2-89'});
-    await publish('f.away()','fleet');
+    await publish("f.away();f.target.Planet.locationListExtra='1'",'fleet');
     await wait("!!$('.voyage[data-field=raid]')");
     if (await read("!!$('[data-k=fight]')")) await tap('fight');
     await wait("!!$('[data-k=pin-5-89]')");
+    // Both visitors fly Spearpoint. Identify the other pilot before
+    // arming a weapon and keep their escort's own callsign.
+    await tap('raid-visitors');
+    await wait("$('[data-k=pin-5-91] > span')?.textContent==='Iris'");
+    await tap('pin-5-92');
+    await wait("$('.hf-info p')?.textContent.startsWith('Iris · Space')");
+    assert.equal(await read("$('[data-k=pin-5-92] > span').textContent"),'Skylight');
+    assert.ok(await read("!$('[data-k=commit-fire]')"));
+    await frame('visitors');
     await tap('Bridge menu');
     await tap('list-battle');
     await wait("!!$('[data-k=lock]')");
+    assert.match(await read("$('[data-k=target] option[value=\"5-91\"]').textContent"),/^Iris · Spearpoint/);
     await select('target','5-89');
     await tap('lock');
-    await wait("!!$('[data-k=review-fire]')");
+    await wait("!!$('[data-k=review-fire]:enabled')");
+    await select('target','5-91');
+    await wait("$('.ho-summary').textContent.includes('Iris') && !$('[data-k=review-fire]')");
+    assert.deepEqual(await read('x.screens().live.station.picks'),[],'Inspect left a shot armed against Vela');
+    await select('target','5-89');
+    assert.ok(await read("!$('[data-k=review-fire]')"),'returning to Vela revived the lock');
+    await tap('lock');
+    await wait("!!$('[data-k=review-fire]:enabled')");
+    await wait("$('[data-k=pin-5-89] > span')?.textContent==='Vela' && $('[data-k=pin-5-91] > span')?.textContent==='Iris'");
+    assert.ok(await read("!!$('[data-k=review-fire] [aria-label=charge] svg')"));
     await frame('away');
     // A late shot from Lyra at home names our flagship, which is now
     // over Rill. It must not interrupt the lock on Vela.
@@ -148,6 +260,21 @@ async function run(site,w,h,mobile) {
             targetStructId:'5-1',targetStructLocationId:f.p.fleetId,damage:'1'}]}}]});
       return !station.exchange.shot && station.picks.join()==='5-89' && !!$('[data-k=review-fire]:enabled');
     })()`),'an attack from the other orbit interrupted the raid');
+    // With the flagship unchanged, its guard can stop answering. A
+    // background scan must release the lock, even in the list controls.
+    const rescan=online=>read(`(async()=>{
+      const station=x.screens().live.station;
+      f.foes.get('5-88').online=${online};
+      await station.scan(true);
+      return station.picks.length;
+    })()`);
+    assert.equal(await rescan(true),1,'unchanged defenses should preserve the lock');
+    assert.equal(await rescan(false),0,'a changed escort must break the lock');
+    await wait("!$('[data-k=review-fire]') && !!$('[data-k=lock]')");
+    await check();
+    await rescan(true);
+    await tap('lock');
+    await wait("!!$('[data-k=review-fire]:enabled')");
     // Keep the player’s original lock while changing the target under it.
     // Only the fresh read triggered by Fire sees the new health.
     await read("f.foes.get('5-89').health--");
@@ -163,7 +290,7 @@ async function run(site,w,h,mobile) {
     await check();
     assert.ok(await read("location.pathname.endsWith('/live')"));
     assert.deepEqual(b.problems,[]);
-    console.log(w+' × '+h+' · build planet and fleet, defend, power, fire at home, launch, changed target and orders passed');
+    console.log(w+' × '+h+' · failed scan, lost flagship, surviving frigate, build, defend, power, fire, launch and changed target passed');
   } catch(error) {
     console.error(await read("document.body.innerText.slice(-750)"),b.problems);
     throw error;

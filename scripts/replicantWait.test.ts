@@ -40,6 +40,7 @@ assert.equal(sharedShift(b,group,s)?.plan?.needed,250000n);
 assert.equal(sharedShift(c,group,s)?.plan?.needed,833334n);
 assert.equal(sharedShift(a,group,{...s,max:175000n})?.capped,true);
 assert.equal(sharedShift(a,group,{...s,at:Date.now()-46000})?.plan,undefined);
+assert.equal(sharedShift(a,group,{...s,at:Date.now()+46000})?.plan,undefined);
 assert.equal(sharedShift(a,group,{...s,id:'4-42'})?.plan,undefined);
 assert.equal(sharedShift(a,group,{...s,connections:2n})?.plan,undefined);
 assert.equal(sharedShift(a,[a,{...b,rig:undefined}],s),undefined);
@@ -50,7 +51,7 @@ assert.equal(sharedShift(a,[b],s),undefined);
 assert.equal(sharedShift(a,group,s)?.plan?.rows.length,2);
 assert.equal(reads,1);
 for (const change of [{connectionCount:'4'},{load:'-'},{connectionCapacityMaximum:null},
-  {capacity:'18446744073709551616'},{connectionCapacity:'100001'}]) {
+  {capacity:'18446744073709551616'},{connectionCapacityMaximum:'18446744073709551615'},{connectionCapacity:'100001'}]) {
   meter={...grid,...change};
   assert.equal(await readStation(id),undefined);
 }

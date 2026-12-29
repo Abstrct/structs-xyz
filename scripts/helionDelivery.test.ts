@@ -1,7 +1,7 @@
 /** Test the delayed handoff to the signer, including the funding legs.
  * No browser, wallet or live account. Every HTTP read is an in-memory fixture. */
 import assert from 'node:assert/strict';
-import { matchesReview } from '../src/wallet/orderReview';
+import { matchesReview, reviewActor } from '../src/wallet/orderReview';
 import { txq, type TxJob } from '../src/wallet/queue';
 import { eco, stationRow, type Galaxy, type ProviderRow } from '../src/ui/economy/data';
 import { checkRent, depotLoss, recheckRoutes, reviewRoute, routeHeld } from '../src/ui/economy/deliveryReview';
@@ -223,9 +223,10 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   const idle={...feed,power:undefined};
   const feedMeter={power:'1000000'};
   const sourceMeter={...grid,connectionCapacity:'8000000',load:'1000000'};
+  const pilot={...player,guildId:guild,name:'Vela'};
   const readings:Record<string,unknown>={
     ['player/'+owner]:{Player:colony,gridAttributes:rigGrid},
-    ['player/'+playerId]:{Player:{...player,guildId:guild}},
+    ['player/'+playerId]:{Player:pilot},
     ['planet/'+world]:{Planet:planet},
     ['production/struct/'+rig]:{window:day,production:step},
     ['production/player/'+owner]:{window:day,mine:step},
@@ -304,6 +305,42 @@ console.log('Helion market · queued funding, signer, price, permissions and del
     Reflect.set(object,key,previous);
   }
   assert.equal(await allowed(),true);
+  // A supply pilot selected in the helper report can be distinct from
+  // both the active commander and the operator of the waiting machine.
+  {
+    const primary={playerId:'1-1',address:'captain',label:'Sky',index:0,createdAt:now};
+    const supplier={address,playerId,label:pilot.name,index:2,createdAt:now};
+    const shift={world,rig,day:day.day,until:Number(day.deadline)*1000,attempt:step.attempt,station:station.id};
+    const route={operator:primary.address,pilot:pilot.name,auto:false,shift,owner,guild,playerId,address,home:home.id,account:supplier.index};
+    let selected=true;
+    const quote=await supplyCheck(route);
+    assert.deepEqual(quote.routes?.choices.map(c=>c.forecast),[opt.forecast]);
+    const order=await chooseFeed(route,quote,quote.routes!.choices[0],()=>selected);
+    assert.deepEqual(order.msgs,[{typeUrl:'/structs.structs.MsgSubstationAllocationConnect',
+      value:{allocationId:idle.id,destinationId:station.id}}]);
+    const delivery:TxJob={...ticket,account:supplier.index,review:order.review};
+    assert.equal(reviewActor(delivery,supplier,primary,primary),true);
+    assert.equal(reviewActor(delivery,supplier,supplier,primary),false,'Commander changed');
+    assert.equal(reviewActor(delivery,primary,primary,primary),false,'Commander cannot sign on behalf of a supplier');
+    assert.equal(reviewActor({...delivery,source:'replicant'},supplier,primary,primary),false,'Always a manual decision');
+    const approved=()=>matchesReview(delivery).catch(()=>false);
+    assert.equal(await approved(),true);
+    for (const [object,key,value] of [
+      [order.review,'operator',supplier.address],[pilot,'name','Another pilot'],[pilot,'guildId','0-1'],
+      [step,'attempt','2'],[day,'deadline',String(Number(day.deadline)+1)],[day,'day','23'],
+      [rigGrid,'structsLoad','301000'],[powerKey,'permissions','0'],[colony,'substationId',source.id],
+    ] as [object,string,unknown][]) {
+      const before=Reflect.get(object,key);
+      Reflect.set(object,key,value);
+      assert.equal(await approved(),false,key+' changed before the helper could sign');
+      Reflect.set(object,key,before);
+    }
+    assert.equal(await approved(),true);
+    selected=false;
+    assert.equal(await approved(),false,'Changing the selected pilot cancels the review');
+    await assert.rejects(supplyCheck({...route,shift:{...shift,attempt:'7'}}),/Shift changed/);
+    await assert.rejects(supplyCheck({...route,owner:playerId}),/Check incoming/);
+  }
   idle.destinationId=station.id;
   destination.capacity='3000000';
   destination.connectionCapacity='675000';
@@ -317,8 +354,6 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   // a lobby-name lookup, a private message or a sweep of all allocations.
   const {receivedPower}=await import('../src/ui/economy/crewReceipt');
   const incoming={...scope,call:{...call,openedAt:now-5000},playerId:owner,home:station.id,address:'caller'};
-  const pilot={...player,guildId:guild,name:'Vela'};
-  readings['player/'+playerId]={Player:pilot};
   const message={'@type':'/structs.structs.MsgSubstationAllocationConnect',creator:address,allocationId:idle.id,destinationId:station.id};
   const tx={body:{messages:[message]}};
   const receipt={code:0,height:'111',txhash:'A'.repeat(64),timestamp:new Date(now).toISOString(),tx};
@@ -447,17 +482,17 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   // The stored balance and feed did not change. A new reactor mix alone
   // can end the shift, even while a guildmate is looking at the call.
   const {crewPower}=await import('../src/screens/helionCrewPower');
-  const panel=crewPower(scope,()=>open,()=>{},{start:async()=>assert.fail('Unexpected order'),go:()=>assert.fail('Unexpected route')});
+  const panel=crewPower(scope,()=>open?call:undefined,()=>{},{start:async()=>assert.fail('Unexpected order'),go:()=>assert.fail('Unexpected route')});
   const diversify=(ownerId:string)=>panel.changed({height:112,time:now,hash:'',events:[{type:'EventOwnerReactorDiversity',data:{ownerId}}]});
   await panel.refresh();
-  assert.match(panel.rig()!,/Working/);
+  assert.match(panel.rig()!.text,/Working/);
   diversify('1-99');
-  assert.match(panel.rig()!,/Working/);
+  assert.match(panel.rig()!.text,/Working/);
   portfolio.usablePrimaryCapacity='100000';
   diversify(owner);
   assert.equal(panel.rig(),undefined);
   await panel.refresh();
-  assert.match(panel.rig()!,/Power short/);
+  assert.match(panel.rig()!.text,/Power short/);
   portfolio.usablePrimaryCapacity='150000';
   destination.connectionCount='5';destination.connectionCapacity='540000';
   const short=await read();

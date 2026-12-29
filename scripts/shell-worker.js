@@ -67,12 +67,30 @@ async function previous(url) {
   }
 }
 
-// The first visit and the page that discovers an update can finish
-// loading before this worker controls them. Reuse cached files only.
+// A stylesheet can fail before we claim the first page and succeed on
+// an in-game retry. Keep only the required static paths across worker
+// restarts. Serialize the first check and later repairs, never downloads.
+const pending=base+'.shell-pending';
+let missing, updates=Promise.resolve();
+function queue(job) {
+  updates=updates.then(job).catch(()=>{missing=undefined;});
+  return updates;
+}
+const required=url=>url.startsWith(base+'assets/');
+// A page can finish loading before this worker controls it. Reuse the
+// HTTP cache only on a page report. Repairs check CacheStorage alone.
 async function seed(urls) {
   const current = await active;
+  const absent=missing=new Set();
   if (!current || await current.match(base)) return;
-  const files = new Set(urls.filter(asset));
+  const staged=await current.match(pending);
+  if (!urls && !staged) return;
+  const files = new Set((urls || []).filter(asset));
+  if (staged) {
+    const paths=await staged.json();
+    if (!Array.isArray(paths) || !paths.length || !paths.every(url=>asset(url) && required(url))) return;
+    for (const url of paths) files.add(url);
+  }
   // Even if resource timing has already dropped its earliest entries,
   // never promote a release missing its entry point or initial styles.
   for (const [,path] of SHELL.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+\.(?:js|css))"/g)) {
@@ -82,26 +100,35 @@ async function seed(urls) {
   // The old worker may have served a shared chunk after the phone evicted
   // its HTTP cache. Adopt only this build's files and discard the rest.
   const old=legacy ??= await cleanLegacy(true);
-  const all = await Promise.all([...files].map(async url => {
-    if (await current.match(url)) return true;
+  await Promise.all([...files].map(async url => {
+    const hit=await current.match(url);
+    if (hit && (!required(url) || bundle(url,hit))) return;
+    if (!urls) {absent.add(url);return;}
     let response=await previous(url) ||
       await fetch(url,{cache:'only-if-cached',mode:'same-origin',redirect:'error'}).catch(()=>null);
     if ((!response || response.status===504) && old.has(url)) {
       const copy=await old.get(url).match(url).catch(()=>null);
       if (bundle(url,copy)) response=copy;
     }
-    if (!usable(response)) return !url.startsWith(base+'assets/');
+    if (required(url) ? !bundle(url,response) : !usable(response)) {
+      if (required(url)) absent.add(url);
+      return;
+    }
     await current.put(url,response);
-    return true;
   }));
-  if (!all.every(Boolean) || !files.size) return;
+  if (!files.size) return;
+  if (absent.size) {
+    if (urls) await current.put(pending,new Response(JSON.stringify([...files].filter(required))));
+    return;
+  }
   await current.put(base,new Response(SHELL,{headers:{'Content-Type':'text/html; charset=utf-8'}}));
+  if (staged) await current.delete(pending);
   if (old.size) legacy=await cleanLegacy(false);
 }
 self.addEventListener('message', event => {
   const urls=event.data?.visited;
   if (event.source?.url?.startsWith(base) && Array.isArray(urls) && urls.length <= 256)
-    event.waitUntil(seed(urls).catch(()=>{}));
+    event.waitUntil(queue(()=>seed(urls)));
 });
 
 async function offline(response) {
@@ -137,7 +164,14 @@ self.addEventListener('fetch', event => {
     const hit=await cache?.match(req.url).catch(()=>null);
     if (hit) return hit;
     const response=await previous(req.url).catch(()=>null) || await fetch(req);
-    if (cache && usable(response)) event.waitUntil(cache.put(req.url,response.clone()).catch(()=>{}));
+    const needed=required(req.url);
+    if (cache && (needed ? bundle(req.url,response) : usable(response))) {
+      event.waitUntil(cache.put(req.url,response.clone()).then(()=>{
+        if (needed) return queue(()=>{
+          if (!missing || missing.delete(req.url) && !missing.size) return seed();
+        });
+      }).catch(()=>{}));
+    }
     return response;
   })());
 });

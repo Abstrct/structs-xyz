@@ -3,7 +3,6 @@
  * documentation, a dry run against the chain, and one button to queue it.
  *   #/forge            the catalogue
  *   #/forge/<MsgName>  one message, ready to fill */
-import '../styles/forge.css';
 import '../styles/dc-lab.css';
 import type { Engine } from '../core/engine';
 import { h, toast, copyText, confirmBox } from '../core/dom';

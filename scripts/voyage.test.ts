@@ -1,9 +1,9 @@
 /** Live story decisions use current player reads, never Helion's scripted actors or outcomes. */
 import assert from 'node:assert/strict';
-import type { ProductionView, WorkView } from '../src/chain/lcd';
+import { lcd, type ProductionView, type WorkView } from '../src/chain/lcd';
 import { typeOf } from '../src/data/catalogue';
-import type { OwnedStruct, PlayerState } from '../src/game/empire';
-import { landingSource, observeVoyage, stepMatches, voyage, type VoyageChange } from '../src/game/voyage';
+import { raidReport, type OwnedStruct, type PlayerState } from '../src/game/empire';
+import { HomeBreach, landingSource, observeVoyage, raidClock, stepMatches, voyage, type VoyageChange } from '../src/game/voyage';
 import type { TxJob } from '../src/wallet/queue';
 
 const now = 6_640_000, deadline = 10_000_000, home = '2-80', target = '2-81';
@@ -40,6 +40,84 @@ const paths = (p:PlayerState, jobs:TxJob[]=[]) => voyage(p,jobs,now).flatMap(b=>
 const find = (p:PlayerState, id:string, time=now) => voyage(p,[],time).find(b=>b.id===id)!;
 const visitor = (p:PlayerState) => { p.planet!.Planet.locationListStart='9-77'; };
 const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',locationId:target}); };
+
+// Two fronts can have different openings. Neither the enemy job nor a
+// late result from a previous queue leader may become the pilot's own.
+{
+  const p=read(),w=p.planet!.Planet;
+  visitor(p); w.locationListCount='1';
+  p.planet!.planetAttributes={blockStartRaid:'90',planetaryShield:'25'};
+  const old=lcd.raidWork, clock=new HomeBreach();
+  const claims:{id:string;signal:AbortSignal;reply:(r:WorkView)=>void}[]=[];
+  lcd.raidWork=(id,signal)=>new Promise(reply=>claims.push({id,signal:signal!,reply}));
+  const report={category:'raid',status:'waiting',objectId:'9-77',planetId:p.planetId,height:'101',
+    firstLegalHeight:'150',startHeight:'90',displayedShield:'25'} as WorkView;
+  let frames=0;
+  const see=(at=110)=>clock.time(p,at,()=>frames++);
+  assert.equal(see(),'');
+  p.online=false;
+  assert.equal(see(),'','an online flagship still holds orbit in a blackout');
+  assert.equal(claims.length,0);
+  sail(p);
+  assert.equal(see(),'');
+  assert.equal(see(),'');
+  assert.equal(claims.length,1);
+  assert.equal(claims[0].id,'9-77');
+  w.locationListStart='9-88';
+  assert.equal(see(),'');
+  assert.ok(claims[0].signal.aborted);
+  claims[0].reply(report);
+  await Promise.resolve();
+  assert.equal(frames,0);
+  claims[1].reply({...report,objectId:w.locationListStart});
+  await Promise.resolve();
+  assert.equal(see(),'Earliest breach in ~64s');
+  assert.equal(see(130),'Earliest breach in ~32s');
+  assert.equal(see(150),'Breach possible now');
+  assert.ok(!p.raid);
+  assert.equal(claims.length,2,'no polling between blocks');
+  assert.match(voyage(p,[],now,[],undefined,undefined,130,see(130)).find(b=>b.id==='orbit')!.line,/~32s/);
+  p.planet!.planetAttributes.planetaryShield='26';
+  assert.equal(see(),'','shield change invalidates the old estimate');
+  w.locationListStart='9-77';
+  p.planet!.planetAttributes.planetaryShield='25';
+  for (const patch of [{objectId:'9-88'},{planetId:target},{height:'99'},{startHeight:'91'},
+    {category:'build'},{status:'queued'},{status:'eligible'},{firstLegalHeight:'0'},{displayedShield:'26'}]) {
+    clock.clear();
+    assert.equal(see(),'');
+    claims.at(-1)!.reply({...report,...patch} as WorkView);
+    await Promise.resolve();
+    assert.equal(see(),'',JSON.stringify(patch));
+  }
+  assert.equal(frames,1);
+  clock.clear();
+  see();
+  claims.at(-1)!.reply({...report,status:'eligible',height:'150'});
+  await Promise.resolve();
+  assert.equal(see(),'Breach possible now');
+  const time=Date.now;
+  try {
+    const tick=time();
+    Date.now=()=>tick+18000;
+    const before=claims.length;
+    assert.equal(see(),'Breach possible now','the report stays steady through a routine refresh');
+    assert.equal(claims.length,before+1);
+    Date.now=()=>tick+21000;
+    assert.equal(see(),'','a slow request cannot extend an expired warning');
+    claims.at(-1)!.reply({...report,status:'eligible',height:'162'});
+    await Promise.resolve();
+    assert.equal(see(),'Breach possible now');
+    Date.now=()=>tick+39000;
+    assert.equal(see(),'Breach possible now');
+    claims.at(-1)!.reply({...report,status:'closed',height:'171'});
+    await Promise.resolve();
+    assert.equal(see(),'','a closure supersedes the old clock immediately');
+  } finally {Date.now=time;}
+  w.locationListStart='';
+  assert.equal(see(),'');
+  assert.equal(claims.at(-1)!.signal.aborted,true);
+  lcd.raidWork=old;
+}
 
 {
   const p=read();
@@ -86,7 +164,14 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   assert.ok(paths(p).includes('/command/1-1/5-1'));
   assert.ok(paths(p).includes('/command/refine'));
   step.online=true;
+  assert.equal(find(p,'rig').title,'Reading the next step');
+  p.structs.get(step.structId)!.online=true;
+  Object.assign(step,{job:{day:'4',step:6},nextStep:6,hasOre:true,attempt:'1',activationBlocker:'active'});
   assert.match(find(p,'rig').line,/active/);
+  const completion=order('StructOreRefineryComplete',{status:'waiting',source:'pow'});
+  completion.msgs[0].value.structId=step.structId;
+  assert.match(voyage(p,[completion],now)[0].line,/5\/6.*Clear orbit/,
+    'a waiting completion cannot hide the shift at stake');
   assert.equal(find(p,'rig',deadline).title,'Reading the next step');
   assert.ok(!find(p,'orbit',deadline),'no stale blockade');
   step.solvedToday=true;
@@ -143,26 +228,47 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   const p=read();
   sail(p);
   p.target={Planet:{...p.planet!.Planet,id:target,owner:'1-2',locationListStart:p.fleetId},
-    planetAttributes:{blockStartRaid:'90'}};
-  p.raid={category:'raid',objectId:p.fleetId,planetId:target,status:'waiting',startHeight:'90',firstLegalHeight:'134'} as WorkView;
+    planetAttributes:{blockStartRaid:'90',planetaryShield:'75'}};
+  p.raid={category:'raid',objectId:p.fleetId,planetId:target,status:'waiting',startHeight:'90',firstLegalHeight:'134',
+    height:'100',displayedShield:'75'} as WorkView;
   assert.match(find(p,'fleet').line,/raid clock.*without fleet cover/);
   assert.ok(paths(p).includes('/planet/'+target));
   assert.ok(paths(p).includes('/ops/proofs'));
   assert.deepEqual(find(p,'fleet').facts.at(-1),['Min. hold','~54s']);
+  assert.deepEqual(voyage(p,[],now,[],undefined,undefined,124).find(b=>b.id==='fleet')!.facts.at(-1),['Min. hold','~16s']);
+  assert.equal(raidClock(p,124,'75')?.line,'Earliest breach in ~16s');
+  assert.equal(raidClock(p,124,'50'),undefined,'a new shield in battle or the scout report hides the old clock');
+  p.target.planetAttributes!.planetaryShield='50';
+  assert.equal(raidClock(p,124,'75'),undefined,'an old battle scan and work report cannot overrule the new shield');
+  assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Unconfirmed']);
+  assert.ok(!paths(p).includes('/ops/proofs'));
+  assert.equal(raidReport(p),p.raid,'the shield can change without retiring the crew’s work');
+  Object.assign(p.raid,{height:'118',firstLegalHeight:'128',displayedShield:'50'});
+  assert.equal(raidClock(p,100,'50')?.line,'Earliest breach in ~16s','the work report can lead the socket');
+  assert.equal(raidClock(p,128,'50')?.line,'Holding position · Check Orders');
+  assert.equal(raidClock({...p,online:false},118,'50')?.wait,'');
+  assert.equal(raidClock({...p,gridPending:true},118,'50')?.line,'Checking station power.');
   assert.ok(paths(p,[order('FleetMove',{playerId:'1-11'})]).includes('/command/raid'));
   assert.ok(!paths(p,[order('FleetMove')]).includes('/command/raid'));
   p.target.Planet.locationListStart=p.fleet!.locationListForward='9-4';
   p.raid.status='queued';
+  assert.equal(raidClock(p,124,'75')?.status,'queued','the place in line is independent of the shield');
   assert.ok(!paths(p).includes('/ops/proofs'));
   assert.match(find(p,'fleet').line,/place in the queue/);
   p.raid.status='eligible';
+  p.raid.height='128';
   assert.ok(!paths(p).includes('/ops/proofs'),'only the fleet in front can use a running breach');
   p.target.Planet.locationListStart=p.fleetId;
   assert.ok(!paths(p).includes('/ops/proofs'),'the fleet must also confirm promotion');
   p.fleet!.locationListForward='';
   assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Open']);
+  assert.equal(raidClock(p,128,'75'),undefined,'a shield increase can close an opening');
+  assert.match(raidClock(p,128,'50')!.line!,/Hold until the ore is secure/);
   assert.match(find({...p,online:false},'fleet').line,/Restore power/);
   assert.match(find({...p,online:false,gridPending:true},'fleet').line,/Checking station power/);
+  assert.deepEqual(find({...p,online:false},'fleet').facts.at(-1),['Raid','No power']);
+  assert.deepEqual(find({...p,gridPending:true},'fleet').facts.at(-1),['Raid','Power check']);
+  assert.equal(raidClock({...p,online:false},128,'50')?.line,'Restore power to finish the raid.');
   for (const start of ['0','99']) {
     p.target.planetAttributes!.blockStartRaid=start;
     assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Unconfirmed']);
@@ -268,13 +374,20 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
 {
   const p=read(60);
   const rig=refine(p,{online:true,underRaid:true});
+  Object.assign(rig,{job:{day:'4',step:6},nextStep:6,hasOre:true,attempt:'1',activationBlocker:'active'});
+  p.structs.get(rig.structId)!.online=true;
   visitor(p);
   observeVoyage(p);
   p.planet!.Planet.locationListStart='';
   let turn:VoyageChange|undefined;
   const changes=observeVoyage(p,t=>{turn=t;});
   assert.equal(voyage(p,[],now,changes,turn)[0].id,'orbit','rig still reports raid');
+  p.retainedSteps=new Set([rig.structId]);
+  assert.ok(!find(p,'orbit'),'an old reading cannot keep a raider overhead');
+  assert.equal(find(p,'rig').title,'Reading the next step');
   rig.underRaid=false;
+  assert.notEqual(voyage(p,[],now,changes,turn)[0].title,'Orbit clear','wait for a fresh step before promising the shift');
+  p.retainedSteps.clear();
   const clear=voyage(p,[],now,changes,turn)[0];
   assert.equal(clear.title,'Orbit clear');
   assert.equal(clear.choices[0].path,'/ops/proofs');
@@ -291,5 +404,12 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
   assert.match(find(p,'orbit').line,/5\/6.*200 W short.*Clear orbit/);
   assert.equal(find(p,'orbit').supportId,r.structId);
   assert.ok(find(p,'orbit').choices.some(x=>x.path==='/economy/power'));
+  // Losing the station share does not take the active machine off the books.
+  p.online=false;
+  p.structsLoad+=BigInt(typeOf(15)!.passiveDraw);
+  p.structs.get(r.structId)!.online=true;
+  Object.assign(r,{online:true,job:{day:'4',step:6},nextStep:6,hasOre:true,attempt:'1',activationBlocker:'active'});
+  assert.match(find(p,'orbit').line,/5\/6.*200 W short.*Clear orbit/);
+  assert.match(find(p,'power').line,/short by 200 W/);
 }
 console.log('Voyage passed landing, orbit, steps, grid, fleet, departure, spectator and local observation checks.');

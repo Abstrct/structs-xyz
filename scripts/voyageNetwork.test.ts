@@ -147,6 +147,48 @@ try {
 }
 assert.equal(subscriptions,0);
 
+// An outsider is visiting Anchor. The same ship leaves for Blue's
+// world, moves outside the guild and returns, all before a normal
+// background refresh. The ship and host are different people.
+{
+  const old = store.feed.splice(0), seen: VoyageNetwork[] = [];
+  const lookout = watchVoyageNetwork(pinned, v => seen.push(v));
+  const move = (...worlds: number[]) => {
+    (store as unknown as { ingest(tx: LiveTx): void }).ingest({
+      events: worlds.map(world => ({ type:'EventFleet', data:fleet(3,world) })),
+      hash:'A'.repeat(64), height:103, time:now,
+    });
+  };
+  const first = () => seen.at(-1)!.crew[0];
+  try {
+    assert.equal(first().name,'Anchor');
+    move(5,2);
+    await Promise.resolve();
+    assert.equal(seen.length,2,'only the final orbit in a transaction is shown');
+    assert.equal(first().name,'Blue');
+    assert.equal(first().path,'/planet/2-2');
+    assert.match(first().line,/Wave’s fleet/);
+    move(5);
+    await Promise.resolve();
+    assert.equal(first().title,'On station','departure removes the old visitor before the next draw');
+    move(4);
+    await Promise.resolve();
+    assert.equal(first().title,'Visitor at a guild home','a newly arriving fleet can be seen immediately');
+    store.fleets.set('9-3',fleet(3,2));
+    store.coreLoaded=false;
+    await store.hydrate({players:[],fleets:[],guilds:[]});
+    assert.equal(first().path,'/planet/2-2','a complete roster updates the view without waiting for chatter');
+    move(4);
+    lookout.update({...pinned,guildId:''});
+    await Promise.resolve();
+    assert.deepEqual(seen.at(-1)?.crew,[],'a pending refresh cannot leak to a different commander');
+  } finally {
+    lookout.close();
+    store.feed.splice(0,store.feed.length,...old);
+    store.fleets.set('9-3',fleet(3,4));
+  }
+}
+
 // The raw stream can tell us who received a shot even after a fleet moved.
 const onTx = live.onTx.bind(live);
 let wire: ((tx:LiveTx)=>void) | undefined;

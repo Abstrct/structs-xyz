@@ -52,7 +52,7 @@ function fixture() {
     if (path === '/structs/fleet-depot/sell-work/5-9') return json({ playerId: player.id, structId: '5-9', typeId: '9',
       referenceHeight: '4999990', height: '5000000', expiresAt: '5003590' });
     if (path === '/structs/player') return json({ Player: [player] });
-    const { wardHealth, berthTaken, visitor, dark, unfinished, incoming, incompletePower, wing } = window.shipmentFixture;
+    const { wardHealth, berthTaken, visitor, dark, unfinished, incoming, incompletePower, wing, relief } = window.shipmentFixture;
     const capacity = '5000000';
     if (path === '/structs/player/1-1') {
       const draw = (dark ? 0 : 50000) + (window.shipmentFixture.online ? 75000 : 0) + (incoming || berthTaken ? 75000 : 0)
@@ -69,16 +69,17 @@ function fixture() {
       Struct: { id: '5-18', index: '18', type: '18', owner: player.id, locationType: 'planet',
         locationId: player.planetId, slot: '0', operatingAmbit: 'land' },
       structDefenders: [], structAttributes: { status: unfinished?'1':'7', health: wardHealth, isBuilt: !unfinished, isOnline: !unfinished } });
-    if (incoming && path === '/structs/struct/5-90') return json({
-      Struct:{id:'5-90',index:'90',type:'9',owner:player.id,locationType:'fleet',locationId:fleet.id,slot:'1',operatingAmbit:'land'},
-      structDefenders:[],structAttributes:{status:'7',health:'3',isBuilt:true,isOnline:true,protectedStructIndex:'0'}});
+    const index=incoming==='replacement'?'91':'90',slot=index==='91'?3:1;
+    if (incoming && path === '/structs/struct/5-'+index) return json({
+      Struct:{id:'5-'+index,index,type:'9',owner:player.id,locationType:'fleet',locationId:fleet.id,slot:String(slot),operatingAmbit:'land'},
+      structDefenders:[],structAttributes:{status:'7',health:incoming==='wounded'?'2':'3',isBuilt:true,isOnline:true,protectedStructIndex:relief?'9':'0'}});
     const air=wing==='air', wingId=air?'5-5':'5-8';
     if (wing && path==='/structs/struct/'+wingId) return json({
       Struct:{id:wingId,index:wingId.slice(2),type:wingId.slice(2),owner:player.id,locationType:'fleet',
         locationId:fleet.id,slot:air?'0':'1',operatingAmbit:air?'air':'land'},
       structDefenders:[],structAttributes:{status:wing==='offline'?'3':'7',health:'3',isBuilt:true,isOnline:wing!=='offline',protectedStructIndex:'1'}});
     const formation = wing ? {...fleet,...(air?{air:[wingId,'','','']}:{land:['5-9',wingId,'','']})} :
-      incoming ? { ...fleet, land:['5-9','5-90','',''] } : berthTaken ? { ...fleet, land: ['5-9', '5-10', '', ''] } : fleet;
+      incoming ? { ...fleet, land:fleet.land.with(slot,'5-'+index) } : berthTaken ? { ...fleet, land: ['5-9', '5-10', '', ''] } : fleet;
     if (path === '/structs/fleet') return json({ Fleet: [formation] });
     if (path === '/structs/fleet/9-1') return json({ Fleet: formation });
     if (path === '/structs/struct/5-1' || path === '/structs/struct/5-9' || (berthTaken && path === '/structs/struct/5-10')) {
@@ -86,7 +87,8 @@ function fixture() {
       const online = type === '1' ? !dark : window.shipmentFixture.online;
       return json({ Struct: { id: '5-' + type, index: type, type, owner: player.id, locationType: 'fleet',
         locationId: fleet.id, slot: type === '10' ? '1' : '0', operatingAmbit: type === '1' && !wing ? 'space' : 'land' },
-      structDefenders: type==='1' && !window.shipmentFixture.reassigned && !window.shipmentFixture.wardChanged ? wing?['5-9',wingId]:['5-9'] : [],
+      structDefenders: type==='1' && !window.shipmentFixture.reassigned && !window.shipmentFixture.wardChanged ?
+        wing?['5-9',wingId]:['5-9'] : type==='9' && relief?['5-91']:[],
       structAttributes: { status: online ? '7' : '3', health: '3', isBuilt: true, isOnline: online,
         protectedStructIndex: type === '9' && !window.shipmentFixture.reassigned ? '1' : '0' } });
     }
@@ -102,7 +104,8 @@ function fixture() {
 }
 
 async function check(site, view) {
-  const b = await openBrowser(view, { siteBase: site.base, init: 'localStorage.setItem("structs.muted","1");(' + fixture.toString() + ')()',
+  const b = await openBrowser(view, { siteBase: site.base, reducedMotion:view.mobile,
+    init: 'localStorage.setItem("structs.muted","1");(' + fixture.toString() + ')()',
     flags: ['--mute-audio','--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });
   const read = expr => b.evaluate(`(() => { const $ = s => document.querySelector(s); return (${expr}); })()`);
   const until = async (expr, ms = 12000) => {
@@ -434,9 +437,15 @@ async function check(site, view) {
       await formation({visitor:'',wing});
       const risk=wing!=='online';
       await until(`!!$('[data-k="depot:handover"]') && $('.fd-actions').textContent.includes('last interceptor')===${risk}`);
+      assert.equal(await read(`$('[data-k="depot:ward"]').dataset.risk`),String(risk));
+      if (!risk) assert.match(await read(`$('[data-k="depot:ward"]').innerText`),/Archer can still intercept/);
       assert.doesNotMatch(await read("$('.fd-actions').innerText"),/No other guards|slot \d|\d+-\d+/i);
     }
-    await formation({wing:''});
+    await formation({wing:'',incoming:'wounded'});
+    await until(`$('.fd-actions select[aria-label="Retire hull"]')?.options.length===1`);
+    assert.match(await read("$('.fd-actions select option').textContent"),/Breakaway A · Guarding Spearpoint/);
+    await formation({incoming:false});
+    await until("!$('.fd-actions select')");
     await until(`!!$('[data-k="depot:handover"]') && $('.fd-detail')?.textContent.includes('No other guards are assigned')`);
     assert.ok(await read("location.pathname.endsWith('/live') && __structs.txq.paused && !__structs.txq.jobs.length && !__structs.pow.preparation"));
     assert.equal(await read('shipmentFixture.orders.length'),sent);
@@ -616,6 +625,89 @@ async function check(site, view) {
     assert.equal(planAfterPurchase.typeId,9);
     assert.equal(planAfterPurchase.depotId,'12-5');
     assert.equal(planAfterPurchase.height,4999999,'Record the delivery only after it lands');
+
+    // An escort can lose its own cover. The former guard moved before
+    // handover, leaving its berth behind two earlier openings on Land.
+    await read(`(()=>{
+      const {txq,empire}=window.__structs;
+      const job=txq.jobs.at(-1), data={...job.events[0].data,slot:'3',operatingAmbit:'land',
+        payment:{denom:'uguild.0-5',payerId:'12-5',payeeId:'1-1',total:'32000'}};
+      txq.jobs.push({...job,id:'retired',review:{kind:'sale',callsign:'Breakaway B',
+        player:data.playerId,address:data.callerAddress,depot:data.depotId,denom:data.payment.denom,
+        hull:{id:data.structId,typeId:9,slot:3,ambit:'land',locationId:data.fleetId,protectedStructIndex:9},
+        post:{guards:[data.structId],blocks:[data.structId],ambit:'land'}},
+        msgs:[{typeUrl:'/structs.structs.MsgFleetDepotSell',value:{depotId:data.depotId,structId:data.structId}}],
+        events:[{type:'EventFleetDepotShipOut',data}]});
+      empire.emit();
+    })()`);
+    const vacancy='[data-k="pin-9-1:land:3"]';
+    const inspectPost = async (capture) => {
+      await tap('[data-k="Bridge menu"]');
+      await tap('[data-k="Fleet Depot"]');
+      await until(`$('[data-k="depot:exposed"]')?.textContent.includes('Breakaway B sold')`);
+      await press('exposed');
+      await until("window.__structs.screens().live.field?.inspectedId==='5-9'");
+      await until("$('[data-k=order-cover]')?.textContent.includes('Replace guard')");
+      assert.match(await read("$('.hf-info p').textContent"),/Guarding Spearpoint.*Unguarded.*Breakaway B sold/);
+      assert.equal(await read("$('[data-k=pin-5-9]').dataset.state"),'risk');
+      if (capture) {
+        assert.equal(await read(`$('${vacancy}').dataset.state`),'risk');
+        assert.equal(await read(`$('[data-k="pin-9-1:land:1"]').dataset.state`),'open');
+        await snap('exposed-hull');
+        await tap(vacancy);
+        await until("$('[data-k=pin-escort-9]')?.textContent.includes('Replace')");
+        await tap('[data-k=field-back]');
+      } else await tap('[data-k=order-cover]');
+    };
+    await inspectPost(true);
+    await until(`$('${vacancy}')?.dataset.state==='risk'`);
+    assert.match(await read(`$('${vacancy}').title`),/Breakaway B · Replace · Land/);
+    assert.match(await read("$('.hf-info').innerText"),/Breakaway B sold/i);
+    await snap('empty-post');
+    await tap(vacancy);
+    await until("$('[data-k=pin-escort-9]')?.textContent.includes('Replace')");
+    await tap('[data-k=pin-escort-9]');
+    await until("!!$('[data-k=commit-build]')");
+    await formation({reassigned:true});
+    await until("!$('[data-k=commit-build]') && !$('[data-k=pin-escort-9]')");
+    await formation({reassigned:false});
+    await until(`!!$('${vacancy}')`);
+    await tap('[data-k=cover-yard]');
+    await until(`$('[data-k="depot:escort:12-5:9"]')?.textContent.includes('0.013 guild tokens above sale price')`);
+    assert.equal(await read("$('.trade-station .fd-card').dataset.k"),'depot:escort:12-5:9');
+    assert.doesNotMatch(await read(`$('[data-k="depot:escort:12-6:9"]').textContent`),/sale price/);
+    await snap('replacement-price');
+    await press('escort:12-5:9');
+    await press('review');
+    await until("!!$('.confirm-back')");
+    assert.equal(await read('shipmentFixture.purchase.slot'),'3','the comparison must keep the sold escort’s position');
+    await tap('.confirm-back .btn.ghost');
+    await press('reassess');
+    await until(`!!$('${vacancy}')`);
+    await formation({incoming:'replacement'});
+    await until("!!$('[data-k=pin-5-91]')");
+    assert.doesNotMatch(await pin('5-91'),/Arrived/,'a matching ship alone proves nothing');
+    assert.equal(await read(`!!$('${vacancy}')`),false,'the occupied opening must disappear');
+    await read(`(()=>{
+      const {txq,empire}=window.__structs;
+      const job=txq.jobs.find(j=>j.id==='escort-delivery'), msg=job.msgs[0];
+      txq.jobs.push({...job,id:'relief',height:5000000,updatedAt:Date.now(),
+        msgs:[{...msg,value:{...msg.value,slot:'3'}}],
+        events:[{type:'EventFleetDepotShipIn',data:{...job.events[0].data,slot:'3',operatingAmbit:'land',structId:'5-91'}}]});
+      empire.emit();
+    })()`);
+    await tap('[data-k=tab-now]');
+    await inspectPost();
+    await until("$('[data-k=pin-5-91]')?.textContent.includes('Arrived')");
+    assert.equal(await read("!!$('[data-k=commit-defend]')"),false,'the receipt never transfers guard duty');
+    await snap('relief');
+    await formation({relief:true});
+    await until("$('[data-k=pin-5-91]')?.textContent.includes('Assigned')");
+    assert.match(await pin('5-9'),/Covered/);
+    await tap('[data-k="Bridge menu"]');
+    await tap('[data-k="Fleet Depot"]');
+    await until(`$('[data-k="depot:delivery"]')?.textContent.includes('Guards Breakaway A')`);
+    assert.equal(await read(`!!$('[data-k="depot:exposed"]')`),false,'a confirmed guard clears the sale warning');
     assert.equal(await read("location.pathname.endsWith('/live')"), true);
     assert.equal(await read('window.shipmentFixture.writes'), 0);
     assert.equal(await read('window.shipmentFixture.orders.length'), sent);

@@ -81,8 +81,6 @@
 .cd-worklist { gap: 5px; overflow-y: auto; }
 .cd-loading { padding: 40px; text-align: center; animation: pulse 1.4s infinite; }
 .cd-enlist { margin: auto; max-width: 720px; padding: 28px; display: flex; flex-direction: column; gap: 16px; }
-.cd-enlist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-.cd-feature { position: relative; padding: 10px; border: 1px solid rgba(67,205,182,.22); background: linear-gradient(180deg, rgba(67,205,182,.08), rgba(67,205,182,0) 60%), rgba(3,8,12,.32); display: flex; flex-direction: column; gap: 5px; box-shadow: inset 0 1px 0 rgba(134,223,198,.14); }
 @media (max-width: 1100px) {
   .cd-grid { grid-template-columns: minmax(230px, 270px) minmax(0, 1fr); }
   .cd-right { grid-column: 1 / -1; flex-direction: row; max-height: 380px; }

@@ -1,3 +1,4 @@
+import { tag } from './helionTools';
 import { h } from '../core/dom';
 import { rigKind } from '../data/catalogue';
 import { controls,currentReading,readyStep } from '../game/bridge';
@@ -11,6 +12,10 @@ import { keepFocus } from '../ui/keepFocus';
 import { icon } from '../ui/icons';
 import '../styles/helionSupply.css';
 
+// A rig can lead straight from an interrupted shift to its power supply.
+// Both drawers use the same on-demand entry and stylesheet.
+export { showWork } from './helionWork';
+
 interface SupplyHost {
   go:(path:string)=>void; crew:()=>void; unit:(id:string)=>void; rig?:string;
 }
@@ -19,7 +24,6 @@ const action=(key:string,symbol:string,label:string,detail:string,onclick:()=>vo
     h('span',null,h('span',{class:'supply-option'},label,balance!==undefined &&
       h('b',{class:balance<0n?'short':''},balance<0n?watts(-balance)+' short':watts(balance)+' left')),
     h('small',null,detail)));
-const tag=(text:string)=>h('span',{class:'hl-tag'},text);
 
 export function showSupply(aside:HTMLElement,initial:PlayerState,host:SupplyHost) {
   const panel=h('div',{class:'supply-panel'});

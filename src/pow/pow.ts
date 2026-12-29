@@ -14,14 +14,15 @@
  * (or their standing orders', src/game/replicants.ts). */
 import { live } from '../chain/live';
 import { empire, raidReport, type PlayerState } from '../game/empire';
-import { txq } from '../wallet/queue';
+import { txq, type TxJob } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
-import { ageFor, bitsOf, challengeHex, etaSeconds, limitFor, OPENING_BITS, passes, scoreOf, timedBits, timedWork } from './work';
+import { ageFor, bitsOf, challengeHex, etaSeconds, limitFor, OPENING_BITS, passes, proofFor, scoreOf, timedBits, timedWork } from './work';
 import { GpuHasher } from './gpu';
 import { safeEach } from '../core/util';
 import { leader } from '../core/leader';
 
 export type TaskKind = 'build' | 'mine' | 'refine' | 'raid';
+const completion = {build:'MsgStructBuildComplete',mine:'MsgStructOreMinerComplete',refine:'MsgStructOreRefineryComplete',raid:'MsgPlanetRaidComplete'};
 export type TaskStatus = 'idle' | 'hashing' | 'submitting' | 'done' | 'failed';
 
 export interface PowTask {
@@ -72,6 +73,18 @@ export type HandoverWork = Pick<PowTask,'id'|'challenge'|'work'|'account'|'best'
 };
 type Assignment = PowTask | HandoverWork;
 const SETTINGS = 'structs.pow';
+const HELP = SETTINGS+'.help';
+const MANUAL = SETTINGS+'.manual';
+
+// Older clients saved the answer but not its assignment. Only an exact
+// match can hold this step. Never infer one from the machine alone.
+function matches(t:PowTask,j:TxJob) {
+  if (j.playerId!==t.playerId) return false;
+  if (j.work) return j.work.challenge===t.challenge;
+  const v=j.msgs[0]?.value;
+  return j.source==='pow' && !!v && (v.structId || v.fleetId)===t.objectId &&
+    /^\d{1,20}$/.test(String(v.nonce)) && proofFor(t.challenge,String(v.nonce))===v.proof;
+}
 
 export type PowEngineKind = 'auto' | 'cpu' | 'gpu';
 /** `startBits`: how hard a timed job may be (zero bits asked) when hashing starts on it; 0 lets the
@@ -93,41 +106,88 @@ class PowEngine {
   gpu: GpuState = { available: false, adapter: '', rate: 0, task: null };
   private gpuHasher: GpuHasher | null = null;
   private gpuOpening = false;
+  // A cancellation is a decision about this attempt, even after a
+  // reload, a change of signing tab or clearing the order history.
+  private manual = new Map<string,[challenge:string,cancelledOrder:string]>();
+  private manualUnsaved = false;
 
   constructor() {
+    txq.checkWork=j=>this.checkWork(j);
+    txq.keepWork=j=>{
+      if (j.source!=='pow' || !(j.unknown || j.status==='success' ||
+          j.error==='Cancelled' && (!j.work || this.manualUnsaved))) return false;
+      const p=empire.players.get(j.playerId!);
+      if (!p || p.workPending) return true;
+      return [...this.tasks.values()].some(t=>matches(t,j));
+    };
     const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
     this.settings = { enabled: true, threads: Math.max(1, Math.min(8, Math.floor(cores / 2))), startBits: 0, autoSubmit: true, engine: 'auto' };
-    try {
-      const saved = JSON.parse(localStorage.getItem(SETTINGS) || '{}');
-      delete saved.startAt;   // counted hex zeros of the old scheme
-      Object.assign(this.settings, saved);
-    } catch { /* defaults */ }
+    this.readSettings();
     if (typeof window === 'undefined') return;
-    try { this.helping = new Map(JSON.parse(localStorage.getItem('structs.pow.help') || '[]')); } catch { /* none */ }
-    for (const pid of this.helping.keys()) empire.watch(pid);
-    empire.onChange(() => this.discover());
-    leader.onChange(() => this.schedule());
-    live.onBlock(() => { this.tick(); });
-    txq.onSettled((j) => {
-      for (const t of this.tasks.values()) {
-        if (t.jobId !== j.id) continue;
-        if (j.status === 'success') { t.status = 'done'; t.won = true; t.doneAt = Date.now(); this.release(t.id); }
-        else {
-          // Keep the proof: it stays good while the challenge stands. The gate names its height; a
-          // refused proof or a job the chain says is gone is read again before another try; any
-          // other refusal (a raider, no power) holds it about twenty seconds, then twice that, up to
-          // about five minutes.
-          const opens = /opens at block (\d+)/i.exec(j.error || '');
-          t.status = 'idle'; t.error = j.error; t.jobId = undefined;
-          const proof = /puzzle/i.test(j.error || '');
-          if (!opens && !proof) t.refused = (t.refused || 0) + 1;
-          t.holdUntil = opens ? Number(opens[1]) - 1 : live.height + (proof ? 4 : Math.min(192, 12 * 2 ** ((t.refused || 1) - 1)));
-          void empire.refresh(t.playerId);
-        }
-        this.emit();
+    txq.onSettled(j=>this.settled(j));
+    this.assignments();
+    window.addEventListener('storage',e=>{
+      if (!e.key || e.key===SETTINGS || e.key===HELP || e.key===MANUAL) {
+        this.assignments();
+        this.discover();
       }
     });
+    empire.onChange(() => this.discover());
+    leader.onChange(on => { if (on) this.takeOver(); else this.schedule(); });
+    live.onBlock(() => { this.tick(); });
     setInterval(() => this.sampleRate(), 1000);
+  }
+
+  // The queue has just reloaded. A receipt may have arrived while this
+  // tab slept. Missing history is never permission to send a second time.
+  private takeOver() {
+    this.assignments();
+    for (const t of this.tasks.values()) {
+      if (t.status!=='submitting' || !t.jobId) continue;
+      const j=txq.jobs.find(j=>j.id===t.jobId);
+      if (!j) {
+        this.manual.set(t.playerId+'/'+t.objectId,[t.challenge,t.jobId]);
+        this.saveManual();
+        t.status='idle'; t.jobId=undefined; t.error='Check recent orders';
+      } else if (['success','cancelled','failed'].includes(j.status)) this.settled(j);
+    }
+    this.discover(true);
+  }
+
+  private settled(j:TxJob,restored?:PowTask) {
+    const cancel=j.status==='cancelled' && j.error==='Cancelled';
+    const work=j.work || cancel && (restored || [...this.tasks.values()].find(t=>matches(t,j)));
+    if (j.source==='pow' && work && j.msgs.length===1 && (cancel || j.status==='success')) {
+      const v=j.msgs[0].value,key=j.playerId+'/'+(v.structId || v.fleetId);
+      if (cancel || this.manual.get(key)?.[0]===work.challenge) {
+        if (cancel) this.manual.set(key,[work.challenge,j.id]);
+        else this.manual.delete(key);
+        if (leader.isLeader) this.saveManual();
+      }
+    }
+    for (const t of this.tasks.values()) {
+      if (t.jobId !== j.id) continue;
+      if (j.status === 'success') { t.status = 'done'; t.won = true; t.doneAt = Date.now(); this.release(t.id); }
+      else if (j.status==='cancelled') {
+        t.status='idle'; t.jobId=undefined; t.holdUntil=undefined; t.error=undefined; t.refused=0;
+        // A withdrawn helper may no longer be watched. There won't
+        // necessarily be another refresh to retire its assignment.
+        if (!cancel) this.discover();
+      }
+      else {
+        // Keep the proof: it stays good while the challenge stands. The gate names its height; a
+        // refused proof or a job the chain says is gone is read again before another try; any
+        // other refusal (a raider, no power) holds it about twenty seconds, then twice that, up to
+        // about five minutes.
+        const opens = /opens at block (\d+)/i.exec(j.error || '');
+        t.status = 'idle'; t.error = j.error; t.jobId = undefined;
+        const proof = /puzzle/i.test(j.error || '');
+        if (!opens && !proof) t.refused = (t.refused || 0) + 1;
+        t.holdUntil = opens ? Number(opens[1]) - 1 : live.height + (proof ? 4 : Math.min(192, 12 * 2 ** ((t.refused || 1) - 1)));
+        void empire.refresh(t.playerId);
+      }
+      this.emit();
+    }
   }
 
   onChange(f: Fn) { this.listeners.add(f); f(); return () => this.listeners.delete(f); }
@@ -136,12 +196,27 @@ class PowEngine {
     this.emitTimer = setTimeout(() => { this.emitTimer = 0; safeEach(this.listeners, (f) => f()); }, 120) as unknown as number;
   }
 
+  // A tab can change its worker count before the storage event for
+  // another tab's Auto-submit or signer change arrives.
+  private readSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS) || '{}');
+      delete saved.startAt;   // counted hex zeros of the old scheme
+      Object.assign(this.settings, saved, {signers:saved.signers});
+      return true;
+    } catch { return false; }
+  }
+
   save(patch: Partial<PowSettings>) {
+    return this.readSettings() && this.applySettings(patch);
+  }
+  private applySettings(patch: Partial<PowSettings>) {
+    if (!this.write(SETTINGS,{...this.settings,...patch})) return false;
     Object.assign(this.settings, patch);
-    try { localStorage.setItem(SETTINGS, JSON.stringify(this.settings)); } catch { /* ignore */ }
     if (patch.threads != null) { for (const x of this.workers) x.w.terminate(); this.workers = []; }
     this.schedule();
     this.emit();
+    return true;
   }
 
   /** The limit a proof must clear if it is included at `height` (default: the next block); '' while
@@ -182,42 +257,75 @@ class PowEngine {
    * accepts a proof from anyone the owner granted the matching Hash permission. */
   helping = new Map<string, number>();
 
-  help(playerId: string, signer: number) {
-    const fresh = !this.helping.has(playerId);
-    this.helping.set(playerId, signer);
-    this.saveHelping();
-    if (fresh) empire.watch(playerId);
+  help(playerId: string, signer: number | null) {
+    if (!this.assignments()) return false;
+    const next=new Map(this.helping);
+    if (signer===null) {
+      if (!next.delete(playerId)) return true;
+    } else next.set(playerId,signer);
+    if (!this.write(HELP,[...next])) return false;
+    const fresh=!this.helping.has(playerId);
+    this.helping=next;
+    if (signer===null) empire.unwatch(playerId);
+    else if (fresh) empire.watch(playerId);
     this.discover();
+    return true;
   }
-  stopHelping(playerId: string) {
-    this.helping.delete(playerId);
-    this.saveHelping();
-    empire.unwatch(playerId);
-    this.discover();
-  }
+  stopHelping(playerId: string) { return this.help(playerId,null); }
   /** Sign one player's proofs with another key (a linked field key with the Hash permissions). */
   setSigner(playerId: string, account: number | null) {
+    if (!this.readSettings()) return false;
     const m = { ...(this.settings.signers || {}) };
     if (account == null) delete m[playerId]; else m[playerId] = account;
-    // Tasks already found keep their signer: let them be found again with the new one.
-    for (const [id, t] of this.tasks) if (t.playerId === playerId && t.status !== 'submitting') { this.release(id); this.tasks.delete(id); }
-    this.save({ signers: m });
+    if (!this.applySettings({ signers: m })) return false;
     this.discover();
+    return true;
   }
   /** Forget every per-vault setting (crew, signers): they name accounts of a phrase that is gone. */
   resetForVault() {
     if (this.preparation) this.stopPreparing(this.preparation);
+    this.assignments();
     for (const pid of [...this.helping.keys()]) this.stopHelping(pid);
+    this.manual.clear();
+    this.saveManual();
     this.save({ signers: {} });
   }
-  private saveHelping() { try { localStorage.setItem('structs.pow.help', JSON.stringify([...this.helping])); } catch { /* ignore */ } }
+  private write(key:string,value:unknown) {
+    try { localStorage.setItem(key,JSON.stringify(value)); return true; }
+    catch { return false; }
+  }
+  private saveManual() { this.manualUnsaved=!this.write(MANUAL,[...this.manual]); }
 
-  discover() {
+  // A pilot can withdraw help or change the signing account in another
+  // tab. Release only this engine's watch, preserving other observers.
+  private assignments() {
+    const old=this.helping;
+    try {
+      if (!this.manualUnsaved) this.manual=new Map(JSON.parse(localStorage.getItem(MANUAL) || '[]'));
+      if (!this.readSettings()) return false;
+      this.helping=new Map(JSON.parse(localStorage.getItem(HELP) || '[]'));
+    } catch { return typeof window==='undefined'; }
+    for (const id of old.keys()) if (!this.helping.has(id)) empire.unwatch(id);
+    for (const id of this.helping.keys()) if (!old.has(id)) empire.watch(id);
+    return true;
+  }
+
+  discover(recover=false) {
     const seen = new Set<string>();
     for (const p of empire.players.values()) for (const t of tasksFor(p, p.account < 0 ? this.helping.get(p.playerId) : this.settings.signers?.[p.playerId])) {
       seen.add(t.id);
       const old = this.tasks.get(t.id);
-      if (!old) { this.tasks.set(t.id, t); continue; }
+      // The queue may have saved a cancellation when the separate
+      // preference write failed. Check on discovery or a signer change.
+      if ((!old || recover) && this.manual.get(t.playerId+'/'+t.objectId)?.[0]!==t.challenge) {
+        const stop=txq.jobs.find(j=>j.status==='cancelled' && j.error==='Cancelled' && matches(t,j));
+        if (stop) this.settled(stop,t);
+      }
+      if (!old || old.status!=='submitting' && old.account!==t.account) {
+        if (old) this.release(old.id);
+        this.tasks.set(t.id,t);
+        continue;
+      }
       // The same challenge: keep what was found, take what moved (a raid's shield, a raider, ore).
       if (old.held && !t.held) { old.holdUntil = undefined; old.refused = 0; }   // what was in the way is gone
       Object.assign(old, { start: t.start, range: t.range, held: t.held, firstLegal: t.firstLegal, label: t.label });
@@ -248,13 +356,93 @@ class PowEngine {
     this.emit();
   }
 
+  automatic(t:PowTask) {
+    return this.settings.autoSubmit && this.manual.get(t.playerId+'/'+t.objectId)?.[0]!==t.challenge;
+  }
+
+  // Two tabs can finish the same assignment before either sees the
+  // other's tap. The signer serializes dispatch, so its first pending
+  // order wins. The UI also waits while either order is still queued.
+  private reserved(t:PowTask,dispatch?:string) {
+    return txq.jobs.some(j=>j.id!==dispatch &&
+      (j.unknown || ['signing','pending','success'].includes(j.status) || !dispatch && ['queued','waiting'].includes(j.status)) &&
+      matches(t,j));
+  }
+
+  canFinish(t:PowTask) {
+    return !txq.paused && !!t.best && (t.status==='idle' || t.status==='hashing') && !t.held &&
+      passes(t.best.score,this.limitAt(t)) && this.secondsLeft(t)>0 && (t.holdUntil || 0)<=live.height &&
+      !this.reserved(t);
+  }
+
+  // A linked field key finishes our work. When lending help the roles
+  // reverse: this pilot signs for a separate, watched colony.
+  assigned(p:PlayerState,t:PowTask) {
+    if (p.account<0) return false;
+    if (t.playerId!==p.playerId) return t.account===p.account &&
+      this.helping.get(t.playerId)===p.account && empire.players.get(t.playerId)?.account===-1;
+    const key=this.settings.signers?.[p.playerId];
+    return key==null ? t.account===p.account : t.account===key && wallet.account(key)?.role==='key';
+  }
+
+  // The receipt can outlive the assignment. Check the actual signer
+  // before including a delegated order in either pilot's history.
+  ownsOrder(p:PlayerState,j:TxJob) {
+    if (p.account<0) return false;
+    if (j.account===p.account && j.playerId===p.playerId) return !j.signer || j.signer===p.address;
+    if (j.source!=='pow' || !j.signer) return false;
+    if (j.account===p.account) return j.signer===p.address && !!j.playerId;
+    const key=wallet.account(j.account);
+    return j.playerId===p.playerId && key?.role==='key' && key.address===j.signer;
+  }
+
+  readyAt(p:PlayerState,id:string) {
+    if (p.workPending || p.account<0 || this.settings.autoSubmit && !this.manual.size) return;
+    for (const t of this.tasks.values()) if (t.objectId===id && t.playerId===p.playerId && this.assigned(p,t) &&
+        !this.automatic(t) && this.canFinish(t)) return t;
+  }
+
   /** Ready to send by itself: solved for the next block, nothing in the way. */
   private ripe(t: PowTask): boolean {
-    return leader.isLeader && this.settings.autoSubmit && !!t.best && !t.held && passes(t.best.score, this.limitAt(t)) && !(t.holdUntil && live.height < t.holdUntil);
+    return leader.isLeader && this.automatic(t) && this.canFinish(t);
+  }
+
+  // Queue and signer can survive a reload or outlive the original worker.
+  // Match against this pilot's current assignment, even if a stale task
+  // is still marked submitting. A temporary hold keeps the answer intact.
+  private checkWork(j:TxJob) {
+    const {work,playerId,account,msgs}=j;
+    if (!work || !playerId || msgs.length!==1) return false;
+    const check='Checking progress';
+    // A storage event can arrive after the final signing check. Read the
+    // choice now, including cancellation if the queue itself failed to save.
+    if (!this.assignments()) return check;
+    const {value,typeUrl}=msgs[0], id=String(value.structId || value.fleetId);
+    // Only a Finish chosen *after* this cancellation can release it.
+    const stop=this.manual.get(playerId+'/'+id);
+    if (stop?.[0]===work.challenge ? work.manual!==stop[1] : !work.manual && !this.settings.autoSubmit) return false;
+    const p=empire.players.get(playerId);
+    if (!p && !this.helping.has(playerId) && !wallet.byPlayer(playerId)) return false;
+    if (!live.height || live.state!=='live' || Date.now()-live.lastBlockAt>15000) return check;
+    if (work.deadline && live.now()/1000>=work.deadline) return false;
+    if (!p || p.workPending) return check;
+    const signer=p.account<0?this.helping.get(playerId):this.settings.signers?.[playerId] ?? p.account;
+    if (signer!==account) return false;
+    const rig=p.structs.get(id);
+    if (p.unreadWork?.has(id) || (!rig && (!p.fleet && p.fleetId || value.structId && !p.planet && p.planetId))) return check;
+    if (rig && !rig.destroyed && (!rig.built?!p.builds.has(id):
+        [14,15].includes(rig.typeId) && (!p.steps.has(id) || p.retainedSteps?.has(id)))) return check;
+    if (id===p.fleetId && p.fleet?.status==='away' && (!p.target || !p.raid)) return check;
+    const task=tasksFor(p,account).find(t=>t.objectId===id && typeUrl.endsWith('.'+completion[t.kind]));
+    if (!task || task.challenge!==work.challenge || task.deadline!==work.deadline || this.reserved(task,j.id)) return false;
+    if (task.held==='under_raid') return 'Orbit blocked';
+    if (task.held==='offline') return 'Restore power';
+    if (task.held || !passes(scoreOf(String(value.proof)),this.limitAt(task))) return check;
+    return null;
   }
 
   submit(t: PowTask) {
-    if (!t.best || t.held || t.status==='submitting' || t.status==='done' || txq.paused || !wallet.account(t.account)) return;
+    if (!t.best || !this.canFinish(t) || this.tasks.get(t.id)!==t || !wallet.account(t.account)) return;
     // A rejected order may return to idle after its raid was withdrawn.
     if (t.kind === 'raid') {
       const p = empire.players.get(t.playerId), r = p && raidReport(p);
@@ -263,14 +451,17 @@ class PowEngine {
     const value: Record<string, unknown> = t.kind === 'raid'
       ? { fleetId: t.objectId, proof: t.best.hash, nonce: t.best.nonce }
       : { structId: t.objectId, proof: t.best.hash, nonce: t.best.nonce };
-    const type = { build: 'MsgStructBuildComplete', mine: 'MsgStructOreMinerComplete', refine: 'MsgStructOreRefineryComplete', raid: 'MsgPlanetRaidComplete' }[t.kind];
+    const type = completion[t.kind];
     // The queue survives a reload. A rediscovered task has no jobId yet.
     if (txq.active.some(j=>j.playerId===t.playerId && j.msgs.some(m=>m.typeUrl.endsWith('.'+type) &&
         (m.value.structId || m.value.fleetId)===t.objectId))) return;
     try {
-      const job = txq.enqueue({ typeUrl: `/structs.structs.${type}`, value }, { account: t.account, playerId: t.playerId, source: 'pow', label: `${t.label} · proof`, front: true, maxAttempts: 2 });
+      const manual=this.automatic(t)?undefined:this.manual.get(t.playerId+'/'+t.objectId)?.[1] || 'finish';
+      const job = txq.enqueue({ typeUrl: `/structs.structs.${type}`, value }, { account: t.account, playerId: t.playerId,
+        work:{challenge:t.challenge,deadline:t.deadline,manual},source: 'pow', label: `${t.label} · proof`, front: true, maxAttempts: 2 });
       t.jobId = job.id;
       t.status = 'submitting';
+      t.error=undefined;
       this.release(t.id);
     } catch (e) {
       t.error = (e as Error).message;
@@ -456,7 +647,7 @@ export function tasksFor(p: PlayerState, signer?: number): PowTask[] {
     const challenge = challengeHex(raw);
     if (!challenge) return;
     out.push({
-      id: `${kind}:${objectId}:${challenge.slice(0, 16)}`, kind, objectId, challenge, label: signer != null && p.account < 0 ? `${p.name}: ${label}` : label,
+      id: `${kind}:${objectId}:${challenge}`, kind, objectId, challenge, label: signer != null && p.account < 0 ? `${p.name}: ${label}` : label,
       start: 0, range: 0, work: 0n, firstLegal: 0, deadline: 0, step: 0, steps: 0, held: '', ...x,
       account: signer ?? p.account, playerId: p.playerId, best: null, hashes: 0, rate: 0, workers: 0, status: 'idle', createdAt: Date.now(),
     });
@@ -464,13 +655,18 @@ export function tasksFor(p: PlayerState, signer?: number): PowTask[] {
   for (const s of p.structs.values()) {
     if (!s.type || s.destroyed) continue;
     const w = p.builds.get(s.id);
-    if (w && !s.built) add('build', s.id, w.challenge, `Build ${s.type.type} ${s.id}`, { start: Number(w.startHeight), range: Number(w.workRange), held: dark });
+    if (w && !s.built) add('build', s.id, w.challenge, `Build ${s.type.type} ${s.id}`, { start: Number(w.startHeight), range: Number(w.workRange),
+      held:p.unreadWork?.has(s.id) || (s.blockStartBuild && s.blockStartBuild!==Number(w.startHeight))?'checking_shift':dark });
     const v = p.steps.get(s.id);
-    if (v?.online && v.job && s.built) {
+    if (v?.online && v.job && s.built && /^[1-9]\d*$/.test(v.job.work)) {
       const kind = v.kind === 1 ? 'mine' as const : 'refine' as const;
+      // A fast orbit update can precede the production read. Keep the
+      // work, but don't submit from a retained step or a different day.
+      const checking=!s.online || p.retainedSteps?.has(s.id) || v.job.day!==p.day?.day;
+      const visit=v.underRaid || p.planet?.Planet.locationListStart || Number(p.planet?.Planet.locationListCount)>0;
       add(kind, s.id, v.job.challenge, `${kind === 'mine' ? 'Mine' : 'Refine'} ${v.job.step}/${v.required} ${s.id}`, {
         planetId: v.planetId, work: BigInt(v.job.work), firstLegal: Number(v.firstLegalHeight), deadline: Number(p.day?.deadline || 0), step: v.job.step, steps: v.required,
-        held: v.submissionBlocker === 'activation_block' ? dark : v.submissionBlocker || dark,
+        held: checking?'checking_shift':visit?'under_raid':v.submissionBlocker === 'activation_block' ? dark : v.submissionBlocker || dark,
       });
     }
   }

@@ -15,10 +15,15 @@ const rehearsal = new Rehearsal();
 equal(rehearsal.order('commit-build'),rehearsal);
 const danger=rehearsal.order('space');
 equal(danger.state.hp,2);
+for (const layer of ['air','space','land','water']) {
+  const {choices}=rehearsal.order(layer).beat;
+  equal(choices[0].id,layer==='air'||layer==='space'?'change':'move');
+}
 equal(danger.order('move').state.hp,0);
 const saved=danger.order('change').order('water').order('move');
 equal(saved.state.hp,2);
 equal(saved.order('twin').order('water').order('move').state.hp,0);
+equal(saved.order('twin').order('water').beat.choices[0].id,'change');
 const mine=saved.order('yard').order('pad').order('plan-14');
 equal(mine.step,'blueprint');
 equal(mine.order('commit-build').state.hp,2,'landing a mine leaves Spearpoint intact');

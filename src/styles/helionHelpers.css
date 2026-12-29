@@ -3,6 +3,7 @@
 .helion .hrp-id { display:flex;align-items:center;gap:12px }
 .helion .hrp-id .pfp { flex:none;width:48px;height:48px }
 .helion .hrp-team small { display:block;color:#c5d7eb;font-size:14px;margin-top:3px }
+.helion .hrp-team .hrp-work {color:var(--ice);font-weight:700}
 .helion .hrp-intent { padding-left:10px; margin:14px 0;border-left:3px solid var(--ice) }
 .helion .hrp-intent[data-held=true] { border-color:var(--fire) }
 .helion .hrp-team p.hrp-result { color:var(--ice);font-weight:800 }

@@ -11,7 +11,7 @@ import type { Engine } from '../core/engine';
 import { h, toast, portrait } from '../core/dom';
 import { audio } from '../core/audio';
 import { PanelScreen } from './panelScreen';
-import { txq, type JobStatus } from '../wallet/queue';
+import { txq, storageError, settingsError, type JobStatus } from '../wallet/queue';
 import { pow } from '../pow/pow';
 import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
@@ -19,6 +19,7 @@ import { replicants, LOADOUTS, sameAccount, type HelperResult, type Role } from 
 import { helperName, helperText, job, loadout, operator, review, reviewBirth, reviewRole, reviewRules, reviewPause, roleNames } from '../ui/replicantReview';
 import { powerChoice, preview } from '../game/replicantPlan';
 import { currentReading } from '../game/bridge';
+import { pilotName } from '../game/helionNames';
 import { formatDecimal, parseAlpha } from '../game/economy';
 import { act } from '../game/actions';
 import { record, RANKS, xpFor } from '../game/record';
@@ -51,13 +52,18 @@ const TABS: [Tab, string, string, string][] = [
   ['orders', 'Rules', 'rules', 'Robot Rules'], ['record', 'Rank', 'record', 'Rank & Missions'], ['health', 'Health', 'health', 'System Health']];
 
 const OPS_PLAIN: Record<Tab, string> = {
-  queue: 'Every move you make is a message your browser signs and sends to the game. Here is each one: waiting, sending, done, or didn’t work (and why).',
-  proofs: 'Builds, daily mining and refining steps, and raids finish when your computer solves a puzzle: it guesses millions of numbers a second until one gives a fingerprint (a hash) that starts with enough zeros. A build or raid puzzle opens after a wait, then gets easier. A mining or refining step is always the same size, and due by midnight UTC.',
-  replicants: 'Replicants are extra players made from your own key: robot helpers. Give each a job (mine, act as bait, or raid) and they work on their own, by the rules on the Robot Rules page.',
-  orders: 'Rules your robots follow by themselves, like “if a helper has more than 2 alpha, send the rest home.” Change a number and you have changed their program.',
-  record: 'Your rank, your XP and the missions that lead from your first build to your first raid. Academy lessons earn XP too.',
-  health: 'Everything the game connects to, checked live. Green is good; if something is slow, this is where you find out what.',
+  queue: 'Reorder or cancel waiting moves. Recent results follow the active orders.',
+  proofs: 'Keep the game open while your device works. Mining and refining shifts end at midnight UTC.',
+  replicants: 'Your helpers can mine, draw fire or raid. Choose a role and check their next move.',
+  orders: 'Set the rules your helpers follow, including how much Alpha to keep before sending the rest home.',
+  record: 'Complete missions and Academy lessons to earn XP and raise your rank.',
+  health: 'Check for delays in orders, guild reports and chat.',
 };
+
+function saved(ok:boolean) {
+  if (!ok) toast(settingsError,'warn');
+  return ok;
+}
 
 export class OpsScreen extends PanelScreen {
   private tab: Tab = 'queue';
@@ -72,6 +78,7 @@ export class OpsScreen extends PanelScreen {
   /** The job chosen for the next replicant, and the guildmate typed into Crew (kept across repaints). */
   private newRole: Role = 'productive';
   private crewText = '';
+  private crewCheck = 0;
 
   constructor(engine: Engine, navigate: (hash: string) => void) { super(engine, navigate, 'ops', 2.2); }
 
@@ -104,7 +111,7 @@ export class OpsScreen extends PanelScreen {
       const n = h('span', { class: 'dc-tab-n' });
       if (t === 'queue' || t === 'proofs' || t === 'replicants') badges[t] = n;
       const b = h('button', { class: 'btn dc-tab', role: 'tab', 'aria-label': full, title: `${full}: ${OPS_PLAIN[t]}`,
-        onclick: () => { if (this.tab === t) return; this.tab = t; replaceRoute('/ops/' + t); audio.play('select'); this.paint(true); } },
+        onclick: () => { if (this.tab === t) return; this.crewCheck++; this.tab = t; replaceRoute('/ops/' + t); audio.play('select'); this.paint(true); } },
       h('span', { class: 'dc-tab-ico', html: icon(ico, 18) }), h('span', { class: 'dc-tab-word' }, label), n);
       this.tabBtns.set(t, b);
       return b;
@@ -157,8 +164,11 @@ export class OpsScreen extends PanelScreen {
   }
 
   private paintQueue() {
+    // Another tab can change the queue before this page repaints. A
+    // button that still says Pause must never resume a pilot's orders.
+    const paused=txq.paused;
     const want: Record<string, JobStatus[]> = { all: [], active: ['queued', 'waiting', 'signing', 'pending'], failed: ['failed'] };
-    const jobs = [...txq.jobs].filter((j) => !want[this.filter].length || want[this.filter].includes(j.status));
+    const jobs = txq.display.filter((j) => !want[this.filter].length || want[this.filter].includes(j.status));
     const ok = txq.jobs.filter((j) => j.status === 'success').length, bad = txq.jobs.filter((j) => j.status === 'failed').length;
     const FILTER: Record<string, [string, string]> = { all: ['All', 'Every move'], active: ['Sending', 'Moves still on their way'], failed: ['Failed', 'Moves that didn’t work'] };
     this.body.replaceChildren(...kids(
@@ -171,19 +181,20 @@ export class OpsScreen extends PanelScreen {
         ...(['all', 'active', 'failed'] as const).map((f) => h('button', { class: 'btn ghost mini' + (this.filter === f ? ' active' : ''), title: FILTER[f][1], onclick: () => { this.filter = f; this.paint(true); } }, FILTER[f][0])),
         h('div', { class: 'grow' }),
         num('check', ok, `${ok} landed`, 'c-player'), num('✕', bad, `${bad} failed`, bad ? 'c-enemy' : ''),
-        h('button', { class: 'btn ghost mini', title: txq.paused ? 'Resume signing' : 'Pause signing: queued moves wait', onclick: () => txq.setPaused(!txq.paused) }, txq.paused ? h('span', { html: icon('play', 12) }) : h('span', null, '❚❚'), txq.paused ? 'Resume' : 'Pause'),
-        h('button', { class: 'btn ghost mini', title: 'Clear finished moves from the list', onclick: () => txq.clearDone() }, 'Clear')),
-      h('div', { class: 'ops-explain t-tiny c-hint x-only' }, 'Up to four transactions per account per block, pipelined by sequence. Struct actions (⚡) wait for their player’s charge and for the previous action to land. Proofs jump the line. A failure the next block can fix retries by itself; the rest stop here with the chain’s reason.'),
-      ...(jobs.length ? [...jobs].reverse().map((j) => jobRow(j)) : [empty('queue', txq.jobs.length ? 'Nothing here' : 'No moves yet', txq.jobs.length ? `No ${this.filter === 'failed' ? 'moves that didn’t work' : 'moves sending right now'}.` : 'Build, sail or attack from My Base and each move shows up here.')])));
+        txq.sharedPauseFailed && h('span',{class:'c-warn'},'Paused in this tab only'),
+        h('button', { class: 'btn ghost mini', title: paused ? 'Resume signing' : 'Pause signing: queued moves wait', onclick: () => saved(txq.setPaused(!paused)) }, paused ? h('span', { html: icon('play', 12) }) : h('span', null, '❚❚'), paused ? 'Resume' : 'Pause'),
+        h('button', { class: 'btn ghost mini', title: 'Clear finished moves from the list', onclick: () => txq.clearDone() || toast(storageError,'warn') }, 'Clear')),
+      h('div', { class: 'ops-explain t-tiny c-hint x-only' }, 'Completions take priority. Moves marked ⚡ wait for charge and the pilot’s previous action. Pausing leaves orders already sent in flight.'),
+      ...(jobs.length ? jobs.map((j) => jobRow(j)) : [empty('queue', txq.jobs.length ? 'Nothing here' : 'No moves yet', txq.jobs.length ? `No ${this.filter === 'failed' ? 'moves that didn’t work' : 'moves sending right now'}.` : 'Build, sail or attack from My Base and each move shows up here.')])));
   }
 
   private paintProofs() {
-    const s = pow.settings;
+    const s = {...pow.settings};
     const cores = navigator.hardwareConcurrency || 4;
     const threads = h('input', { type: 'range', class: 'range', min: '0', max: String(Math.max(1, cores)), value: String(s.threads), 'aria-label': 'CPU threads' }) as HTMLInputElement;
-    threads.addEventListener('change', () => { threads.blur(); pow.save({ threads: Number(threads.value) }); });
+    threads.addEventListener('change', () => { threads.blur(); saved(pow.save({ threads: Number(threads.value) })); });
     const start = h('input', { type: 'range', class: 'range', min: '24', max: '48', value: String(pow.startBits), 'aria-label': 'Start hashing at' }) as HTMLInputElement;
-    start.addEventListener('change', () => { start.blur(); pow.save({ startBits: Number(start.value) }); });
+    start.addEventListener('change', () => { start.blur(); saved(pow.save({ startBits: Number(start.value) })); });
     const tasks = [...pow.tasks.values()].sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || pow.required(a) - pow.required(b));
     const gpu = pow.gpu;
     const hashing = pow.active.filter((t) => t.status === 'hashing').length;
@@ -207,15 +218,15 @@ export class OpsScreen extends PanelScreen {
         h('label', { class: 'set-row dc-set' + quiet, title: `CPU threads: ${s.threads} of ${cores}` }, h('span', { class: 'dc-set-ico', html: icon('chip', 20) }), h('span', { class: 'dc-set-k' }, 'CPU'), h('b', { class: 'dc-set-n' }, `${s.threads}/${cores}`), threads),
         h('label', { class: 'set-row dc-set x-only' }, h('span', { class: 't-label c-hint' }, `Start builds and raids at ${pow.startBits} bits${s.startBits ? '' : ' (auto)'}`), start),
         h('div', { class: 'set-row x-only' }, h('span', { class: 't-label c-hint' }, 'Engine'),
-          ...(['auto', 'gpu', 'cpu'] as const).map((e) => h('button', { class: 'btn mini ' + (s.engine === e ? 'active' : 'ghost'), onclick: () => { pow.save({ engine: e }); audio.play('select'); } }, e === 'auto' ? 'GPU + CPU' : e === 'gpu' ? 'GPU only' : 'CPU only'))),
+          ...(['auto', 'gpu', 'cpu'] as const).map((e) => h('button', { class: 'btn mini ' + (s.engine === e ? 'active' : 'ghost'), onclick: () => { if (saved(pow.save({ engine: e }))) audio.play('select'); } }, e === 'auto' ? 'GPU + CPU' : e === 'gpu' ? 'GPU only' : 'CPU only'))),
         h('div', { class: 'row' },
-          h('button', { class: 'btn ' + (s.enabled ? 'danger' : 'solid') + (s.enabled ? quiet : ''), title: s.enabled ? 'Pause all hashing' : 'Resume hashing', onclick: () => pow.save({ enabled: !s.enabled }) },
+          h('button', { class: 'btn ' + (s.enabled ? 'danger' : 'solid') + (s.enabled ? quiet : ''), title: s.enabled ? 'Pause all hashing' : 'Resume hashing', onclick: () => saved(pow.save({ enabled: !s.enabled })) },
             s.enabled ? h('span', null, '❚❚') : h('span', { html: icon('play', 14) }), s.enabled ? 'Pause' : 'Resume'),
           // Off is unusual and stops proofs going out: then the switch shows for everyone.
-          h('button', { class: 'btn ghost' + (s.autoSubmit ? ' x-only' : ''), title: 'Send each proof as soon as the chain will take it', onclick: () => pow.save({ autoSubmit: !s.autoSubmit }) }, s.autoSubmit ? 'Auto-submit on' : 'Auto-submit off'))),
+          h('button', { class: 'btn ghost' + (s.autoSubmit ? ' x-only' : ''), title: 'Finish work automatically when ready', onclick: () => saved(pow.save({ autoSubmit: !s.autoSubmit })) }, s.autoSubmit ? 'Auto-submit on' : 'Auto-submit off'))),
       this.signers(),
       this.crew(),
-      h('div', { class: 'ops-explain t-tiny c-hint x-only' }, 'A proof is sha256(challenge + nonce) whose first 64 bits, read as a number, are low enough. Builds and raids open at 31 zero bits (about 2 billion guesses) and get easier until 4. A mining or refining step always takes about 600 million guesses and is due by midnight UTC. The engine keeps the lowest score it has found for each challenge and submits it as soon as the chain will take it.'),
+      h('div', { class: 'ops-explain t-tiny c-hint x-only' }, 'Builds and raids get easier over time. Shift difficulty stays fixed. Turn off Auto-submit to choose when to finish.'),
       tasks.length ? h('div', { class: 'ops-grid' }, ...tasks.map(taskRow)) : null));
   }
 
@@ -450,44 +461,51 @@ export class OpsScreen extends PanelScreen {
     if (!keys.length || !players.length) return null;
     // An expert's panel, unless a signer is already set: then it stays where it can be changed.
     const set = Object.keys(pow.settings.signers || {}).length > 0;
-    const what = 'A field key linked to a player with the Hash permissions can submit that player’s proofs, keeping the main key out of the loop.';
+    const what = 'Choose a linked field key with Hash permission to finish work for this pilot.';
     return h('div', { class: 'panel' + (set ? '' : ' x-only'), title: what, style: 'padding:10px; display:flex; flex-direction:column; gap:6px' },
       h('div', { class: 'dc-sec' }, h('span', { html: icon('key', 16) }), h('span', { class: 't-label-lg' }, 'Signers')),
       h('div', { class: 't-tiny c-hint dc-hint' }, what),
       ...players.map((a) => {
         const sel = h('select', { class: 'input mini-select' }, h('option', { value: '' }, `${a.label} (own key)`), ...keys.map((k) => h('option', { value: String(k.index), selected: pow.settings.signers?.[a.playerId!] === k.index }, k.label))) as HTMLSelectElement;
-        sel.addEventListener('change', () => { sel.blur(); pow.setSigner(a.playerId!, sel.value ? Number(sel.value) : null); audio.play('select'); });
+        sel.addEventListener('change', () => { sel.blur(); if (saved(pow.setSigner(a.playerId!, sel.value ? Number(sel.value) : null))) audio.play('select'); });
         return h('div', { class: 'set-row' }, h('span', { class: 't-label c-hint', style: 'width:auto' }, a.label), h('div', { class: 'grow' }), sel);
       }));
   }
 
   /** Crew: grind proofs for guildmates who granted us the Hash permissions on their player. */
   private crew() {
-    const me = wallet.active;
+    const actor=wallet.active, me=actor && {...actor}, page=this.body;
     // What was typed lives on the screen, so a repaint (every block) doesn't wipe it.
     const who = h('input', { class: 'input mini-select', placeholder: 'guildmate id or name', 'aria-label': 'Guildmate id or name', 'data-k': 'crew:who', value: this.crewText }) as HTMLInputElement;
-    who.addEventListener('input', () => { this.crewText = who.value; });
+    who.addEventListener('input', () => { this.crewText = who.value; this.crewCheck++; });
     const add = async () => {
       const v = who.value.trim();
       const pid = /^1-\d+$/.test(v) ? v : [...store.players.values()].find((p) => p.name?.toLowerCase() === v.toLowerCase())?.id;
       if (!pid || !me?.playerId) { toast(me?.playerId ? 'No such commander' : 'Your commander needs a player first', 'warn'); return; }
+      // A block can repaint this form during the lookup. Bind the choice
+      // to the pilot and the page, not to a replaceable input element.
+      const ticket=++this.crewCheck, prior=pow.helping.get(pid);
+      const current=()=>ticket===this.crewCheck && page.isConnected && this.tab==='proofs' &&
+        wallet.unlocked && wallet.activeIndex===me.index && sameAccount(wallet.active,me) && pow.helping.get(pid)===prior;
+      if (!current()) {toast('Unlock and select your commander first.', 'warn');return;}
       // The chain checks the signer's permission on the owner: read it so a refusal is explained up front.
       const bits = await fetch(`${LCD_URL}/structs/permission/${encodeURIComponent(pid + '@' + me.playerId)}`).then((r) => r.json()).then((j) => Number(j?.permissionRecord?.value || 0)).catch(() => 0);
+      if (!current()) return;
       const hash = bits & (0xf << 20);
-      if (!hash) toast(`${store.playerName(pid)} hasn’t granted you the Hash permissions yet (Guild Hall → Permissions on their side). Added anyway.`, 'warn', 7000);
-      pow.help(pid, wallet.activeIndex);
+      if (!saved(pow.help(pid, me.index))) return;
+      if (!hash) toast(`${pilotName(pid,'That commander')} hasn’t granted you the Hash permissions yet (Guild Hall → Permissions on their side). Added anyway.`, 'warn', 7000);
       audio.play('confirm');
     };
     // An expert's panel, unless this browser already helps someone: then it stays, so it can stop.
-    const what = 'Lend your hashers to guildmates. Add a guildmate who granted you Hash permissions on their player: this browser grinds their builds, mining, refining and raid proofs and submits them, signed by you.';
+    const what = 'With Hash permission you can finish a guildmate’s builds, shifts and raids. Your pilot signs each completion.';
     return h('div', { class: 'panel' + (pow.helping.size ? '' : ' x-only'), title: what, style: 'padding:10px; display:flex; flex-direction:column; gap:6px' },
       h('div', { class: 'dc-sec' }, h('span', { html: icon('team', 16) }), h('span', { class: 't-label-lg' }, 'Crew')),
       h('div', { class: 't-tiny c-hint dc-hint' }, what),
       ...[...pow.helping].map(([pid]) => {
         const owed = [...pow.tasks.values()].filter((t) => t.playerId === pid && t.status !== 'done').length;
-        return h('div', { class: 'row' }, h('a', { class: 'lnk grow', href: '/command/' + pid }, `${store.playerName(pid)} (${pid})`),
+        return h('div', { class: 'row' }, h('a', { class: 'lnk grow', href: '/command/' + pid, title:pid }, pilotName(pid)),
           num('hash', owed, `${owed} proofs owed`),
-          h('button', { class: 'btn ghost mini', 'data-k': `crew:${pid}:stop`, onclick: () => pow.stopHelping(pid) }, 'Stop'));
+          h('button', { class: 'btn ghost mini', 'data-k': `crew:${pid}:stop`, onclick: () => saved(pow.stopHelping(pid)) }, 'Stop'));
       }),
       h('div', { class: 'row' }, who, h('button', { class: 'btn mini', onclick: () => void add() }, 'Help')));
   }
@@ -529,6 +547,7 @@ export class OpsScreen extends PanelScreen {
 
   private paintOrders() {
     const d = replicants.doctrine;
+    const {autoSubmit}=pow.settings;
     const change = (patch: Parameters<typeof reviewRules>[0]) => this.reviewHelper(() => reviewRules(patch));
     // Each order: a picture, two words and a switch. What it does is on hover, or under the ? button.
     const toggle = (ico: string, label: string, hint: string, on: boolean, flip: () => void, cls = '') => h('div', { class: 'set-row dc-order ' + cls, title: hint },
@@ -555,7 +574,7 @@ export class OpsScreen extends PanelScreen {
         toggle('robot', 'Robot orders', 'Each active helper follows the first rule that fits.', d.enabled, () => change({ enabled: !d.enabled })),
         toggle('base', 'Autopilot', 'Commander autopilot: your commander switches machines on (each day’s mining and refining step too) and claims a new planet when the old one is used up. Off: you make every move.', d.commanderAutopilot, () => change({ commanderAutopilot: !d.commanderAutopilot })),
         toggle('team', 'Control new helpers', 'New replicants grant your commander full permissions on themselves, so any Structs tool you use can act for them.', d.delegate, () => change({ delegate: !d.delegate })),
-        toggle('hash', 'Auto-submit', 'Auto-submit proofs: submit each proof as soon as the chain will take it.', pow.settings.autoSubmit, () => pow.save({ autoSubmit: !pow.settings.autoSubmit }), pow.settings.autoSubmit ? 'x-only' : ''),
+        toggle('hash', 'Auto-submit', 'Send completed work as soon as it is ready.', autoSubmit, () => saved(pow.save({ autoSubmit: !autoSubmit })), autoSubmit ? 'x-only' : ''),
         field('alpha', 'Producer reserve', 'Send alpha home above this: helpers with the “productive” job send any alpha above this amount to your commander.', sweep, h('span', { class: 'dc-set-ico c-player', html: icon('alpha', 16) })),
         field('flag', 'Raider destination', 'Raiders sail to this planet and wait there. Leave it empty and they stay home.', rally)),
       robotProgram(d, !!this.body.querySelector('.robot-program details[open]')),

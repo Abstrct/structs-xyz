@@ -5,7 +5,7 @@
  *   overlay  the 3D layer that shows an armed order: reticles over everything a weapon reaches
  *            (or every ward a guard may take), slot frames to build or move into, queued landings. */
 import * as THREE from 'three';
-import type { RawFleet, RawPlanet, StructFull } from '../chain/lcd';
+import type { PlanetAttributes, RawFleet, RawPlanet, StructFull } from '../chain/lcd';
 import type { OwnedStruct } from '../game/empire';
 import { type Ambit, AMBITS, AMBIT_FLAG, AMBIT_NAME, canTargetAmbit, counterReach, COMMAND_SHIP_ID, reachLabel, typeOf, type WeaponSystem, hasWeapon, WEAPON_SYSTEMS, weaponField } from '../data/catalogue';
 import type { UnitView, SideV } from './battle/view';
@@ -17,6 +17,7 @@ export interface Field {
   planet: RawPlanet; fleets: RawFleet[]; structs: Map<string, StructFull>;
   /** Live scans only. A missing pilot reading is not a confirmed outage. */
   power?: Map<string,boolean>;
+  attributes?: PlanetAttributes;
 }
 
 export type Arm =
@@ -130,13 +131,14 @@ function protecting(f: Field, d: StructFull, w: StructFull): boolean {
 /** A guard link is an assignment. A block needs a ready guard in the
  * ward's layer. A counter needs a weapon that reaches the attacker instead.
  * Show possible responses, never promise which ship will actually fire. */
-export function defenses(f:Field, ward:OwnedStruct, shooter?:OwnedStruct, weapon?:WeaponSystem) {
+export function defenses(f:Field, ward:OwnedStruct, shooter?:OwnedStruct, weapon?:WeaponSystem, lost?:(id:string)=>boolean) {
   const guards:string[]=[], counters:string[]=[];
   const target=f.structs.get(ward.id), attacker=shooter && f.structs.get(shooter.id);
   const blockable=!weapon || !shooter || weaponField(shooter.type!,weapon,'Blockable');
   const counterable=weapon && shooter?.type?.attackCounterable && weaponField(shooter.type,weapon,'Counterable');
   let issue='', dark=false;
   for (const id of new Set([ward.id,...ward.defenders])) {
+    if (lost?.(id)) continue;
     const s=f.structs.get(id), type=s && typeOf(s.Struct.type);
     if (!s || !type || !target) {issue='Cover uncertain';continue;}
     if (s===attacker || !canAct(s)) continue;
@@ -153,10 +155,20 @@ export function defenses(f:Field, ward:OwnedStruct, shooter?:OwnedStruct, weapon
     if (block) guards.push(id);
     if (reply) counters.push(id);
   }
-  if (dark && !guards.length && !counters.length) issue||='No power to respond';
-  const line=issue || (guards.length?guards.length+' can intercept':'No interceptors')+
-    (weapon?' · '+(counters.length?counters.length+' can counter':'No counterfire'):'');
-  return {guards,counters,line,issue};
+  // The cannon belongs to the planet, not to the ship being aimed at.
+  // Keep its installed count separate from its power and weapon eligibility.
+  let cannon=false;
+  if (counterable && target?.Struct.locationType==='planet' && Number(f.attributes?.defensiveCannonQuantity)>0) {
+    const power=f.power?.get(f.planet.owner);
+    if (power==null) issue||='Defense power unknown';
+    else if (power) cannon=true;
+    else dark=true;
+  }
+  if (dark && !guards.length && !counters.length && !cannon) issue||='No power to respond';
+  const line=[issue,guards.length?guards.length+' can intercept':!issue && 'No interceptors',
+    weapon && (counters.length?counters.length+' can counter':!issue && !cannon && 'No counterfire'),
+    cannon && 'Cannon fire possible'].filter(Boolean).join(' · ');
+  return {guards,counters,cannon,line,issue};
 }
 
 /** Why `defenderId` cannot guard `wardId`, or null. Wards are the defender's own structs (the

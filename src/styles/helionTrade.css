@@ -40,6 +40,11 @@
 .fd-arrival .fd-art { grid-row:1/4; height:74px; overflow:hidden }
 .fd-arrival img { width:100%; height:100%; object-fit:contain; transform:scale(1.5) }
 .fd-arrival .hl-tag { color:#85f3d8 }
+.trade-station .fd-arrival[data-risk=true] {
+  border-color:#ffb05e9c; background:linear-gradient(120deg,#42271f,#152334)
+}
+.fd-arrival[data-risk=true] .hl-tag { color:#ffd491 }
+.trade-station .fd-actions .fd-arrival { margin:0; padding:8px }
 .fd-arrival b { font:800 19px var(--font-chrome) }
 .fd-arrival small { font-size:14px; color:#c1d7eb }
 .fd-arrival:is(:hover,:focus-visible) { border-color:#fff }
@@ -48,6 +53,7 @@
 .trade-station .fd .fd-art { grid-column:1; grid-row:1/4; height:88px; mask-image:none }
 .trade-station .fd .fd-card strong { margin:0 }
 .trade-station .fd .fd-bid { color:var(--aqua); font-size:14px }
+.trade-station .fd .fd-bid.warn { color:#ffd491 }
 .trade-station .fd .fd-card:has(.fd-bid,.hl-tag) .fd-art { grid-row:1/5 }
 .trade-station .fd .fd-plan .fd-note { grid-column:2 }
 .trade-station .fd :is(.fd-watch,.fd-buyers) { display:grid; gap:8px; min-width:0 }

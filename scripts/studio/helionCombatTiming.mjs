@@ -1,5 +1,6 @@
 /* STUDIO_DIST=dist STUDIO_DPR=3 STUDIO_CPU_THROTTLE=4 STUDIO_LAPS=5 node scripts/studio/helionCombatTiming.mjs
  * Add STUDIO_RTT_MS=80 to delay only detail reads issued on rejoin.
+ * STUDIO_VISITORS=2 puts another fleet behind Nova in the raid queue.
  * The defending pilot runs from one station share. Its fresh reading
  * should overlap the hull reads, but a slow answer can still finish last.
  * STUDIO_DIAGNOSTICS=1 adds instrumented GL and HUD observations. Use
@@ -88,12 +89,15 @@ function installMeter(rtt,diagnose) {
   const health=id=>w.pool.get(id)?.health;
   const shield=()=>f.foes.get('5-96').health;
   const ship=f.p.structs.get('5-4'),guard=f.foes.get('5-88'),flag=f.p.structs.get('5-1');
+  const escort=f.foes.get('5-92');
   // Keep the model references independent of the original hull IDs.
   guard.type=ship.type;
   f.foes.get('5-89').type=flag.type;
   let index=200;
   const joined=a=>ready(a) && !a.source && !a.targets.length && health(ship.id)===3 &&
     health(guard.id)===3 && health(flag.id)===6 && key('pin-5-89') &&
+    (!escort || (a.arena.fleets.at(-1)?.id===escort.locationId && a.arena.power?.get(escort.owner) &&
+      Number(a.arena.structs.get(escort.id)?.structAttributes.health)===escort.health)) &&
     Number(a.arena.structs.get('5-96')?.structAttributes.health)===shield();
   const actions={
     enter:['tab-fleet',joined],
@@ -308,6 +312,7 @@ function installMeter(rtt,diagnose) {
       actions.select[0]='pin-'+ship.id;
       // Also alternate a shield with no receipt to expose reused scans.
       f.foes.get('5-96').health=shield()===6?4:6;
+      if (escort) escort.health=escort.health===3?2:3;
       f.touch();
     },
     start(){frames=[];touches=[];signals=[];previous=undefined;sizes.clear();},
@@ -378,6 +383,8 @@ const diagnostics=process.env.STUDIO_DIAGNOSTICS==='1';
 const {STUDIO_DIST:dist,STUDIO_URL,STUDIO_DPR='3',STUDIO_CPU_THROTTLE='1',STUDIO_LAPS='5',STUDIO_RTT_MS='0'}=process.env;
 assert.ok(dist && !STUDIO_URL,'Set STUDIO_DIST to an existing build and unset STUDIO_URL');
 const rtt=Number(STUDIO_RTT_MS);
+const visitors=Number(process.env.STUDIO_VISITORS || 1);
+assert.ok([1,2].includes(visitors),'Expected one or two visitors');
 assert.ok(Number.isInteger(rtt) && rtt>=0 && rtt<=500,'STUDIO_RTT_MS must be an integer from 0 to 500');
 const dpr=Number(STUDIO_DPR),cpu=Number(STUDIO_CPU_THROTTLE),laps=Number(STUDIO_LAPS);
 assert.ok([1,2,3].includes(dpr) && cpu>=1 && cpu<=20 && Number.isInteger(laps) && laps>=1 && laps<=30);
@@ -421,7 +428,7 @@ async function run(site) {
     await send('Page.navigate',{url:site.base+'/command'});
     await wait("!document.querySelector('#boot') && !!document.querySelector('.lf-guest')");
     assert.equal(await b.evaluate('devicePixelRatio'),dpr);
-    await b.evaluate('('+setup+')('+JSON.stringify(types)+');('+installTactics+')();('+installLife+')();('+installRaid+')();');
+    await b.evaluate('('+setup+')('+JSON.stringify(types)+');('+installTactics+')('+(visitors===2)+');('+installLife+')();('+installRaid+')();');
     await wait("!!document.querySelector('.voyage[data-mode=command] [data-k=tab-fleet]')");
     await b.evaluate('('+installMeter+')('+rtt+(diagnostics?','+installDiagnostics:'')+')');
     for (let lap=0;lap<=laps;lap++) {
@@ -448,6 +455,8 @@ async function run(site) {
     assert.equal(reads.length,laps);
     for (const scan of reads) {
       assert.ok(Object.values(scan.counts).every(n=>n>0),'Expected fresh detail reads on every rejoin');
+      if (visitors===2) assert.ok(scan.counts.fleet===3 && scan.counts.player===3 && scan.counts.substation===1,
+        'Both visitors and the defender need fresh readings, with a single shared station check');
       assert.ok(Number.isFinite(scan.releaseToAlarm),'Missing home alarm at rejoin');
     }
     for (const phase of ['counter','intercept','incoming','homeAlert','orbitAlert','surface'])
@@ -458,7 +467,7 @@ async function run(site) {
       units:'[p50,p95,max] in ms, except draw calls and triangles. Frame end is CPU submission, excluding presentation.',
       touch:'Pointerup timestamp to first draw with intended state = dispatch + click promotion + handler + frame. Press is separate pointerdown handling.',
       overall:touchStats(touches),byTouch:group(touches,'action',touchStats),
-      rejoinReads:{rttMs:rtt,scope:'Detail GETs started from Fleet click to first fresh roster draw, excluding warmup. Duplicate times overlap.',
+      rejoinReads:{rttMs:rtt,visitors,scope:'Detail GETs started from Fleet click to first fresh roster draw, excluding warmup. Duplicate times overlap.',
         span:stats(reads,'span'),releaseToAlarm:stats(reads,'releaseToAlarm'),freshBeforeControls:true,
         laps:reads},
       fixtureToFrame:group(signals,'action',timing),frames:frameStats(frames),byPhase:group(frames,'phase',frameStats)};

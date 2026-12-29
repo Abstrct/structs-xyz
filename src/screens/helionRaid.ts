@@ -1,25 +1,27 @@
 /** The orbit belongs to a confirmed visit. Keep the last complete scan
  * on screen during combat, then reconcile the receipt against the LCD. */
 import { live, type LiveTx } from '../chain/live';
+import { lcd } from '../chain/lcd';
 import { audio } from '../core/audio';
 import { h } from '../core/dom';
-import { AMBIT_NAME, reachLabel, roleOf, weaponField, weaponLabel, type Ambit, type WeaponSystem } from '../data/catalogue';
+import { AMBIT_NAME, reachLabel, roleOf, typeOf, weaponField, weaponLabel, type Ambit, type WeaponSystem } from '../data/catalogue';
 import { controls, currentReading } from '../game/bridge';
-import { fireKey, friendly, lostContact, type Arena } from '../game/bridgeFight';
+import { aimRules, fireKey, lostContact, type Arena } from '../game/bridgeFight';
 import type { RaidWatch } from '../game/raidWatch';
 import { empire, type OwnedStruct, type PlayerState } from '../game/empire';
-import type { HarborBeat } from '../game/harborBattle';
+import { beatCaption, type HarborBeat } from '../game/harborBattle';
 import { displayName, pilotName, worldName } from '../game/helionNames';
+import { shiftMode } from '../game/helionLife';
 import { recallReason } from '../game/homeworld';
 import { homeDistress } from '../game/raidHome';
-import { workDelay } from '../game/voyage';
+import { raidClock } from '../game/voyage';
 import { RaidStage, approach } from '../gfx/raidStage';
 import { prepareHull } from '../gfx/hull/recipes';
 import type { FieldPiece } from '../gfx/voyage';
 import { txq } from '../wallet/queue';
-import { asOwned, attackBlock, defenses } from './planetActions';
+import { asOwned, defenses } from './planetActions';
 import { callsign } from '../game/callsign';
-import { bar, check, info, key, unit, weapons } from './helionControls';
+import { bar, check, finishHere, info, key, markReplies, sight, sightKey, unit, weapons } from './helionControls';
 import type { FieldHost, Picture } from './helionField';
 import '../styles/helionRaid.css';
 
@@ -32,20 +34,16 @@ const integer=(v:unknown)=>/^\d{1,16}$/.test(String(v))?String(v):'—';
 const pageSize=3;
 const moving='Defenses changed · Checking orbit';
 type Line='orbit'|'surface'|'visitors';
+function breach(p:PlayerState,f:Arena) {
+  const r=raidClock(p,live.height,f.attributes.planetaryShield);
+  if (r?.line && p.target?.Planet.id===f.planet.id && p.target.Planet.owner===f.planet.owner &&
+      f.planet.locationListStart===p.fleetId && r.start===f.attributes.blockStartRaid) return r;
+}
 function objective(p:PlayerState,f:Arena,flag?:OwnedStruct) {
   const ahead=f.fleets.filter(x=>x.status==='away').findIndex(x=>x.id===p.fleetId);
   if (ahead>0) return ahead+(ahead===1?' fleet ahead':' fleets ahead')+' · Only adjacent fleets in reach';
   if (flag && ready(flag)) return 'Disable the flagship to breach the shields';
-  const r=p.raid;
-  if (r && r.planetId===f.planet.id && r.objectId===p.fleetId && f.planet.locationListStart===p.fleetId &&
-      Number(r.startHeight)>0 && r.startHeight===f.attributes.blockStartRaid) {
-    if (r.status==='eligible') return 'Hold until the ore is secure · Check Orders';
-    if (r.status==='waiting') {
-      const wait=workDelay(r.firstLegalHeight,live.height);
-      return wait?'Earliest breach in '+wait:'Holding position · Check Orders';
-    }
-  }
-  return 'No active flagship · Checking the breach';
+  return breach(p,f)?.line || 'No active flagship · Checking the breach';
 }
 
 export class HelionRaid {
@@ -60,6 +58,7 @@ export class HelionRaid {
   private failure='';
   private source:string;
   private inspected='';
+  private machinery?:{field:Arena;id:string;read:AbortController;until:number};
   private comparing=false;
   beacon='';
   private weapon?:WeaponSystem;
@@ -104,7 +103,7 @@ export class HelionRaid {
     this.finishExchange();
   }
   close(keep=false) {
-    this.serial++;this.request?.abort();
+    this.serial++;this.request?.abort();this.machinery?.read.abort();
     if (this.stage.beat) this.visit.impact(this.stage.beat);
     for (const b of this.queue) this.visit.impact(b);
     this.entries.clear();
@@ -112,7 +111,23 @@ export class HelionRaid {
     this.stage.dispose();
   }
   private change() {this.serial++;this.host.update();}
-  private clear() {this.targets=[];this.facts=this.inspected='';}
+  private clear() {this.targets=[];this.facts=this.inspected='';this.machinery?.read.abort();this.machinery=undefined;}
+  // An online bit can outlast a job or an empty hold. Only move the reel
+  // when inspecting a working rig, and never delay the arrival or aim scan.
+  private working(field:Arena,s:OwnedStruct) {
+    const {id,typeId}=s;
+    if (this.machinery?.field===field && this.machinery.id===id) return this.machinery.until>live.now();
+    this.machinery?.read.abort();
+    const probe=this.machinery={field,id,read:new AbortController(),until:0};
+    void lcd.production(id,probe.read.signal).then(({window:w,production:v})=>{
+      if (probe.read.signal.aborted || field!==this.arena || this.inspected!==id ||
+          v.structId!==id || v.playerId!==field.planet.owner || v.planetId!==field.planet.id ||
+          v.kind!==typeId-13 || v.job?.day!==w.day || !v.underRaid || shiftMode(v,true)!=='held') return;
+      probe.until=Number(w.deadline)*1000;
+      this.host.update();
+    }).catch(()=>{});
+    return false;
+  }
   private say(text:string) {this.report=text;this.until=Date.now()+4800;}
   private async scan() {
     if (this.request || this.stage.beat || this.result) return;
@@ -133,7 +148,11 @@ export class HelionRaid {
     } finally {
       if (!ctl.signal.aborted) {
         this.request=undefined;
-        if (this.failure) {this.clear();this.serial++;}
+        if (this.failure) {
+          const passive=this.visit.grid.pending && !this.weapon && this.inspected;
+          this.clear();this.serial++;
+          if (passive) this.inspected=passive;
+        }
         this.next=Date.now()+(this.visit.moving || this.visit.grid.pending?1800:this.failure?9000:this.awaiting.size?2500:22000);
         this.host.update();
       }
@@ -149,9 +168,11 @@ export class HelionRaid {
   receive(p:PlayerState,tx:LiveTx,beats:HarborBeat[],lost:boolean) {
     if (!beats.length && !this.result && !this.visit.moving && !this.visit.grid.pending) return this.relaunch();
     this.request?.abort();this.request=undefined;
+    const observing=!this.weapon && !this.targets.length && this.inspected;
     this.host.volley();this.clear();this.entries.clear();
     if (!beats.length && !this.result) {
       if (!this.visit.moving) {
+        if (observing) this.inspected=observing;
         this.failure='Checking defense power';
         this.next=Date.now()+300;this.change();return;
       }
@@ -251,6 +272,8 @@ export class HelionRaid {
       picture(h('div',{class:'hf-hud'},info(title,line,sub),bar(...actions)));
     const flight=()=>simple('Approaching '+name,'Scanning for defenses…','Fleet inbound',
       key('fight','Skip flight','play',this.finishExchange));
+    const waiting=this.failure || (this.visit.moving || this.visit.grid.pending?moving:this.awaiting.size?'Scanning for damage…':
+      f && Date.now()-f.readAt>=60_000?'Orbit changed. Scan again.':'');
     const compare=home && ((flag?:OwnedStruct)=>{
       this.entries.clear();
       const inspect=()=>{
@@ -261,9 +284,9 @@ export class HelionRaid {
         }
         this.host.home(check.rig?.id);
       };
-      return simple(home.arrival,(home.reset?home.reset+'. ':'')+home.ore+'Recall gives up this raid.',
-        f && !this.failure && !this.awaiting.size && Date.now()-f.readAt<60_000?
-          name+' · '+integer(f.storedOre)+' ore · '+objective(p,f,flag):name+' · Checking defenses',
+      const danger=this.host.breach();
+      return simple(home.arrival,(home.reset?home.reset+'. ':'')+home.ore+(danger?danger+'. ':'')+'Recall gives up this raid.',
+        f && !waiting?name+' · '+integer(f.storedOre)+' ore · '+objective(p,f,flag):name+' · Checking defenses',
         key('raid-stay','Stay','ship',this.back),
         key('raid-home',home.rig?'Visit rig':'See home','planet',inspect),recall);
     });
@@ -308,17 +331,14 @@ export class HelionRaid {
     // callsigns when the pilot switches guns, layers or pages.
     const nameOf=(s:OwnedStruct)=>callsign(s,ships);
     const weaponsHere=actor && this.source?weapons(actor):[];
-    const allied=(id:string)=>friendly(p,f,f.structs.get(id)?.Struct.owner || '');
-    const blocked=(s:OwnedStruct,w:WeaponSystem)=>allied(s.id)?'Ally':
-      attackBlock(f,this.source,s.id,w) || (s.defenders.some(allied)?'Friendly guard':null);
+    const rules=aimRules(p,f);
+    const blocked=(s:OwnedStruct,w:WeaponSystem)=>rules.blocked(this.source,s.id,w);
     const w=this.weapon??=weaponsHere.find(g=>available.some(s=>!blocked(s,g))) || weaponsHere[0];
     const limit=w && actor?Number(weaponField(actor.type!,w,'Targets')) || 1:1;
     const facts=()=>fireKey(p,f,{kind:'fire',id:this.source,weapon:w!,targets:this.targets});
     if (this.targets.length && (this.facts!==facts() || this.targets.some(id=>!rivals.some(s=>s.id===id && w && !blocked(s,w))))) {
       this.clear();this.serial++;this.say('Orbit changed. Choose your targets again.');
     }
-    const waiting=this.failure || (this.visit.moving || this.visit.grid.pending?moving:this.awaiting.size?'Scanning for damage…':
-      Date.now()-f.readAt>=60_000?'Orbit changed. Scan again.':'');
     const page=(list:OwnedStruct[],index:number)=>list.slice(index*pageSize,index*pageSize+pageSize);
     // Only prepare the first installation line from the confirmed scan.
     // Keep this off the tap that opens orbit, even on a touch screen.
@@ -341,25 +361,18 @@ export class HelionRaid {
     const enemyLine=show(rivals,page(available,this.page));
     const aiming=actor && w && !waiting && !b && !raid.travelling && !this.comparing && controls(p);
     const guns=Number(f.attributes.defensiveCannonQuantity || 0);
-    const cannon=(s:OwnedStruct)=>s.locationType==='planet' && guns>0 && f.power?.get(f.planet.owner)!==false &&
-      actor?.type?.attackCounterable && w && weaponField(actor.type,w,'Counterable')?'Cannon fire possible':'';
-    // An assigned guard in another layer may counter but cannot stop this
-    // weapon. Only predict loss of cover for a verified last interceptor.
-    const opens=new Map<string,string>();
-    if (aiming) for (const ward of rivals) {
-      if (!ward.defenders.length || !ward.defenders.every(id=>f.structs.has(id)) || blocked(ward,w)) continue;
-      const {guards,issue}=defenses(f,ward,actor,w);
-      if (!issue && guards.length===1) opens.set(guards[0],nameOf(ward));
-    }
-    const exposure=(s:OwnedStruct)=>opens.has(s.id)?'If '+nameOf(s)+' falls, '+opens.get(s.id)+' loses cover':'';
-    const names=(ids:string[])=>ids.map(id=>nameOf(asOwned(f.structs.get(id)!))).join(', ');
+    const aimAt=aiming && sight(f,actor,w,rivals,blocked,nameOf,id=>this.dead.has(id));
     const captain=(s:OwnedStruct)=>{
       const id=f.structs.get(s.id)!.Struct.owner;
-      return displayName(f.pilots.get(id)?.name,pilotName(id,s.locationId===this.fleet?'Attacker':'Defender'));
+      return displayName(f.pilots.get(id)?.name,pilotName(id,s.locationId===this.fleet?'Attacker':id===f.planet.owner?'Defender':'Visitor'));
     };
+    // The visitor can see a running machine and a blockade, never the
+    // owner's local work, completion time or private orders.
+    const rig=(s:OwnedStruct)=>!waiting && (s.typeId===14 || s.typeId===15) && s.built && !!f.planet.locationListStart;
+    const supply=f.power?.get(f.planet.owner);
     for (const s of friendlyLine) {
       const piece=unit(s,'own',(watch?this.inspected:this.source)===s.id?'selected':ready(s)?undefined:'blocked');
-      piece.label=nameOf(s);
+      piece.label=this.comparing?displayName(p.name,'Your fleet'):nameOf(s);
       pieces.push(piece);
       if (!b) this.entries.set(s.id,()=>{
         if (watch) {this.inspected=this.inspected===s.id?'':s.id;return;}
@@ -369,22 +382,20 @@ export class HelionRaid {
     }
     for (const s of enemyLine) {
       const locked=this.targets.includes(s.id), why=w && blocked(s,w);
-      const ally=allied(s.id);
+      const ally=rules.ally(s.id);
+      const visitor=s.typeId===1 && visitors.includes(s);
       const piece:FieldPiece=unit(s,ally?'ally':'target',this.inspected===s.id?'selected':ally || why?'blocked':aiming?locked?'locked':'ready':undefined);
-      const cover=defenses(f,s,actor,w);
       if (f.power?.get(f.structs.get(s.id)!.Struct.owner)===false) piece.powerCut=true;
-      if (!waiting && (!w || aiming && !why)) piece.guards=cover.guards.filter(id=>!this.dead.has(id));
-      if (aiming && !why) {
-        piece.cannon=!!cannon(s);
-        piece.counters=cover.counters.filter(id=>!this.dead.has(id));
-        piece.forecast=['In range',cover.issue,piece.guards?.length && names(piece.guards)+' may intercept',
-          piece.counters.length && names(piece.counters)+' may counter',cannon(s),exposure(s)].filter(Boolean).join(' · ');
-      }
+      if (this.inspected===s.id && !w && rig(s) && s.online && supply && this.working(f,s)) piece.held=true;
+      if (aimAt && !why) aimAt.mark(piece,s);
+      else if (!waiting && !w) piece.guards=defenses(f,s).guards.filter(id=>!this.dead.has(id));
       if (ally) piece.value='Ally';
       else if (s.hidden) piece.value='Stealth';
       else if (why) piece.value='Out';
-      else if (s.built && s.online) piece.value=s.id===command && !locked?'Flagship':s.health+' HP';
-      piece.label=nameOf(s);
+      else if (s.built && s.online) piece.value=(s.id===command || visitor) && !locked?'Flagship':s.health+' HP';
+      // Both sides can have an identical flagship. The alarm is about a
+      // third pilot at home, while these ships remain over the raid target.
+      piece.label=this.comparing || visitor?captain(s):nameOf(s);
       pieces.push(piece);
       if (!b) this.entries.set(s.id,()=>{
         if (waiting) {this.say(waiting);return;}
@@ -400,48 +411,51 @@ export class HelionRaid {
     }
     if (raid.travelling) {this.entries.clear();return flight();}
     if (b) {
-      const hit=b.guard || b.to;
-      const caption=(id:string)=>{
-        const s=ships.find(x=>x.id===id);
-        return s?captain(s)+'’s '+nameOf(s):name;
-      };
-      const title=b.guard?'Intercept':b.kind==='counter'?'Counterfire':b.kind==='cannon'?'Planetary cannon':
-        b.kind==='blast'?'Destruction blast':b.kind==='recoil'?'Recoil':b.miss?'Evasion':b.from.side==='home'?'Salvo':'Incoming fire';
-      const impact=b.miss==='planet'?'Stopped by planetary defenses':b.miss?'Evaded':
-        (hit.destroyed?'Destroyed':b.damage+' damage'+(hit.after!=null?' · '+hit.after+' HP':''));
-      return simple(title,caption(b.from.id)+' → '+caption(hit.id)+(raid.time>=raid.impact?' · '+impact:''),name+(hit.ambit?' / '+AMBIT_NAME[hit.ambit]:''),
+      const landed=raid.time>=raid.impact, hit=landed && b.guard || b.to;
+      const line=beatCaption(b,landed,(actor,short)=>{
+        if (!actor.typeId) return name;
+        const s=ships.find(x=>x.id===actor.id);
+        // A wreck can still be the origin of a destruction blast.
+        if (!s) return typeOf(actor.typeId).defaultCosmeticName;
+        return (short?'':captain(s)+'’s ')+nameOf(s);
+      });
+      const title=landed && b.guard?'Intercept':b.kind==='counter'?'Counterfire':b.kind==='cannon'?'Planetary cannon':
+        b.kind==='blast'?'Destruction blast':b.kind==='recoil'?'Recoil':landed && b.miss?
+        b.miss==='planet'?'Planetary intercept':'Evasion':b.from.side==='home'?'Salvo':'Incoming fire';
+      return simple(title,line,name+(hit.ambit?' / '+AMBIT_NAME[hit.ambit]:''),
         key('raid-resume',watch?'Resume watch':'Resume command','play',this.finishExchange));
     }
     if (this.comparing && compare) return compare(flag);
     const chosen=this.targets.map(id=>rivals.find(s=>s.id===id)!);
     const target=chosen.at(-1);
+    if (target) markReplies(pieces);
     const focus=enemyLine.find(s=>s.id===this.inspected) || (watch?friendlyLine.find(s=>s.id===this.inspected):undefined);
-    const dark=!waiting && !queued && defended && this.line==='orbit' && f.power?.get(f.planet.owner)===false;
-    const text=this.visit.moving?moving:dark?'Their grid is down · The flagship still holds orbit.':objective(p,f,flag);
+    const dark=!queued && defended && this.line==='orbit' && f.power?.get(f.planet.owner)===false;
+    const finish=!watch && !waiting && !queued && !defended && !target && breach(p,f)?.status==='eligible' &&
+      finishHere(this.host,p,p.fleetId);
+    const text=finish?'Finish the raid to bring your fleet home.':waiting || (dark?'Their grid is down · The flagship still holds orbit.':objective(p,f,flag));
     const sub=name+' · '+integer(f.storedOre)+' ore · Shield '+integer(f.attributes.planetaryShield)+' · Guns '+integer(guns);
     const buttons=weaponsHere.map(g=>key('arm-'+g,weaponLabel(actor!.type!,g),'missile',()=>{
       this.clear();this.weapon=g;this.change();
     },g===w?'cool':'',weaponField(actor!.type!,g,'Shots')+' × '+weaponField(actor!.type!,g,'Damage')+' · '+reachLabel(actor!.type!,g)));
     const recoil=actor && w && Number(weaponField(actor.type!,w,'RecoilDamage'));
     const risk=(actor?.hidden?' · Firing reveals you':'')+(recoil?' · Recoil '+recoil:'');
-    const owner=target && f.structs.get(target.id)!.Struct.owner;
     const inspecting=target || focus;
     const ownerName=displayName(f.pilots.get(f.planet.owner)?.name,'');
     const aim=inspecting?[nameOf(inspecting),roles[inspecting.typeId],inspecting.health+'\u00a0HP'].filter(Boolean).join(' · '):actor && w?nameOf(actor):
       this.visit.moving?'Fleet contact':queued?'Select your ship':f.defenderAway && ownerName?ownerName+'’s fleet is away':
-      defended?'Select your ship':'Hold orbit';
-    const detail=focus && (friendly(p,f,f.structs.get(focus.id)!.Struct.owner)?'Friendly pilot':
-      w?blocked(focus,w) || 'In range · Select to lock':focus.id===command?text:roleOf(focus.type!));
-    const pilot=owner && displayName(f.pilots.get(owner)?.name,pilotName(owner,'')).slice(0,22);
-    const cover=target?defenses(f,target,actor,w).line:'';
-    const hint=target && aiming?[pilot,AMBIT_NAME[target.ambit as Ambit],
-      cannon(target)?cover.replace(' · No counterfire',''):cover,
-      limit>1 && chosen.length+'/'+limit+' locked',cannon(target),exposure(target)].filter(Boolean).join(' · '):
-      focus?(focus.hidden && w && actor?.ambit!==focus.ambit?'':AMBIT_NAME[focus.ambit as Ambit]+' · ')+detail:
+      defended?'Select your ship':finish?'Breach open':'Hold orbit';
+    const detail=focus && (rules.ally(focus.id)?'Friendly pilot':
+      w?blocked(focus,w) || 'In range · Select to lock':focus.id===command?text:
+      rig(focus)?(supply==null?'Power unknown':!supply?'Grid offline':!focus.online?'Rig idle':
+        pieces.some(s=>s.id===focus.id && s.held)?(focus.typeId===14?'Mining':'Refining'):'Rig online')+
+        ' · Orbit blocks credit':roleOf(focus.type!));
+    const pilot=inspecting && Array.from(captain(inspecting)).slice(0,22).join('');
+    const hint=target && aimAt?[pilot,AMBIT_NAME[target.ambit as Ambit],aimAt.line(target),
+      limit>1 && chosen.length+'/'+limit+' locked'].filter(Boolean).join(' · '):
+      focus?(visitors.includes(focus)?pilot+' · ':'')+(focus.hidden && w && actor?.ambit!==focus.ambit?'':AMBIT_NAME[focus.ambit as Ambit]+' · ')+detail:
       aiming && (defended || queued)?pieces.some(s=>s.forecast)?['Select '+(limit>1?limit+' targets':'a target'),
-        dark && 'Enemy grid down',pieces.some(s=>s.guards?.length) && 'Shields mark cover',
-        pieces.some(s=>s.cannon) && 'Cannon fire possible',
-        pieces.some(s=>s.counters?.length) && 'Arrows warn of counterfire'].filter(Boolean).join(' · '):'No target in range here':text;
+        dark && 'Enemy grid down',sightKey(pieces)].filter(Boolean).join(' · '):'No target in range here':text;
     const fire=!waiting && w && actor && chosen.length===limit && check(this.host,p,{
       order:{kind:'fire',planet,id:actor.id,weapon:w,targets:[...this.targets]},arena:f,label:'Fire'});
     const changeLine=(line:Line)=>{
@@ -469,7 +483,8 @@ export class HelionRaid {
     }},'Wing '+(this.ownPage+1)+'/'+count(own)+' ›');
     const strip=h('div',{class:'hr-strip'},more,tabs,scan);
     if (watch) {
-      const status=focus?captain(focus)+' · '+AMBIT_NAME[focus.ambit as Ambit]+' · '+defenses(f,focus).line:
+      const status=focus?captain(focus)+' · '+AMBIT_NAME[focus.ambit as Ambit]+' · '+
+        (rig(focus)?detail+' · ':'')+defenses(f,focus).line:
         queued?'Waiting for a place in orbit.':defended?'The defending flagship holds orbit.':'No active defending flagship in sight.';
       return picture(h('div',{class:'hr-command'},strip,
         h('div',{class:'hf-hud'},focus && key('field-back','Back','back',this.back,'hf-icon'),
@@ -478,7 +493,7 @@ export class HelionRaid {
     return picture(h('div',{class:'hr-command'},
       strip,
       h('div',{class:'hf-hud'},!!(this.source || focus) && key('field-back','Back','back',this.back,'hf-icon'),
-        info(aim,hint+risk,sub),bar(...buttons,fire || ((!w || !defended && !queued) && this.hostButton()),!w && recall,
+        info(aim,hint+risk,sub),bar(...buttons,fire || finish || ((!w || !defended && !queued) && this.hostButton()),!w && recall,
           !w && key('raid-plan','Scout','find',()=>this.host.station('raid'))))),waiting || this.report);
   }
   private hostButton() {return key('raid-orders','Orders','queue',this.host.orders);}

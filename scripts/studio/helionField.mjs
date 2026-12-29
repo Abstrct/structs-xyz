@@ -179,7 +179,7 @@ async function run(site,w,h,mobile) {
       await pick('5-1');
       await wait("!!$('[data-k=commit-defend]')");
     }
-    assert.match(await read("$('.hf-info').textContent"),/Can intercept in Space.*Counters Space, Air/);
+    assert.match(await read("$('.hf-info').textContent"),/Can intercept in Space.*Can counter shots from Space, Air/);
     await verify('defend','StructDefenseSet',{defenderStructId:'5-4',protectedStructId:'5-1'});
 
     await patch("f.p.structs.get('5-1').defenders=['5-4'];f.p.structs.get('5-4').protectedStructIndex=1");
@@ -206,7 +206,7 @@ async function run(site,w,h,mobile) {
     assert.equal(await air('9-123:air:command'),true);
     await verify('move','StructMove',{structId:'5-1',locationType:'fleet',ambit:'air',slot:0});
 
-    const target=async ()=>{
+    const target=async (lock=true)=>{
       await tap('tab-fleet');
       await wait("!!$('[data-k=pin-5-1]')");
       await sleep(420);
@@ -214,6 +214,7 @@ async function run(site,w,h,mobile) {
       await tap('order-attack');
       await wait("!!$('[data-k=pin-5-90]')");
       await sleep(420);
+      if (!lock) return;
       await pick('5-90');
       await wait("!!$('[data-k=commit-fire]')");
     };
@@ -247,6 +248,50 @@ async function run(site,w,h,mobile) {
         fleet.space.fill('');
         for(let i=0;i<4;i++) f.foes.delete('5-'+(91+i))`);
     }
+    // One guard beside the flagship and another below the surface.
+    // Shield, direction and captions should still work without color,
+    // including on touch where the player gets no hover preview.
+    const lines=()=>read(`(()=>{
+      const board=window.__structs.screens().live.world.board;
+      const {drawRange,attributes:{position,color}}=board.shields.geometry;
+      let replies=0;
+      for (let i=0;i<drawRange.count;i++) if (color.getX(i)>color.getY(i)*3)
+        replies++;
+      return {replies,shields:board.slots.filter(s=>s.frame && s.icon.material.uniforms.cover.value).map(s=>s.piece.id),
+        finite:drawRange.count<=position.count && position.array.slice(0,drawRange.count*3).every(Number.isFinite)};
+    })()`);
+    await patch(`const lead=f.foes.get('5-90'), fleet=window.__structs.store.fleets.get(lead.locationId);
+      fleet.space[0]='5-91';fleet.water[0]='5-92';
+      for (const [id,typeId,ambit] of [['5-91',4,'space'],['5-92',13,'water']])
+        f.foes.set(id,{...lead,id,typeId,ambit,defenders:[],protectedStructIndex:90,health:3});
+      lead.defenders=['5-91','5-92'];`);
+    await target(false);
+    assert.equal(await read("!!$('[data-k=commit-fire]')"),false);
+    assert.match(await read("$('.hf-info p').textContent"),/Shields mark cover.*Arrows warn of counterfire/);
+    assert.match(await read("$('[data-k=pin-5-90]').getAttribute('aria-label')"),/Skylight may intercept.*Spearpoint, Skylight, Leviathan may counter/);
+    assert.match(await read("$('[data-k=pin-5-91]').title"),/Skylight falls, Spearpoint loses cover/);
+    await tap('pin-5-90');
+    await wait("$('.hf-info p').textContent.includes('1 can intercept · 3 can counter')");
+    if (mobile) await b.send('Emulation.setEmulatedVisionDeficiency',{type:'achromatopsia'});
+    await frame('crossfire');
+    if (mobile) await b.send('Emulation.setEmulatedVisionDeficiency',{type:'none'});
+    const flag=await lines();
+    assert.match(await read("$('[data-k=pin-5-92][data-state=blocked]').textContent"),/Water Counter/);
+    assert.ok(await read(`(()=>{
+      const el=$('[data-k=pin-5-92]'),box=el.getBoundingClientRect(),text=el.querySelector('b').getBoundingClientRect();
+      return text.left>=box.left && text.right<=box.right;
+    })()`),'the Water counter warning must fit inside its pin');
+    assert.deepEqual(flag.shields,['5-90']);
+    assert.ok(flag.finite && flag.replies>0);
+    await tap('pin-5-91');
+    await wait("$('.hf-info p').textContent.includes('Spearpoint loses cover')");
+    await frame('last-interceptor');
+    const guard=await lines();
+    assert.match(await read("$('[data-k=pin-5-92][data-state=blocked]').textContent"),/Water Out/);
+    assert.ok(guard.replies>0 && guard.replies*3===flag.replies,'only Skylight can return fire at its own attacker');
+    await tap('tab-home');
+    await patch(`const lead=f.foes.get('5-90'), fleet=window.__structs.store.fleets.get(lead.locationId);
+      lead.defenders=[];fleet.space[0]='';fleet.water[0]='';f.foes.delete('5-91');f.foes.delete('5-92')`);
     await target();
     await frame('attack');
     assert.equal(await read("$('[data-k=pin-5-90] span').textContent"),'Lyra');
@@ -269,8 +314,10 @@ async function run(site,w,h,mobile) {
     };
     await power('0',1);
     assert.match(await read("$('.hf-info p').textContent"),/No power to respond/);
+    assert.deepEqual(await lines(),{replies:0,shields:[],finite:true});
     await power('175000',2);
     assert.match(await read("$('.hf-info p').textContent"),/No interceptors · 1 can counter/);
+    assert.equal((await lines()).replies,guard.replies,'only the flagship remains when power returns');
     await verify('fire','StructAttack',{operatingStructId:'5-1',targetStructId:['5-90'],weaponSystem:'primaryWeapon'});
 
     // Change the remote hull without telling the HUD. The fresh scan on Fire
@@ -302,7 +349,20 @@ async function run(site,w,h,mobile) {
       // hold orbit, and the rig's all-clear can trail the visitor queue.
       await patch("f.p.steps.get('5-14').underRaid=true;f.home()");
       await pick('5-14');
+      // New visitors cannot undo a credit, but they can still steal ore.
+      // Defense belongs to the home reading, even when a rig read fails.
+      await patch("Object.assign(f.p.steps.get('5-14'),{solvedToday:true,activationBlocker:'solved_today',progress:1,nextStep:2})");
+      await wait("$('.hf-info').textContent.includes('1/3 done') && !!$('[data-k=rig-defend]') && !$('[data-k^=start-held-]')");
+      assert.doesNotMatch(await read("$('.hf-info').textContent"),/local|UTC/,'keep the immediate threat legible');
+      await frame('mine-secured');
+      await patch("f.p.retainedSteps=new Set(['5-14'])");
+      await wait("$('.hf-info').textContent.includes('Checking shift') && !!$('[data-k=rig-defend]')");
+      await patch("f.home(false);$('[data-k=rig-defend]').click()");
+      await wait("!$('[data-k=rig-defend]') && !!$('.voyage[data-field=unit]')");
+      await patch("f.p.retainedSteps.clear();Object.assign(f.p.steps.get('5-14'),{solvedToday:false,activationBlocker:'',progress:0,nextStep:1});f.home()");
       await wait("!!$('[data-k=rig-defend]') && !$('[data-k=rig-recall]')");
+      await wait("!!$('[data-k=start-held-9-506]') && !$('[data-k=order-step]')");
+      assert.match(await read("$('.hf-info').textContent"),/clear orbit for credit.*500 W to run/i);
       await frame('mine-held');
       await tap('rig-defend');
       await wait("!!$('[data-k=pin-5-90]') && !$('[data-k=commit-fire]')");

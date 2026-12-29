@@ -4,6 +4,26 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import config from '../vite.config';
 
+const preloads=config.plugins?.find((p):p is Plugin=>!!p && 'name' in p && p.name==='structs-short-preloads');
+assert.ok(preloads?.generateBundle && typeof preloads.generateBundle==='object');
+const lists=preloads.generateBundle.handler as (output:{sourcemap:boolean;format:string},bundle:Record<string,unknown>)=>void;
+const header='const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["a.css","a.js"])))=>i.map(i=>d[i]);\n';
+const rewrite=(code:string,sourcemap=false)=>{
+  const chunk={type:'chunk',code};
+  lists({sourcemap,format:'es'},{chunk,'a.css':{},'a.js':{}});
+  return chunk.code;
+};
+const calls='show(__vite__mapDeps([1,0]));open(__vite__mapDeps([0,0]));';
+assert.equal(rewrite(header+calls),'show(["a.js","a.css"]);open(["a.css","a.css"]);');
+assert.equal(rewrite(header+'const text="Nova 🌕";'+calls),'const text="Nova 🌕";show(["a.js","a.css"]);open(["a.css","a.css"]);');
+for (const input of [header+calls+'__vite__mapDeps([2])',header+calls+'__vite__mapDeps(list)',
+  ...['"__vite__mapDeps([1])"','`__vite__mapDeps([0])`','obj.__vite__mapDeps([1])',
+    '((__vite__mapDeps)=>__vite__mapDeps([0]))','__vite__mapDeps([0],[])','__vite__mapDeps([,1])']
+    .map(text=>header+calls+'show('+text+');'),
+  header.replace('a.css','missing.css')+calls,header.replace('a.js"','a.js')+calls,
+  header+'show(__vite__mapDeps(['+'1,'.repeat(50)+'0]));',calls]) assert.equal(rewrite(input),input);
+assert.equal(rewrite(header+calls,true),header+calls);
+
 // Bundle compaction must leave every mechanic, omitted label and key in
 // the same position as the direct JSON import used by server-side tools.
 const catalogue=config.plugins?.find((p): p is Plugin => !!p && 'name' in p && p.name==='structs-catalogue');
@@ -85,7 +105,104 @@ console.log('Game shaders and', lines.size, 'renderer chunks preserve directives
 const assets = config.plugins?.find((p): p is Plugin => !!p && 'name' in p && p.name === 'structs-renderer-assets');
 assert.ok(assets?.apply === 'build' && typeof assets.transform === 'function' && typeof assets.generateBundle === 'function');
 const trim = assets.transform as (code: string, id: string) => string | undefined;
+for (const path of [id, '/app/node_modules/three/examples/jsm/objects/Glass.js']) {
+  for (const source of ['new MeshPhysicalMaterial({transmission:.4})','material.iridescence=1',
+    'Object.assign(m,{ "transmissionMap": tex })', 'm["dispersion"]=.25', 'let m={iridescenceThicknessMap}',
+    'm[`thicknessMap`]=texture', 'm.defines={USE_TRANSMISSION:1}', 'const frag=`#define USE_IRIDESCENCE`'])
+    assert.throws(()=>trim(source,path),/Restore transmission/,source);
+  assert.equal(trim('new MeshPhysicalMaterial({clearcoat:.4})',path),undefined);
+  assert.equal(trim('/* transmission */say("Incoming transmission")',path),undefined);
+}
+const flat=trim(result,threePath)!;
+assert.equal(trim(result,'/src/project/node_modules/three/build/three.module.js'),flat);
+assert.ok(flat && !flat.includes('new WebXRManager('));
+const expression=/const xr = (Object\.assign\(new EventDispatcher\(\), \{[^;]+?\}\));/.exec(flat)?.[1];
+assert.ok(expression);
+const {xr}=await import('data:text/javascript;base64,'+Buffer.from(
+  'import {EventDispatcher} from '+JSON.stringify(import.meta.resolve('three'))+';export const xr='+expression
+).toString('base64'));
+assert.equal(xr.isPresenting,false);
+assert.equal(xr.enabled,false);
+assert.equal(xr.getEnvironmentBlendMode(),undefined);
+assert.equal(xr.setAnimationLoop(()=>assert.fail('Session must not run the canvas animation loop')),undefined);
+xr.dispose();
+for (const [,member] of flat.matchAll(/\bxr\.(\w+)/g))
+  assert.ok(member in xr || ['cameraAutoUpdate','updateCamera','getCamera','getDepthSensingMesh','hasDepthSensing'].includes(member),
+    'Check the renderer’s new headset dependency before shipping '+member);
+assert.ok(!flat.includes('new WebGLShadowMap('));
+// Remove exactly one disabled top-level branch. Preserve spot lighting
+// and fail on a renderer upgrade that changes conditional scope.
+const optics=['iridescence_fragment','transmission_fragment','transmission_pars_fragment'];
+for (const name of ['shadowmap_pars_fragment','shadowmap_pars_vertex',...optics]) {
+  const body=(source:string)=>JSON.parse([...source.matchAll(literal)].find(m=>m[2]===name)![3]) as string;
+  const guard='#ifdef USE_'+name.split('_')[0].toUpperCase();
+  const shader=body(result), start=shader.indexOf(guard);
+  assert.ok(start>=0);
+  let depth=0;
+  for (const line of shader.slice(start).split('\n')) {
+    if (!line.trim()) continue;
+    if (/^\s*#if/.test(line)) {
+      if (!depth) assert.equal(line,guard);
+      depth++;
+    }
+    else if (/^\s*#endif/.test(line)) assert.ok(depth-- > 0);
+    else {
+      assert.ok(depth>0);
+      if (depth===1) assert.doesNotMatch(line,/^\s*#el/);
+    }
+  }
+  assert.equal(depth,0);
+  if (optics.includes(name)) {
+    assert.equal(start,0);
+    continue;
+  }
+  const active=shader.slice(0,start);
+  assert.match(active,/vSpotLightCoord/);
+  const expected=active+shader.slice(shader.trimEnd().length);
+  assert.equal(body(flat),expected);
+  const unindented=shader.replace(/^\s+#endif$/gm,'#endif');
+  const source='const '+name+' = '+JSON.stringify(unindented)+';';
+  assert.equal(body(trim(source,threePath)!),expected);
+}
+const defaults=/shadowMap = (\{enabled:false,[^;]+?\});/.exec(flat)?.[1];
+assert.ok(defaults);
+const {pass,PCFShadowMap}=await import('data:text/javascript;base64,'+Buffer.from(
+  'import {PCFShadowMap} from '+JSON.stringify(import.meta.resolve('three'))+';export {PCFShadowMap};export const pass='+defaults
+).toString('base64'));
+assert.equal(pass.enabled,false);
+assert.equal(pass.autoUpdate,true);
+assert.equal(pass.needsUpdate,false);
+assert.equal(pass.type,PCFShadowMap);
+assert.equal(pass.render([],null,null),undefined);
+for (const [,member] of flat.matchAll(/\bshadowMap\.(\w+)/g))
+  assert.ok(member in pass,'Check shadow map usage before shipping '+member);
 const corePath = fileURLToPath(new URL('./three.core.js', import.meta.resolve('three')));
+// Run the compacted module itself. Each retained program needs both
+// stages and every nested include, even outside the main Helion view.
+const browserModule=flat.replaceAll("'./three.core.js'", JSON.stringify(new URL('./three.core.js',import.meta.resolve('three')).href));
+const renderer: typeof import('three') & {resolveIncludes:(s:string)=>string}=await import('data:text/javascript;base64,'+
+  Buffer.from(browserModule+'\nexport {resolveIncludes};').toString('base64'));
+const omitted=['phong','toon','normal','matcap','depth','distance','shadow'];
+const vanilla=await import('three');
+assert.deepEqual(Object.keys(renderer.ShaderLib),Object.keys(vanilla.ShaderLib).filter(name=>!omitted.includes(name)));
+assert.ok(renderer.ShaderLib.lambert,'RoomEnvironment in the lobby uses Lambert lighting');
+for (const [name,program] of Object.entries(renderer.ShaderLib)) {
+  assert.ok(program.vertexShader && program.fragmentShader,name);
+  assert.deepEqual(Object.keys(program.uniforms),Object.keys(vanilla.ShaderLib[name].uniforms),name);
+}
+const allChunks=renderer.ShaderChunk;
+assert.deepEqual(Object.entries(allChunks).filter(([,value])=>value==='').map(([key])=>key).sort(),optics);
+// Execute Three's include resolver. Empty strings are valid, missing keys
+// must still fail, and clearcoat on the physical material must survive.
+const resolveShader=renderer.resolveIncludes;
+assert.throws(()=>resolveShader('#include <missing>'),/resolve #include/);
+for (const name of optics) assert.equal(resolveShader('#include <'+name+'>'),'');
+assert.match(resolveShader(renderer.ShaderLib.physical.fragmentShader),/USE_CLEARCOAT/);
+function includes(text:string,path:string) {
+  for (const [,key] of text.matchAll(/#include\s+<([\w./-]+)>/g))
+    assert.ok(Object.hasOwn(allChunks,key),path+' includes '+key);
+}
+for (const [name,chunk] of Object.entries(allChunks)) includes(chunk,name);
 assert.equal(trim('class Material { toJSON() {} }', id), undefined);
 const core = trim(readFileSync(corePath, 'utf8'), corePath);
 assert.ok(core);
@@ -101,9 +218,20 @@ const verify = assets.generateBundle as unknown as (opt: unknown, bundle: unknow
 const withCore = (...renderedExports: string[]) => ({ three: { type: 'chunk', modules: { [corePath]: { renderedExports } } } });
 verify({}, withCore('TextureLoader', 'BufferGeometryLoader', 'Mesh'));
 for (const loader of ['ObjectLoader', 'MaterialLoader']) assert.throws(() => verify({}, withCore(loader)), new RegExp(loader));
+for (const material of ['MeshDepthMaterial','MeshDistanceMaterial','MeshNormalMaterial','MeshPhongMaterial',
+    'MeshToonMaterial','MeshMatcapMaterial','ShadowMaterial'])
+  assert.throws(()=>verify({},withCore(material)),new RegExp(material));
+verify({},withCore('MeshLambertMaterial','MeshStandardMaterial','MeshPhysicalMaterial'));
 const src = new URL('../src/', import.meta.url);
 for (const path of globSync('**/*.ts', {cwd: src})) {
   const code = readFileSync(new URL(path, src), 'utf8');
+  trim(code,'/app/src/'+path);
+  if (path.startsWith('gfx/')) includes(code,path);
+  assert.doesNotMatch(code,/\b(?:ShaderLib|ShaderChunk)\b/,path+' accesses the shader registry directly. Review gameMaterials before use.');
+  assert.doesNotMatch(code,/\.xr\.(?!(?:enabled|isPresenting)\b)|\.xr\.enabled\s*=\s*true|\bWebXRManager\b/,
+    path+' needs the full WebXR manager. Restore it in rendererAssets before adding headset support.');
+  assert.doesNotMatch(code,/\.shadowMap\b(?!\.autoUpdate\b)|\.(?:castShadow|receiveShadow)\b|\b(?:WebGLShadowMap|USE_SHADOWMAP)\b/,
+    path+' uses Three shadow maps. Restore the shadow pass in rendererAssets before enabling them.');
   if (/from\s*['"]three\b/.test(code))
     assert.doesNotMatch(code, /\.(?:toJSON|fromJSON)\b/, path + ' uses JSON methods. Verify they are available in the renderer.');
 }

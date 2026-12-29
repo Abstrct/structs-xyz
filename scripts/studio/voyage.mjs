@@ -27,8 +27,8 @@ function install() {
   unit(14,{ambit:'water',slot:1});
   unit(15,{ambit:'land'});
   unit(19,{ambit:'land',slot:1,online:true});
-  unit(4,{ambit:'air',online:true});
-  unit(7,{ambit:'space',online:true});
+  unit(4,{ambit:'space',online:true});
+  unit(7,{ambit:'air',online:true});
   day(14,2,{online:false,attempt:'2',activationBlocker:'',solvedToday:false,submissionBlocker:'inactive',hasOre:true,underRaid:false,job:null});
   day(15,1,{online:false,attempt:'1',activationBlocker:'',solvedToday:false,submissionBlocker:'inactive',hasOre:true,underRaid:false,job:null});
   p.day.day='820';
@@ -42,7 +42,20 @@ function install() {
   const read=window.fetch;
   window.fetch=(r,o={})=>{
     if ((o.method || r.method || 'GET')!=='GET') throw Error('No network writes');
-    if (new URL(r.url || r,location.href).pathname==='/cosmos/tx/v1beta1/txs')
+    const url=new URL(r.url || r,location.href);
+    if (url.pathname==='/cosmos/tx/v1beta1/txs' && url.searchParams.get('query')?.startsWith('tx.height>') &&
+        window.fixture.watchQueries) {
+      const f=window.fixture;
+      f.watchQueries.push(url.searchParams.get('query'));
+      if (f.watchQueries.length===1) return Promise.resolve(new Response('',{status:503}));
+      return new Promise(resolve=>{ f.resumeHistory=()=>{
+        const amount='1',victimPlayerId=f.p.playerId,thiefPlayerId='1-510';
+        resolve(Response.json({tx_responses:[{height:f.returnAt,txhash:'D'.repeat(64),code:0,
+          timestamp:new Date().toISOString(),events:[{type:'structs.structs.EventOreTheft',
+          attributes:[{key:'eventOreTheftDetail',value:JSON.stringify({amount,victimPlayerId,thiefPlayerId})}]}]}]}));
+      }; });
+    }
+    if (url.pathname==='/cosmos/tx/v1beta1/txs')
       return Promise.resolve(Response.json({tx_responses:[],total:'0'}));
     if (new URL(r.url || r,location.href).pathname.endsWith('/structs/planet/2-81'))
       return Promise.resolve(Response.json(mora.planet));
@@ -137,7 +150,9 @@ async function run(site,w,h,mobile) {
       ]));
       clear();p.planet.Planet.locationListStart='9-506';p.planet.Planet.locationListCount='1';
       Object.assign(store.fleets.get('9-506'),{status:'away',locationId:p.planetId});
-      Object.assign(p.steps.get('5-14'),{online:true,underRaid:true}); p.structs.get('5-14').online=true`);
+      Object.assign(p.steps.get('5-14'),{online:true,underRaid:true,
+        job:{day:p.day.day,step:3,startHeight:String(p.readHeight),work:'1',challenge:'practice'},
+        activationBlocker:'active',submissionBlocker:'under_raid'}); p.structs.get('5-14').online=true`);
     await wait("$('.voyage').dataset.report==='orbit'");
     await wait("$('.hl-event')?.textContent.includes('Lyra · Ore stolen')");
     await frame('orbit');
@@ -148,12 +163,25 @@ async function run(site,w,h,mobile) {
       await read("x.screens().live.returning.away()");
     };
     await leave();
-    await patch('p.ore=1');
+    await patch('p.ore=1;window.fixture.watchQueries=[];window.fixture.returnAt=Number(p.readHeight)+1');
     await wait("$('.hl-event')?.textContent.includes('While away · Stored ore')");
     assert.ok(await read("$('.voyage').dataset.report==='orbit' && !!$('[data-k=Log].vy-new') && !!$('[data-k=engage]')"));
     await tap('notice');
     await wait("$('[data-k=return-orbit]')?.textContent.includes('Lyra over Helion')");
     assert.ok(await read("!$('[data-k=note-save],[data-k=return-intervention],[data-k=return-stand]')"));
+    await wait("$('[data-k=return-status]')?.textContent.includes('Battle reports unavailable')");
+    await patch('');
+    await tap('return-status');
+    await wait("$('[data-k=return-status]')?.textContent.includes('Looking for encounters')");
+    assert.ok(await read("!$('button[data-k=return-status]') && f.watchQueries.length===2 && f.watchQueries[0]===f.watchQueries[1]"));
+    await read("($('[data-k=return-orbit]').focus(),f.resumeHistory(),true)");
+    await wait("$('.hl-drawer')?.innerText.includes('Vela took 1 ore')");
+    assert.equal(await read("document.activeElement.dataset.k"),'return-orbit');
+    assert.ok(await read("!$('.hl-drawer').innerText.includes('Lyra took 1 ore from Nova. Recorded') && f.orders.length===1"));
+    assert.equal(await read("$('[data-k=return-orbit]').innerText.includes('Lyra over Helion')"),true);
+    await namesOnly();
+    if (shots) writeFileSync(shots+'/vy-watch-'+w+'.jpg',await b.shot('jpeg',91));
+    await read('delete f.watchQueries');
     // A contradictory roster arriving during the tap must return to Now.
     await read("x.store.fleets.get('9-506').owner='1-510'");
     await tap('return-orbit');
@@ -208,6 +236,35 @@ async function run(site,w,h,mobile) {
     await tap('tab-now');
     await wait("$('.voyage').dataset.report==='orbit'");
     assert.equal(await read("f.orders.length"),1);
+    // Losing a ship or installation opens its former position, even with
+    // another space free. A different occupant wins a race with the tap.
+    if (w===1360 || w===390) {
+      const fleet=w===1360, id=fleet?'5-7':'5-19', spot=fleet?'fleet.air[0]':'planet.Planet.land[1]';
+      const action=fleet?'return-berth':'return-pad', key=fleet?'9-123:air:0':'2-80:land:1';
+      await leave();
+      await patch(`window.fixture.absent=p.structs.get('${id}');p.structs.delete('${id}');p.${spot}=''`);
+      await wait(`x.screens().live.returning.report?.vacancies?.[0]?.id==='${id}'`);
+      await tap('Log');
+      const label=await wait(`$('[data-k=${action}]')?.textContent`);
+      assert.match(label,fleet?/View Air berth.*Skimmer/:/View Land pad.*Lookout/);
+      await namesOnly();
+      await read(`f.p.${spot}='5-987'`);
+      await tap(action);
+      await wait("!$('.hl-drawer') && $('.voyage').dataset.tab==='now' && !x.screens().live.field");
+      await patch(`p.${spot}=''`);
+      await tap('Log');
+      await tap(action);
+      await wait(`x.screens().live.field?.selected==='${key}' && !!$('[data-k=plan-${id.slice(2)}]')`);
+      assert.equal(await read(`$('[data-k="pin-${key}"]')?.dataset.state`),'selected');
+      assert.ok(await read("!$('.confirm-back,[data-k=commit-build]') && f.orders.length===1"));
+      await frame(fleet?'empty-berth':'empty-pad');
+      await tap('tab-now');
+      await patch(`p.structs.set('${id}',window.fixture.absent);p.${spot}='${id}'`);
+      await tap('Log');
+      await wait("$('.hl-drawer')?.innerText.includes('Observation')");
+      assert.equal(await read(`!!$('[data-k=${action}]')`),false,'a filled position leaves the log');
+      await tap('Close');
+    }
     await tap('tab-fleet');
     await frame('fleet');
     await tap('tab-home');
@@ -255,7 +312,7 @@ async function run(site,w,h,mobile) {
       await patch(`p.structs.set('5-1',window.fixture.oldFlag);
         Object.assign(p.fleet,{status:'away',locationId:'2-82',commandStruct:'5-1'})`);
     }
-    await patch("p.planet.Planet.locationListStart='';p.planet.Planet.locationListCount='0';p.steps.get('5-14').underRaid=false");
+    await patch("p.planet.Planet.locationListStart='';p.planet.Planet.locationListCount='0';Object.assign(p.steps.get('5-14'),{underRaid:false,submissionBlocker:''})");
     await wait("$('.voyage').dataset.report==='fleet'");
     await help();
     await wait("!!$('.guide-card')");
@@ -264,6 +321,47 @@ async function run(site,w,h,mobile) {
     assert.equal(await read("!!$('.guide-card')"),false,'losing command dismisses action tips');
     assert.equal(await read("!!$('[data-k=recall]')"),false);
     assert.equal(await read('f.orders.length'),1);
+    // Leave the directory open while the public sky is still loading.
+    // The pilot is at the far end of the list and moves twice during the search.
+    await read('x.store.coreLoaded=false');
+    await tap('pilot');
+    await wait("!!$('[aria-label=\"Find a player\"]')");
+    const query=`q=>{const el=$('.hl-drawer input[type=search]');el.focus();el.value=q;el.dispatchEvent(new Event('input'));}`;
+    await read(`(${query})('Callisto')`);
+    await wait("$('.hl-drawer').innerText.includes('Waiting for the public roster')");
+    await read(`(()=>{
+      const players=Array.from({length:16000},(_,i)=>({id:'1-'+(300000+i),name:'Cadet '+i,planetId:'2-'+(300000+i)}));
+      const pilot=players.at(-1);
+      Object.assign(pilot,{name:'Callisto',fleetId:'9-315999'});
+      f.move=(status,locationId,owner=pilot.id)=>x.store.ingest({height:x.live.height,events:[{type:'EventFleet',
+        data:{id:pilot.fleetId,owner,status,locationId,locationType:'planet'}}]});
+      x.store.ingest({height:x.live.height,events:[{type:'EventPlanet',data:f.p.planet.Planet},
+        {type:'EventPlanet',data:{id:pilot.planetId,owner:pilot.id,name:'Greenwater',status:'active'}}]});
+      void x.store.hydrate({players,fleets:[],guilds:[]});
+      f.move('away','2-81');
+      f.move('onStation',pilot.planetId);
+    })()`);
+    const found=`$('[data-k="watch-1-315999"]')`;
+    await wait(`${found}?.innerText.includes('Greenwater · Fleet at home')`);
+    assert.equal(await read("document.activeElement.type"),'search');
+    await read(`(()=>{const find=${query}; find('old search');find('greenwat')})()`);
+    await read(`${found}.focus()`);
+    await read("f.move('away',f.p.planetId)");
+    await wait(`${found}?.innerText.includes('Fleet over Helion')`);
+    await sleep(150);
+    assert.equal(await read(`document.activeElement===${found}`),true,'fleet report preserves the selected pilot');
+    await namesOnly();
+    if (shots) writeFileSync(shots+'/vy-pilot-'+w+'.jpg',await b.shot('jpeg',91));
+    await read("f.move('away',f.p.planetId,'1-509')");
+    assert.equal(await read(`${found}.innerText.includes('Fleet over')`),false,'a mismatched owner loses the position');
+    await read(`(${query})('2-315999')`);
+    await wait(`${found}?.innerText.includes('Greenwater')`);
+    await read(`(${query})('1-999991')`);
+    await wait(`$('[data-k="watch-1-999991"]')?.textContent.includes('Watch this pilot')`);
+    await read(`(${query})('')`);
+    await wait(`document.querySelectorAll('.hl-drawer [data-k^="watch-"]').length===30`);
+    assert.equal(await read('f.orders.length'),1);
+    await read(`(${query})('late search')`);
     await read("x.navigate('/helion')");
     await wait("!!$('.hl-live') && !$('.voyage')");
     assert.deepEqual(b.problems,[]);

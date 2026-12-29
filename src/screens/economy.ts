@@ -8,7 +8,6 @@
  * Reads are live and public, so everything shows without a wallet; actions confirm exactly what
  * they will do and go through the transaction queue as the chosen account. */
 import { withStyles } from '../core/sceneAssets';
-import '../styles/economy.css';
 import '../styles/dc-trade.css';
 import type { Engine } from '../core/engine';
 import { h, dismissConfirms } from '../core/dom';
