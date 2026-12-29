@@ -1,8 +1,9 @@
-/* The galaxy store: every player, fleet and guild (one request each), every
+/* The galaxy store: every player, fleet and guild (paged), every
  * planet ever discovered (streamed in pages), kept current by the live feed
  * and re-read on reconnect. Also turns raw chain events into feed items a
  * person can read. */
 import { LCD_URL, lcd, type RawFleet, type RawGuild, type RawPlanet, type RawPlayer } from './lcd';
+import { batches } from '../core/batches';
 import { live, txEvents, type LiveTx } from './live';
 import { idIndex, safeEach } from '../core/util';
 import { typeOf } from '../data/catalogue';
@@ -59,19 +60,54 @@ class Roster<Row> extends Map<string,Row> {
   override clear() { this.groups.clear();super.clear(); }
 }
 
-class Store {
+interface Core { players: RawPlayer[]; fleets: RawFleet[]; guilds: RawGuild[] }
+
+class RosterIndex {
   players = new Roster<RawPlayer>(p=>p.guildId);
   byAddress = new Map<string, string>();
   fleets = new Roster<RawFleet>(f=>f.status==='away'?'away':undefined);
   guilds = new Map<string, RawGuild>();
+  /** Planet id → player id living there (from player.planetId). */
+  homeOf = new Map<string, string>();
+  maxPlanetIndex = 0;
+  private names:Set<string>|null = null;
+
+  // Chat only needs the index when a guest uses a display name. Its
+  // lifetime follows the roster, including a same-size reconnect.
+  hasCallSign(name:string) {
+    if (!this.names) {
+      this.names=new Set();
+      for (const p of this.players.values()) if (p.name) this.names.add(p.name.toLowerCase());
+    }
+    return this.names.has(name.toLowerCase());
+  }
+
+  putPlayer(p: RawPlayer) {
+    const old = this.players.get(p.id);
+    if (old?.name!==p.name) this.names=null;
+    if (old) {
+      if (old.planetId && this.homeOf.get(old.planetId) === p.id) this.homeOf.delete(old.planetId);
+      for (const address of [old.primaryAddress, old.creator]) {
+        if (address && this.byAddress.get(address) === p.id) this.byAddress.delete(address);
+      }
+    }
+    this.players.set(p.id, p);
+    if (p.primaryAddress) this.byAddress.set(p.primaryAddress, p.id);
+    if (p.creator) this.byAddress.set(p.creator, p.id);
+    if (p.planetId) {
+      this.homeOf.set(p.planetId, p.id);
+      const idx = idIndex(p.planetId);
+      if (Number.isSafeInteger(idx) && idx > this.maxPlanetIndex) this.maxPlanetIndex = idx;
+    }
+  }
+}
+
+class Store extends RosterIndex {
   planets = new Map<string, PlanetLite>();
   private active = new Set<PlanetLite>();
   private busiest: PlanetLite[] = [];
   private planetChanges: Set<string> | null = null;
   private guildColors = new Map<string, number>();
-  /** Planet id → player id living there (from player.planetId). */
-  homeOf = new Map<string, string>();
-  maxPlanetIndex = 0;
   coreLoaded = false;
   planetsLoaded = false;
   planetsProgress = 0;
@@ -80,6 +116,7 @@ class Store {
   private structTypes = new Map<string, number>();
   observedType(id:string) { return this.structTypes.get(id); }
   private coreP: Promise<void> | null = null;
+  private rosterRead?: AbortController;
   /** Rows that changed live during a paged roster read, by id. */
   private rosterChanges: Set<string> | null = null;
   private rosterRetryAt = 0;
@@ -92,8 +129,10 @@ class Store {
   private changeL = new Set<Fn<{ kind: 'player' | 'fleet' | 'planet'; id: string }>>();
 
   constructor() {
+    super();
     live.onTx((tx) => { if (tx.hash) { this.liveSeen.add(tx.hash); if (this.liveSeen.size > 2000) this.liveSeen.delete(this.liveSeen.values().next().value!); } this.ingest(tx); });
     live.onReconnect(() => {
+      this.rosterRead?.abort();
       this.coreP = null;
       void this.loadCore().catch(() => { /* retry when the LCD has had a chance to recover */ });
     });
@@ -115,18 +154,36 @@ class Store {
     for (const g of list) if (g.name) this.guildNames.set(g.id, { name: g.name, tag: g.tag || this.guildTag(g.id) });
   }
 
-  /** Fill the roster from a cached snapshot so the first paint needn't wait for the LCD. The live
-   * read replaces it moments later. */
-  hydrate(snap: { players: RawPlayer[]; fleets: RawFleet[]; guilds: RawGuild[] }) {
-    if (this.coreLoaded) return;
-    for (const p of snap.players) if (!this.players.has(p.id)) this.putPlayer(p);
-    for (const f of snap.fleets) if (!this.fleets.has(f.id)) this.fleets.set(f.id, f);
-    for (const g of snap.guilds) if (!this.guilds.has(g.id)) this.guilds.set(g.id, g);
+  // The last complete sky stays interactive while a replacement is indexed.
+  // Movement and guild events continue to update the visible maps.
+  private async index(snap: Core, stop: () => boolean) {
+    const next = new RosterIndex();
+    await batches(snap.players, 256, rows => { for (const p of rows) next.putPlayer(p); }, stop);
+    await batches(snap.fleets, 256, rows => { for (const f of rows) next.fleets.set(f.id, f); }, stop);
+    await batches(snap.guilds, 256, rows => { for (const g of rows) next.guilds.set(g.id, g); }, stop);
+    return next;
+  }
+
+  private publish(next: RosterIndex) {
+    next.maxPlanetIndex = Math.max(next.maxPlanetIndex, this.maxPlanetIndex);
+    Object.assign(this, next);
+    this.guildColors.clear();
     this.coreLoaded = true;
-    safeEach(this.coreL, (f) => f());
+    safeEach(this.coreL, f => f());
+  }
+
+  /** A live read may beat the disk cache. Never replace it with older data. */
+  async hydrate(snap: Core) {
+    if (this.coreLoaded) return;
+    const next = await this.index(snap, () => this.coreLoaded);
+    if (this.coreLoaded) return;
+    for (const p of this.players.values()) next.putPlayer(p);
+    for (const f of this.fleets.values()) next.fleets.set(f.id, f);
+    for (const g of this.guilds.values()) next.guilds.set(g.id, g);
+    this.publish(next);
   }
   /** Set by the app: persists each fresh roster (the cache lives outside the chain layer). */
-  onRosterRead: ((snap: { players: RawPlayer[]; fleets: RawFleet[]; guilds: RawGuild[] }) => void) | null = null;
+  onRosterRead: ((snap: Core) => void) | null = null;
   guildColor(id: string) {
     if (!id) return 0x7394a5;
     // Thousands of beacons share a handful of guilds. Sort once per roster.
@@ -149,70 +206,45 @@ class Store {
     if (!this.coreP) {
       this.rosterRetryAt = 0;
       const changes = this.rosterChanges = new Set<string>();
-      this.coreP = this.refreshCore(changes).catch((e) => {
-        // Another reconnect may have started a newer read already.
-        if (this.rosterChanges === changes) {
-          this.rosterChanges = null;
-          this.coreP = null;
-          this.rosterRetryAt = Date.now() + 15_000;
-        }
+      const read = this.rosterRead = new AbortController();
+      this.coreP = this.refreshCore(changes, read.signal).catch((e) => {
+        // A replaced read's callers follow the new roster, without an outage alert.
+        if (read.signal.aborted && this.coreP) return this.coreP;
+        read.abort(); // stop both sibling walks when a page fails
+        this.rosterRead = undefined;
+        this.rosterChanges = null;
+        this.coreP = null;
+        this.rosterRetryAt = Date.now() + 15_000;
         throw e;
       });
     }
     return this.coreP;
   }
 
-  private async refreshCore(changes: Set<string>) {
+  private async refreshCore(changes: Set<string>, signal: AbortSignal) {
     const [players, fleets, guilds] = await Promise.all([
-      lcd.list<RawPlayer>('player', 'Player'),
-      lcd.list<RawFleet>('fleet', 'Fleet'),
-      lcd.list<RawGuild>('guild', 'Guild'),
+      lcd.list<RawPlayer>('player', 'Player', { signal }),
+      lcd.list<RawFleet>('fleet', 'Fleet', { signal }),
+      lcd.list<RawGuild>('guild', 'Guild', { signal }),
     ]);
-    if (changes !== this.rosterChanges) return;
+    const next = await this.index({ players, fleets, guilds }, () => signal.aborted);
+    signal.throwIfAborted();
+    this.rosterRead = undefined;
     this.rosterChanges = null;
-    // An explorer, a fleet in transit or a new guild might have landed while a later
-    // page was in flight. Keep the newest row both on screen and in the saved roster.
-    if (changes.size) {
-      const merge = <T extends { id: string }>(rows: T[], current: Map<string, T>) => {
-        const pending = new Set(changes);
-        for (let i = 0; i < rows.length; i++) {
-          const id = rows[i].id;
-          if (pending.delete(id)) rows[i] = current.get(id) ?? rows[i];
-        }
-        for (const id of pending) { const row = current.get(id); if (row) rows.push(row); }
-      };
-      merge(players, this.players);
-      merge(fleets, this.fleets);
-      merge(guilds, this.guilds);
+    // Overlay every change since paging began, including those that arrived
+    // between batches. Commit all indexes and the disk snapshot together.
+    for (const id of changes) {
+      const p = this.players.get(id), f = this.fleets.get(id), g = this.guilds.get(id);
+      if (p) next.putPlayer(p);
+      if (f) next.fleets.set(id, f);
+      if (g) next.guilds.set(id, g);
     }
-    this.players.clear(); this.byAddress.clear(); this.homeOf.clear();
-    for (const p of players) this.putPlayer(p);
-    this.fleets.clear();
-    for (const f of fleets) this.fleets.set(f.id, f);
-    this.guilds.clear();
-    this.guildColors.clear();
-    for (const g of guilds) this.guilds.set(g.id, g);
-    this.coreLoaded = true;
-    safeEach(this.coreL, (f) => f());
-    try { this.onRosterRead?.({ players, fleets, guilds }); } catch { /* caching is best effort */ }
-  }
-
-  private putPlayer(p: RawPlayer) {
-    const old = this.players.get(p.id);
-    if (old) {
-      if (old.planetId && this.homeOf.get(old.planetId) === p.id) this.homeOf.delete(old.planetId);
-      for (const address of [old.primaryAddress, old.creator]) {
-        if (address && this.byAddress.get(address) === p.id) this.byAddress.delete(address);
-      }
-    }
-    this.players.set(p.id, p);
-    if (p.primaryAddress) this.byAddress.set(p.primaryAddress, p.id);
-    if (p.creator) this.byAddress.set(p.creator, p.id);
-    if (p.planetId) {
-      this.homeOf.set(p.planetId, p.id);
-      const idx = idIndex(p.planetId);
-      if (Number.isSafeInteger(idx) && idx > this.maxPlanetIndex) this.maxPlanetIndex = idx;
-    }
+    this.publish(next);
+    try {
+      this.onRosterRead?.(changes.size ? {
+        players: [...next.players.values()], fleets: [...next.fleets.values()], guilds: [...next.guilds.values()],
+      } : { players, fleets, guilds });
+    } catch { /* caching is best effort */ }
   }
 
   loadPlanets(): Promise<void> {

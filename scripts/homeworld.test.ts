@@ -1,6 +1,6 @@
 /* Only synthetic commanders. Neither an LCD nor a wallet is needed. */
 import assert from 'node:assert/strict';
-import { lcd, LCD_URL, type RawPlayer, type StructFull, type ProductionView, type ProductionWindow } from '../src/chain/lcd';
+import { lcd, LCD_URL, type OwnerDiversity, type RawPlayer, type StructFull, type ProductionView, type ProductionWindow } from '../src/chain/lcd';
 import type { PlayerState, OwnedStruct } from '../src/game/empire';
 import { typeOf } from '../src/data/catalogue';
 import { observeHome as arrival, recallReason, saveHome } from '../src/game/homeworld';
@@ -57,6 +57,7 @@ globalThis.fetch = async () => { throw Error('Unexpected network access'); };
 const remote = structuredClone(p);
 lcd.player = async () => ({ Player: { id: remote.playerId, planetId: remote.planetId, fleetId: remote.fleetId } as RawPlayer,
   gridAttributes: { ore: String(remote.ore), load: '1', capacity: '2' } });
+lcd.diversity=async ownerId=>({stored:{ownerId},storedCapacity:'2',usablePrimaryCapacity:'2',infusionInventoryComplete:true} as OwnerDiversity);
 lcd.fleet = async () => remote.fleet!;
 lcd.planet = async () => remote.planet!;
 lcd.struct = async id => ({ Struct: { id, owner: remote.playerId, locationId: remote.fleetId },

@@ -200,6 +200,7 @@ export class Engine {
   private perf = new FrameBudget();
   private needsDraw = true;
   private lost = false;
+  get contextLost() { return this.lost; }
   private compact = false;
   private samples: number;
   private hdr: boolean;

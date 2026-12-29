@@ -13,7 +13,7 @@ function install() {
   const {txq,navigate,store}=window.__structs;
   if (p.address!=='fixture' || !txq.paused) throw Error('Offline only');
   window.fixture.home(false);
-  Object.assign(p,{capacity:50000n,load:0n,structsLoad:400000n,connectionCapacity:450000n});
+  Object.assign(p,{storedCapacity:100000n,capacity:50000n,load:0n,structsLoad:400000n,connectionCapacity:450000n});
   store.setGuildNames([{id:'0-5',name:'North Star'}]);
   const guilds=['Aster','Lantern','Spindle','Westwind','North Star'].map((name,i)=>({
     id:'0-'+(i+1),owner:'1-'+(i+2),entryRank:'30',name,entrySubstationId:'4-'+(i+1),
@@ -25,11 +25,15 @@ function install() {
     if ((options.method || r.method || 'GET')!=='GET') throw Error('Unexpected write');
     const path=new URL(r.url || r,location.href).pathname;
     if (path==='/structs/guild') return Response.json({Guild:guilds});
+    if (path.startsWith('/structs/fleet-depot/by-substation/')) return Response.json({depots:path.endsWith('/4-2')?[{
+      depot:{id:'12-2',substationId:'4-2',listings:[{typeId:'3',stock:'1',ask:'10',bid:'1',maximum:'1'}]},
+      supply:'450000',draw:'400000',height:'120',guildId:'0-2',denom:'uguild.0-2',vaultAddress:'structs1fixture',
+      fills:[{typeId:'3',bidQuantity:'0',askQuantity:'1'}]}]:[]});
     if (path==='/structs/guild_membership_application') return Response.json({GuildMembershipApplication:apps});
     if (path.startsWith('/structs/guild/')) return Response.json({Guild:guilds.find(g=>g.id===path.split('/').at(-1))});
     if (path==='/structs/address/fixture') return Response.json({address:p.address,playerId:p.playerId,permissions:'512'});
     if (path==='/structs/player/'+p.playerId) return Response.json({Player:{id:p.playerId,guildId:p.guildId,guildRank:'6',
-      planetId:p.planetId,substationId:p.substationId},gridAttributes:{capacity:String(p.capacity),load:String(p.load),structsLoad:String(p.structsLoad)}});
+      planetId:p.planetId,substationId:p.substationId},gridAttributes:{capacity:String(p.storedCapacity),load:String(p.load),structsLoad:String(p.structsLoad)}});
     if (path.startsWith('/structs/substation/')) {
       const id=path.split('/').at(-1);
       return Response.json({Substation:{id,name:id==='4-2'?'Daybreak':'Inlet',owner:'1-7'},
@@ -103,6 +107,7 @@ async function run(site, w, h, mobile) {
     await tap('guild-accept-0-2');
     await until("$('.hc-crew')?.textContent.includes('100 W free → 50 W short')");
     assert.match(await read("$('.hc-crew').innerText"),/North Star.*Lantern.*rank 30/s);
+    assert.match(await read("$('.hc-crew').innerText"),/100 W short.*sabotaged/);
     await record('compare');
     await read("f.invites[1].substationId='4-5'");
     await tap('guild-confirm');
@@ -112,6 +117,7 @@ async function run(site, w, h, mobile) {
     await tap('guild-list');
     await tap('guild-accept-0-2');
     await until("$('.hc-crew')?.textContent.includes('100 W free → 100 W free')");
+    assert.doesNotMatch(await read("$('.hc-crew').innerText"),/depot/i);
     await tap('guild-confirm');
     await until("f.orders.length===1");
     assert.deepEqual(await read('f.orders[0].msgs'),[{typeUrl:'/structs.structs.MsgGuildMembershipInviteApprove',

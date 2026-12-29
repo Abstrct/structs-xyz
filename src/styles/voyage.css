@@ -54,6 +54,10 @@ body:has(.voyage .hl-display[hidden]) .notice-urgent[data-source=Defense] { disp
   cursor:progress; filter:saturate(.45) brightness(.82) }
 .voyage .hl-pin { max-width:144px; gap:5px; padding:0 7px }
 .voyage .hl-pin i { flex-shrink:0 }
+/* Keep the name above the status within the projected hit area. */
+.voyage .hl-pin[data-kind=planet] { flex-direction:column; justify-content:center; gap:1px }
+.voyage .hl-pin[data-kind=planet] span { max-width:100% }
+.voyage .hl-pin[data-kind=planet] i { display:none }
 .voyage .hl-pin b { font-size:12px }
 .voyage .hl-pin[data-state=risk] { color:#ffd491; border-color:#ffb05e; background:#381e12ed }
 .voyage .hl-pin[data-state=critical] { --signal:#ff987b; border-color:var(--signal); background:#371925ed }

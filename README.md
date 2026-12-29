@@ -139,7 +139,7 @@ This section uses each feature's full name. In the game's hubs they appear in pl
 - **Transaction queue** (<kbd>Q</kbd> for the dock, `/ops/queue` for all of it): every write goes through one queue. Up to four txs per account per block (a node takes five free txs per address), struct actions wait for their player's charge and for the previous action to land, sequences are tracked locally and re-read on mismatch, hashes are computed before broadcast so a reload or a timeout never double-sends, and landed moves are narrated from their chain events (kills, damage, ore mined, alpha refined, raids won).
 - **Replicants** (`/ops/replicants`): more players from your own phrase, born into your guild, each with a role (productive, bait, raider) and standing orders: explore, power up, build the loadout, sweep alpha home, rally. Armada mass actions; doctrine and commander autopilot under **Orders**.
 - **The Forge** (`/forge`): every one of the 110 messages the deployed chain (structsd v0.24.0) accepts, as a form generated from structsd's own proto, with its doc comments, smart pickers (your structs, players, addresses), a dry run against the chain, copy as `structsd` CLI, and one button to queue it.
-- **First Shipment** at `/economy/depot` ties a convoy story to live construction, commissioning, depot quotes and trade receipts. Selling requires proof-only output from `structsd`. [Campaign notes and test paths](docs/CAMPAIGN.md) cover the local flight tests, closed markets and signing boundary.
+- **First Shipment** at `/economy/depot` ties a convoy story to live construction, commissioning, depot quotes and trade receipts. In Helion, open **Fleet Depot → Sell → Prepare handover**. You can still use existing sale documents in the specialist tools. [Campaign notes and test paths](docs/CAMPAIGN.md) cover the local flight tests, closed markets and signing boundary.
 - **Economy** (`/economy`): **Power** (supply against draw, headroom, a brownout what-if that walks the chain's own cascade order, substations, connections and every allocation verb), **Fuel** (all reactors with validator status, your infusions, infuse / defuse / migrate with capacity previews, defusions with countdowns and cancel), **Market** (energy offers by alpha per kW·day, rent with a quote and balance check, your agreements and providers, become a provider), **Banks** (every guild token's ratio, collateral and supply; convert, redeem and swap with slippage guards), **Transfers** (any account to any address, exact units).
 - **Comms** (<kbd>C</kbd> for the dock, `/comms` full screen): Matrix chat on your guild's homeserver. Chat signs you in by itself, behind the scenes, as soon as your wallet is open: your wallet signs your guild's login, and your guild's API hands back the chat session. There's no chat password, window or redirect. An access token from another Matrix app still works too. `#sn-corp`, `#help` and `#infrastructure` are joined and pinned for every player, as in the desktop app. Pinned, direct, guild and galaxy channels; unread and mention badges; replies, edits, reactions (game glyphs), pins, search, the room directory, DMs to any commander, members with presence, slash commands, `@` completion. Chain ids in messages become links. Every planet and fleet has a channel (`Planet channel` on the deck and the planet map). Battles can be posted as challenges.
 - **Intel** (`/intel`): the guild data layer. **Activity** is the GRASS event stream live (public, no wallet), with the previous visit's feed kept in IndexedDB; **Guilds** (dossiers: profile, power, bank, roster), **Raids**, **Leaderboards**, **Stats** (charts), **Ledger** — public views from the chain and GRASS, members' views from the Guild API once you sign in.
@@ -223,10 +223,11 @@ pnpm dev        # http://localhost:5173
 pnpm build      # static site in dist/: any static host, at a domain's root or under a path (see GitHub Pages)
 pnpm test       # combat rules, battle codes, PoW decay, AI battles, full sessions, replays, dailies, feed narration, combat-archive parsing
 pnpm test:parity  # lockstep parity with structs-universe's simulator-chain.js / simulator-ai.js (needs ../structs-universe)
-pnpm smoke        # every screen in headless Chrome: desktop, phone, testnet down, testnet back (needs Chrome, Node 22+)
+pnpm studio --only=build,helion  # six Helion roles with local fixtures and captured orders
+pnpm smoke        # 15 routes in headless Chrome with live testnet, outage and recovery checks
 ```
 
-Node 20+ and pnpm 9+. Watching needs nothing. Playing needs a vault (made in the client).
+CI uses Node 24 and pnpm 9.15.9. Studio and smoke checks use Chrome. Guests can watch or play the local campaign. Live orders need a vault created in the client.
 
 **The page talks to every service itself**: the chain, GRASS, Matrix, and each guild. There is no server-side helper, so any static host works.
 
@@ -247,13 +248,9 @@ docker run --rm -p 8080:8080 structs-xyz     # http://localhost:8080
 - `-e PORT=…` changes the port. It keeps no state, so run as many replicas as you like.
 - Serve it over HTTPS in production (a reverse proxy or your platform's TLS): the vault's WebCrypto, the service worker and WebGPU need a secure context.
 
-`pnpm smoke` builds the site into a private directory and serves it. It opens all fifteen routes (the Academy among them) in headless Chrome (SwiftShader) at 1440×900 and at a 390×844 phone size. It opens them again with the testnet unresolvable (both the LCD and the WebSocket fail), and once more with the testnet coming back mid-visit, where the galaxy has to recover by itself. A check fails on:
+`pnpm smoke` builds the site into a private directory and serves it. It opens [15 routes](scripts/smoke.mjs) in headless Chrome (SwiftShader) at 1440×900 and at a 390×844 phone size. It repeats the desktop checks with the testnet unresolvable, then checks the galaxy recovers when the testnet returns mid-visit. The separate [Helion checks](docs/STUDIO.md#campaign-checks) exercise the campaign and live bridge.
 
-- an uncaught exception, a `console.error`, or a resource error from the site itself;
-- a screen that doesn't mount;
-- a visible element cut off at the right edge;
-- a blank 3D view;
-- a live screen that shows no chain data online, doesn't explain an outage offline, or doesn't recover.
+Smoke checks fail on uncaught exceptions, `console.error`, resource errors from the site, screens that fail to mount, right-edge overflow or a blank 3D view. Live views must show chain data when connected and explain outages when disconnected.
 
 Its browsers block each guild's own `guild.json` (looked up once per run), so 46 fresh browsers don't hammer third-party hosts, and a guild refusing the site's origin doesn't count as the site's error. Every DevTools command has a deadline, a renderer crash fails its check, and each check waits for Chrome to exit. The 46 checks take several minutes; `SMOKE_SHOTS=dir` keeps a screenshot of each, and `SMOKE_QUICK=1` runs only the desktop online check of each route. With `VITE_SITE_URL=https://example.github.io/structs-xyz` it builds and serves the site under `/structs-xyz/`, where any file the page asks for outside that path 404s and fails the check. Online checks need the public testnet to be up. Under `CI`, a missing Chrome counts as a failure.
 
@@ -265,13 +262,19 @@ The workflow asks Pages for the site's address: the custom domain, or `https://<
 
 Pages has no rewrites, so the build also writes `404.html`: the app shell, marked `noindex`. A route with no page of its own, such as `/planet/2-7`, opens through it and the app routes itself, though the response status is 404. Screens and Codex entries have real pages (`codex.html` and `codex/index.html` both, since `/codex` is also a folder). Pages can't send headers, so the anti-framing rule that `server/serve.mjs` and Vite send as `frame-ancestors` is also enforced by the page itself: framed by another site, it hides and tries to take the whole window. Repository variables (Settings → Secrets and variables → Actions → Variables) override the address and endpoints: `VITE_SITE_URL`, `VITE_LCD_URL`, `VITE_RPC_URL`, `VITE_RPC_WS_URL`, `VITE_GRASS_URL`, `VITE_DEFAULT_GUILD`.
 
-`.github/workflows/ci.yml` runs on every pull request and push to `main`:
-- typecheck, tests, and the build both at the root and under a project-page path;
-- `pnpm smoke`, then a quick smoke under the project-page path. Smoke needs the live testnet, so it can fail when the testnet is down. It doesn't gate the Pages deploy, which runs its own typecheck and tests.
+[CI](.github/workflows/ci.yml) runs on every pull request and push to `main`. After typechecking, testing and building at the root and under a project path, it runs three jobs in parallel.
+
+- Studio checks the battle simulator, bundle sizes, screen layouts and controller play.
+- Helion runs six player perspectives on local fixtures and captures the four combat layers.
+- Smoke runs against the live testnet, then repeats the online desktop checks under the project path.
+
+The [Pages deploy](docs/CI-AND-DEPLOY.md) runs its own typecheck, tests and build independently.
 
 ### A private devnet
 
-`scripts/devnet/` runs the whole game locally — a single-node chain built from the deployed structsd tag, a mock guild API that signs players in the way a real guild does, and the client pointed at both — so every write (signup, builds, proofs, raids, replicants, guild membership, field keys) can be played for real without touching a public service. See `scripts/devnet/README.md`; `pnpm devnet all` then `pnpm devnet:vite`, and open http://127.0.0.1:5186 (127.0.0.1, not localhost: the mock guild's sign-in cookie is same-site only there).
+For automated playthroughs, follow the [independent private world setup](scripts/devnet/README.md#independent-private-worlds). `npm run test:devnet:studio -- --list` lists the cases. With `STRUCTSD` set to the absolute path of a local v0.24.0 binary, `npm run test:devnet:studio -- --only=fronts,relief` checks a return to an enemy planet and a recall to defend home. Each case starts its own temporary chain.
+
+For manual play, follow the [shared local chain setup](scripts/devnet/README.md#2-shared-local-chain). Use a disposable home because `pnpm devnet all` resets it. Then run `pnpm devnet:vite` and open [the local game](http://127.0.0.1:5186). Use `127.0.0.1` so the browser sends the mock guild’s same-site sign-in cookie.
 
 | Variable | Default |
 |---|---|
@@ -400,10 +403,10 @@ Orders follow the reference client's charge gating. If your battery can't cover 
 
 ```
 src/
-  main.ts              router (/helion, /galaxy, /planet/2-1, /player/1-1, /combat/<tx>, /grid, /sim, /sim/daily, /codex/9, /command, /ops, /forge, /guild, /economy, /intel, /comms, /academy), top bar, boot
+  main.ts              boot, screen routing (including /helion and /live), top bar and offline worker registration
   wallet/              keys, vault (sealed phrase), protobuf writer, Msg encoder + generated schema, tx build/sign/broadcast, the queue
   pow/                 the proof rules (work), one-block SHA-256 hasher, Web Worker, WebGPU engine, the proof engine (discovery, scheduling, submission)
-  game/                empire (your players, live), actions (every verb), replicants (foundry + standing orders), advisor, alerts, targets, onboarding, service record, academy (lesson progress)
+  game/                empire, bridge orders, returning pilot reports, raid watch, power, replicants, advisor, alerts, targets, onboarding, service record and Academy progress
   ui/                  vault, ops dock, ⌘K palette, target board, channel opener, hubs (top-bar menus), guide (screen cards, glossary words), welcome, manual, icons; comms/ (panel, timeline, composer, channels, dock); intel/; economy/
   chat/                Matrix client (session, sync, rooms, sends), message model and formatting, guild helpers
   grass/               NATS-over-WebSocket client, the GRASS stream, event narration
@@ -414,7 +417,10 @@ src/
   data/                struct catalogue (synced from the testnet LCD), lore lines, learn.ts (hubs, glossary, screen guides, Academy lessons)
   gfx/                 struct hulls (models, portraits, board material), baked space backdrop, planet renderer, lens streaks, particles / debris / projectiles
   sim/                 combat port, AI, fleet presets, gauntlet, daily scenarios, battle and replay codes
-  screens/             galaxy, planet, combat, grid, codex, academy, battle/ (env, scenery, view, session, screen, zoom, record)
+  screens/             helion.ts (local campaign), voyage.ts (live bridge), helionField.ts and helionRaid.ts (3D orders), galaxy, planet, combat, grid, codex, academy, battle/
+scripts/shell-worker.js static file cache and offline navigation, emitted by Vite as dist/sw.js
+scripts/studio/        browser checks, six Helion perspectives and performance measurements
+scripts/devnet/        private chain setup and isolated multiplayer playthroughs
 scripts/sim.test.ts    rule checks, battle codes, chain-fleet conversion, AI battles, replays, daily scenarios
 scripts/store.test.ts  live-feed narration of raw chain events
 scripts/combat.test.ts parsing a real attack transaction (fixture), same-block ordering, EventGrid records
@@ -433,8 +439,8 @@ scripts/learn.test.ts  the learning layer: hub routes, lessons that can finish, 
 scripts/gen-msgs.mjs   regenerates the Msg schema from structsd's proto at a git tag
 server/serve.mjs       the static server the container runs (pnpm start)
 scripts/smoke.mjs      end-to-end smoke test in headless Chrome (desktop, phone, outage, recovery)
-.github/workflows/     pages.yml (build + publish to GitHub Pages), ci.yml (checks, smoke)
-docs/                  screenshots
+.github/workflows/     pages.yml (build + publish to GitHub Pages), ci.yml (checks, Studio, Helion, smoke)
+docs/                  game guides, design notes, test procedures and screenshots
 ```
 
 ## Credits

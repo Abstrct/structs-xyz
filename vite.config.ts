@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, parseSync, type Plugin } from 'vite';
 
 // The game needs no CORS from its own server (Vite's default would answer every localhost origin),
 // and no other site may frame it, where a click could land on something it can't see.
@@ -14,11 +14,34 @@ export const BASE = ('/' + (process.env.VITE_BASE ?? new URL(SITE_URL).pathname)
 /** The chain endpoint the page talks to first: a preconnect hint in the shell saves it a round trip. */
 const LCD_ORIGIN = new URL(process.env.VITE_LCD_URL || 'https://public.testnet.structs.network').origin;
 
-/** %SITE_URL% and %LCD_ORIGIN% in index.html come from the build environment. */
+/** Keep the deploy stamp in HTML. A rebuild with identical JS should
+ * leave the content hashes of the bridge and all of its imports intact. */
 function siteEnvPlugin(): Plugin {
+  const buildId = Date.now().toString(36);
   return {
     name: 'structs-site-env',
-    transformIndexHtml: (html) => html.replaceAll('%SITE_URL%', SITE_URL).replaceAll('%LCD_ORIGIN%', LCD_ORIGIN),
+    transformIndexHtml: (html) => html.replace('%BUILD_ID%', buildId)
+      .replaceAll('%SITE_URL%', SITE_URL).replaceAll('%LCD_ORIGIN%', LCD_ORIGIN),
+  };
+}
+
+/** The installed game can open from a deep link even if the browser
+ * never visited the site root. Use a static shell without any page data. */
+function offlineShell(): Plugin {
+  const worker = fileURLToPath(new URL('./scripts/shell-worker.js', import.meta.url));
+  return {
+    name:'structs-offline-shell', apply:'build',
+    generateBundle: {
+      order:'post',
+      handler(_,bundle) {
+        const index=bundle['index.html'];
+        if (index?.type!=='asset') return;
+        this.addWatchFile(worker);
+        const html=String(index.source).replace(/<!--seo:start-->[\s\S]*?<!--seo:end-->/,'');
+        this.emitFile({ type:'asset', fileName:'sw.js',
+          source:'const SHELL='+JSON.stringify(html)+';\n'+readFileSync(worker,'utf8') });
+      },
+    },
   };
 }
 
@@ -92,6 +115,48 @@ function gameShaders(): Plugin {
   };
 }
 
+/** Worlds are made from recipes. We never read or write Three's scene
+ * file format. Its serializers keep the geometry and curve registries
+ * reachable even when no loader is imported. Keep math types intact:
+ * Three uses JSON.stringify to copy userData, including colors. */
+function rendererAssets(): Plugin {
+  const isCore = (id: string) => id.endsWith('/node_modules/three/build/three.core.js');
+  return {
+    name: 'structs-renderer-assets', apply: 'build', enforce: 'pre',
+    transform(code, id) {
+      if (!isCore(id)) return;
+      const assets = new Set(['Object3D', 'Material', 'Texture', 'TextureSource', 'LightShadow',
+        'Skeleton', 'BufferGeometry', 'BufferAttribute', 'InterleavedBuffer', 'InterleavedBufferAttribute']);
+      const parts: string[] = [];
+      let start = 0;
+      for (const node of parseSync(id, code).program.body) {
+        if (node.type !== 'ClassDeclaration' || !node.id) continue;
+        const parent = node.superClass;
+        if (parent?.type === 'Identifier' && assets.has(parent.name)) assets.add(node.id.name);
+        if (!assets.has(node.id.name)) continue;
+        for (const method of node.body.body) {
+          if (method.type !== 'MethodDefinition' || method.computed || method.key.type !== 'Identifier') continue;
+          if (method.key.name !== 'toJSON' && method.key.name !== 'fromJSON') continue;
+          parts.push(code.slice(start, method.start));
+          start = method.end;
+        }
+      }
+      return parts.join('') + code.slice(start);
+    },
+    generateBundle(_, bundle) {
+      // Catch loaders brought in indirectly, including by a new addon.
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        for (const [id, mod] of Object.entries(chunk.modules)) {
+          if (!isCore(id)) continue;
+          const loader = mod.renderedExports.find(name => name === 'ObjectLoader' || name === 'MaterialLoader');
+          if (loader) throw new Error('Remove rendererAssets() before using Three’s ' + loader);
+        }
+      }
+    },
+  };
+}
+
 // The caller and its static imports are loaded by the time it can open
 // another view. Don't emit the same URLs in every lazy import table.
 // Vite handles CSS separately, and the initial HTML keeps all its preloads.
@@ -134,8 +199,7 @@ export default defineConfig({
   // Absolute: screens live at real paths (/codex/5), so asset URLs must not be relative to them.
   // Under a base path the app adds it itself (src/core/base.ts).
   base: BASE,
-  plugins: [siteEnvPlugin(), catalogue(), gameShaders(), staticImports()],
-  define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
+  plugins: [siteEnvPlugin(), catalogue(), gameShaders(), rendererAssets(), staticImports(), offlineShell()],
   build: {
     modulePreload: {
       resolveDependencies(file, deps, { hostType, hostId }) {
@@ -161,22 +225,33 @@ export default defineConfig({
         // shared chunks, optional helpers and their style imports.
         chunkFileNames: chunk => chunk.isDynamicEntry && chunk.facadeModuleId?.includes('/src/screens/')
           ? 'assets/[name]-[hash].js' : 'assets/[hash].js',
-        assetFileNames: 'assets/[hash][extname]',
+        assetFileNames: asset => asset.names.includes('helion.css') ? 'assets/helion-[hash].css' : 'assets/[hash][extname]',
         // Group session and transaction code with the tiny ID and keyboard
         // helpers shared by the bridge and more than ten other chunks.
         // Three stays separate and screens load on demand.
         codeSplitting: { groups: [
           // Only the shared renderer, shaders and post stack belong at
           // startup. Camera controls and environment tools follow their views.
-          { name: 'three', test: /\/three\/(build\/|examples\/jsm\/(postprocessing|shaders)\/)/, priority: 2, includeDependenciesRecursively: false },
+          { name: 'three', test: /\/three\/(build\/|examples\/jsm\/(postprocessing|shaders)\/)|\/src\/gfx\/stream\.ts$/, priority: 2, includeDependenciesRecursively: false },
           // A flight link or yard return does not need the battle simulator.
           { name: 'sim', test: /\/src\/sim\/(turning|escortTurn|fleets)\.ts$/, includeDependenciesRecursively: false },
           { name: 'range', test: /\/src\/(sim\/(battleLink|trials)|game\/(practice|watch\/return))\.ts$/, includeDependenciesRecursively: false },
-          // Target selection, movement and attack share one set of field rules.
+          // Share one request for movement, target selection and attack
+          // when entering the field, scouting or preparing a launch.
           { name: 'aim', test: /\/src\/(game\/(bridgeOrders|bridgeReadiness|bridgeFight|helionMove)|screens\/helionTargeting)\.ts$/, includeDependenciesRecursively: false },
-          { name: 'bridge', test: /\/src\/(game\/(bridge|bridgeYard|voyage|fieldSlots|homeworld|landfall|helionMemory)|wallet\/productionReview)\.ts$/, includeDependenciesRecursively: false },
+          // Both battle views need the receipt decoder and the same weapon effects.
+          { name: 'combat', test: /\/src\/(game\/harborBattle|gfx\/harborFire)\.ts$/, includeDependenciesRecursively: false },
+          // Both fronts share targeting. Crew, orders and supplies share a
+          // second, on-demand sheet so crossing panels needs only their JS.
+          { name: 'combatStyles', test: /\/src\/styles\/helion(Raid|Field)\.css$/, includeDependenciesRecursively: false },
+          { name: 'dockStyles', test: /\/src\/styles\/helion(Crew|Guilds|Helpers|Work|Supply|Trade|Directory|Orders)\.css$/, includeDependenciesRecursively: false },
+          // Reuse the same review on both sides of a guild invitation and
+          // keep helper previews with the rules they actually execute.
+          { name: 'membership', test: /\/src\/game\/(guildMove|helionAdmission)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'planning', test: /\/src\/(game\/replicantPlan|ui\/replicantReview)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'bridge', test: /\/src\/(game\/(bridge|bridgeYard|voyage|fieldSlots|homeworld|landfall|helionMemory|helionLife)|wallet\/productionReview)\.ts$/, includeDependenciesRecursively: false },
           { name: 'lexicon', test: /\/src\/(ui|data)\/glossary\.ts$/, includeDependenciesRecursively: false },
-          { name: 'feeds', test: /\/src\/ui\/economy\/(crewShare|deliveryReview|rentalExit|data)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'feeds', test: /\/src\/ui\/economy\/(crewShare|deliveryReview|depotRisk|rentalExit|data)\.ts$/, includeDependenciesRecursively: false },
           { name: 'reports', test: /\/src\/game\/watch\/(scout|brief|store)\.ts$/, includeDependenciesRecursively: false },
           { name: 'client', test: /\/src\/(game\/(empire|economy|record|actions|depotId)|chain\/(commander|vault)|chat\/matrix|guild\/session|ui\/(icons|vault|keepFocus)|core\/(nav|touch)|pow\/pow)\.ts$/, priority: 1 },
         ] },

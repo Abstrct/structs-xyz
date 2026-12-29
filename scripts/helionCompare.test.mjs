@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compare } from './studio/helionCompare.mjs';
+import { compare, compareCombat } from './studio/helionCompare.mjs';
 
 const frames = (samples, over50ms = 0) => ({samples, over50ms, fps:60, p95Ms:17, worstMs:over50ms ? 82 : 18});
 const taps = samples => samples ? {samples, p95Ms:34} : {samples};
@@ -33,6 +33,19 @@ const root = mkdtempSync(join(tmpdir(), 'helion-compare-'));
 const a = join(root, 'before'), b = join(root, 'after');
 function write(dir, report, name = 'desktop-quick-profile.json') {
   writeFileSync(join(dir, name), JSON.stringify(report));
+}
+
+function combatFixture(laps = 2) {
+  const timed = keys => Object.fromEntries(keys.split(' ').map(k => [k,{n:laps,total:[10,20,20]}]));
+  return {
+    chrome:'159.0.8154.113',gl:'metal',view:{w:390,h:844,mobile:true,dpr:3},deviceScaleFactor:3,cpu:4,laps,warmup:1,
+    dist:'omit-this',safety:{localGetOnly:true,blocked:0,orders:0,jobs:0,audio:false},
+    overall:{n:7*laps,total:[10,20,20]},byTouch:timed('rejoin surface orbit select lock compare home omit-this'),
+    fixtureToFrame:timed('alarm counter incoming'),frames:{n:500,gap:[16,17,80],over50:1},
+    rejoinReads:{rttMs:0,freshBeforeControls:true,span:[2,3,3],releaseToAlarm:[6,8,8],
+      laps:Array.from({length:laps},(_,i)=>({counts:{planet:1,fleet:1,player:1,struct:2},
+        count:5,peak:i+2,duplicates:[{path:'omit-this',ms:1}]}))},
+  };
 }
 try {
   mkdirSync(a); mkdirSync(b);
@@ -85,6 +98,41 @@ try {
     write(b, {...next, ...change});
     assert.throws(() => compare(a, b), error);
   }
+
+  const files=[a,b].map(d=>join(d,'combat.json'));
+  const combatCli = (...args) => execFileSync(process.execPath,
+    [fileURLToPath(new URL('./studio/helionCompare.mjs', import.meta.url)), ...files, '--combat', ...args], {encoding:'utf8'});
+  const report=combatFixture();
+  write(a,report,'combat.json');
+  report.byTouch.rejoin.total=[9,14,14];
+  for (const scan of report.rejoinReads.laps) {scan.counts.substation=1;scan.count++;}
+  write(b,report,'combat.json');
+  const [combat]=JSON.parse(combatCli('--json')).comparisons;
+  assert.deepEqual(combat.after.byTouch.rejoin,[9,14,14]);
+  assert.deepEqual(combat.after.fixtureToFrame.incoming,[10,20,20]);
+  assert.deepEqual(combat.before.rejoinReads,{count:10,peak:3,duplicates:2,span:[2,3,3],releaseToAlarm:[6,8,8]});
+  assert.equal(combat.after.rejoinReads.count,12,'both station reads count alongside the original four kinds');
+  assert.equal(combat.after.frames.over50,1);
+  const text=combatCli();
+  assert.match(text,/CPU submission[\s\S]*home alarm +6→6[\s\S]*fresh targets +10→9/);
+  assert.doesNotMatch(text+JSON.stringify(combat),/omit-this|combat\.json/);
+  for (const update of [
+    r=>r.chrome='158.0.8154.113',r=>r.chrome='omit-this',r=>r.gl='swiftshader',r=>r.cpu=2,r=>r.view.w++,
+    r=>r.view.dpr=2,r=>r.deviceScaleFactor=2,r=>r.rejoinReads.rttMs=80,r=>r.warmup=0,r=>r.diagnostics={},
+    r=>r.safety.localGetOnly=false,r=>r.safety.blocked++,r=>r.safety.audio=true,r=>r.safety.jobs++,r=>r.safety.orders++,
+    r=>r.rejoinReads.freshBeforeControls=false,r=>r.byTouch.home.n++,r=>delete r.fixtureToFrame.alarm,
+    r=>r.frames.over50=-1,r=>r.overall.total=[2,1,3],r=>r.byTouch.lock.total[1]=null,
+    r=>r.rejoinReads.laps[0].peak=0,r=>r.rejoinReads.laps[1].counts.struct=0,r=>r.rejoinReads.releaseToAlarm.pop(),
+    r=>r.rejoinReads.laps[1].counts.substation=1,r=>r.rejoinReads.laps[1].counts.diversity=0,
+    r=>Object.assign(r,combatFixture(3)),
+  ]) {
+    const changed=combatFixture();
+    update(changed);
+    write(b,changed,'combat.json');
+    assert.throws(()=>compareCombat(...files),/Invalid|Expected|mismatched|diagnostics/);
+  }
+  writeFileSync(files[1],'omit-this');
+  assert.throws(()=>compareCombat(...files),/^Error: Missing or unreadable after combat report$/);
   console.log('Helion report comparison passed');
 } finally {
   rmSync(root, {recursive:true, force:true});

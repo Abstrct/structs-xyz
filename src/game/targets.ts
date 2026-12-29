@@ -1,6 +1,7 @@
 /* The raid planner. The index is a shortlist only. Scout the selected planet from the
  * LCD and recheck both fleets before an order can leave the browser. */
-import { LCD_URL, big, lcd, num, type RawFleet, type RawPlayer, type StructFull } from '../chain/lcd';
+import { LCD_URL, lcd, num, type RawFleet, type RawPlayer, type StructFull } from '../chain/lcd';
+import { powered, readPower } from './gridPower';
 import { galaxy } from '../chain/galaxy';
 import { store } from '../chain/store';
 import { live } from '../chain/live';
@@ -189,6 +190,7 @@ export function coverage(p: PlayerState, layer: string, hidden = false) {
 
 function departureBlock(p: PlayerState, target: Scout, moving: boolean): string {
   if (moving) return 'A fleet move is already in your orders.';
+  if (p.gridPending) return 'Checking station power.';
   if (!p.online) return 'Restore power at your base before deploying.';
   if (!p.fleet || !p.fleetId) return 'Your fleet has not loaded. Refresh your base.';
   const cmd = p.structs.get(p.fleet.commandStruct);
@@ -236,13 +238,13 @@ export function raidAssessment(p: PlayerState | null, t: Scout, moving: boolean,
 /** Re-read the moving commander and their flagship directly. Never assume that
  * the UI's last empire update is still accurate when reviewing a live order. */
 export async function checkFleet(p: PlayerState) {
-  const { Player: owner, gridAttributes: grid } = await lcd.player(p.playerId);
+  const player = await lcd.player(p.playerId), owner=player.Player;
   if (owner.id !== p.playerId || owner.fleetId !== p.fleetId || owner.planetId !== p.planetId || owner.guildId !== p.guildId)
     throw new Error('Your commander changed. Refresh your base.');
   const fleet = await fleetOf(owner);
   if (!fleet?.commandStruct || fleet.commandStruct !== p.fleet?.commandStruct || fleet.locationId !== p.fleet.locationId || fleet.status !== p.fleet.status)
     throw new Error('Your fleet moved or its Command Ship changed. Refresh your base.');
-  const [ship, home] = await Promise.all([lcd.struct(fleet.commandStruct), p.planetId ? lcd.planet(p.planetId) : null]);
+  const [ship, home, grid] = await Promise.all([lcd.struct(fleet.commandStruct), p.planetId ? lcd.planet(p.planetId) : null, readPower(player)]);
   if (p.planetId && (home?.Planet.id !== p.planetId || home.Planet.owner !== p.playerId || !['active','0'].includes(home.Planet.status)))
     throw new Error('Your home changed. Refresh your base.');
   if ((home?.Planet.locationListStart || '') !== (p.planet?.Planet.locationListStart || ''))
@@ -250,12 +252,9 @@ export async function checkFleet(p: PlayerState) {
   if (ship.Struct.owner !== owner.id || ship.Struct.locationId !== fleet.id || ship.Struct.id !== fleet.commandStruct ||
       shipState(fleet, ship) !== 'armed')
     throw new Error('Your Command Ship must be online to sail.');
-  const need = big(grid?.load) + big(grid?.structsLoad) - big(grid?.capacity);
-  if (need > 0n) {
-    const sub = owner.substationId ? await lcd.entity<{ gridAttributes?: { connectionCapacity?: string } }>('substation', owner.substationId) : null;
-    if (need > big(sub?.gridAttributes?.connectionCapacity)) throw new Error('Your base needs more power.');
-  }
-  const ore = num(grid?.ore);
+  if (grid.gridPending) throw Error('Could not verify the power supply.');
+  if (!powered(grid)) throw new Error('Your base needs more power.');
+  const ore = num(player.gridAttributes?.ore);
   if (!Number.isSafeInteger(ore)) throw new Error('Could not verify your stored ore.');
   return ore;
 }

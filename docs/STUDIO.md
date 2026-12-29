@@ -1,12 +1,14 @@
 # The studio
 
-How Structs is made: one art bible, a set of gates every build passes, and the tools that measure them. Everything here runs on a laptop and in CI.
+This guide covers the visual rules, automated playthroughs and performance checks. The [CI guide](CI-AND-DEPLOY.md) lists which checks run on every pull request and which require a local setup.
 
 ## Campaign checks
 
 Run `npm run test:helion-layers` for the [five-second recognition exercise](HELION-STUDIO.md#five-seconds-over-the-harbor). The Helion CI job includes the page and its eight captures under `layers/` in the reports artifact. Open `index.html` beside its images. Each frame uses the same flagship. Operators preview the guard and stop before issuing an order.
 
-Run `pnpm studio --only=helion` for the [six Helion perspectives](vision/ROADMAP.md#who-is-playing). This builds once, checks the route budgets and serves that build on loopback. Every browser uses a temporary profile. The fixtures supply colony data, intercept orders and simulate signup without real keys. The checks cover practice, enlistment and recovery, an accelerated first week, a quiet bridge, harbor combat, field and raid controls, a power shortage, guild access, a helper pause, delivery, the depot and a second landing.
+Run `pnpm studio --only=helion` for the [six Helion perspectives](vision/ROADMAP.md#who-is-playing). This builds once, checks the route budgets and serves that build on loopback. Every browser uses a temporary profile. The fixtures supply colony data, intercept orders and simulate signup without real keys. The checks cover practice, enlistment and recovery, reopening offline, an accelerated first week, a quiet bridge, harbor combat, field and raid controls, a power shortage, guild access, a helper pause, delivery, the depot and a second landing.
+
+For orders confirmed by a node, follow the [private world setup](../scripts/devnet/README.md#independent-private-worlds). With `STRUCTSD` set, `npm run test:devnet:studio -- --only=week,crossing` runs the two production journeys on separate disposable chains.
 
 Open `studio/reports/helion.json` for the status of each role and the evidence from each completed check. A shared check runs once. A failure blocks every role that depends on it. Pending roles still need a result. The CI job uploads these results as `helion-reports`. The automated runs use Chrome with simulated inputs and viewport sizes. The roadmap’s human playtests, real-calendar cohort, reference devices and opt-in release still require separate verification.
 
@@ -58,7 +60,7 @@ Run `npm run test:campaign` for the droid bay and guild retry, colony days and c
 | Gate | Tool | Fails on |
 |---|---|---|
 | lint | `tsc` (game and tools) | any type error |
-| unit | `pnpm test` (15 suites) | any failed assertion |
+| unit | `pnpm test` ([suite list](../package.json)) | any failed assertion |
 | parity | `pnpm test:parity` | the combat port drifting from the original simulator |
 | soak | `pnpm soak` (`scripts/studio/soak.test.ts`) | an exception or broken invariant (health, charge, destroyed units acting, slots, guards), nondeterminism (replay and refight must match exactly), or an unfinished battle in about 400 seeded AI-vs-AI battles |
 | build | `vite build` | a build error, or a bundle over `studio/budgets.json` › `bundle` |

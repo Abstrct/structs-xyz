@@ -2,16 +2,14 @@
  * reading of the original rig can tell us whether today's step counted. */
 import '../styles/helionCrew.css';
 import { h, confirmBox, portrait, toast } from '../core/dom';
-import { formatPower } from '../core/util';
 import { live } from '../chain/live';
 import { store } from '../chain/store';
 import { powerOf } from '../chat/model';
 import { controls, currentReading } from '../game/bridge';
 import { displayName, machineName, pilotName, reportText, worldName } from '../game/helionNames';
 import { validId } from '../game/depotId';
-import { gridHealth } from '../game/economy';
 import type { PlayerState } from '../game/empire';
-import { answer, ask, calledRig, calls, choices, coverage, volunteers,
+import { answer, ask, calledRig, calls, choices, coverage, crewBalance, volunteers,
   needs, type Call, type Need } from '../game/helionCrew';
 import { stepMatches } from '../game/voyage';
 import { crewStatus } from '../game/helionLife';
@@ -21,14 +19,19 @@ import { channel, postToLobby } from '../ui/watch/chat';
 import { crew, signals } from '../ui/war/signals';
 import { txq } from '../wallet/queue';
 import { playerOfUser, type Outgoing } from '../chat/format';
+import { readCrewStep } from '../game/helionCrewReport';
+import { access, enter } from './helionCrewEntry';
+import { escortDesk } from './helionCrewEscort';
+import { orbitWatch, type View } from './helionCrewScout';
 
 type Host={go:(path:string)=>void; close:()=>void; rig?:string; eventId?:string;
-  cover:import('./helionCrewScout').View['cover'];
+  start:import('./helionCrewPower').Start;
+  cover:View['cover'];
   chart:(eventId?:string)=>void; visit:(pilot:string,token:string,focus?:(p:PlayerState)=>string|undefined)=>void};
 type Lobby=NonNullable<ReturnType<typeof channel>>;
 type Admissions=ReturnType<typeof import('./helionAdmissions').admissions>;
 type Supply=ReturnType<typeof import('./helionCrewPower').crewPower>;
-type Scout=ReturnType<typeof import('./helionCrewScout').orbitWatch>;
+type Scout=ReturnType<typeof orbitWatch>;
 const {empire,wallet,comms}=crew;
 const tag=(text:string)=>h('span',{class:'hl-tag'},text);
 const note=(text:string)=>h('p',null,text);
@@ -68,7 +71,7 @@ function progress(p:PlayerState,id:string,day?:string) {
       !(Number(p.day?.deadline)*1000>live.now())) return 'Waiting for today’s step report.';
   if (step.solvedToday && !step.progress) return (step.kind===1?'Mining':'Refining')+' shift complete today.';
   if (rig.online!==step.online) return 'Checking shift…';
-  const status=crewStatus(step,p.online);
+  const status=crewStatus(step,p.gridPending?undefined:p.online);
   return machineName(id,p)+' · '+step.progress+'/'+step.required+' · '+status;
 }
 
@@ -79,11 +82,11 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   let focus:Focus|undefined, lost=false, feedback='', comparing=false;
   let reading:{focus:Focus;owner:string;pending:boolean;at?:number;text?:string;deadline?:number}|undefined;
   let supply:Supply|undefined, inspectedStation:string|undefined;
-  let scout:{trip:Focus;owner:string;render?:Scout;failed?:boolean}|undefined;
+  let scout:{trip:Focus;owner:string;render:Scout}|undefined;
   const sending=h('div',{role:'status',class:'hc-sending'});
   aside.append(sending,root);
   let tab:typeof tabs[number]='Calls', busy=false, closed=false, openOnly=false;
-  let entry:typeof import('./helionCrewEntry')|undefined,entryStarted=false,entryError='';
+  let entryError='';
   let admissions:Admissions|undefined, failed=false, limit=5;
   const current=()=>{
     const a=empire.commander;
@@ -190,18 +193,14 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
     const box=card('Call for help · '+(id?machineName(id,a):worldName(planetId,a)));
     if (id) box.append(note(progress(a,id)),button('return','Back to rig',host.close));
     if (!d) {
-      if (!entryStarted) {
-        entryStarted=true;
-        void import('./helionCrewEntry').then(m=>{entry=m;},()=>{entryError='Open Comms to check your lobby.';}).finally(paint);
-      }
-      const options=entry?.access(a);
-      if (entryError || options) box.append(note(entryError || options!.text));
-      if (options?.action) box.append(button('join',options.action.label,async()=>{
+      const options=access(a);
+      box.append(note(entryError || options.text));
+      if (options.action) box.append(button('join',options.action.label,async()=>{
         const pilot=ready();
-        if (busy || !pilot || !entry) return;
+        if (busy || !pilot) return;
         busy=true;entryError='';
         try {
-          entryError=await entry.enter(pilot,guild(guildId),ready,()=>{sending.textContent='Connecting to your crew…';}) || '';
+          entryError=await enter(pilot,guild(guildId),ready,()=>{sending.textContent='Connecting to your crew…';}) || '';
         } finally {sending.textContent='';busy=false;paint();}
       }));
       box.append(row(link('Open Comms','/comms'),button('chart','Find guild worlds',()=>host.chart())));
@@ -262,7 +261,6 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
     const request=reading={focus,owner,pending:true};
     paint();
     try {
-      const {readCrewStep}=await import('../game/helionCrewReport');
       if (reading!==request || !matches(d,request.focus) || !fresh(d,c)) return;
       const result=await readCrewStep(c,owner,guildId,()=>live.now());
       if (result && reading===request && matches(d,request.focus) && fresh(d,c))
@@ -279,13 +277,8 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
 
   function report(d:Lobby,c:Call,owner:string,trip:Focus) {
     const escort=c.need==='Escort design';
-    if (scout?.trip!==trip || scout.owner!==owner) {
-      const pending:NonNullable<typeof scout>={trip,owner};
-      scout=pending;
-      const view=escort?import('./helionCrewEscort').then(m=>m.escortDesk()):import('./helionCrewScout').then(m=>m.orbitWatch());
-      void view.then(render=>{pending.render=render;},()=>{pending.failed=true;}).finally(paint);
-    }
-    if (!scout.render) return note(scout.failed?'Reopen the call to try again.':'Opening report…');
+    if (scout?.trip!==trip || scout.owner!==owner)
+      scout={trip,owner,render:escort?escortDesk():orbitWatch()};
     const active=()=>{
       const room=channel(crew),a=ready();
       return focus===trip && !!a && !!room && room.room===d.room && matches(room,trip) && caller(room,c,owner) &&
@@ -321,7 +314,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       const a=ready();
       if (!a || !active()) return;
       open=supply=crewPower({call:c,owner,playerId,address,account,guild:guildId,home:a.substationId || ''},
-        active,paint);
+        active,paint,host);
       await open.refresh();
       if (start===interaction && active()) root.querySelector('.hc-power')?.scrollIntoView({block:'nearest'});
     } catch {feedback='Couldn’t reach the station. Try again.';}
@@ -404,11 +397,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       if (pinned) tools.append(button('chart','On chart',()=>host.chart(c.id)));
       if (tools.childElementCount) box.append(tools);
       if (power && supply) box.append(supply.render());
-      if (comparing && c.need==='Power needed') {
-        const {headroom}=gridHealth(a);
-        box.append(note(currentReading(a)?'Your colony · '+(headroom<0n?formatPower(-headroom)+' short':formatPower(headroom)+' free')+
-          '. Replying sends no power.':'Waiting for a fresh power reading.'));
-      }
+      if (comparing && c.need==='Power needed') box.append(note(crewBalance(currentReading(a)?a:undefined)));
       if (feedback) box.append(h('div',{class:'hc-status',role:'status'},feedback));
       if (active) {
         const replies=row();
@@ -446,7 +435,21 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       try {
         const module=await import('./helionAdmissions');
         if (!open()) return;
-        admissions??=module.admissions(p,{root,open,paint,ready:()=>!!ready(),visit:host.visit,go:host.go},token);
+        admissions??=module.admissions(p,{root,open,paint,ready:()=>!!ready(),visit:host.visit,go:host.go,
+          *powerCalls(station){
+            const d=channel(crew),now=Date.now(),session=comms.session;
+            if (!d) return;
+            for (const call of calls(d.room.timeline,guildId,now)) {
+              if (call.need!=='Power needed' || !call.rig || call.closed || call.until<=now) continue;
+              const owner=ownerOf(call,guildId);
+              if (!owner || owner.substationId!==station || !caller(d,call,owner.id)) continue;
+              yield {call,owner:owner.id,guild:guildId,playerId,address,account,home:p.substationId,current:()=>{
+                const next=fresh(d,call),pilot=ownerOf(call,guildId);
+                return !!next && !next.closed && next.openedAt===call.openedAt && session===comms.session &&
+                  channel(crew)?.room===d.room && caller(d,call,owner.id) && pilot?.id===owner.id && pilot.substationId===station;
+              }};
+            }
+          }},token);
       } catch { failed=true;paint();return; }
     }
     await admissions.refresh(!!token);

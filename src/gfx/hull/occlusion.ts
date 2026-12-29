@@ -8,7 +8,7 @@ import type { BufferGeometry } from 'three';
 const N = 42, plane = N * N;
 export function* shadeParts(g: BufferGeometry) {
   const grid = new Uint8Array(plane * N);
-  const p = g.getAttribute('position'), n = g.getAttribute('normal'), c = g.getAttribute('color');
+  const { position:p, normal:n, color:c } = g.attributes;
   const { min, max } = g.boundingBox!;
   const k = (N - 7) / Math.max(max.x-min.x, max.y-min.y, max.z-min.z);
   const x0 = 3.5 - min.x*k, y0 = 3.5 - min.y*k, z0 = 3.5 - min.z*k;
@@ -19,20 +19,29 @@ export function* shadeParts(g: BufferGeometry) {
     const steps = Math.ceil(Math.sqrt(Math.max(ax*ax+ay*ay+az*az,bx*bx+by*by+bz*bz))*1.4);
     for (let j = 0; j <= steps; j++) for (let l = 0; l <= steps-j; l++) {
       const u = j/steps, v = l/steps;
-      grid[Math.floor(x+x0+ax*u+bx*v) + N*Math.floor(y+y0+ay*u+by*v) + plane*Math.floor(z+z0+az*u+bz*v)] = 1;
+      // The margin keeps coordinates positive, so truncation floors each
+      // sample. Consecutive z cells are neighbours in the inner scan.
+      grid[plane*(x+x0+ax*u+bx*v|0) + N*(y+y0+ay*u+by*v|0) + (z+z0+az*u+bz*v|0)] = 1;
     }
   }
   for (let i = 0; i < p.count; i++) {
     if (i%384 === 0) yield;
     const x = p.getX(i)*k+x0, y = p.getY(i)*k+y0, z = p.getZ(i)*k+z0;
-    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    const ix = x|0, iy = y|0, iz = z|0;
     const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+    // Along a row the dot product peaks at one of the two end cells.
+    // Skip rows outside the cone without reordering any contributions.
+    const front = (iz + (nz>0 ? 2.5 : -1.5) - z)*nz;
     let covered = 0;
-    for (let a=ix-2; a<=ix+2; a++) for (let b=iy-2; b<=iy+2; b++) for (let d=iz-2; d<=iz+2; d++) {
-      if (!grid[a + N*b + plane*d]) continue;
-      const vx=a+.5-x, vy=b+.5-y, vz=d+.5-z;
-      const h = vx*nx + vy*ny + vz*nz;
-      if (h > .74) covered += (h-.74) / (vx*vx+vy*vy+vz*vz);
+    for (let a=ix-2; a<=ix+2; a++) for (let b=iy-2; b<=iy+2; b++) {
+      const vx=a+.5-x, vy=b+.5-y, xy=vx*nx+vy*ny;
+      if (xy+front <= .74) continue;
+      const cell = plane*a + N*b + iz;
+      for (let d=-2; d<=2; d++) {
+        if (!grid[cell+d]) continue;
+        const vz=iz+d+.5-z, h=xy+vz*nz;
+        if (h > .74) covered += (h-.74) / (vx*vx+vy*vy+vz*vz);
+      }
     }
     const ao = .4 + .6 / (1 + covered*.48);
     const light = ao * (.79+.21*(p.getY(i)-min.y)/(max.y-min.y));

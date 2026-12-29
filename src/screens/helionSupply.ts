@@ -1,8 +1,7 @@
 import { h } from '../core/dom';
-import { formatPower } from '../core/util';
 import { rigKind } from '../data/catalogue';
-import { controls,currentReading } from '../game/bridge';
-import { gridHealth } from '../game/economy';
+import { controls,currentReading,readyStep } from '../game/bridge';
+import { gridHealth, tradePower } from '../game/economy';
 import { empire,type PlayerState } from '../game/empire';
 import { worldName } from '../game/helionNames';
 import { rigChoice, shiftWatts as watts } from '../game/rigChoice';
@@ -60,15 +59,15 @@ export function showSupply(aside:HTMLElement,initial:PlayerState,host:SupplyHost
       last=report='';panel.replaceChildren(h('p',null,'That machine has left the site. Inspect the new position.'));return;
     }
     const {supply,demand,headroom}=gridHealth(p);
-    const draw=BigInt(s?.built && !s.online?s.type?.passiveDraw || 0:0);
-    const left=headroom-draw, short=left<0n;
     const step=s && !p.retainedSteps?.has(s.id) && p.steps.get(s.id);
     const valid=s && step && stepMatches(p,s.id,s.typeId,step) && Number(p.day?.deadline)*1000>live.now();
+    const draw=BigInt(s?.built && !s.online && !(valid && step && step.solvedToday)?s.type?.passiveDraw || 0:0);
+    const left=headroom-draw, short=left<0n;
     const home=worldName(p.planetId,p), name=s?.type?.defaultCosmeticName || home;
     // Compare the rig with the spare power it can actually use. If the grid
     // is already overdrawn, the shortfall includes the existing loads too.
     const startup=draw>0n && headroom>=0n;
-    const balance=short?watts(-left)+' short':watts(left)+(draw?' left after startup':' free');
+    const balance=short?tradePower(-left)+' short':tradePower(left)+(draw?' left after startup':' free');
     report=[s && name,valid && step && step.progress+'/'+step.required,balance].filter(Boolean).join(' · ');
     const available=startup?headroom:supply, needed=startup?draw:demand+draw;
     const filled=100*Number(short?available:needed)/Math.max(1,Number(available),Number(needed));
@@ -78,9 +77,9 @@ export function showSupply(aside:HTMLElement,initial:PlayerState,host:SupplyHost
         h('h3',null,balance),
         h('div',{class:'supply-track','aria-hidden':'true'},h('i',{style:{width:filled+'%'}})),
         h('p',null,startup?watts(available)+' free · '+watts(draw)+' to start':
-          formatPower(supply)+' supply · '+formatPower(demand)+' in use'+(draw?' + '+watts(draw)+' to start':'')),
-        h('small',null,formatPower(p.capacity)+' local + '+formatPower(p.connectionCapacity)+' grid'+
-          (startup?' · '+formatPower(demand)+' in use':''))),
+          tradePower(supply)+' supply · '+tradePower(demand)+' in use'+(draw?' + '+watts(draw)+' to start':'')),
+        h('small',null,tradePower(p.capacity)+' local + '+tradePower(p.connectionCapacity)+' grid'+
+          (startup?' · '+tradePower(demand)+' in use':''))),
     ];
     if (s && rigKind(s.type)) {
       if (valid && step) {
@@ -91,7 +90,8 @@ export function showSupply(aside:HTMLElement,initial:PlayerState,host:SupplyHost
             h('i',{class:i<step.progress?'lit':''}))),
           h('b',null,step.progress+'/'+step.required),
           step.solvedToday?'Today’s step is in.':held?'Clear orbit to finish.':!step.hasOre?'Waiting for ore.':
-            s.online?'Awaiting credit.':step.activationBlocker?'Check '+name+' before starting.':'Start '+name+' to resume.'));
+            short?'More power needed.':s.online?'Awaiting credit.':
+              readyStep(p,step.kind===1?'mine':'refine',s.id)?'Start '+name+' to resume.':'Check '+name+' before starting.'));
       } else parts.push(h('p',{class:'supply-step'},s.built?'Checking the current shift.':'Construction is still underway.'));
     }
     const choice=rigChoice(p,s?.id);
@@ -116,7 +116,7 @@ export function showSupply(aside:HTMLElement,initial:PlayerState,host:SupplyHost
         kind==='mine'?'Mining stops':kind==='refine'?'Refining stops':
         u.type!.planetaryShieldContribution?'Lose '+u.type!.planetaryShieldContribution+' shield':'Lose active protection';
       parts.push(action('load-'+u.id,kind==='mine'?'mine':kind?'alpha':'shield',
-        u.type!.defaultCosmeticName+' · '+formatPower(power),cost,()=>host.unit(u.id),balance));
+        u.type!.defaultCosmeticName+' · '+tradePower(power),cost,()=>host.unit(u.id),balance));
     }
     const next=parts.map(n=>n.outerHTML).join('');
     if (next!==last) {last=next;keepFocus(panel,()=>panel.replaceChildren(...parts));}

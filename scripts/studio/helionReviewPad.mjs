@@ -28,10 +28,13 @@ function officer() {
         // and station after the name refresh below.
         const Player=store.players.get(recruit.playerId);
         if (Player.name==='Nimbus') throw Error('Profile unavailable');
-        return Response.json({Player,gridAttributes:{capacity:'50000',load:'0',structsLoad:'300000'}});
+        return Response.json({Player,gridAttributes:{capacity:'100000',load:'0',structsLoad:'300000'}});
       }
+      case '/structs/owner/1-620/reactor-diversity': return Response.json({stored:{ownerId:recruit.playerId},
+        storedCapacity:'100000',usablePrimaryCapacity:'50000',infusionInventoryComplete:true});
       case '/structs/substation/4-5': return Response.json({Substation:{id:'4-5',name:'Inlet',owner:p.playerId},
         gridAttributes:{capacity:'1000000',load:'0',connectionCount:'2',connectionCapacity:'450000',connectionCapacityMaximum:'0'}});
+      case '/structs/fleet-depot/by-substation/4-5': return Response.json({depots:[]});
       case '/structs/guild_membership_application': return Response.json({GuildMembershipApplication:[recruit]});
       case '/structs/guild_membership_application/0-5/1-620': return Response.json({GuildMembershipApplication:recruit});
       default:return fetchFixture(r,o);
@@ -189,7 +192,7 @@ async function play(site,w,h,mobile) {
     await pick('crew-approve-1-620');
     await wait("!!$('.confirm-back .solid')");
     await focus(cancel);
-    assert.match(await read("$('.confirm-back').innerText"),/Inlet/);
+    assert.match(await read("$('.confirm-back').innerText"),/Inlet.*50\sW free/s);
     await pad('L');
     await focus(check);
     await pad('A');

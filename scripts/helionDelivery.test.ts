@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { matchesReview } from '../src/wallet/orderReview';
 import { txq, type TxJob } from '../src/wallet/queue';
 import { eco, stationRow, type Galaxy, type ProviderRow } from '../src/ui/economy/data';
-import { checkRent, recheckRoutes, reviewRoute, routeHeld } from '../src/ui/economy/deliveryReview';
+import { checkRent, depotLoss, recheckRoutes, reviewRoute, routeHeld } from '../src/ui/economy/deliveryReview';
 import { reviewedActors } from '../src/ui/economy/actors';
 import type { EcoCtx } from '../src/ui/economy/kit';
 import type { RawSubstation } from '../src/chain/lcd';
@@ -59,9 +59,21 @@ eco.galaxy={subs:new Map([source,home].map(s=>[s.id,stationRow(s,grid)]))} as Ga
 let rights='16';
 const feed={id:'6-1',controller:playerId,sourceObjectId:source.id,destinationId:'',power:1000000n,type:'providerAgreement',creator:playerId};
 let to=home.id, power=String(feed.power);
+let stock=0, depotReads=0, next='';
 globalThis.fetch=async(url,opts)=>{
   assert.equal(opts?.method || 'GET','GET');
   const path=new URL(String(url)).pathname;
+  if (path.endsWith('/fleet-depot/by-substation/'+source.id)) {
+    depotReads++;
+    assert.equal(new URL(String(url)).searchParams.get('pagination.limit'),'32');
+    const qty=String(stock);
+    return Response.json({pagination:{next_key:next},depots:!stock?[]:[{
+      guildId:'0-2',denom:'uguild.0-2',vaultAddress:'structs1fixture',supply:grid.connectionCapacity,
+      draw:String(stock*400000),height:'120',depot:{id:'12-2',substationId:source.id,
+        listings:[{typeId:'3',stock:qty,ask:'10',bid:'1',maximum:qty}]},
+      fills:[{typeId:'3',bidQuantity:'0',askQuantity:qty}],
+    }]});
+  }
   if (path.endsWith('/provider/10-1')) return Response.json({Provider:provider});
   if (path.endsWith('/player/'+playerId)) return Response.json({Player:player,gridAttributes:meter});
   if (path.endsWith('/address/'+address)) return Response.json({address,playerId,permissions:rights});
@@ -72,13 +84,49 @@ globalThis.fetch=async(url,opts)=>{
 };
 const msgs=[{typeUrl:'/structs.structs.MsgPlayerSend',value:{from_address:'fixture',to_address:'vault',amount:[{denom:'ualpha',amount:'1'}]}},
   {typeUrl:'/structs.structs.MsgAgreementOpen',value:{providerId:provider.id,capacity:'1000000',duration:'100'}}];
-const review=await checkRent(ctx,offer,msgs);
+const quoted=eco.galaxy.subs;
+const rent=(yards?:string,me=ctx.me!)=>checkRent(me,offer,msgs,quoted.get(source.id),quoted.get(home.id),yards);
+const review=await rent();
 const job:TxJob=JSON.parse(JSON.stringify({msgs:msgs.map(m=>({...m,value:{...m.value,creator:address}})),
   signer:address,playerId,source:'you',account:0,review:{...review,operator:address}}));
 assert.ok(await matchesReview(job));
+// A third party joins while the quote is open. Both the directory
+// and individual station now agree on the new, smaller share.
+{
+  const original=eco.galaxy;
+  grid.connectionCount='3';grid.connectionCapacity='3000000';
+  eco.galaxy={...original,subs:new Map([source,home].map(s=>[s.id,stationRow(s,grid)]))};
+  await assert.rejects(rent(),/grid changed/);
+  grid.connectionCount='1';grid.connectionCapacity='9000000';
+  eco.galaxy=original;
+}
+// Billing and supplier draw start before the renter routes the feed.
+// Stock can change while the quote or a queued order is open.
+{
+  const station=stationRow(source,grid);
+  stock=22;
+  await assert.rejects(rent(),/Depot power changed/);
+  await assert.rejects(matchesReview(job),/Depot power changed/);
+  const loss=await depotLoss(station,0n,1000000n);
+  assert.match(loss!.text,/800 W short/);
+  const warning=await rent(loss!.stamp);
+  const warned={...job,review:{...warning,operator:address}};
+  assert.ok(await matchesReview(warned));
+  stock=21;
+  await assert.rejects(matchesReview(warned),/Depot power changed/);
+  stock=20;
+  assert.ok(await matchesReview(job),'still enough power for the stored ships');
+  next='more';
+  await assert.rejects(matchesReview(job),/Depot power changed/);
+  const reads=depotReads;
+  assert.equal(await depotLoss({...station,connections:0n},0n,1000000n),undefined);
+  assert.equal(await depotLoss({...station,connections:0n},-1000000n),undefined);
+  assert.equal(depotReads,reads,'skip the depot query at an empty station');
+  next='';stock=0;
+}
 const powered=Object.assign({},ctx,{me:{...ctx.me!,powerVerified:true,
   grid:{capacity:0n,connectionCapacity:9000000n,structsLoad:625000n,load:0n}}});
-const priced=await checkRent(powered,offer,msgs);
+const priced=await rent(undefined,powered.me!);
 assert.ok(priced.grid);
 meter.structsLoad='675000';
 await assert.rejects(matchesReview({...job,review:{...priced,operator:address}}),/power changed/);
@@ -200,6 +248,12 @@ console.log('Helion market · queued funding, signer, price, permissions and del
     return Response.json(body);
   };
   const read=()=>supplyCheck(scope);
+  portfolio.usablePrimaryCapacity='200001';
+  await assert.rejects(read,/Supply unavailable/,'A crew offer cannot promise more than the full stored supply');
+  portfolio.usablePrimaryCapacity='150000';
+  rigGrid.structsLoad='18446744073709551615';
+  await assert.rejects(read,/Missing power reading/,'A failed load projection cannot price a rescue');
+  rigGrid.structsLoad='300000';
   const initial=await read();
   assert.equal(initial.n.margin,-200000n,'Use primary capacity after diversity, plus one share less current load and off rig');
   assert.equal(initial.n.needed,888889n);
@@ -390,6 +444,21 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   assert.match(standalone!.text,/Shift started · power unverified/,'A rig check alone cannot confirm the grid');
   const working=await read();
   assert.match(working.n.rig!.text,/Working · awaiting credit/);
+  // The stored balance and feed did not change. A new reactor mix alone
+  // can end the shift, even while a guildmate is looking at the call.
+  const {crewPower}=await import('../src/screens/helionCrewPower');
+  const panel=crewPower(scope,()=>open,()=>{},{start:async()=>assert.fail('Unexpected order'),go:()=>assert.fail('Unexpected route')});
+  const diversify=(ownerId:string)=>panel.changed({height:112,time:now,hash:'',events:[{type:'EventOwnerReactorDiversity',data:{ownerId}}]});
+  await panel.refresh();
+  assert.match(panel.rig()!,/Working/);
+  diversify('1-99');
+  assert.match(panel.rig()!,/Working/);
+  portfolio.usablePrimaryCapacity='100000';
+  diversify(owner);
+  assert.equal(panel.rig(),undefined);
+  await panel.refresh();
+  assert.match(panel.rig()!,/Power short/);
+  portfolio.usablePrimaryCapacity='150000';
   destination.connectionCount='5';destination.connectionCapacity='540000';
   const short=await read();
   assert.match(short.n.rig!.text,/Power short · shift on hold/);

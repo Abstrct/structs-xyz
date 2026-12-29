@@ -7,6 +7,7 @@
  * prune walks the twins and never deserialises a value. Read hits are noted in memory and
  * written to `meta` in batches (and before every prune), so the LRU sees reads without a
  * write per read. */
+import { batches } from '../core/batches';
 
 export interface CacheEntry<T = unknown> { k: string; ns: string; v: T; at: number; exp: number; size: number; hit: number }
 type Meta = Pick<CacheEntry, 'k' | 'ns' | 'exp' | 'hit' | 'size'>;
@@ -102,6 +103,7 @@ function remember(e: CacheEntry) {
   const old = mem.get(e.k);
   if (old) memBytes -= old.size;
   mem.delete(e.k);              // re-insert so Map order tracks recency
+  if (e.size > MAX_BYTES / 4) return; // a single large entry must not evict every small one
   mem.set(e.k, e);
   memBytes += e.size;
   // The memory front is only a front: keep it small whatever the backing store holds.
@@ -144,6 +146,31 @@ function forget(k: string) {
 }
 
 const full = (ns: string, key: string) => ns + '\u0000' + key;
+const isRoster = (ns: string, key: string) => ns === 'roster' && key === ROSTER_KEY;
+
+async function put(key: string, value: unknown, ttlMs: number, ns: string, size = sizeOf(value), at = Date.now()): Promise<void> {
+  const e: CacheEntry = { k: full(ns, key), ns, v: value, at, exp: at + ttlMs, size, hit: Date.now() };
+  const roster = isRoster(ns, key), version = rosterVersion;
+  if (!roster) remember(e);
+  hits.delete(e.k);
+  const db = await openDb();
+  if (roster && version !== rosterVersion) return;
+  if (!db) { if (roster) remember(e); return; }
+  await tx(db, [STORE, META], 'readwrite', (t) => {
+    const meta = t.objectStore(META);
+    const write = () => { t.objectStore(STORE).put(e); meta.put(metaOf(e)); };
+    if (!roster) return write();
+    // A suspended tab can finish packing last. Roster expiry is always
+    // snapshot time + one week, so compare the small v2 twins under the
+    // same write lock without cloning the previous roster.
+    const old = meta.get(e.k);
+    old.onsuccess = () => {
+      if (old.result?.exp > e.exp) return;
+      try { write(); } catch { t.abort(); } // synchronous clone failure inside the callback
+    };
+  });
+  if (++writesSincePrune >= 25 || size > MAX_BYTES / 4) { writesSincePrune = 0; void cache.prune(); }
+}
 
 export const cache = {
   /** The entry (even an expired one: callers decide whether stale is useful), or null. */
@@ -158,7 +185,9 @@ export const cache = {
     if (!row) return null;
     row.hit = now;
     noteHit(k, now);
-    remember(row);
+    // The live store holds the roster. A late IDB read mustn't repopulate
+    // the memory front after a clear or hide a newer commit in another tab.
+    if (!isRoster(ns, key)) remember(row);
     return row;
   },
 
@@ -169,17 +198,11 @@ export const cache = {
   },
 
   async set<T>(key: string, value: T, ttlMs: number, ns = 'default'): Promise<void> {
-    const now = Date.now();
-    const e: CacheEntry<T> = { k: full(ns, key), ns, v: value, at: now, exp: now + ttlMs, size: sizeOf(value), hit: now };
-    remember(e);
-    hits.delete(e.k);
-    const db = await openDb();
-    if (!db) return;
-    await tx(db, [STORE, META], 'readwrite', (t) => { t.objectStore(STORE).put(e); t.objectStore(META).put(metaOf(e)); });
-    if (++writesSincePrune >= 25) { writesSincePrune = 0; void cache.prune(); }
+    return put(key, value, ttlMs, ns);
   },
 
   async del(key: string, ns = 'default'): Promise<void> {
+    if (isRoster(ns, key)) rosterVersion++;
     const k = full(ns, key);
     forget(k);
     const db = await openDb();
@@ -188,6 +211,7 @@ export const cache = {
 
   /** Drop a namespace (or everything). */
   async clear(ns?: string): Promise<void> {
+    if (!ns || ns === 'roster') rosterVersion++;
     for (const [k, e] of mem) if (!ns || e.ns === ns) forget(k);
     if (!ns) hits.clear();
     const db = await openDb();
@@ -280,16 +304,49 @@ export async function cached<T>(key: string, ttlMs: number, loader: () => Promis
 
 export interface RosterSnapshot<P = unknown, F = unknown, G = unknown> { at: number; height?: number; players: P[]; fleets: F[]; guilds: G[] }
 const ROSTER_KEY = 'galaxy-roster';
+const parts = ['players', 'fleets', 'guilds'] as const;
+type Packed = { at: number; height?: number; chunks: Record<typeof parts[number], Blob[]> };
+let rosterVersion = 0;
 
 /** Save the roster the store just read (players, fleets, guilds), so the next boot paints at once. */
-export function saveRoster<P, F, G>(snap: Omit<RosterSnapshot<P, F, G>, 'at'> & { at?: number }): Promise<void> {
-  // Kept a week: stale is fine for a first paint; the LCD read replaces it seconds later.
-  return cache.set(ROSTER_KEY, { ...snap, at: snap.at ?? Date.now() }, 7 * 86_400_000, 'roster');
+export async function saveRoster<P, F, G>(snap: Omit<RosterSnapshot<P, F, G>, 'at'> & { at?: number }): Promise<void> {
+  const version = ++rosterVersion;
+  const at = snap.at ?? Date.now(), week = 7 * 86_400_000;
+  if (snap.players.length + snap.fleets.length + snap.guilds.length < 512)
+    return put(ROSTER_KEY, { ...snap, at }, week, 'roster', undefined, at);
+  // LCD rows are JSON. Blob handles keep the browser from copying
+  // megabytes of strings or nested rows in a single synchronous IDB call.
+  // Keep a single key so an interrupted save never publishes half a sky.
+  const chunks: Packed['chunks'] = { players: [], fleets: [], guilds: [] };
+  let size = 128;
+  const stop = () => version !== rosterVersion || size > MAX_BYTES;
+  for (const key of parts) {
+    await batches<unknown>(snap[key], 768, rows => {
+      const block = JSON.stringify(rows);
+      const chunk = new Blob([block]);
+      size += Math.max(chunk.size, block.length * 2) + 16;
+      chunks[key].push(chunk);
+    }, stop);
+    if (stop()) return;
+  }
+  await put(ROSTER_KEY, { at, height:snap.height, chunks } satisfies Packed, week, 'roster', size, at);
 }
 
 /** The last roster saved, if any and younger than maxAgeMs (default a week). */
 export async function loadRoster<P, F, G>(maxAgeMs = 7 * 86_400_000): Promise<RosterSnapshot<P, F, G> | null> {
-  const e = await cache.entry<RosterSnapshot<P, F, G>>(ROSTER_KEY, 'roster');
-  if (!e || Date.now() - e.v.at > maxAgeMs) return null;
-  return e.v;
+  const version = rosterVersion;
+  const stop = () => version !== rosterVersion;
+  const e = await cache.entry<RosterSnapshot<P, F, G> | Packed>(ROSTER_KEY, 'roster');
+  if (!e || stop() || Date.now() - e.v.at > maxAgeMs) return null;
+  if (!('chunks' in e.v)) return e.v; // small snapshots and earlier releases
+  const { at, height, chunks } = e.v;
+  const roster: RosterSnapshot<P, F, G> = { at, height, players: [], fleets: [], guilds: [] };
+  for (const key of parts) {
+    for (const chunk of chunks[key]) {
+      const text=await chunk.text();
+      if (stop()) return null;
+      roster[key].push(...JSON.parse(text));
+    }
+  }
+  return roster;
 }

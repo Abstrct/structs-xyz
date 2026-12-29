@@ -8,7 +8,7 @@ import { lcd, LcdError, type RawFleet, type RawGuild, type RawPlayer } from '../
 import { live, type LiveTx } from '../src/chain/live';
 import { store, type FeedItem } from '../src/chain/store';
 import type { PlayerState } from '../src/game/empire';
-import { encounters, firstVisitor, voyageNetwork, watchVoyageNetwork, type VoyageNetwork } from '../src/game/voyageNetwork';
+import { cargoLine, encounters, firstVisitor, voyageNetwork, watchVoyageNetwork, type VoyageNetwork } from '../src/game/voyageNetwork';
 import type { PulseEvent } from '../src/game/watch/pulse';
 import type { Signal } from '../src/ui/war/signals';
 import { wallet } from '../src/wallet/wallet';
@@ -23,7 +23,7 @@ function fleet(n: number, world: number, previous = '', next = '') {
     status:world === n ? 'onStation' : 'away', locationListForward:previous, locationListBackward:next} as RawFleet;
 }
 const front = fleet(2,1,'','9-3'), second = fleet(3,1,'9-2','9-2');
-store.hydrate({
+await store.hydrate({
   players:[pilot(1,'Cove',gid),pilot(2,'<Blue>\n',gid),pilot(3,'Wave'),pilot(4,'Anchor',gid),pilot(5,'Tide')],
   fleets:[front, second, fleet(4,4)], guilds:[],
 });
@@ -175,6 +175,11 @@ try {
   const [defender,raider]=[me,{...me,playerId:'1-3'}].map(p=>encounters(p,slip)[0]);
   assert.equal(defender.line,'Wave took 19 ore from Cove.');
   assert.equal(raider.line,defender.line);
+  assert.equal(cargoLine(defender),'Wave took 19 ore from you.');
+  assert.equal(cargoLine(raider),'You took 19 ore from Cove.');
+  const dry={...slip,events:[{...loss,data:{...loss.data,amount:'0'}}]};
+  assert.equal(cargoLine(encounters(me,dry)[0]),'Wave left without ore.');
+  assert.equal(cargoLine(encounters({...me,playerId:'1-3'},dry)[0]),'You left without ore.');
   assert.deepEqual([defender.playerId,raider.playerId],['1-3','1-1']);
   assert.equal(encounters({...me,playerId:'1-4'},slip).length,0);
   for (const amount of [null,['19'],-1,1.3,Number.MAX_SAFE_INTEGER+1,'019','18446744073709551616'])

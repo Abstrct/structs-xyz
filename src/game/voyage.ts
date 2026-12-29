@@ -4,7 +4,7 @@ import { LCD_URL, type ProductionView } from '../chain/lcd';
 import { blocksToDuration } from '../core/util';
 import { AMBITS } from '../data/catalogue';
 import type { TxJob } from '../wallet/queue';
-import type { PlayerState } from './empire';
+import { raidReport, type PlayerState } from './empire';
 import { displayName, pilotName, worldName, machineName } from './helionNames';
 import { formatDecimal } from './economy';
 import type { Lens } from './helion';
@@ -129,10 +129,11 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   const unread = AMBITS.some(a=>planet[a]?.some(id=>id && !p.structs.has(id)));
   const guarded = cover==='Guarded', exposed = !guarded && cover!=='Unknown';
   const flagship = ship?.type?.defaultCosmeticName || 'The flagship';
-  const hold = p.ore===0 ? 'The hold is empty.' : guarded ? flagship+' guards '+p.ore+' ore.'
+  const silent = guarded && !p.gridPending && !p.online;
+  const hold = p.ore===0 ? 'The hold is empty.' : silent ? p.ore+' ore behind the flagship.' : guarded ? flagship+' guards '+p.ore+' ore.'
     : exposed ? p.ore+' ore without fleet cover.' : 'Fleet cover is unconfirmed.';
   const cargo:[string,string] = ['Stored',p.ore+' ore'];
-  const defence:[string,string] = ['Home',cover];
+  const defence:[string,string] = ['Home',silent?'Holding orbit':cover];
   const hull:[string,string] = ['Flagship',ship?.built && !ship.destroyed && count(ship.health) ?
     ship.health+' HP' : !ship && fleet.commandStruct ? 'Unknown' : ship?.destroyed ? 'Lost' : ship ? 'Building' : 'Absent'];
   if (pending.length) {
@@ -145,9 +146,11 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
       'Wait for a fresh reading before changing the load. '+hold,[['Draw',watts(load)],defence],[trade,deck()]);
   } else if (!p.online) {
     const short = load>supply ? 'Supply is short by '+watts(load-supply)+'. ' : 'Check the station share. ';
-    add('power','home',99,'Grid','The grid is overloaded',
-      short+'Restore power or cut demand before issuing combat orders. '+hold,
-      [['Supply',watts(supply)],['Draw',watts(load)],defence],[trade,deck()],undefined,rigs.find(r=>r.phase==='power')?.rig?.id);
+    const underFire=visitor && silent;
+    add('power','home',99,'Grid',underFire?flagship+' can’t fire back':'The grid is overloaded',
+      short+(underFire ? mine?'Cut demand or ask the crew for power. ':'The fleet needs power to fight. '
+        : 'Restore power or cut demand before issuing combat orders. ')+hold,
+      [['Supply',watts(supply)],['Draw',watts(load)],defence],[trade,underFire?map:deck()],undefined,rigs.find(r=>r.phase==='power')?.rig?.id);
   }
   if (visitor) {
     const run = rigs.filter(r=>known(r) && ['held','ready','running','power'].includes(r.phase))
@@ -168,10 +171,12 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
   }
   if (away) {
     const at = fleet.locationId;
-    const raid = p.raid?.planetId===at && p.raid.objectId===fleet.id ? p.raid : undefined;
+    const raid = raidReport(p);
     const active = raid?.status==='eligible' || raid?.status==='waiting';
     const wait=raid?.status==='waiting' && workDelay(raid.firstLegalHeight,p.readHeight);
-    const line = raid?.status==='eligible' ? 'The raid can finish now. Hold orbit until your fleet secures the haul.'
+    const line = active && p.gridPending ? 'Checking station power before the raid can finish.'
+      : active && !p.online ? 'Restore power to finish the raid.'
+      : raid?.status==='eligible' ? 'The raid can finish now. Hold orbit until your fleet secures the haul.'
       : raid?.status==='waiting' ? 'The raid clock is running. Hold orbit.'
       : raid?.status==='queued' ? 'Another fleet is ahead. Returning gives up this place in the queue.'
       : 'Check the defending flagship and the visitor queue before committing to a fight.';

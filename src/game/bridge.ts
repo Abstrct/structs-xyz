@@ -117,7 +117,7 @@ export function currentReading(p:PlayerState) {
 }
 type Rig = 'mine'|'refine';
 export function readyStep(p:PlayerState, kind:Rig, id:string) {
-  if (!controls(p) || !currentReading(p)) return;
+  if (!controls(p) || !currentReading(p) || p.retainedSteps?.has(id)) return;
   const orders=ordersFor(p,txq.jobs);
   if (orders.some(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgPlanetExplore')))) return;
   const run=rigRun(p,kind,orders,live.now());
@@ -146,6 +146,7 @@ export async function reviewStep(p:PlayerState, kind:Rig, id:string, active:()=>
     }
     act.activate(current,current.structs.get(id)!,'you',review);
     toast((kind==='mine'?'Mining':'Refining')+' · Starting step '+(plan.progress+1)+' of '+plan.required,'player');
+    return true;
   } catch {
     if (active()) {
       toast('Couldn’t start the machine. Check Orders and try again.','warn');

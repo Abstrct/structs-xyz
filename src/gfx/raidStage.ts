@@ -113,7 +113,7 @@ export class RaidStage {
   private end=new V();
   private aim=new V();
   private delta=new V();
-  globe!:THREE.Group;
+  globe?:THREE.Group;
   departure?:THREE.Group;
   travel:number;
   beat?:HarborBeat;
@@ -137,6 +137,18 @@ export class RaidStage {
     for (const l of [this.stars,this.shields]) {l.geometry.dispose();l.material.dispose();}
     this.root.removeFromParent();
     this.clearBerths();
+  }
+  // Keep only reusable geometry, materials and scratch space. The globe
+  // and every pad belong to the world and may be reused at home.
+  detach() {
+    this.root.removeFromParent();
+    this.clearBerths();
+    this.fire.clear();
+    this.beat=this.globe=this.departure=undefined;
+    this.time=0;this.travel=approach;this.hover='';
+    this.wreck.set(0,0,0);
+    if (this.coast) this.coast.geometry.instanceCount=0;
+    return this;
   }
   private clearBerths() {
     // Landing lights return to the shared pool when the formation changes.
@@ -190,7 +202,7 @@ export class RaidStage {
     return width;
   }
   overPlanet(ray:THREE.Ray) {
-    return !this.beat && !this.travelling && ray.intersectsSphere(this.surface.set(this.globe.position,this.globe.scale.x));
+    return !!this.globe && !this.beat && !this.travelling && ray.intersectsSphere(this.surface.set(this.globe.position,this.globe.scale.x));
   }
   link(hover:string) {
     this.hover=hover;
@@ -202,6 +214,7 @@ export class RaidStage {
   }
   private course(camera:THREE.Camera) {
     const {travel:t,w,h,stars,globe,departure,vertical:v}=this;
+    if (!globe) return;
     const skip=ease(t,.27,1.44), warp=skip*(1-ease(t,2.05,3.28)), drift=ease(t,1.62,approach);
     if (departure) {
       this.at(departure.position,(-.42-.8*skip)*w,(-.34-.69*skip)*h,-13);
@@ -323,7 +336,7 @@ export class RaidStage {
         r.scale.setScalar(lerp(this.w*(wing?.175:.39)*(1-.56*lift),size,sweep));
         for (const jet of m.jets) if (jet instanceof THREE.Mesh) jet.scale.y*=1+3*lift*(1-sweep);
       } else if (travelling) {
-        r.position.lerp(this.globe.position,(1-sweep)*.59);
+        r.position.lerp(this.globe!.position,(1-sweep)*.59);
         r.scale.multiplyScalar(sweep);
       } else if (m.air) {
         r.position.x+=offset*.08;

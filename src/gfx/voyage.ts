@@ -1,4 +1,4 @@
-import { finishHull } from './helionFinish';
+import { finishHull, releaseHullFinish } from './helionFinish';
 /* The camera follows the identities in a real empire snapshot. No read model
  * is mutated, and no object is drawn on the strength of an expected order. */
 import * as THREE from 'three';
@@ -19,7 +19,7 @@ import type { HelionWatch, HelionIndustry, HelionPatrol } from './helionWatch';
 import type { Anchorage } from './helionPatrol';
 import type { HarborBattle } from './harborBattle';
 import { firstVisitor } from '../game/voyageNetwork';
-import { creditRack, HelionBay } from './helionBay';
+import { baySky, creditRack, HelionBay } from './helionBay';
 import { shoreline, worldLook } from './helionShore';
 import { ember, glow, ice, lamps, lights, makeHull, ring, type Hull } from './helionKit';
 import { Planet, WORLD_PALETTES } from './planet';
@@ -119,6 +119,7 @@ export class VoyageWorld {
   private destination='';
   private lanes = group();
   private sky = new Map<string,THREE.Texture>();
+  private art!:THREE.Texture;
   private motes: THREE.Points;
   private makeGlow = lights();
   private reticle = ring(1.49,ice,.028);
@@ -202,14 +203,18 @@ export class VoyageWorld {
     this.radar.add(this.makeGlow(gold,1.9),beacon,outer,inner);
     this.backdrop('observatory');
     this.scene.userData.releaseContext=(release:(node:THREE.Object3D)=>void)=>{
-      // Only active hulls and planets are children of the scene. Retain
-      // the CPU models, but release uploads from the lost context too.
+      // The renderer visits mounted objects. Include everything we keep
+      // between views without attaching it or disturbing a live lock.
+      this.board.releaseContext(release);
+      for (const root of [this.overlay?.root,this.radar,this.pulse])
+        if (root && !root.parent) root.traverse(release);
       for (const hull of this.rack.values()) hull.root.traverse(release);
       for (const globe of this.worlds) {
         if (!globe.group.parent) globe.group.traverse(release);
         globe.release();
       }
-      for (const sky of this.sky.values()) sky.dispose();
+      this.sky.get('observatory')?.dispose();
+      releaseHullFinish();
     };
     // Compile for a confirmed deployment, then bake the maps on the next
     // main view. A harbor reflection can draw the scene twice in one frame.
@@ -230,12 +235,14 @@ export class VoyageWorld {
   private backdrop(name:string) {
     let texture = this.sky.get(name);
     if (!texture) {
-      texture = new THREE.TextureLoader().load(asset('/img/'+name+'.webp'),t=>{
+      // Orbital arrival uses a separately flipped bitmap. All other
+      // paintings are shared with the campaign.
+      texture = name!=='observatory' ? baySky(name) : new THREE.TextureLoader().load(asset('/img/observatory.webp'),t=>{
         // Decode and flip off the firing path. ImageBitmap ignores WebGL's
         // flipY setting. Keep the loaded image if the pilot got there first.
-        if (name==='observatory' && typeof createImageBitmap==='function')
+        if (typeof createImageBitmap==='function')
           void createImageBitmap(t.image,{imageOrientation:'flipY',premultiplyAlpha:'none'}).then(image=>{
-            if (this.scene.background===t || this.worlds.length) image.close();
+            if (this.art===t || this.worlds.length) image.close();
             else {
               (t as THREE.Texture).image=image;
               t.flipY=false;
@@ -246,7 +253,7 @@ export class VoyageWorld {
       texture.colorSpace = THREE.SRGBColorSpace;
       this.sky.set(name,texture);
     }
-    this.scene.background = texture;
+    this.scene.background=this.art=texture;
   }
 
   private mark(pin:VoyagePin, root:THREE.Object3D, offset:number) {
@@ -742,6 +749,13 @@ export class VoyageWorld {
         typeId && typeId>=14 ? .42 : -.46;
       const hull=typeId && typeOf(typeId) ? this.put(id,typeId,1,0,0,0,yaw,
         airborne({typeId,ambit:piece.ambit}),!this.standby.has(id) || fresh,state,undefined,enemy) : undefined;
+      // The online bit still holds a berth. Lose propulsion and light,
+      // never the hull, its health meter or the ability to pick it.
+      if (hull && piece.powerCut) {
+        hull.fx.uShade.value=.32;
+        hull.body.material.emissiveIntensity=.04;
+        for (const jet of hull.jets) jet.visible=false;
+      }
       if (ground) this.sockets.set(id,this.sockets.size);
       this.place(piece,this.board.add(piece,hull));
     }
@@ -857,8 +871,9 @@ export class VoyageWorld {
     this.destination=current && same && !this.worlds[0]?.group.parent && p.fleet?.status==='away' &&
       voyagePosition(p)?.away?p.fleet.locationId:'';
     this.bay.feeds.set(0,0,0,0);
+    const aiming=this.board.view?.kind==='attack';
     this.inOrbit=!!same && p.fleet?.locationId===p.planetId &&
-      (this.board.view?.kind==='fleet' || this.set===scope+'/fleet');
+      (aiming || this.board.view?.kind==='fleet' || this.set===scope+'/fleet');
     if (same && current) this.alert=harborAlert(p,now);
     else if (scope!==this.home) this.alert=false;
     if (this.battle && !this.alert) this.battle.loss='';
@@ -887,14 +902,16 @@ export class VoyageWorld {
       this.heard=this.shoreId;
       if (this.surf && !this.alert && !this.battle?.active && !document.hidden) audio.shore(this.surf);
     }
-    if (!same || !ground && !this.inOrbit && !this.board.raid && this.board.view?.kind!=='guard') return;
+    if (!same || !ground && !this.inOrbit && !this.board.raid && !aiming && this.board.view?.kind!=='guard') return;
     if (!this.loading && !this.fittings) {
       this.loading=true;
       void import('./helionWatch').then(mod=>{this.fittings=mod;})
         .catch(err=>console.warn('Harbor animation unavailable',err)).finally(()=>{this.loading=false;});
     }
     for (const [id,m] of this.pool) {
-      if (this.board.raid) {
+      // Aiming uses the scanned formation, including visitors absent from
+      // our own roster. Keep the damage visible when a pilot takes aim.
+      if (this.board.raid || aiming) {
         if (current && !m.building) this.hulls.push(m);
         continue;
       }
@@ -960,6 +977,8 @@ export class VoyageWorld {
   }
 
   resize(w:number,h:number) {
+    // Keep easing when only the render scale changes.
+    if (this.width===w && this.height===h) return;
     this.width = Math.max(w,1);
     this.height = Math.max(h,1);
     this.snap = true;
@@ -998,7 +1017,7 @@ export class VoyageWorld {
 
   private compose(dt:number, still:boolean) {
     const w = this.width, h = this.height, aspect=w/h, surface=this.bay.root.visible;
-    const map = this.scene.background as THREE.Texture;
+    const map = this.art;
     const deck=this.horizon;
     const crop = deck==='water' ? .32 : deck==='land' ? .49 : deck==='air' ? .67 : surface && aspect>1 ? .78 : 1;
     map.repeat.set(Math.min(1,aspect/1.78*crop),Math.min(crop,1.78/aspect));
@@ -1206,7 +1225,9 @@ export class VoyageWorld {
     if (actors && !this.battle!.replaying)
       for (const m of this.hulls) if (!actors.includes(m)) actors.push(m);
     this.compose(dt,still);
-    this.weather?.update(this.scene.background as THREE.Texture,t,warning,ground);
+    // The alarm shader draws the entire sky, including the underlying
+    // artwork. Skip Three's extra backdrop in both camera passes.
+    this.scene.background=this.weather?.update(this.art,t,warning,ground)?null:this.art;
     this.board.update(this.camera,t,dt,still);
     this.damage?.update(actors || this.hulls,freeze?0:t);
     for (const globe of this.worlds) if (globe.group.parent) globe.update(still?0:dt,t);

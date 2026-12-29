@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { asset } from '../core/base';
-import { HelionBay } from './helionBay';
+import { baySky, HelionBay } from './helionBay';
 import { ice, ember, glow, ring, lights, makeHull, lamps, type Hull } from './helionKit';
 import { Planet } from './planet';
 import type { HelionState, Lens } from '../game/helion';
@@ -25,8 +24,8 @@ export class HelionWorld {
   private flag = makeHull(1, 3.5);
   private rival = makeHull(1, 3.5, true);
   private wing = makeHull(3, 1.75);
-  private sam = makeHull(10, 2.48);
-  private tank = makeHull(9, 2.48);
+  private sam?:Hull;
+  private tank?:Hull;
   private sub?:Hull;
   private practice?:Rehearsal;
   private hullLights = lamps(this.flag,ice,1);
@@ -52,7 +51,6 @@ export class HelionWorld {
   private globes: Planet[] = [];
   private route = new THREE.QuadraticBezierCurve3(new V(-3,1.8,0), new V(0,4.75,1.3), new V(3,1.8,0));
   private pulse = this.makeLight(ice, 1.2);
-  private skies = new Map<string, THREE.Texture>();
   private focus = new V();
   private eye = new V();
   private pos = new V();
@@ -81,16 +79,13 @@ export class HelionWorld {
     fill.position.set(-3,6,4);
     this.scene.add(sun, fill, new THREE.HemisphereLight(0xd3eaff,0x453354,1.1),
       this.ground, this.chart, this.flag.root, this.rival.root, this.wing.root, this.shield, this.ray, this.flash);
-    this.ground.add(this.bay.root, this.mine.root, this.rig.root, this.cannon.root, this.charge, this.sam.root, this.tank.root);
+    this.ground.add(this.bay.root, this.mine.root, this.rig.root, this.cannon.root, this.charge);
     this.mine.root.position.set(-4,.01,.3);
     this.rig.root.position.set(0,.01,1.1);
     this.cannon.root.position.set(4,.01,.3);
     this.mine.root.rotation.y = .4;
     this.rig.root.rotation.y = -.48;
     this.cannon.root.rotation.y = -2.65;
-    this.sam.root.position.set(-4,.01,.3);
-    this.tank.root.position.copy(this.sam.root.position);
-    this.sam.root.rotation.y = this.tank.root.rotation.y = -.42;
     this.charge.position.set(0,.046,1.1);
     this.beam.position.set(0,.66,0);
     this.mine.body.add(this.beam);
@@ -107,8 +102,8 @@ export class HelionWorld {
     this.specks = new THREE.Points(points, new THREE.PointsMaterial({ color: 0xbaf7ff, size: .022, opacity: .66, transparent:true, depthWrite:false }));
     this.scene.add(this.specks);
     this.anchors = { mine:this.mine.root, rig:this.rig.root, cannon:this.cannon.root, fleet:this.flag.root,
-      escort:this.wing.root, orbit:this.rival.root, here:this.chart, there:this.chart, fit:this.sam.root, sub:new THREE.Group() };
-    this.sky('homeworld');
+      escort:this.wing.root, orbit:this.rival.root, here:this.chart, there:this.chart, fit:new THREE.Group(), sub:new THREE.Group() };
+    this.scene.background=baySky('homeworld');
   }
 
   private thrusters(ship: Hull, color:number) {
@@ -123,15 +118,6 @@ export class HelionWorld {
       ship.body.add(cone, flare);
       this.boost.push(cone);
     }
-  }
-
-  private sky(name:string) {
-    if (!this.skies.has(name)) {
-      const map = new THREE.TextureLoader().load(asset('/img/' + name + '.webp'));
-      map.colorSpace = THREE.SRGBColorSpace;
-      this.skies.set(name, map);
-    }
-    this.scene.background = this.skies.get(name)!;
   }
 
   private makeChart() {
@@ -189,6 +175,16 @@ export class HelionWorld {
     this.current = view;
     this.previous = previous;
     this.practice = practice;
+    if ((view==='yard' || view==='riptide') && !this.sam) {
+      this.sam=makeHull(10,2.48);
+      this.tank=makeHull(9,2.48);
+      this.anchors.fit=this.sam.root;
+      for (const hull of [this.sam,this.tank]) {
+        hull.root.position.set(-4,.01,.3);
+        hull.root.rotation.y=-.42;
+        this.ground.add(hull.root);
+      }
+    }
     if (view==='riptide' && practice?.twin && !this.sub) {
       this.sub=makeHull(13,2.55,true);
       this.anchors.sub=this.sub.root;
@@ -197,7 +193,7 @@ export class HelionWorld {
       this.ground.add(this.sub.root);
     }
     if (this.sub) this.sub.root.visible=view==='riptide' && !!practice?.twin;
-    this.tank.root.position.x=view==='riptide'?4:-4;
+    if (this.tank) this.tank.root.position.x=view==='riptide'?4:-4;
     if (view==='berth' && practice?.blueprint.id===14) this.mine.root.position.set(0,.01,1.1);
     else this.mine.root.position.set(-4,.01,.3);
     this.preview = undefined;
@@ -207,7 +203,7 @@ export class HelionWorld {
     this.ground.visible = !inSpace(view);
     this.chart.visible = view === 'chart';
     if (this.chart.visible && !this.globes.length) this.makeChart();
-    this.sky(view === 'chart' ? 'observatory' : inSpace(view) ? 'last-light' : state.world === 'Rill' && view !== 'title' ? 'landfall' : 'homeworld');
+    this.scene.background=baySky(view === 'chart' ? 'observatory' : inSpace(view) ? 'last-light' : state.world === 'Rill' && view !== 'title' ? 'landfall' : 'homeworld');
   }
 
   /** Reframe from the actual free space between instruments and dialogue. */
@@ -356,12 +352,14 @@ export class HelionWorld {
     const age = shot ? this.age-.1-Math.min(i,s.volley.length-1)*.43 : this.age;
     const hit=this.current==='riptide' && this.effect==='hit';
     const fired = hit || !!shot || (this.current==='yard' && this.effect==='shot');
-    const source = shot ? ship(shot.from) : hit && s.layer==='Water' && this.sub ? this.sub : s.fit === 'SAM' ? this.sam : this.tank;
     const target = shot ? ship(shot.to) : hit ? this.flag : this.rival;
-    const a = this.temp.copy(source.root.position), b = target.root.position;
-    if (!shot) a.y += source.height*.8;
+    const b = target.root.position;
     this.ray.visible = fired && age < .27;
     if (this.ray.visible) {
+      // Yard and Riptide always stock both candidates before they can fire.
+      const source = shot ? ship(shot.from) : hit && s.layer==='Water' && this.sub ? this.sub : s.fit === 'SAM' ? this.sam! : this.tank!;
+      const a = this.temp.copy(source.root.position);
+      if (!shot) a.y += source.height*.8;
       this.ray.position.lerpVectors(a,b,.5);
       this.ray.scale.y = a.distanceTo(b);
       this.ray.quaternion.setFromUnitVectors(this.up, this.temp.subVectors(b,a).normalize());
@@ -403,8 +401,11 @@ export class HelionWorld {
         this.gram.rotation.y = 1.5*t;
         this.gram.scale.setScalar(smoothstep(this.age,0,.58));
       }
-      this.sam.root.visible = this.current==='riptide' || this.current==='yard' && (this.preview ?? s.fit) === 'SAM';
-      this.tank.root.visible = this.current==='riptide' || this.current==='yard' && !this.sam.root.visible;
+      if (this.sam && this.tank) {
+        this.sam.root.visible = this.current==='riptide' || this.current==='yard' && (this.preview ?? s.fit) === 'SAM';
+        this.tank.root.visible = this.current==='riptide' || this.current==='yard' && !this.sam.root.visible;
+        this.anchors.fit=this.sam.root.visible ? this.sam.root : this.tank.root;
+      }
       if (this.practice) {
         this.charge.visible=this.current==='berth';
         if (this.current==='berth' && this.practice.blueprint.id===14) {

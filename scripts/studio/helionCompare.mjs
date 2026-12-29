@@ -1,11 +1,11 @@
-/** Compare matching offline helionEndurance runs. Only emit known counters. */
+/** Compare matching offline endurance runs or combat timing files. Only emit known counters. */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const phases = ['harbor', 'blockade', 'orbit', 'choice', 'defenses', 'return'];
 const switches = ['home-alarm', 'raid-home', 'tab-fleet', 'raid-surface'];
-const usage = 'node scripts/studio/helionCompare.mjs BEFORE AFTER [--json]';
+const usage = 'node scripts/studio/helionCompare.mjs BEFORE AFTER [--combat] [--json]';
 const rate = (n, d) => d ? Math.round(100 * n / d) / 100 : null;
 const map = (keys, fn) => Object.fromEntries(keys.map(k => [k, fn(k)]));
 function number(n, key) {
@@ -105,9 +105,92 @@ export function compare(before, after) {
   return {version:1, comparisons};
 }
 
+const actions = ['rejoin','surface','orbit','select','lock','compare','home'];
+const signals = ['alarm','counter','incoming'];
+const integer = (n, min, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(n) && n >= min && n <= max;
+function quantiles(values, label) {
+  if (!Array.isArray(values) || values.length !== 3 || !values.every((n,i) =>
+    Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER && (!i || n >= values[i-1])))
+    throw Error('Invalid or missing ' + label + ' percentiles');
+  return values;
+}
+
+function combat(path, side) {
+  let r;
+  try { r = JSON.parse(readFileSync(path, 'utf8')); }
+  catch { throw Error('Missing or unreadable ' + side + ' combat report'); }
+  if (!r || typeof r !== 'object') throw Error('Invalid combat report');
+  if ('diagnostics' in r) throw Error('Use combat reports without diagnostics');
+  const {chrome, gl, view, deviceScaleFactor:dpr, cpu, laps, warmup, safety:s, rejoinReads:q, frames:f} = r;
+  if (s?.localGetOnly !== true || s.blocked !== 0 || s.orders !== 0 || s.jobs !== 0 || s.audio !== false ||
+      q?.freshBeforeControls !== true) throw Error('Expected isolated, silent combat with fresh targets and no orders');
+  if (typeof chrome !== 'string' || !/^\d{1,4}(?:\.\d{1,6}){3}$/.test(chrome)) throw Error('Invalid Chrome version');
+  if (!['metal','swiftshader'].includes(gl)) throw Error('Unknown GL backend');
+  if (view?.mobile !== true || !integer(view.w,1) || !integer(view.h,1)) throw Error('Invalid mobile viewport');
+  if (view.dpr !== dpr || ![1,2,3].includes(dpr)) throw Error('Invalid dpr');
+  if (!Number.isFinite(cpu) || cpu < 1 || cpu > 20 || !integer(q.rttMs,0,500)) throw Error('Invalid CPU throttle or delay');
+  if (warmup !== 1 || !integer(laps,1,30) || !Array.isArray(q.laps) || q.laps.length !== laps)
+    throw Error('Invalid combat laps or warmup');
+  const settings = {chrome, gl, viewport:[view.w,view.h], dpr, cpuThrottle:cpu, rttMs:q.rttMs, laps, warmup};
+  const total = (row, key, n = laps) => {
+    if (row?.n !== n) throw Error('Invalid ' + key + ' samples');
+    return quantiles(row.total,key);
+  };
+  if (!integer(f?.n,1) || !integer(f.over50,0,f.n)) throw Error('Invalid frame counts');
+  let count = 0, peak = 0, duplicates = 0;
+  for (const scan of q.laps) {
+    const counts = ['planet','player','fleet','struct'].map(k => scan?.counts?.[k]);
+    for (const k of ['substation','diversity']) if (scan?.counts?.[k] !== undefined) counts.push(scan.counts[k]);
+    if (!counts.every(n => integer(n,1)) || !integer(scan.count,1) || scan.count !== counts.reduce((a,b) => a+b) ||
+        !integer(scan.peak,1,scan.count) || !Array.isArray(scan.duplicates) || scan.duplicates.length > scan.count - counts.length ||
+        !Number.isSafeInteger(count + scan.count)) throw Error('Invalid rejoin reads');
+    count += scan.count;
+    peak = Math.max(peak,scan.peak);
+    duplicates += scan.duplicates.length;
+  }
+  return {settings, summary:{
+    overall:total(r.overall,'overall',actions.length*laps),
+    byTouch:map(actions,k => total(r.byTouch?.[k],k)),
+    fixtureToFrame:map(signals,k => total(r.fixtureToFrame?.[k],k)),
+    frames:{n:f.n, gap:quantiles(f.gap,'frame gap'), over50:f.over50},
+    rejoinReads:{count, peak, duplicates, span:quantiles(q.span,'read span'), releaseToAlarm:quantiles(q.releaseToAlarm,'release to alarm')},
+  }};
+}
+
+export function compareCombat(before, after) {
+  const a = combat(before,'before'), b = combat(after,'after');
+  for (const key of Object.keys(a.settings))
+    if (String(a.settings[key]) !== String(b.settings[key])) throw Error('Combat reports mismatched ' + key);
+  return {version:1, comparisons:[{mode:'combat', view:'phone', input:'touch', ...a.settings, before:a.summary, after:b.summary}]};
+}
+
+const pair = (x, y) => (x ?? '—') + '→' + (y ?? '—');
+function table(names, keys, data) {
+  const lines = [['phase', ...names], ...data.map(([label,x,y]) => [label, ...keys.map(k => pair(x?.[k], y?.[k]))])];
+  const widths = lines[0].map((_, i) => Math.max(...lines.map(row => row[i].length)));
+  for (const line of lines) console.log(line.map((v, i) => i ? v.padStart(widths[i]) : v.padEnd(widths[i])).join('  '));
+}
+
+function printCombat({chrome, gl, viewport, dpr, cpuThrottle, rttMs, laps, warmup, before:a, after:b}) {
+  console.log('Before → after. Touch and fixture times end at CPU submission, before presentation.');
+  console.log(['Chrome '+chrome, gl, viewport.join('×')+' @ '+dpr+'x', 'CPU '+cpuThrottle+'x', 'detail delay '+rttMs+' ms',
+    laps+' measured laps', warmup+' warmup'].join(' · '));
+  table(['p50 ms','p95 ms','max ms'],[0,1,2],[
+    ['Touch release / all',a.overall,b.overall],
+    ['Rejoin / home alarm',a.rejoinReads.releaseToAlarm,b.rejoinReads.releaseToAlarm],
+    ['Rejoin / fresh targets',a.byTouch.rejoin,b.byTouch.rejoin],
+    ['Rejoin / detail read span',a.rejoinReads.span,b.rejoinReads.span],
+    ...actions.slice(1).map(k => ['Touch / '+k,a.byTouch[k],b.byTouch[k]]),
+    ...signals.map(k => ['Fixture / '+k,a.fixtureToFrame[k],b.fixtureToFrame[k]]),
+    ['Frame gap',a.frames.gap,b.frames.gap],
+  ]);
+  console.log('Gaps >50 ms',pair(a.frames.over50,b.frames.over50),'of',pair(a.frames.n,b.frames.n),'gaps');
+  console.log('Rejoin GETs across laps',pair(a.rejoinReads.count,b.rejoinReads.count),
+    '· peak concurrent',pair(a.rejoinReads.peak,b.rejoinReads.peak),'· duplicates',pair(a.rejoinReads.duplicates,b.rejoinReads.duplicates));
+}
+
 function print({mode, view, viewport, dpr, gl, cpuThrottle, input, before:a, after:b}) {
   console.log('\n' + [mode, view, input, viewport.join('×') + ' @ ' + dpr + 'x', gl, 'CPU ' + cpuThrottle + 'x'].join(' · '));
-  const pair = (x, y) => (x ?? '—') + '→' + (y ?? '—');
   function counts(x, y, keys) {
     console.log(keys.map(k => k + ' ' + pair(x[k], y[k])).join('  '));
   }
@@ -118,11 +201,6 @@ function print({mode, view, viewport, dpr, gl, cpuThrottle, input, before:a, aft
     console.log('Canvas size (callbacks) ' + pair(sizes(a), sizes(b)));
   }
   const rows = [['all', a, b], ...phases.map(k => [k, a.phases[k], b.phases[k]])];
-  function table(names, keys, data) {
-    const lines = [['phase', ...names], ...data.map(([label,x,y]) => [label, ...keys.map(k => pair(x?.[k], y?.[k]))])];
-    const widths = lines[0].map((_, i) => Math.max(...lines.map(row => row[i].length)));
-    for (const line of lines) console.log(line.map((v, i) => i ? v.padStart(widths[i]) : v.padEnd(widths[i])).join('  '));
-  }
   const blank = a.controls || b.controls ? ['before','after'].map(k => ['blank ' + k, a.controls?.[k], b.controls?.[k]]) : [];
   const fronts = a.frontSwitches || b.frontSwitches ? switches.map(k => ['choice / ' + k, a.frontSwitches?.[k], b.frontSwitches?.[k]]) : [];
   table(['callbacks','Hz','p95 ms','worst ms','>50 ms','per 1k','clicks','click p95 ms'],
@@ -137,11 +215,13 @@ function print({mode, view, viewport, dpr, gl, cpuThrottle, input, before:a, aft
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const args = process.argv.slice(2), dirs = args.filter(a => a !== '--json');
+  const args = process.argv.slice(2), paths = args.filter(a => a !== '--json' && a !== '--combat');
+  const combatMode = args.includes('--combat');
   try {
-    if (dirs.length !== 2 || dirs.some(d => d.startsWith('--'))) throw Error(usage);
-    const result = compare(...dirs);
+    if (paths.length !== 2 || paths.some(d => d.startsWith('--'))) throw Error(usage);
+    const result = combatMode ? compareCombat(...paths) : compare(...paths);
     if (args.includes('--json')) console.log(JSON.stringify(result));
+    else if (combatMode) printCombat(result.comparisons[0]);
     else {
       console.log('Before → after. Browser callbacks, click to second callback, hitches per 1,000 callbacks. Resource counts are peaks.');
       result.comparisons.forEach(print);

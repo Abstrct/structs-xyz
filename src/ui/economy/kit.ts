@@ -18,6 +18,7 @@ import { coinAmount, describePlan, funded, type FundingPlan } from '../../chain/
 export interface EcoCtx {
   /** World-backed trade keeps the commander fixed and places hulls on the field. */
   bridge?: { build:(id:number)=>void; orders:()=>void; close:()=>void;
+    handover:import('./handover').Handover;
     escort?:import('../../screens/helionField').EscortLookup };
   host: HTMLElement;
   /** The player this wallet acts as on this screen (null: no wallet player yet). */
@@ -131,6 +132,8 @@ export interface Act {
   /** Optional return path for one exact order, retained only by the view that asked. */
   ticket?: {id:string};
   identities?: string;
+  outcome?:string;
+  warning?:string;
   title: string; text: string; ok?: string; tone?: 'player' | 'enemy'; label: string; msgs: Msg[];
   /** False means the station refused the order and explains why in place. */
   beforeQueue?: () => Promise<void | TradeReview | false>;
@@ -157,7 +160,10 @@ export async function act(ctx: EcoCtx, a: Act): Promise<boolean> {
   if (!jobs.length || jobs.some((j) => j.as.account < 0)) { toast('Enlist a commander first: your vault joins you to a guild', 'warn', 4200); openVault('join'); return false; }
   const operator=wallet.active?.address;
   const who = ctx.bridge && ctx.me ? pilotName(ctx.me.playerId,displayName(ctx.me.player.name,'Commander'))+' · ' : jobs.length === 1 ? `As ${actorName(jobs[0].as.account, jobs[0].as.playerId)}: ` : `As each player's own account, ${jobs.map((j) => actorName(j.as.account, j.as.playerId)).join('; ')}: `;
-  if (!(await confirmBox(a.title, who + a.text, a.ok || (ctx.bridge ? a.title : 'Queue it'), a.tone || 'player',
+  const terms=a.outcome || a.warning ? h('div',{class:'col'},h('div',null,who+a.text),
+    a.outcome && h('div',{class:'trade-result'},a.outcome),
+    a.warning && h('strong',{class:'c-warn'},a.warning)) : who+a.text;
+  if (!(await confirmBox(a.title, terms, a.ok || (ctx.bridge ? a.title : 'Queue it'), a.tone || 'player',
     ctx.bridge && ctx.me ? [ctx.me.playerId,ctx.me.address,a.identities].filter(Boolean).join(' · ') : undefined))) return false;
   try {
     if (ctx.bridge && (!ctx.current?.() || operator!==wallet.active?.address)) throw Error('Review the order with your current commander.');

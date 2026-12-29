@@ -349,6 +349,15 @@ eq(['image/svg+xml', 'text/html', 'application/xhtml+xml', 'text/xml', '', null,
   // no window (the stub window has no open(): a popup would throw). The guild API turns the signed
   // login into the session; the homeserver must say it is that commander.
   const { store } = await import('../src/chain/store');
+  const guest='@visitor:hs.test', guestRoom=newRoom('!guest','join');
+  guestRoom.members.set(guest,{userId:guest,displayName:'nOvA'} as never);
+  const pilot={id:'1-17',name:'Vela'};
+  store.putPlayer(pilot as never);
+  eq(comms.nameOf(guest,guestRoom),'nOvA','an unused guest display name');
+  store.putPlayer({...pilot,name:'Nova'} as never);
+  eq(comms.nameOf(guest,guestRoom),'nOvA (visitor)','a guest borrowing a newly claimed call sign');
+  store.putPlayer(pilot as never);
+  eq(comms.nameOf(guest,guestRoom),'nOvA','a released call sign is no longer reserved');
   const { loadGuilds } = await import('../src/chat/guilds');
   store.guilds.set('0-5', { id: '0-5', index: '5', endpoint: 'https://sn.test/guild.json' } as never);
   await loadGuilds(true);

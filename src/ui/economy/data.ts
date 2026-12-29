@@ -11,6 +11,7 @@ import { guilds, guildsNow, onGuilds, guildLabel, type GuildEntry } from '../../
 import { wallet } from '../../wallet/wallet';
 import { txq } from '../../wallet/queue';
 import { safeEach } from '../../core/util';
+import { gridAmount, knownLoad, readPrimary } from '../../game/gridPower';
 import { big0, decOf, defusions, substationUsable, type BankPool, type Defusion, type GridIn } from '../../game/economy';
 import { fundsOf, retainedCandidates, type Funds } from '../../chain/vault';
 import { infusionOwner } from '../../chain/lcd';
@@ -215,20 +216,16 @@ async function loadMine(playerId: string, account: number, address: string, labe
   const holders = [...new Set([...(funds ? [funds.vault.address] : []), primaryAddress, ...keys, ...infusions.filter((i) => infusionOwner(i) === playerId).map((i) => i.address)])];
   // The chain's online test adds the substation's per-connection share (capacitySecondary), not
   // the player's own connectionCapacity record (which stays 0): read it from the substation.
-  const [sub, unb, d] = await Promise.all([
+  const [sub, unb, usable] = await Promise.all([
     pf.Player.substationId ? gridOf('substation', pf.Player.substationId) : Promise.resolve({} as Grid),
     Promise.all(holders.map((a) => lcd.unbonding(a).then((r) => defusions(r, a)).catch(() => [] as Defusion[]))),
-    big0(g.capacity) > 0n ? lcd.diversity(playerId).catch(() => null) : null,
+    gridAmount(g.capacity) ? readPrimary(playerId,BigInt(g.capacity)) : undefined,
   ]);
-  // Stored power can include a reactor bonus the player can no longer spend.
-  const usable = d?.infusionInventoryComplete && d.stored?.ownerId === playerId &&
-    d.storedCapacity === g.capacity && /^\d+$/.test(d.usablePrimaryCapacity) ? d.usablePrimaryCapacity : undefined;
   return {
     playerId, account, address, label, player: pf.Player, raw: g, balances: bals, loadedAt: Date.now(), primaryAddress, funds, vault: funds?.coins ?? [],
     defusions: unb.flat().sort((a, b) => a.completionTime.localeCompare(b.completionTime)),
-    powerVerified: (usable != null || g.capacity === '0') && g.load != null && g.structsLoad != null &&
-      (!pf.Player.substationId || sub.connectionCapacity != null),
-    grid: { capacity: big0(usable ?? g.capacity), load: big0(g.load), structsLoad: big0(g.structsLoad), connectionCapacity: big0(sub.connectionCapacity) },
+    powerVerified: usable!==undefined && knownLoad(g) && (!pf.Player.substationId || gridAmount(sub.connectionCapacity)),
+    grid: { capacity: usable ?? big0(g.capacity), load: big0(g.load), structsLoad: big0(g.structsLoad), connectionCapacity: big0(sub.connectionCapacity) },
   };
 }
 

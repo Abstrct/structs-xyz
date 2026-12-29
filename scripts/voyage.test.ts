@@ -115,8 +115,10 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
   p.online=false;
   p.structsLoad=1_050_000n;
   assert.equal(voyage(p,[],now)[0].id,'power');
-  assert.match(find(p,'power').line,/50 W.*guards 6 ore/);
-  assert.match(find(p,'orbit').line,/guards 6 ore/);
+  assert.match(find(p,'power').title,/can’t fire back/);
+  assert.match(find(p,'power').line,/50 W.*ask the crew.*6 ore/);
+  assert.deepEqual(find(p,'power').facts.at(-1),['Home','Holding orbit']);
+  assert.match(find(p,'orbit').line,/6 ore behind the flagship/);
   ship.online=false;
   assert.equal(voyage(p,[],now)[0].id,'orbit');
   assert.match(find(p,'orbit').line,/without fleet cover/);
@@ -140,18 +142,33 @@ const sail = (p:PlayerState) => { Object.assign(p.fleet!,{status:'away',location
 {
   const p=read();
   sail(p);
-  p.raid={objectId:p.fleetId,planetId:target,status:'waiting',firstLegalHeight:'134'} as WorkView;
+  p.target={Planet:{...p.planet!.Planet,id:target,owner:'1-2',locationListStart:p.fleetId},
+    planetAttributes:{blockStartRaid:'90'}};
+  p.raid={category:'raid',objectId:p.fleetId,planetId:target,status:'waiting',startHeight:'90',firstLegalHeight:'134'} as WorkView;
   assert.match(find(p,'fleet').line,/raid clock.*without fleet cover/);
   assert.ok(paths(p).includes('/planet/'+target));
   assert.ok(paths(p).includes('/ops/proofs'));
   assert.deepEqual(find(p,'fleet').facts.at(-1),['Min. hold','~54s']);
   assert.ok(paths(p,[order('FleetMove',{playerId:'1-11'})]).includes('/command/raid'));
   assert.ok(!paths(p,[order('FleetMove')]).includes('/command/raid'));
+  p.target.Planet.locationListStart=p.fleet!.locationListForward='9-4';
   p.raid.status='queued';
   assert.ok(!paths(p).includes('/ops/proofs'));
   assert.match(find(p,'fleet').line,/place in the queue/);
   p.raid.status='eligible';
+  assert.ok(!paths(p).includes('/ops/proofs'),'only the fleet in front can use a running breach');
+  p.target.Planet.locationListStart=p.fleetId;
+  assert.ok(!paths(p).includes('/ops/proofs'),'the fleet must also confirm promotion');
+  p.fleet!.locationListForward='';
   assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Open']);
+  assert.match(find({...p,online:false},'fleet').line,/Restore power/);
+  assert.match(find({...p,online:false,gridPending:true},'fleet').line,/Checking station power/);
+  for (const start of ['0','99']) {
+    p.target.planetAttributes!.blockStartRaid=start;
+    assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Unconfirmed']);
+    assert.ok(!paths(p).includes('/ops/proofs'),'a closed or restarted clock withdraws the completion hint');
+  }
+  p.target.planetAttributes!.blockStartRaid='90';
   p.raid.planetId='2-9';
   assert.deepEqual(find(p,'fleet').facts.at(-1),['Raid','Unconfirmed']);
   visitor(p);

@@ -56,7 +56,7 @@ export function taskRow(t: PowTask): HTMLElement {
   const opensIn = t.work ? 0 : pow.blocksUntil(t);
   const left = pow.secondsLeft(t);
   const waits = !!t.holdUntil && live.height < t.holdUntil;
-  const heldWhy = t.held === 'under_raid' ? 'A raider is at your planet: the answer is kept and goes out once they are gone.' : t.held === 'no_ore' ? 'No ore for this step right now: the answer is kept until there is some.' : t.held === 'offline' ? 'You are out of power, so the chain can’t take this. The answer is kept and goes out once the power is back.' : t.held ? 'The chain can’t take this step: switch the machine off and on again.' : '';
+  const heldWhy = t.held === 'checking_power' ? 'Checking power' : t.held === 'under_raid' ? 'A raider is at your planet: the answer is kept and goes out once they are gone.' : t.held === 'no_ore' ? 'No ore for this step right now: the answer is kept until there is some.' : t.held === 'offline' ? 'You are out of power, so the chain can’t take this. The answer is kept and goes out once the power is back.' : t.held ? 'The chain can’t take this step: switch the machine off and on again.' : '';
   const eta = solved || t.status !== 'hashing' ? 0 : pow.eta(t, t.rate || pow.rate);
   // In plain words: where the puzzle stands. The card shows the short form (a clock and a time, or
   // a word); the sentence is on hover, and the numbers behind it are expert mode's.
@@ -67,7 +67,7 @@ export function taskRow(t: PowTask): HTMLElement {
     : t.status === 'hashing' ? 'Your computer is guessing answers…' : opensIn ? `The puzzle opens in about ${fmtSecs(opensIn * live.blockTime)}, then gets easier.` : 'Waiting its turn.';
   const clock = (s: number) => h('span', { class: 'dc-num' }, h('span', { html: icon('clock', 13) }), fmtSecs(s));
   const short = t.status === 'done' || t.status === 'submitting' ? null
-    : solved && t.held ? h('span', { class: 'c-warn' }, t.held === 'under_raid' ? 'Raider in the way' : t.held === 'no_ore' ? 'No ore' : t.held === 'offline' ? 'No power' : 'Restart it')
+    : solved && t.held ? h('span', { class: 'c-warn' }, t.held === 'checking_power' ? heldWhy : t.held === 'under_raid' ? 'Raider in the way' : t.held === 'no_ore' ? 'No ore' : t.held === 'offline' ? 'No power' : 'Restart it')
     : waits ? (pow.settings.autoSubmit ? clock((t.holdUntil! - live.height) * live.blockTime) : h('span', { class: 'c-warn' }, 'Auto-submit off'))
     : solved && !opensIn ? (pow.settings.autoSubmit ? h('span', { class: 'c-player' }, '✓ Solved') : h('span', { class: 'c-warn' }, 'Auto-submit off'))
     : opensIn ? clock(opensIn * live.blockTime) : eta && eta < 1e7 ? clock(eta) : null;

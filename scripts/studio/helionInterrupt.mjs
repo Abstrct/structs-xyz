@@ -41,7 +41,13 @@ async function run(site,w,h,mobile) {
     const lock=mode==='list'?'lock':'pin-'+id;
     await tap(lock);
     await wait(button+' && !'+button+'.disabled');
-    await drop();
+    assert.equal(await read(`(()=>{
+      const trigger=${button};
+      x.live.setState('down');
+      // A mouse or touch can release before the first disconnected frame.
+      trigger.click();
+      return trigger.disabled && !v.firing && !v.pending;
+    })()`),true,'signal loss must disarm the old trigger synchronously');
     await wait("$('[data-k=notice]')?.textContent.includes('Refresh')");
     await shot(mode+'-down');
     assert.match(await read("$('.hl-dock').innerText"),/signal lost/i);

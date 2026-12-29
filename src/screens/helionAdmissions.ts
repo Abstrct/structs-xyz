@@ -4,12 +4,12 @@ import {lcd,type RawPlayer} from '../chain/lcd';
 import type {LiveTx} from '../chain/live';
 import {store} from '../chain/store';
 import {h,confirmBox,portrait} from '../core/dom';
-import {formatPower} from '../core/util';
-import {validId} from '../game/depotId';
+import {validDepot,validId} from '../game/depotId';
 import type {PlayerState} from '../game/empire';
-import {admission} from '../game/helionAdmission';
+import {admission,admissionWarning,type PowerCall} from '../game/helionAdmission';
 import {membershipDesk,membershipReview,membershipStillReady,type Application} from '../game/helionCrew';
 import {displayName} from '../game/helionNames';
+import {tradePower} from '../ui/economy/crewShare';
 import {txq,type TxJob} from '../wallet/queue';
 import {wallet} from '../wallet/wallet';
 
@@ -17,6 +17,7 @@ type Desk=Awaited<ReturnType<typeof membershipDesk>>;
 type Host={
   open:()=>boolean; ready:()=>boolean; paint:()=>void; root:HTMLElement;
   visit:(pilot:string,token:string)=>void; go:(path:string)=>void;
+  powerCalls:(station:string)=>Iterable<PowerCall>;
 };
 const note=(text:string)=>h('p',null,text);
 const row=(...items:HTMLElement[])=>h('div',{class:'hc-actions'},items);
@@ -24,7 +25,7 @@ const button=(key:string,label:string,run:()=>void)=>h('button',{class:'hl-tool'
 const pending=(a:Application)=>txq.active.some(j=>j.msgs.some(m=>m.typeUrl.includes('.MsgGuildMembershipRequest') &&
   m.value.guildId===a.guildId && m.value.playerId===a.playerId));
 const title=(p?:RawPlayer)=>displayName(p?.name,'New recruit');
-const watts=(value:bigint)=>formatPower(value).replace(' ','\u00a0');
+const watts=(value:bigint)=>tradePower(value).replace(' ','\u00a0');
 const identity=(p?:RawPlayer)=>[p?.name,p?.planetId,p?.guildId,p?.guildRank,p?.substationId];
 const mark=(d:Desk,a:Application,p?:RawPlayer)=>JSON.stringify([d.rank,d.right,d.entry,d.entryRank,
   a.guildId,a.playerId,a.proposer,a.substationId || '',identity(p)]);
@@ -35,12 +36,12 @@ export function admissions(p:PlayerState,host:Host,token?:string) {
   const scope=JSON.stringify([playerId,address,account,guildId,planetId]);
   const saved=token && trip?.token===token && trip.scope===scope?trip:undefined;
   if (saved) trip=undefined;
-  let desk:Desk|undefined,limit=5,version=0,checking=false,deciding=false,rights=false,status='',focus='';
+  let desk:Desk|undefined,limit=5,version=0,checking=false,deciding=false,rights=false,status='',focus='',yard='';
   const recruits=new Map<string,RawPlayer>();
   const guild=()=>displayName(store.guildName(guildId),'your guild');
   const recruit=(id:string)=>recruits.get(id) || store.players.get(id);
   const reviewOrders=()=>button('orders','Review orders',()=>host.go('/ops/queue'));
-  let last:{job:string;pilot:string;name:string;accept:boolean;station:string;rank:string}|undefined;
+  let last:{job:string;name:string}|undefined;
 
   async function readPeople(requests:Application[]) {
     const rows=await Promise.all(requests.map(async r=>{
@@ -55,7 +56,7 @@ export function admissions(p:PlayerState,host:Host,token?:string) {
     if (!host.open() || deciding) return;
     const ticket=++version;
     checking=true;desk=undefined;focus='';limit=5;
-    if (!last) status='';
+    if (!last) status=yard='';
     host.paint();
     try {
       const next=await membershipDesk(p);
@@ -85,29 +86,32 @@ export function admissions(p:PlayerState,host:Host,token?:string) {
   async function decide(d:Desk,a:Application,approve:boolean) {
     const valid=()=>desk===d && host.open() && host.ready() && !!d.right && !txq.paused && !pending(a);
     if (deciding || last || !valid()) return;
-    deciding=true;status=approve?'Checking the station and pilot…':'Checking the pilot…';host.paint();
+    deciding=true;yard='';status=approve?'Checking the station and pilot…':'Checking the pilot…';host.paint();
     const id=a.playerId,station=a.substationId || d.entry,verb=approve?'Approve':'Deny';
     const order={typeUrl:'/structs.structs.MsgGuildMembershipRequest'+verb,value:{guildId,playerId:id,creator:address}};
     const before=JSON.stringify(identity(recruit(id)));
     try {
-      const {player,facts,forecast}=await admission(a,d.entry,approve);
+      const {player,facts,forecast,risk}=await admission(a,d.entry,approve);
       if (!valid()) return;
       if (JSON.stringify(identity(player))!==before) {desk=undefined;status='Pilot changed. Check requests again.';return;}
-      const review=membershipReview(p,d,a,approve,facts);
+      const review=membershipReview(p,d,a,approve,facts,risk?.id);
       if (!review) return;
+      const rig=forecast && await admissionWarning(host.powerCalls(station),station,forecast.before,forecast.share);
+      if (!valid()) return;
       const name=title(player),label=verb+' '+name;
-      const impact=forecast?name+' will join at entry rank '+d.entryRank+(station?' on '+forecast.station+'. Power per pilot '+
+      const impact=forecast?name+' will join at entry rank '+d.entryRank+(station?' on '+forecast.station+'. Power per connection '+
         watts(forecast.before)+' → '+watts(forecast.share)+'.':'. No station assigned.')+
-        (forecast.margin<0n?' '+name+' would be '+watts(-forecast.margin)+' short.':' '+name+' would have '+watts(forecast.margin)+' free.'):
+        (forecast.margin===undefined?' '+name+'’s power reserve is unknown.':
+          forecast.margin<0n?' '+name+' would be '+watts(-forecast.margin)+' short.':' '+name+' would have '+watts(forecast.margin)+' free.'):
         'This closes the request. '+name+' stays with their current crew.';
       status='';host.paint();
-      if (!await confirmBox(label+'?','Acting for '+guild()+' as '+displayName(p.name,'your commander')+'. '+impact,
+      if (!await confirmBox(label+'?','Acting for '+guild()+' as '+displayName(p.name,'your commander')+'. '+impact+(rig?.text || '')+(risk?' '+risk.text:''),
           verb,approve?'player':'enemy','Commander '+playerId+' · Guild '+guildId+'\nApplicant '+id+' · Station '+station)) return;
-      if (!valid() || !await membershipStillReady(review,order) || !valid()) {
+      if (!valid() || !await membershipStillReady(review,order) || rig && !await rig.unchanged() || !valid()) {
         desk=undefined;status='Request, power or rights changed. Check requests again.';return;
       }
       const job=txq.enqueue(order,{label,source:'you',account,playerId,maxAttempts:1,review});
-      last={job:job.id,pilot:id,name,accept:approve,station,rank:d.entryRank};
+      last={job:job.id,name};
       status=label+' · Awaiting outcome';
     } catch {
       desk=undefined;
@@ -137,22 +141,23 @@ export function admissions(p:PlayerState,host:Host,token?:string) {
   async function settled(job:TxJob) {
     // The officer may have closed the drawer and reopened it while waiting.
     const plan=job.review;
-    if (!last && host.open() && plan?.kind==='membership' && job.account===account && job.signer===address &&
-        plan.address===address && plan.player===playerId && plan.guild===guildId)
-      last={job:job.id,pilot:plan.applicant,name:title(recruit(plan.applicant)),accept:plan.approve,
-        station:plan.override || plan.entry,rank:plan.entryRank};
-    if (!last || job.id!==last.job) return;
-    const choice=last;
+    if ((last ? job.id!==last.job : !host.open()) || plan?.kind!=='membership' || job.account!==account ||
+        job.signer!==address || plan.address!==address || plan.player!==playerId || plan.guild!==guildId) return;
+    const name=last?.name || title(recruit(plan.applicant));
+    last={job:job.id,name};
+    yard='';
     if (job.status==='success') {
-      status=choice.name+(choice.accept?' · Approval confirmed.':' · Request denied.');
-      if (choice.accept) {
+      status=name+(plan.approve?' · Approval confirmed.':' · Request denied.');
+      if (plan.approve) {
         try {
-          const {Player:r}=await lcd.player(choice.pilot);
-          if (r.id===choice.pilot && r.guildId===guildId && r.substationId===choice.station && r.guildRank===choice.rank)
-            status=choice.name+' joined '+guild()+'.';
+          const {Player:r}=await lcd.player(plan.applicant);
+          if (r.id===plan.applicant && r.guildId===guildId && r.substationId===(plan.override || plan.entry) && r.guildRank===plan.entryRank) {
+            status=title(r)+' joined '+guild()+'.';
+            if (validDepot(plan.yard)) yard=plan.yard;
+          }
         } catch { /* The receipt establishes approval, not a current posting. */ }
       }
-    } else status=choice.name+' · Decision unconfirmed. Check Orders.';
+    } else status=name+' · Decision unconfirmed. Check Orders.';
     if (host.open()) await refresh();
     last=undefined;host.paint();
   }
@@ -161,6 +166,7 @@ export function admissions(p:PlayerState,host:Host,token?:string) {
     const d=desk;
     if (status) body.append(h('div',{class:'hc-status',role:'status'},status));
     if (checking) {body.append(note('Checking the guild roster…'));return;}
+    if (yard && host.ready()) body.append(button('yard','Inspect depot',()=>host.go('/economy/depot/'+yard)));
     const reload=button('refresh','Check requests',()=>void refresh());
     if (!d) {body.append(reload);return;}
     body.append(h('span',{class:'hl-tag'},(d.right || 'View only')+' · '+d.requests.length+' waiting'));

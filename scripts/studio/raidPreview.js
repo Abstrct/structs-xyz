@@ -44,20 +44,10 @@ window.addEventListener('DOMContentLoaded',async()=>{
     const keepAlive=setInterval(()=>{if (!document.hidden) touch();},8000);
     document.addEventListener('visibilitychange',()=>{if (!document.hidden) touch();});
     let proof=false,alerted=false;
-    const rejoin=document.createElement('button');
-    rejoin.textContent='Rejoin raid';
-    rejoin.className='practice-action';
-    rejoin.dataset.k='practice-rejoin';
-    rejoin.hidden=true;
-    if (frontier) {
-      rejoin.onclick=()=>{
-        if (p.fleet.status==='away' && !scene.pending && !scene.field?.stage && !document.querySelector('.confirm-back')) {
-          rejoin.hidden=true;
-          scene.choose('fleet');
-        }
-      };
-      bar.append(rejoin);
-    }
+    const choiceButton=document.createElement('button');
+    choiceButton.className='practice-action';
+    choiceButton.hidden=true;
+    if (frontier) bar.append(choiceButton);
     function contact() {
       if (!frontier || alerted || p.fleet.status!=='away') return;
       alerted=true;
@@ -78,8 +68,8 @@ window.addEventListener('DOMContentLoaded',async()=>{
           if (id && !(key==='rig'?id==='5-14':defenders().some(s=>s.id===id))) return;
           delete document.body.dataset.practicePick;
           scene.pin=pin;
-          rejoin.hidden=true;
-          rejoin.onclick=null;
+          choiceButton.hidden=true;
+          choiceButton.onclick=null;
           touch();
           resolve(id);
         };
@@ -87,10 +77,10 @@ window.addEventListener('DOMContentLoaded',async()=>{
         // this rehearsal's next decision. Restore normal picking in battle.
         scene.pin=select;
         document.body.dataset.practicePick=key;
-        rejoin.dataset.k='practice-'+key;
-        rejoin.textContent=label;
-        rejoin.hidden=false;
-        rejoin.onclick=()=>select('');
+        choiceButton.dataset.k='practice-'+key;
+        choiceButton.textContent=label;
+        choiceButton.hidden=false;
+        choiceButton.onclick=()=>select('');
       });
       const home=()=>p.fleet.locationId===p.planetId && p.fleet.status==='onStation';
       const busy=on=>document.body.classList.toggle('practice-busy',on);
@@ -140,7 +130,7 @@ window.addEventListener('DOMContentLoaded',async()=>{
       await wait(()=>!scene.field && !scene.station);
       if (alerted) window.sceneLife.arrive();
       scene.choose('home','','',true);
-      rejoin.hidden=true;
+      choiceButton.hidden=true;
       document.body.classList.add('practice-end');
       report(alerted?p.ore+' ore home · Lyra is still in orbit':text);
       if (alerted) await standWatch();
@@ -151,10 +141,7 @@ window.addEventListener('DOMContentLoaded',async()=>{
     for (;;) {
       await sleep(170);
       if (document.hidden || !x.txq.paused || scene.pending) continue;
-      if (frontier) {
-        if (scene.field?.targets?.length) contact();
-        rejoin.hidden=p.fleet.status!=='away' || !!scene.field?.stage;
-      }
+      if (frontier && scene.field?.targets?.length) contact();
       const job=orders.find(j=>j.status==='waiting');
       if (job) {
         const {typeUrl,value}=job.msgs[0];

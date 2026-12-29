@@ -5,6 +5,7 @@ import type { GuildWatch, Outgoing } from '../chat/format';
 import type { Msg } from '../wallet/encode';
 import { lcd, LCD_URL, type RawGuild } from '../chain/lcd';
 import { validId } from './depotId';
+import { powerReserve, gridHealth, type GridIn } from './economy';
 import type { PlayerState } from './empire';
 import { AMBIT_FLAG, AMBIT_NAME, STRUCT_TYPES, typeOf } from '../data/catalogue';
 
@@ -20,6 +21,11 @@ export interface Call {
   until:number; openedAt?:number; day?:string; subject?:string; closed:boolean; thanked:boolean; replies:Reply[];
   scan?:OrbitScan & {sender:string};
   idea?:EscortIdea & {sender:string};
+}
+
+export function crewBalance(p?:GridIn & {gridPending?:boolean}) {
+  if (!p || p.gridPending) return 'Waiting for a fresh power reading.';
+  return 'Your colony · '+powerReserve(gridHealth(p).headroom)+'. Replying sends no power.';
 }
 
 /** A call may direct a visitor's camera once. Never turn a vanished
@@ -250,11 +256,11 @@ export async function membershipDesk(actor:Actor,applicant?:string) {
 }
 
 type Desk=Awaited<ReturnType<typeof membershipDesk>>;
-export function membershipReview(actor:Actor,desk:Desk,a:Application,approve:boolean,facts:string) {
+export function membershipReview(actor:Actor,desk:Desk,a:Application,approve:boolean,facts:string,yard?:string) {
   if (!facts || !desk.right || !desk.requests.includes(a) || !pendingRequest(a,actor.guildId)) return;
   return {kind:'membership' as const,player:actor.playerId,address:actor.address,guild:actor.guildId,
     applicant:a.playerId,proposer:a.proposer,override:a.substationId || '',entry:desk.entry,
-    entryRank:desk.entryRank,right:desk.right,rank:desk.rank,approve,facts};
+    entryRank:desk.entryRank,right:desk.right,rank:desk.rank,approve,facts,yard};
 }
 export type MembershipReview=NonNullable<ReturnType<typeof membershipReview>>;
 
@@ -271,6 +277,7 @@ export async function membershipStillReady(plan:MembershipReview,msg:Msg) {
         desk.entry!==plan.entry || desk.entryRank!==plan.entryRank || a.proposer!==plan.proposer ||
         (a.substationId || '')!==plan.override || !plan.facts) return false;
     const {admission}=await import('./helionAdmission');
-    return (await admission(a,desk.entry,plan.approve)).facts===plan.facts;
+    const current=await admission(a,desk.entry,plan.approve);
+    return current.facts===plan.facts && current.risk?.id===plan.yard;
   } catch { return false; }
 }

@@ -106,7 +106,7 @@
   .voyage[data-field] .hl-pin[data-state=open] { flex-direction:row; gap:4px }
   .voyage[data-field] .hl-pin[data-state=open] span:not(.hl-glyph) { display:none }
   .voyage[data-field] .hl-pin[data-state=open] b { font-size:12px }
-  .voyage .hf-key:is([data-k=field-raid],[data-k=field-rebuild],[data-k=field-orders]) { flex:0; flex-direction:column }
+  .voyage .hf-key:is([data-k=field-raid],[data-k=field-rebuild],[data-k=field-orders]) { flex:none; flex-direction:column }
   .voyage[data-field] .hl-head .vy-deck { display:flex }
 }
 @media(max-height:660px) and (max-width:780px) {

@@ -4,7 +4,7 @@ import { live, txEvents, type LiveTx } from '../chain/live';
 import { audio } from '../core/audio';
 import { AMBITS, AMBIT_NAME, counterReach, type Ambit } from '../data/catalogue';
 import { currentReading } from '../game/bridge';
-import { readArena, volleys, type Arena, type Volley } from '../game/bridgeFight';
+import { DefenseGrid, readArena, volleys, type Arena, type Volley } from '../game/bridgeFight';
 import { guardDuty } from '../game/bridgeYard';
 import type { Review } from '../game/bridgeReadiness';
 import { formatDecimal, gridHealth } from '../game/economy';
@@ -36,7 +36,6 @@ export interface OrderHost {
 
 export const isWorld=(id?:string)=>!!id && /^2-[1-9]\d*$/.test(id);
 export const flight=(p:PlayerState)=>p.fleet?.status==='away'?p.fleet.locationId:'';
-export const lostContact=['Signal lost','Choose a target when the fleet reports back.'] as const;
 
 // Show the planet's last confirmed defenses and spare watts alongside the
 // proposed switch. A queued order must never change either reading.
@@ -109,7 +108,9 @@ export class HelionTargeting {
   private scanAt=0;
   get version() { return this.arena?.readAt || this.scanAt; }
   private actor='';
-  protected arena?:Arena;
+  private grid=new DefenseGrid();
+  protected roster?:Arena;
+  protected get arena() {return !this.grid.pending || this.shots.length ? this.roster:undefined;}
   protected picks:string[]=[];
   protected shots:Volley[]=[];
   private shotAt=0;
@@ -129,7 +130,8 @@ export class HelionTargeting {
   interrupt() {
     this.request?.abort();
     this.picks=[]; this.failure=''; this.loading=false; this.scanAt=0;
-    this.target=this.arena=undefined;
+    this.target=this.roster=undefined;
+    this.grid=new DefenseGrid();
   }
   close() {
     this.interrupt();
@@ -154,7 +156,7 @@ export class HelionTargeting {
   }
   beginMove(p:PlayerState) {
     this.mode='defend'; this.tool='move';
-    this.arena=undefined;
+    this.roster=undefined;
     this.planet=flight(p) || p.planetId;
     void this.scan(true);
   }
@@ -175,11 +177,12 @@ export class HelionTargeting {
       if (this.mode!=='raid') {
         const next=await readArena(planet,ctl.signal);
         if (ctl.signal.aborted) return;
+        if (!this.grid.scan(next)) return;
         const old=this.arena;
         if (old && this.picks.length && this.picks.some(id=>JSON.stringify(old.structs.get(id))!==JSON.stringify(next.structs.get(id)))) {
           this.picks=[]; this.report='Target status changed. Pick the targets again.'; this.shotAt=Date.now();
         }
-        this.arena=next;
+        this.roster=next;
       } else {
         const target=await scout(planet,ctl.signal);
         // A route from Encounters follows a specific pilot. Never let a
@@ -193,7 +196,7 @@ export class HelionTargeting {
     } catch (error) {
       if (ctl.signal.aborted) return;
       this.failure=error instanceof ScoutError?error.message:'Lost contact with '+worldName(planet,this.host.reading())+'. Scan again or choose another world.';
-      this.arena=undefined; this.target=undefined; this.picks=[];
+      this.roster=undefined; this.target=undefined; this.picks=[];
     } finally { if (!ctl.signal.aborted) {this.loading=false; this.host.update();} }
   }
   recheck() {
@@ -232,18 +235,28 @@ export class HelionTargeting {
     }
     if (!this.shots.length && this.report && now-this.shotAt>7000) {this.report='';this.host.update();}
     if (!this.shots.length && this.planet && !this.loading && !this.failure &&
-        now-this.scanAt>(this.mode==='raid'?45_000:25_000)) void this.scan(true);
+        now-this.scanAt>(this.grid.pending?1800:this.mode==='raid'?45_000:25_000)) void this.scan(true);
   }
   private received(tx:LiveTx,replay=false,event?:number) {
-    const hits=volleys(tx,this.actor,event,id=>Number(this.arena?.structs.get(id)?.Struct.type) || undefined);
-    if (!hits.length) return;
+    const arena=replay ? undefined : this.roster;
+    if (!replay && (!arena || arena.planet.id!==this.planet || arena.issue || !this.host.fresh() ||
+        !Number.isSafeInteger(tx.height) || tx.height<1 || !Array.isArray(tx.events) ||
+        !/^[\da-f]{64}$/i.test(tx.hash) || this.witnessed.has(tx.hash.toUpperCase()))) return;
+    const hits=volleys(tx,this.actor,event,arena);
+    const grid=!replay && this.grid.receive(arena,tx);
+    if (!hits.length && !grid) return;
     if (!replay) {
       const hash=tx.hash.toUpperCase();
-      if (this.witnessed.has(hash) || tx.height<this.lastFire) return;
-      this.lastFire=tx.height;
+      if (!grid && tx.height<this.lastFire) return;
+      if (hits.length) this.lastFire=Math.max(this.lastFire,tx.height);
       if (this.witnessed.size>=64) this.witnessed.delete(this.witnessed.values().next().value!);
       this.witnessed.add(hash);
       this.host.volley();
+      if (!hits.length) {
+        this.picks=[];
+        if (!this.shots.length) this.recheck();
+        return;
+      }
     }
     this.replaying=replay;
     this.shotAt=Date.now();

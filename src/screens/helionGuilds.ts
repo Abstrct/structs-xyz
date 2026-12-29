@@ -2,7 +2,7 @@ import { lcd } from '../chain/lcd';
 import { store } from '../chain/store';
 import { h, portrait } from '../core/dom';
 import { icon } from '../ui/icons';
-import { formatPower } from '../core/util';
+import { powerReserve as reserve } from '../game/economy';
 import { currentReading } from '../game/bridge';
 import { validId } from '../game/depotId';
 import { empire, type PlayerState } from '../game/empire';
@@ -18,7 +18,6 @@ const note=(text:string)=>h('p',null,text);
 const tag=(text:string)=>h('span',{class:'hl-tag'},text);
 const row=(...items:HTMLElement[])=>h('div',{class:'hc-actions'},items);
 const button=(key:string,label:string,run:()=>void)=>h('button',{class:'hl-tool','data-k':'guild-'+key,onclick:run},label);
-const reserve=(value:bigint)=>formatPower(value<0n?-value:value)+(value<0n?' short':' free');
 
 export function showGuilds(aside:HTMLElement,p:PlayerState,host:{
   valid:()=>boolean; crew:()=>void; vault:()=>void; orders:()=>void; hall:()=>void;
@@ -77,7 +76,7 @@ export function showGuilds(aside:HTMLElement,p:PlayerState,host:{
     const t=++ticket;
     root.replaceChildren(note('Checking your crew and power…'),row(back()));
     try {
-      const {review:plan,g,forecast}=await guildDecision(actor,company.id,choice);
+      const {review:plan,g,forecast,risk}=await guildDecision(actor,company.id,choice);
       if (t!==ticket || !host.valid()) return;
       if (g.owner!==company.owner || guildTitle(g)!==guildTitle(company)) return status('This guild changed. Choose again.');
       const title=guildTitle(g), join=choice==='accept';
@@ -86,9 +85,11 @@ export function showGuilds(aside:HTMLElement,p:PlayerState,host:{
       if (forecast) {
         const old=actor.from?'leave '+displayName(store.guildName(actor.from),'your current guild')+' and ':'';
         card.append(note((join?'You’ll ':'If approved, you’ll ')+old+'join '+title+' at rank '+g.entryRank+'.'),
-          tag('Power on '+worldName(p.planetId,p)),
-          h('strong',{class:forecast.next<0n?'hg-risk':'hg-clear'},reserve(forecast.current)+' → '+reserve(forecast.next)),
+          tag('Power on '+worldName(p.planetId,p)));
+        if (forecast.next===undefined || forecast.current===undefined) card.append(note(forecast.station+' · Power reserve unknown.'));
+        else card.append(h('strong',{class:forecast.next<0n?'hg-risk':'hg-clear'},reserve(forecast.current)+' → '+reserve(forecast.next)),
           note(forecast.station+' · '+(forecast.next<0n?'Some machines may go dark.':'Estimate based on today’s crew.')));
+        if (risk) card.append(h('strong',{class:'hg-risk'},risk.text));
         if (!join) card.append(note('Approval moves you automatically. Power may change before then.'));
       } else card.append(note(choice==='withdraw'?'This guild can no longer approve your request. Your crew stays the same.':
         'This invitation will close. Your crew stays the same.'));

@@ -12,6 +12,7 @@ import { act, buildBlock, formatDraw, reservedSlots } from './actions';
 import { currentReading } from './bridge';
 import { formatDecimal } from './economy';
 import { empire, type OwnedStruct, type PlayerState } from './empire';
+import { powered, readPower } from './gridPower';
 import { LOADOUTS, sameAccount, type Doctrine, type Replicants, type Role } from './replicants';
 
 type Blocker='power'|'fleet'|'raid'|'report'|'placement';
@@ -33,10 +34,12 @@ function spent(world: PlayerState['planet']) {
   // A failed or incomplete read must never look like an empty planet.
   return world?.Planet.status === 'complete' || world?.gridAttributes?.ore === '0';
 }
+const homeFleet=(p:PlayerState,f:PlayerState['fleet'])=>f && f.id===p.fleetId && f.owner===p.playerId &&
+  f.status==='onStation' && f.locationId===p.planetId;
 
 export function powerChoice(p: PlayerState, unit: OwnedStruct, now: number): Decision | undefined {
   if (!unit.built || unit.online || unit.destroyed || !unit.type || !p.online ||
-      p.load + p.structsLoad + BigInt(unit.type.passiveDraw) > p.capacity + p.connectionCapacity) return;
+      !powered(p,unit.type.passiveDraw)) return;
   const kind = rigKind(unit.type);
   let review: StepReview | undefined;
   if (kind) {
@@ -52,10 +55,16 @@ export function powerChoice(p: PlayerState, unit: OwnedStruct, now: number): Dec
 }
 
 export function nextDecision(p: PlayerState, role: Role, d: Doctrine, primary: string, jobs: TxJob[], now: number): Decision {
+  if (p.gridPending) return blocked('Checking station power.');
+  if (!p.online) return blocked('Restore power to the colony.','power');
   if (!p.planetId) return { kind: 'explore', text: 'Claim first planet' };
   const home = p.planet?.Planet;
   if (!home || home.id !== p.planetId || home.owner !== p.playerId) return blocked('Check home planet');
-  if (p.ore === 0 && spent(p.planet)) return { kind: 'explore', text: `Leave spent planet ${p.planetId} · claim a new world` };
+  if (p.ore === 0 && spent(p.planet)) {
+    if (homeFleet(p,p.fleet)) return { kind: 'explore', text: `Leave spent planet ${p.planetId} · claim a new world` };
+    // A raider with a standing recall can still bring its fleet home.
+    if (role!=='raider' || d.rally || p.fleet?.status!=='away') return blocked('Fleet needed at home to explore','fleet');
+  }
   const units = [...p.structs.values()].filter(s => !s.destroyed);
   for (const unit of units) {
     const power = powerChoice(p, unit, now);
@@ -101,7 +110,7 @@ export function nextDecision(p: PlayerState, role: Role, d: Doctrine, primary: s
   if (steps.some(v => v.online)) return hold(role === 'bait' ? 'Mining · accumulating bait' : 'Working on today’s steps');
   if (steps.length && steps.every(v => v.solvedToday || v.activationBlocker === 'no_ore')) return hold('No further steps today');
   if (!p.fleet) return blocked('Waiting for the fleet report');
-  return blocked(why || 'Check space and daily production',!p.online?'power':why?'fleet':'placement');
+  return blocked(why || 'Check space and daily production',why?'fleet':'placement');
 }
 
 // The review list prioritises evidence over ordinary waits. These ranks
@@ -125,7 +134,10 @@ export function preview(engine: Replicants, a: VaultAccount, role = roleOf(a)) {
   const jobs = pending.filter(j => !!a.playerId && j.playerId===a.playerId && j.signer===a.address);
   const history = txq.jobs.filter(j => j.account===a.index && !!a.playerId && j.playerId===a.playerId &&
     j.signer===a.address).reverse();
-  const last = history.find(j => ['replicant', 'autopilot', 'armada'].includes(j.source));
+  // A manual transfer can spend the same reserve as a helper. Never
+  // repeat an uncertain send, even if another order has since completed.
+  const last = history.find(j=>j.unknown && j.msgs?.some(m=>m.typeUrl.endsWith('Send'))) ??
+    history.find(j => ['replicant', 'autopilot', 'armada'].includes(j.source));
   // A completion goes to the front of the queue for signing. Show it first
   // once confirmed, without replacing the helper decision checked below.
   history.sort((a,b)=>b.updatedAt-a.updatedAt);
@@ -140,7 +152,7 @@ export function preview(engine: Replicants, a: VaultAccount, role = roleOf(a)) {
     : engine.births.some(b => b.index === a.index && !b.done && !b.error) ? 'Signup in progress'
     : pending.length ? 'Wait for Moves to settle'
     : last?.unknown ? 'Unknown outcome · check Moves'
-    : last?.status === 'success' && last.updatedAt > p.readAt ? 'Waiting for the colony to refresh'
+    : history.some(j=>j.status==='success' && (j.updatedAt>p.readAt || (j.height || 0)>p.readHeight)) ? 'Waiting for the colony to refresh'
     : until > live.height ? 'Refused move · retry after block ' + until : '';
   const decision = p && !stop ? nextDecision(p, role, d, wallet.primary?.playerId || '', jobs, live.now()) : blocked(stop);
   const gate = paused ? 'Paused' : !enabled ? 'Orders off' : !wallet.unlocked ? 'Vault locked'
@@ -162,11 +174,13 @@ export async function dispatchNext(engine: Replicants, a: VaultAccount) {
     case 'explore': {
       const home = p.planetId;
       if (home) {
-        const world = await lcd.planet(home);
+        const [world,fleet,pilot] = await Promise.all([lcd.planet(home),lcd.fleet(p.fleetId),lcd.player(p.playerId)]);
+        if (pilot.Player.id!==p.playerId || pilot.Player.planetId!==home || pilot.Player.fleetId!==p.fleetId ||
+            pilot.gridAttributes?.ore!=='0' || !powered(await readPower(pilot))) return;
         // A pause, lock, new player, changed planet or queued order while
         // reading invalidates this decision before any message is made.
         const now = preview(engine, a);
-        if (world?.Planet.id !== home || world.Planet.owner !== p.playerId || !spent(world) ||
+        if (world?.Planet.id !== home || world.Planet.owner !== p.playerId || !spent(world) || !homeFleet(p,fleet) ||
             now.gate || now.p !== p || p.planetId !== home || now.decision.kind !== 'explore') return;
       }
       act.explore(p, source);
@@ -175,7 +189,8 @@ export async function dispatchNext(engine: Replicants, a: VaultAccount) {
     case 'power': act.activate(p, move.unit, source, move.review); break;
     case 'build': act.build(p, move.type, move.layer, move.slot, source); break;
     case 'sail': act.fleetMove(p, move.target, source); break;
-    case 'sweep': act.send(p, move.target, move.amount, source); break;
+    case 'sweep': act.send(p, move.target, move.amount, source, {kind:'sweep',operator:wallet.primary!.address,
+      player:p.playerId,target:move.target,amount:String(move.amount),balance:String(p.alpha)}); break;
   }
   return move.text;
 }

@@ -28,7 +28,7 @@ const rounds = [
     ['rent-390', 'Would you take this offer for Greybox? What if one more pilot joins?',
       'Billing starts on rental. Connect the feed to get 225 W each, with 25 W to spare. A fifth pilot leaves Greybox 20 W short.'],
     ['end-rental-390', 'Who would feel this decision? What would you check before leaving?',
-      'Four players lose 225 W each. The owner falls 100 W short. Check the exit fee and changing refund before ending service.']],
+      'Four connections lose 225 W each. The owner falls 100 W short. Check the exit fee and changing refund before ending service.']],
   ['Shipbuilder',
     ['field-borrow-390', 'Would you put Skylight on this job? Who pays for that choice?',
       'Skylight can answer fire from Space but cannot take a Land hit for Lasersword. Moving it costs Spearpoint its last interceptor.'],
@@ -36,13 +36,14 @@ const rounds = [
       'Gambit keeps one interceptor on Spearpoint. Lasersword still needs a guard on Land to block the hit.']],
 ];
 
-export function makeMoments(source, output, started) {
-  const data = rounds.map(([role, ...frames]) => ({
+export function makeMoments(source, output, started, encounters) {
+  const data = (encounters || rounds).map(([role, ...frames]) => ({
     role, frames: frames.map(([file, prompt, note]) => ({
       prompt, note, src: 'data:image/jpeg;base64,' + readFileSync(join(source, file+'.jpg')).toString('base64'),
     })),
   }));
   const page = readFileSync(new URL('moments.html', import.meta.url), 'utf8');
   mkdirSync(output, {recursive:true});
-  writeFileSync(join(output, 'index.html'), page.replace('/*FRAMES*/null', () => JSON.stringify({ started, data })));
+  const payload=JSON.stringify({ started, data, shores:!!encounters }).replaceAll('<','\\u003c');
+  writeFileSync(join(output, 'index.html'), page.replace('/*FRAMES*/null', () => payload));
 }

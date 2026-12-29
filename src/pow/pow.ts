@@ -13,7 +13,7 @@
  * The engine never switches a rig on: that spends charge and power, so it is the player's move
  * (or their standing orders', src/game/replicants.ts). */
 import { live } from '../chain/live';
-import { empire, type PlayerState } from '../game/empire';
+import { empire, raidReport, type PlayerState } from '../game/empire';
 import { txq } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
 import { ageFor, bitsOf, challengeHex, etaSeconds, limitFor, OPENING_BITS, passes, scoreOf, timedBits, timedWork } from './work';
@@ -65,6 +65,12 @@ export interface PowTask {
 }
 
 type Fn = () => void;
+/** An optional Fleet Depot handover borrows the existing worker budget.
+ * It is never a signing task and never enters the persistent order queue. */
+export type HandoverWork = Pick<PowTask,'id'|'challenge'|'work'|'account'|'best'|'createdAt'|'hashes'|'workers'|'rate'|'status'> & {
+  kind:'handover'; start:0; range:0; deadline:0;
+};
+type Assignment = PowTask | HandoverWork;
 const SETTINGS = 'structs.pow';
 
 export type PowEngineKind = 'auto' | 'cpu' | 'gpu';
@@ -76,6 +82,7 @@ export interface GpuState { available: boolean; adapter: string; rate: number; t
 
 class PowEngine {
   tasks = new Map<string, PowTask>();
+  private preparation?:HandoverWork;
   private workers: { w: Worker; task: string | null }[] = [];
   private listeners = new Set<Fn>();
   private emitTimer = 0;
@@ -145,15 +152,15 @@ class PowEngine {
     return limitFor(timedWork(timedBits(t.start, height, t.range)));
   }
   /** Zero bits asked in the next block (a timed job before its gate asks for more than 31). */
-  required(t: PowTask, height = live.height + 1): number {
+  required(t: Assignment, height = live.height + 1): number {
     return t.work ? bitsOf(limitFor(t.work)) : height > 1 ? timedBits(t.start, height, t.range) : 256;
   }
   /** The limit the hashing works towards: the next block's, or the opening one while the gate is shut. */
-  goal(t: PowTask): string {
+  goal(t: Assignment): string {
     return t.work ? limitFor(t.work) : limitFor(timedWork(Math.min(OPENING_BITS, this.required(t))));
   }
   /** Solved: the score in hand clears the goal, so there is nothing left to hash. */
-  solved(t: PowTask): boolean { return !!t.best && passes(t.best.score, this.goal(t)); }
+  solved(t: Assignment): boolean { return !!t.best && passes(t.best.score, this.goal(t)); }
   bits(t: PowTask): number { return t.best ? bitsOf(t.best.score) : 0; }
 
   /** Blocks from now until the chain takes a proof of `bits` (default: any proof at all). */
@@ -163,7 +170,7 @@ class PowEngine {
     return Math.max(0, t.start + ageFor(t.range, bits) - next);
   }
   /** Seconds left in a daily step's day (Infinity for timed jobs). */
-  secondsLeft(t: PowTask): number { return t.deadline ? t.deadline - live.now() / 1000 : Infinity; }
+  secondsLeft(t: Assignment): number { return t.deadline ? t.deadline - live.now() / 1000 : Infinity; }
   /** Expected seconds to solve it at `rate`. */
   eta(t: PowTask, rate = this.rate || 1): number { return this.solved(t) ? 0 : etaSeconds(this.goal(t), rate); }
 
@@ -199,6 +206,7 @@ class PowEngine {
   }
   /** Forget every per-vault setting (crew, signers): they name accounts of a phrase that is gone. */
   resetForVault() {
+    if (this.preparation) this.stopPreparing(this.preparation);
     for (const pid of [...this.helping.keys()]) this.stopHelping(pid);
     this.save({ signers: {} });
   }
@@ -246,11 +254,19 @@ class PowEngine {
   }
 
   submit(t: PowTask) {
-    if (!t.best || !wallet.account(t.account)) return;
+    if (!t.best || t.held || t.status==='submitting' || t.status==='done' || txq.paused || !wallet.account(t.account)) return;
+    // A rejected order may return to idle after its raid was withdrawn.
+    if (t.kind === 'raid') {
+      const p = empire.players.get(t.playerId), r = p && raidReport(p);
+      if (!p?.online || p.gridPending || !r || r.status === 'queued' || challengeHex(r.challenge) !== t.challenge) return;
+    }
     const value: Record<string, unknown> = t.kind === 'raid'
       ? { fleetId: t.objectId, proof: t.best.hash, nonce: t.best.nonce }
       : { structId: t.objectId, proof: t.best.hash, nonce: t.best.nonce };
     const type = { build: 'MsgStructBuildComplete', mine: 'MsgStructOreMinerComplete', refine: 'MsgStructOreRefineryComplete', raid: 'MsgPlanetRaidComplete' }[t.kind];
+    // The queue survives a reload. A rediscovered task has no jobId yet.
+    if (txq.active.some(j=>j.playerId===t.playerId && j.msgs.some(m=>m.typeUrl.endsWith('.'+type) &&
+        (m.value.structId || m.value.fleetId)===t.objectId))) return;
     try {
       const job = txq.enqueue({ typeUrl: `/structs.structs.${type}`, value }, { account: t.account, playerId: t.playerId, source: 'pow', label: `${t.label} · proof`, front: true, maxAttempts: 2 });
       t.jobId = job.id;
@@ -262,6 +278,23 @@ class PowEngine {
     this.emit();
   }
 
+  prepare(t:HandoverWork) {
+    if (this.preparation) this.stopPreparing(this.preparation);
+    this.preparation=t;
+    this.schedule();
+  }
+  preparing(t:HandoverWork) { return this.preparation===t; }
+  stopPreparing(t:HandoverWork) {
+    if (this.preparation!==t) return;
+    this.preparation=undefined;
+    this.release(t.id);
+    this.schedule();
+    this.emit();
+  }
+  private assignment(id:string) {
+    return this.preparation?.id===id ? this.preparation : this.tasks.get(id);
+  }
+
   /** Point the worker pool at the most promising tasks. */
   private schedule() {
     // Only the signing tab hashes, and only while its vault is open: a locked vault grinds nothing.
@@ -271,7 +304,9 @@ class PowEngine {
     const g = gpuOn ? this.gpuHasher : null;
     const want = active && !(g && this.settings.engine === 'gpu') ? this.settings.threads : 0;
     const height = live.height;
-    const candidates = [...this.tasks.values()]
+    const work:Assignment[] = [...this.tasks.values()];
+    if (this.preparation) work.push(this.preparation);
+    const candidates = work
       .filter((t) => (t.status === 'idle' || t.status === 'hashing') && height > 0)
       .filter((t) => wallet.account(t.account))
       .filter((t) => !this.solved(t))
@@ -288,7 +323,7 @@ class PowEngine {
       if (candidates.length > 1) candidates.splice(candidates.findIndex((c) => c.t.id === gpuTask), 1);
     }
     if (g) {
-      if (gpuTask) { const t = this.tasks.get(gpuTask)!; g.run(t.id, t.challenge, t.best?.score ?? ''); } else g.stop();
+      if (gpuTask) { const t = this.assignment(gpuTask)!; g.run(t.id, t.challenge, t.best?.score ?? ''); } else g.stop();
       this.gpu.task = g.task;
     } else if (this.gpuHasher) { this.gpuHasher.stop(); this.gpu.task = null; this.gpu.rate = 0; }
     // Spread threads: each candidate gets ⌊want/n⌋, the closest get the remainder.
@@ -307,12 +342,12 @@ class PowEngine {
       if (x.task) continue;
       const next = [...plan].find(([id, k]) => (have.get(id) || 0) < k);
       if (!next) break;
-      const t = this.tasks.get(next[0])!;
+      const t = this.assignment(next[0])!;
       have.set(t.id, (have.get(t.id) || 0) + 1);
       x.task = t.id;
       x.w.postMessage({ type: 'start', taskId: t.id, challenge: t.challenge, hi: Math.floor(Math.random() * 2 ** 32), lo: 0, floor: t.best?.score ?? '' });
     }
-    for (const t of this.tasks.values()) {
+    for (const t of work) {
       t.workers = this.workers.filter((x) => x.task === t.id).length;
       const busy = t.workers > 0 || this.gpu.task === t.id;
       if (t.status === 'idle' && busy) t.status = 'hashing';
@@ -327,7 +362,7 @@ class PowEngine {
   /** Where timed jobs start: the player's setting, else what this machine can reach. */
   get startBits(): number { return this.settings.startBits || this.reachable(); }
   /** A daily step with less than four times its expected hashing left in the day. */
-  private pressed(t: PowTask): boolean {
+  private pressed(t: Assignment): boolean {
     return !!t.work && this.secondsLeft(t) < 4 * etaSeconds(limitFor(t.work), this.power()) + 60;
   }
 
@@ -348,12 +383,12 @@ class PowEngine {
       g.onProgress = (taskId, n, ms) => {
         this.gpu.rate = g.rate;
         this.progress(taskId, n);
-        const t = this.tasks.get(taskId);
+        const t = this.assignment(taskId);
         if (t && !t.workers) t.rate = n / (ms / 1000);   // with CPU threads too, their reports add the GPU's rate
         this.emit();
       };
       g.onFound = (f) => {
-        const t = this.tasks.get(f.taskId);
+        const t = this.assignment(f.taskId);
         if (!t) return;
         this.found(t, f.nonce, f.hash);
       };
@@ -369,17 +404,17 @@ class PowEngine {
   }
 
   private progress(taskId: string, n: number) {
-    const t = this.tasks.get(taskId);
+    const t = this.assignment(taskId);
     if (t) t.hashes += n;
     this.totalHashes += n;
     this.rateWindow.push({ t: performance.now(), n });
   }
 
-  private found(t: PowTask, nonce: string, hash: string) {
+  private found(t: Assignment, nonce: string, hash: string) {
     const score = scoreOf(hash);
     if (t.best && score >= t.best.score) return;
     t.best = { score, nonce, hash };
-    if (t.status !== 'submitting' && t.status !== 'done' && this.ripe(t)) this.submit(t);
+    if (t.kind!=='handover' && t.status !== 'submitting' && t.status !== 'done' && this.ripe(t)) this.submit(t);
     if (this.solved(t)) this.schedule();   // nothing left to hash here: move on now, not next block
     this.emit();
   }
@@ -388,7 +423,7 @@ class PowEngine {
     const w = new Worker(new URL('./hash.worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent) => {
       const m = e.data as { type: string; taskId: string; nonce?: string; hash?: string; hashes?: number; ms?: number };
-      const t = this.tasks.get(m.taskId);
+      const t = this.assignment(m.taskId);
       if (!t) return;
       if (m.type === 'progress') {
         this.progress(t.id, m.hashes!);
@@ -413,8 +448,9 @@ class PowEngine {
  * only watch (crew help); without it, watched players owe us nothing. */
 export function tasksFor(p: PlayerState, signer?: number): PowTask[] {
   const out: PowTask[] = [];
-  // An offline player's build or raid is refused before its proof is looked at (a daily step says so itself).
-  const dark = p.online ? '' : 'offline';
+  // Daily production reports the rig's own state. Its owner can still
+  // lose power while the rig and its challenge remain online.
+  const dark = p.gridPending ? 'checking_power' : p.online ? '' : 'offline';
   if (p.account < 0 && signer == null) return out;
   const add = (kind: TaskKind, objectId: string, raw: string, label: string, x: Partial<PowTask>) => {
     const challenge = challengeHex(raw);
@@ -434,14 +470,14 @@ export function tasksFor(p: PlayerState, signer?: number): PowTask[] {
       const kind = v.kind === 1 ? 'mine' as const : 'refine' as const;
       add(kind, s.id, v.job.challenge, `${kind === 'mine' ? 'Mine' : 'Refine'} ${v.job.step}/${v.required} ${s.id}`, {
         planetId: v.planetId, work: BigInt(v.job.work), firstLegal: Number(v.firstLegalHeight), deadline: Number(p.day?.deadline || 0), step: v.job.step, steps: v.required,
-        held: v.submissionBlocker === 'activation_block' ? '' : v.submissionBlocker,
+        held: v.submissionBlocker === 'activation_block' ? dark : v.submissionBlocker || dark,
       });
     }
   }
   // A raid: the chain opens it for the fleet at the head of the queue while the defender's Command
   // Ship is down. Queued or shielded, it has no challenge yet.
-  const r = p.raid;
-  if (r) add('raid', p.fleetId, r.challenge, `Raid ${r.planetId}`, { planetId: r.planetId, start: Number(r.startHeight), range: Number(r.workRange), held: dark });
+  const r = raidReport(p);
+  if (r && r.status !== 'queued') add('raid', p.fleetId, r.challenge, `Raid ${r.planetId}`, { planetId: r.planetId, start: Number(r.startHeight), range: Number(r.workRange), held: dark });
   return out;
 }
 

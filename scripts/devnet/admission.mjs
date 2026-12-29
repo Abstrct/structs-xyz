@@ -8,6 +8,12 @@ import {privateWorld,joinPilot} from './privateWorld.mjs';
 import {found} from './privateGuild.mjs';
 
 const shots=process.env.STUDIO_OPERATOR_SHOTS;
+let crew,depot;
+async function prestock(world) {
+  crew=await found(world,'1000000');
+  depot='12-'+crew.second.id.slice(2);
+  return depot;
+}
 async function enlist(world,browser,name) {
   const t=await joinPilot({...world,browser},name);
   const {Player:p}=await world.query('player/'+t.pilot);
@@ -35,7 +41,16 @@ async function capture(p,label) {
 
 async function exercise(world,other) {
   const {query,browser,guard}=world;
-  const {first,second,officer}=await found(world);
+  const {first,second,officer}=crew;
+  await officer('substation-fleet-depot-connect',depot,second.entrySubstationId);
+  await officer('fleet-depot-update-listing',depot,'9','32000','40000','1');
+  const yard=async (share,available)=>{
+    const {view}=await query('fleet-depot/'+depot);
+    assert.equal(view.supply,share);
+    assert.equal(view.draw,'300000');
+    assert.equal(view.depot.listings.find(l=>l.typeId==='9').stock,'1');
+    assert.equal(view.fills.find(l=>l.typeId==='9').askQuantity,available);
+  };
   const a=await enlist(world,browser,'Mara');
   const b=await enlist(world,other,'Nimbus');
   assert.notEqual(a.player.primaryAddress,b.player.primaryAddress);
@@ -50,6 +65,7 @@ async function exercise(world,other) {
     .filter(r=>r.playerId===b.pilot && r.guildId===second.id);
   const stations=()=>Promise.all([first,second].map(async g=>(await query('substation/'+g.entrySubstationId)).gridAttributes));
   const before=await stations();
+  await yard('300000','1');
   const unchanged=async()=>{
     const {Player:r}=await query('player/'+b.pilot);
     assert.equal(r.guildId,first.id);
@@ -60,6 +76,10 @@ async function exercise(world,other) {
     await guard();
     await b.press('guild-refresh');
     await b.press('guild-'+choice+'-'+second.id);
+    if (choice==='request') {
+      await b.until("!!$('[data-k=guild-confirm]')");
+      assert.match(await capture(b,'applicant'),/75\sW short.*sabotaged/is);
+    }
     await b.press('guild-confirm');
     const h=await b.committed('MsgGuildMembershipRequest'+(choice==='request'?'':'Revoke'));
     await b.until("!!$('[data-k=guild-refresh]')");
@@ -79,12 +99,32 @@ async function exercise(world,other) {
     await a.until("!!$('.confirm-back')",10000);
     const prompt=await capture(a,verb);
     assert.match(prompt,/Nimbus.*Horizon.*Mara/is);
-    if (verb==='approve') assert.match(prompt,/rank 101.*Harbor.*Power per pilot.*→.*Nimbus/is);
+    if (verb==='approve') assert.match(prompt,/rank 101.*Harbor.*Power per connection.*300\sW.*→.*225\sW.*Nimbus.*75\sW short.*sabotaged/is);
     return prompt;
   };
   const commit=async verb=>{
     await guard();
+    // Pause only after the reviewed order enters the queue. Reopen a
+    // fresh desk before the real order lands, with no local selection.
+    if (verb==='Approve') await a.read(`(()=>{
+      const off=a.txq.onChange(jobs=>{
+        if (jobs.some(j=>j.status==='queued' && j.review?.kind==='membership' && j.review.approve)) {
+          off();
+          a.txq.setPaused(true);
+        }
+      });
+    })()`);
     await a.click('.confirm-back button.'+(verb==='Approve'?'solid':'danger'));
+    if (verb==='Approve') {
+      await a.until('a.txq.paused',10000);
+      await a.press('Close');
+      await a.press('Bridge menu');
+      await a.press('crew');
+      await a.press('crew-Members');
+      await a.until("/Decision in progress/i.test($('.hc-crew')?.innerText)",10000);
+      assert.equal(await a.read("!!$('[data-k=crew-yard]')"),false);
+      await a.read('a.txq.setPaused(false)');
+    }
     const kind='MsgGuildMembershipRequest'+verb;
     const h=await a.committed(kind);
     const hash=await a.read(jobs+".find(j=>j.msgs[0].typeUrl.endsWith('."+kind+"'))?.hash");
@@ -184,6 +224,14 @@ async function exercise(world,other) {
     assert.deepEqual(p.browser.problems,[]);
   }
   await capture(a,'confirmed');
+  await yard('225000','0');
+  await a.press('crew-yard');
+  await a.until("!!$('[data-k=\"depot:supply\"]')");
+  assert.equal(await a.read("$('.fd-yard').value"),depot);
+  assert.match(await capture(a,'short'),/75\sW short.*trade halted.*sabotage/is);
+  await a.press('depot:supply');
+  await a.until("!!$('.trade-station .trade-power') && location.pathname==='/live'");
+  console.log('Both pilots predicted 75 W short. Trading stopped with one Breakaway still in storage.');
   console.log('Mara admitted Nimbus at block '+approved+'. Both players, guild, rank and station shares agree.');
 }
 await privateWorld(async world=>{
@@ -199,4 +247,4 @@ await privateWorld(async world=>{
     }
     throw error;
   } finally {await second.close();}
-},{blockTime:'125ms'});
+},{blockTime:'125ms',prestock});

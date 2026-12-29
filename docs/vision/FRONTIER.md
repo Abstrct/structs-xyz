@@ -30,7 +30,7 @@ The [six builds](NEXT.md#next-six-builds) connect individual orders to their res
 | Guild leader | Which crew member is waiting, what they asked for and the current observation | Recheck, respond, or leave the request available to someone else. |
 | Replicant builder | Separate the helper lacking power from the helper that already started work | Pause one, inspect one, or restore standing orders only after a deliberate choice. |
 | Energy trader | The recipient’s actual share, the station load and the next connected pilot | Compare the spare feed, keep it in reserve or commit after checking the terms. |
-| Shipwright | The exposed machine and the surviving guard before any ship changes hands | Keep the escort or buy and assign a replacement. A sale needs independent end-to-end validation. |
+| Shipwright | The exposed machine and the surviving guard before any ship changes hands | Keep the escort or sell and check the newly exposed unit. [The last escort](../HELION-STUDIO.md#the-last-escort) follows a second pilot’s purchase after the sale. |
 
 ## Limits of the evidence
 

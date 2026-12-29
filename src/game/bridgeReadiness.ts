@@ -32,6 +32,7 @@ export function cost(p:PlayerState,o:Operation) {
 export function operationBlock(p:PlayerState,o:Operation,arena?:Arena,jobs=txq.jobs):string {
   if (!controls(p)) return 'Watching a public world. Choose your commander to give orders.';
   if (!currentReading(p)) return 'Waiting for a current colony reading.';
+  if (p.gridPending && p.planetId && o.kind!=='cancel' && o.kind!=='off') return 'Checking station power.';
   const pending=ordersFor(p,jobs);
   const travelling=pending.some(j=>j.msgs.some(m=>/\.(MsgFleetMove|MsgPlanetExplore|MsgPlanetRaidComplete)$/.test(m.typeUrl)));
   if (o.kind==='explore') {

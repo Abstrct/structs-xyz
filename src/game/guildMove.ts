@@ -2,10 +2,12 @@
  * moves the pilot immediately. Always read the proposal, entry station and
  * usable share again at signing. Never carry a station override from UI. */
 import { lcd, type Grid, type RawGuild, type RawSubstation } from '../chain/lcd';
+import { depotRisk } from '../ui/economy/depotRisk';
 import { stationRow } from '../ui/economy/data';
 import type { Msg } from '../wallet/encode';
 import { validId } from './depotId';
 import { stationFlow } from './economy';
+import { gridAmount, knownLoad, readPrimary } from './gridPower';
 import type { Application } from './helionCrew';
 import { displayName, pilotName } from './helionNames';
 import { store } from '../chain/store';
@@ -43,6 +45,18 @@ export async function power(id:string) {
     signature:[id,s.owner,s.name,...[row.raw,row.load,row.connections,row.max,row.share].map(String)]};
 }
 
+// Both pilots compare the applicant's usable supply against the same
+// station share. An unverifiable reactor must never turn a deficit green.
+export async function applicantPower(owner:string,g?:Grid) {
+  if (!gridAmount(g?.capacity) || !knownLoad(g)) throw Error('Missing power reading');
+  const signature=[g.capacity,g.load,g.structsLoad],load=BigInt(g.load!)+BigInt(g.structsLoad!);
+  const usable=await readPrimary(owner,BigInt(g.capacity));
+  // Preserve existing reviews only when their original forecast holds.
+  const reading=usable?.toString() ?? '?';
+  if (reading!==signature[0]) signature.push(reading);
+  return {signature,margin:(share:bigint)=>usable===undefined?undefined:usable+share-load};
+}
+
 export async function guildDecision(actor:Pick<GuildMove,'player'|'address'|'from'>,guild:string,choice:GuildChoice) {
   const {player,address,from}=actor;
   if (!validId(player,'1-') || !validId(guild,'0-') || guild===from || from && !validId(from,'0-') ||
@@ -56,19 +70,19 @@ export async function guildDecision(actor:Pick<GuildMove,'player'|'address'|'fro
   if (choice==='request' ? !!a || !requestsOpen(g) : a?.joinType!==(choice==='withdraw'?'request':'invite'))
     throw Error('Proposal changed');
   const signature:unknown[]=[g.owner,g.name,g.endpoint,p.guildRank,a?.proposer,a?.joinType,a?.substationId];
-  let forecast;
+  let forecast,risk;
   if (choice==='accept' || choice==='request') {
     const target=a?.substationId || g.entrySubstationId || '',source=p.substationId || '';
-    const numbers=[grid?.capacity,grid?.load,grid?.structsLoad];
-    if (!numbers.every(n=>typeof n==='string' && /^\d+$/.test(n)) || !/^\d+$/.test(g.entryRank)) throw Error('Missing power reading');
-    const [before,after]=await Promise.all([power(source),target===source?null:power(target)]);
-    const local=BigInt(numbers[0]!)-BigInt(numbers[1]!)-BigInt(numbers[2]!);
-    forecast={station:(after || before).name,current:local+before.share,next:local+(after?.next ?? before.share)};
+    if (!/^\d+$/.test(g.entryRank)) throw Error('Missing entry rank');
+    const [before,after,local]=await Promise.all([power(source),target===source?null:power(target),applicantPower(player,grid)]);
+    forecast={station:(after || before).name,current:local.margin(before.share),next:local.margin(after?.next ?? before.share)};
     signature.push(g.entryRank,g.entrySubstationId,g.joinInfusionMinimumBypassByRequest,p.planetId,
-      numbers,before.signature,after?.signature);
+      local.signature,before.signature,after?.signature);
+    if (after) risk=await depotRisk(target,after.share,after.next);
+    if (risk) signature.push(risk.stamp);
   }
   const review:GuildMove={kind:'guild-move',player,address,from,guild,choice,facts:JSON.stringify(signature)};
-  return {review,g,forecast};
+  return {review,g,forecast,risk};
 }
 
 export function guildMessage(r:GuildMove):Msg {

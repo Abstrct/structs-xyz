@@ -5,34 +5,39 @@ import { lcd, type Grid, type RawSubstation } from '../chain/lcd';
 import { inactiveStep } from '../wallet/productionReview';
 import { validId } from './depotId';
 import { feedNeeded, formatDecimal, gridHealth, stationFlow } from './economy';
-import { rigReading } from './helionLife';
+import { rigReading,shiftMode } from './helionLife';
 import { preview } from './replicantPlan';
 import { deadline } from './voyage';
 
-function idleRig({p,decision,state}:ReturnType<typeof preview>) {
-  if (!p?.online || decision.kind!=='blocked' || !(decision.reason==='placement' || decision.buildShortfall) ||
+function waitingRig({p,decision,state}:ReturnType<typeof preview>) {
+  if (!p || p.gridPending || decision.kind!=='blocked' || !(decision.reason==='placement' || decision.reason==='power') ||
       !(state==='placement' || state==='power' || state==='paused')) return;
   const home=p.planet?.Planet, day=p.day, now=live.now();
   if (!day?.day || !day.rules || !Number.isSafeInteger(Number(day.deadline)*1000) ||
-      home?.status!=='active' || home.locationListStart || Number(home.locationListCount)!==0) return;
+      home?.status!=='active' || home.id!==p.planetId || home.owner!==p.playerId ||
+      home.locationListStart || Number(home.locationListCount)!==0) return;
   const {headroom}=gridHealth(p);
   for (const rig of p.structs.values()) {
+    // A dark colony must recover its existing work before adding a draw.
+    if (!p.online && !rig.online) continue;
     const step=rigReading(p,rig,now);
-    if (!step?.attempt || !inactiveStep(step) || rig.online || rig.locked || !rig.materialized ||
+    if (!step?.attempt || step.online!==rig.online || (rig.online?shiftMode(step,false)!=='running':!inactiveStep(step)) ||
+        rig.locked || !rig.materialized ||
         !rig.type || rig.type.id!==rig.typeId || !(rig.health>0) ||
         step.required!==(step.kind===1?day.rules.mineSteps:day.rules.refineSteps) ||
         !(step.kind===1?Number(p.planet?.gridAttributes?.ore)>0:p.ore>0)) continue;
-    const short=BigInt(rig.type.passiveDraw)-headroom;
+    // An active job already counts toward the colony's projected load.
+    const short=(rig.online?0n:BigInt(rig.type.passiveDraw))-headroom;
     if (short>0n) {
       const name=rig.type.defaultCosmeticName;
       return {name,short,wait:name+' · '+step.progress+'/'+step.required+' · '+
-        formatDecimal(short,3)+' W short to start · Reset in '+deadline(Number(day.deadline)*1000-now)};
+        formatDecimal(short,3)+' W short to '+(rig.online?'finish':'start')+' · Reset in '+deadline(Number(day.deadline)*1000-now)};
     }
   }
 }
 
 export function helperReport(...args:Parameters<typeof preview>) {
-  const r=preview(...args), rig=idleRig(r);
+  const r=preview(...args), rig=waitingRig(r);
   return {...r, rig, wait:rig?.wait, state:rig && r.state==='placement'?'power' as const:r.state};
 }
 

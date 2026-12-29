@@ -221,6 +221,8 @@ async function run(site,w,h,mobile) {
       // Four identical escorts and a flagship require two pages. No
       // single shot may remain armed for a ship outside the camera.
       await patch(`const lead=f.foes.get('5-90'), fleet=window.__structs.store.fleets.get(lead.locationId);
+        f.touch();
+        window.__structs.store.players.get(lead.owner).name=lead.owner;
         for (let i=0;i<4;i++) {
           const id='5-'+(91+i);
           fleet.space[i]=id;
@@ -228,6 +230,7 @@ async function run(site,w,h,mobile) {
         }`);
       await target();
       await wait("!!$('[data-k=field-next]')");
+      assert.equal(await read("$('[data-k=pin-5-90] span').textContent"),'Spearpoint','ID-only pilot falls back to hull');
       assert.match(await read("$('[data-k=pin-5-91]').textContent"),/Skylight A/);
       await tap('field-next');
       await wait("!$('[data-k=pin-5-90]') && !$('[data-k=commit-fire]')");
@@ -239,14 +242,35 @@ async function run(site,w,h,mobile) {
       await check();
       await tap('tab-home');
       await patch(`const lead=f.foes.get('5-90'), fleet=window.__structs.store.fleets.get(lead.locationId);
+        f.touch();
+        window.__structs.store.players.get(lead.owner).name='Lyra';
         fleet.space.fill('');
         for(let i=0;i<4;i++) f.foes.delete('5-'+(91+i))`);
     }
     await target();
     await frame('attack');
+    assert.equal(await read("$('[data-k=pin-5-90] span').textContent"),'Lyra');
     assert.match(await read("$('.hf-info h2').textContent"),/Lyra’s Spearpoint/);
     assert.match(await read("$('.hf-info p').textContent"),/No interceptors · 1 can counter/);
     assert.match(await read("$('[data-k=pin-5-1]').textContent"),/Your ship/);
+    const power=async(value,n)=>{
+      const held=await read(`(()=>{
+        const x=window.__structs,field=x.screens().live.field;
+        f.visitorSupply='${value}';
+        const tx={height:f.p.readHeight,hash:'${'e'+n}'.repeat(32),time:Date.now(),
+          events:[{type:'EventGrid',data:{gridRecord:{attributeId:'6-4-509',value:f.visitorSupply}}}]};
+        for (const receive of [...x.live.txL]) receive(tx);
+        return field.targets.length;
+      })()`);
+      assert.equal(held,0,'visitor readiness changes retire aim before the next frame');
+      await wait("!$('[data-k=commit-fire]') && !!$('[data-k=pin-5-90]') && !window.__structs.screens().live.field.reader.loading");
+      await tap('pin-5-90');
+      await wait("!!$('[data-k=commit-fire]')");
+    };
+    await power('0',1);
+    assert.match(await read("$('.hf-info p').textContent"),/No power to respond/);
+    await power('175000',2);
+    assert.match(await read("$('.hf-info p').textContent"),/No interceptors · 1 can counter/);
     await verify('fire','StructAttack',{operatingStructId:'5-1',targetStructId:['5-90'],weaponSystem:'primaryWeapon'});
 
     // Change the remote hull without telling the HUD. The fresh scan on Fire
@@ -273,7 +297,37 @@ async function run(site,w,h,mobile) {
       f.day(14,0,{attempt:'1',online:false,solvedToday:false,underRaid:false,hasOre:true,job:null,activationBlocker:'',submissionBlocker:'inactive'});
       f.p.day.day='8'`);
     await wait("!!$('[data-k=pin-5-14]')");
-    await pick('5-14');
+    if (w===1360 || w===390) {
+      // A visitor withdraws while targeted. A hull-less fleet can still
+      // hold orbit, and the rig's all-clear can trail the visitor queue.
+      await patch("f.p.steps.get('5-14').underRaid=true;f.home()");
+      await pick('5-14');
+      await wait("!!$('[data-k=rig-defend]') && !$('[data-k=rig-recall]')");
+      await frame('mine-held');
+      await tap('rig-defend');
+      await wait("!!$('[data-k=pin-5-90]') && !$('[data-k=commit-fire]')");
+      await tap('pin-5-90');
+      await wait("!!$('[data-k=commit-fire]')");
+      await patch('f.home(false)');
+      const held="$('.hf-info h2')?.textContent==='Shift still held' && !$('[data-k=commit-fire]') && !$('[data-k=field-rig]')";
+      await wait(held);
+      await patch("window.__structs.store.fleets.get('9-506').commandStruct='';f.home()");
+      await wait("$('.hf-info h2')?.textContent==='Fleet still in orbit' && !$('[data-k=field-raid]')");
+      await frame('orbit-held');
+      await patch("window.__structs.store.fleets.get('9-506').commandStruct='5-90';f.home(false)");
+      await wait(held);
+      await patch("f.p.steps.get('5-14').underRaid=false");
+      await wait("!!$('[data-k=field-rig]') && $('.hf-info h2')?.textContent==='Orbit clear'");
+      await frame('orbit-clear');
+      // Change the attempt between paint and click. The old link must
+      // never open a replacement or start the next shift.
+      await patch("f.p.steps.get('5-14').attempt='2';$('[data-k=field-rig]').click()");
+      await wait("!!$('.voyage[data-field=attack]') && !$('[data-k=field-rig]')");
+      await patch("f.p.steps.get('5-14').attempt='1'");
+      await tap('field-rig');
+      await wait("!!$('[data-k=order-cover]') && $('.hf-info h2').textContent.includes('Lasersword')");
+      await check();
+    } else await pick('5-14');
     await frame('mine');
     await tap('order-cover');
     await wait("!!$('[data-k=cover-build]')");

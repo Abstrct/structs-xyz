@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import type { PlayerState, OwnedStruct } from '../src/game/empire';
-import type { RawPlayer } from '../src/chain/lcd';
+import type { RawFleet, RawPlayer } from '../src/chain/lcd';
+import { txEvents, type LiveTx } from '../src/chain/live';
 import { store } from '../src/chain/store';
-import { ReturnWatch } from '../src/game/helionReturn';
+import { harborBeats, intervention } from '../src/game/harborBattle';
+import type { Craft } from '../src/gfx/voyage';
+import { ReturnWatch, missedEncounters } from '../src/game/helionReturn';
 import { remembered } from '../src/game/helionMemory';
 import { typeOf } from '../src/data/catalogue';
 
@@ -69,6 +72,7 @@ await settle();
 assert.equal(reads,1);
 assert.equal(updates,1);
 assert.equal(visit.report?.inspect,'5-1');
+assert.equal(visit.report?.station,'4-1');
 assert.deepEqual(visit.report?.lines,['Spearpoint · 6 → 2 HP','Spearpoint · 1 → 0 guards','Stored ore · 3 → 2','Grid share · 900 W → 825 W']);
 assert.equal(visit.report?.receipts.length,1);
 assert.equal(visit.report?.receipts[0].urgent,false);
@@ -167,6 +171,36 @@ shorter.observe(truncated,grant,change);
 assert.equal(shorter.report,undefined);
 assert.equal(reads,searches+1,'a changed row length is not evidence of a missing ship');
 
+// Production usually reads the command ship after the regular berths.
+// Both damage and an empty berth must survive a crowded four-line summary.
+for (const lost of [false,true]) {
+  const reports=[];
+  for (const reverse of [false,true]) {
+    saved.clear();
+    const watch=new ReturnWatch();
+    watch.observe(escorts(100,['5-2']),grant,change);
+    watch.away();
+    const next=escorts(130,[]);
+    next.ore=0;
+    for (const s of next.structs.values()) s.health=s.id==='5-3'?1:2;
+    if (lost) {
+      next.fleet!.commandStruct='';
+      next.structs.delete('5-1');
+    }
+    if (reverse) next.structs=new Map([...next.structs].reverse());
+    watch.observe(next,grant,change);
+    await settle();
+    const report=watch.report!;
+    assert.equal(report.inspect,lost?'5-3':'5-1');
+    assert.equal(!!report.rebuild,lost);
+    assert.equal(report.lines[0],lost?'Flagship berth empty':'Spearpoint · 6 → 2 HP');
+    assert.ok(report.lines.slice(0,4).includes('Stored ore · 3 → 0'));
+    assert.equal(report.lines.length,lost?5:6);
+    reports.push(report);
+  }
+  assert.deepEqual(reports[0],reports[1]);
+}
+
 // The only change is an unguarded cannon disappearing. A quiet scrap
 // and an attack produce the same vacancy until a receipt identifies fire.
 function colony(height:number,occupied=true) {
@@ -263,8 +297,8 @@ for (const mode of ['patch','unchanged','reload']) {
   assert.ok(search[0].includes('tx.height>'+checkpoint+' AND tx.height<=120'));
   const report=watch.report;
   assert.ok(report);
-  assert.match(report.lines[0],/3 → 1 HP/);
-  assert.equal(report.lines[1],'Stored ore · 3 → 0');
+  assert.equal(report.lines[0],'Stored ore · 3 → 0');
+  assert.match(report.lines[1],/3 → 1 HP/);
   assert.deepEqual(report.lines.slice(2),quietRefresh?[]:['Grid share · 900 W → 0 W'],
     'only a verified zero share belongs in the report');
   assert.equal(report.receipts[0].line,'Vela took 3 ore from Nova.');
@@ -331,4 +365,152 @@ for (const changeOf of [{address:'other'},{account:1},{planetId:'2-77'},{fleetId
   await settle();
   assert.deepEqual(remembered(pilot),[]);
 }
-console.log('Return watch · formation, installations, damage, cargo, share, interrupted history and partial scope changes passed.');
+// A second visitor destroyed the raider. The earlier shot in the same
+// transaction must never be replayed, or credited to the planet's owner.
+const front='9-66',flag='5-66',helper='1-77';
+const visitor={id:front,owner:rival,commandStruct:flag,status:'away',locationId:world,locationType:'planet'} as RawFleet;
+store.fleets.set(front,visitor);
+const lyra={id:helper,name:'Lyra',fleetId:'9-77'} as RawPlayer;
+store.players.set(helper,lyra);
+const old={planet:world,front,flag,raider:rival};
+const home=view(420),out=view(400);
+out.planet!.Planet.locationListStart=front;
+const fatal={targetPlayerId:rival,targetStructId:flag,targetStructTypeId:'1',targetStructLocationId:front,
+  targetStructLocationType:'fleet',targetStructOperatingAmbit:'space',targetDestroyed:true,
+  targetHealthBefore:'2',targetHealthAfter:'0',damage:'2'};
+const attack={attackerPlayerId:helper,attackerStructId:'5-77',attackerStructTypeId:'1',
+  attackerStructLocationId:lyra.fleetId,attackerStructLocationType:'fleet',attackerStructOperatingAmbit:'space',
+  attackerHealthBefore:'6',weaponSystem:'primaryWeapon',weaponControl:'guided',eventAttackShotDetail:[fatal]};
+const defeated={planetId:world,fleetId:front,status:'attackerDefeated'};
+const typed=(kind:string,data:object)=>({type:'structs.structs.Event'+kind,
+  attributes:[{key:'event'+kind+'Detail',value:JSON.stringify(data)}]});
+const priorHit=typed('Attack',{...attack,eventAttackShotDetail:[
+  {...fatal,targetDestroyed:false,targetHealthBefore:'4',targetHealthAfter:'2'}]});
+const raid=typed('Raid',defeated),hit=typed('Attack',attack);
+const end={...event(410,'0'),events:[priorHit,raid,hit]};
+const tx={hash:end.txhash,height:410,time:now,...txEvents(end)};
+assert.deepEqual(harborBeats(home,tx),[]);
+assert.equal(intervention(out,tx,old),undefined,'the same visitor is still first');
+for (const bad of [{flag:''},{flag:'5-88'},{front:'9-88'},{raider:'1-88'},{planet:'2-88'}])
+  assert.equal(intervention(home,tx,{...old,...bad}),undefined);
+for (const events of [
+  [hit],[raid],[raid,raid,hit],[raid,hit,hit],
+  ...[{status:'attackerRetreated'},{fleetId:'9-99'},{planetId:'2-99'}].map(r=>[typed('Raid',{...defeated,...r}),hit]),
+  ...[{attackerPlayerId:pilot},{attackerPlayerId:rival},{attackerPlayerId:''},{attackerStructLocationId:fleet},
+    {attackerStructLocationId:front},{attackerHealthBefore:'0'},{eventAttackShotDetail:[fatal,fatal]}]
+    .map(a=>[raid,typed('Attack',{...attack,...a})]),
+  ...[{targetStructTypeId:'2'},{targetStructLocationId:'9-33'},{targetPlayerId:''},{targetDestroyed:false},
+    {targetHealthBefore:''},{targetHealthAfter:'1'},{damage:'1'},{evaded:true},{blocked:true}]
+    .map(s=>[raid,typed('Attack',{...attack,eventAttackShotDetail:[{...fatal,...s}]})]),
+]) assert.equal(intervention(home,{...tx,...txEvents({events})},old),undefined);
+
+async function returnHome(rows:unknown[],next=home) {
+  saved.clear();
+  globalThis.fetch=async()=>{reads++;return Response.json({tx_responses:rows});};
+  new ReturnWatch().observe(out,grant,change);
+  const watch=new ReturnWatch();
+  watch.observe(next,grant,change);
+  await settle();
+  return watch;
+}
+const active=view(420);
+active.planet!.Planet.locationListStart=lyra.fleetId;
+const rescued=await returnHome([end],active);
+assert.ok(rescued.unread);
+assert.deepEqual(rescued.report?.lines,['Lyra destroyed Vela’s flagship.']);
+assert.deepEqual(rescued.report?.receipts,[]);
+assert.deepEqual(remembered(pilot),[]);
+const clip=rescued.report!.intervention!;
+assert.equal(clip.beats.length,1);
+assert.equal(clip.beats[0].id,end.txhash.toUpperCase()+':1:0');
+assert.equal(clip.height,410);
+Object.defineProperty(globalThis,'window',{value:{addEventListener(){}},configurable:true});
+const {HarborBattle}=await import('../src/gfx/harborBattle');
+const {Scene,Group,Mesh}=await import('three');
+const stage=new HarborBattle(new Scene(),()=>{throw Error('unexpected fit');},()=>{});
+const models=new Map([clip.beats[0].from,clip.beats[0].to].map(a=>[a.location,{
+  root:new Group(),body:new Mesh(),height:1,fx:{uFlash:{value:0},uShade:{value:1}},typeId:1,flag:a.id,air:true,health:3,
+} as Craft]));
+stage.replay(clip);
+assert.equal(stage.title,'Lyra fires');
+assert.equal(stage.caption,'Lyra’s Spearpoint → Vela’s Spearpoint');
+assert.match(stage.label,/Replay/);
+stage.draw(models,.9,false);
+assert.equal(stage.title,'Vela’s flagship lost');
+assert.match(stage.caption,/Lyra’s Spearpoint → Vela’s Spearpoint · 2\s→\s0\sHP/);
+assert.equal(models.get(front)?.health,0);
+store.players.set(helper,{...lyra,name:helper});
+assert.equal(stage.title,'Spearpoint destroyed','An ID-only shooter keeps the anonymous headline');
+store.players.set(helper,lyra);
+stage.stop();
+stage.replay({height:clip.height,beats:clip.beats});
+stage.landed=true;
+assert.equal(stage.title,'Spearpoint destroyed','Ordinary replays keep the original outcome');
+stage.stop();
+assert.deepEqual([...models.values()].map(m=>m.health),[3,3],'restore the live poses and HP');
+assert.equal(stage.fallen.size,0);
+assert.equal(stage.recent,undefined);
+assert.equal(stage.reports(active),active);
+assert.equal(active.planet!.Planet.locationListStart,lyra.fleetId);
+stage.dispose();
+Reflect.deleteProperty(globalThis,'window');
+const mixed=await returnHome([end,event(408,'1')],{...home,ore:2});
+assert.deepEqual(mixed.report?.lines,['Stored ore · 3 → 2','Lyra destroyed Vela’s flagship.']);
+assert.deepEqual(mixed.report?.receipts.map(s=>s.line),['Vela took 1 ore from Nova.']);
+assert.deepEqual(remembered(pilot).map(s=>s.playerId),[rival]);
+{
+  // A busy port can push the whole battle off the global first page.
+  // Keep messages together when one receipt appears on both searches.
+  const attack={type:'structs.structs.EventAttack',attributes:[{key:'eventAttackDetail',value:JSON.stringify({
+    attackerPlayerId:rival,eventAttackShotDetail:[{targetPlayerId:pilot,targetStructId:'5-1',targetStructTypeId:'1'}]})}]};
+  const burst=Array.from({length:12},(_,i)=>({...event(450+i,'0'),events:[attack]}));
+  const unrelated=Array.from({length:64},(_,i)=>event(600-i,'7','1-86','1-87'));
+  const queries:string[]=[], shots:LiveTx[]=[];
+  globalThis.fetch=async input=>{
+    const url=new URL(String(input)),q=url.searchParams.get('query')!;
+    queries.push(q);
+    assert.match(q,/^tx.height>400 AND tx.height<=600/);
+    assert.doesNotMatch(q,/\d+-\d+/);
+    if (queries.length===1) return Response.json({tx_responses:unrelated});
+    assert.equal(url.searchParams.get('limit'),'32');
+    if (q.includes('MsgStructAttack')) return Response.json({tx_responses:[...burst,end]});
+    assert.match(q,/MsgPlanetRaidComplete/);
+    return Response.json({tx_responses:[{...end,txhash:end.txhash.toLowerCase()},event(408,'1')]});
+  };
+  const ctl=new AbortController();
+  const rows=await missedEncounters(home,400,600,ctl.signal,shots);
+  assert.equal(queries.length,3);
+  assert.equal(rows.length,8);
+  assert.equal(rows[2].line,'Vela took 1 ore from Nova.','the three visible rows include the theft');
+  assert.ok(rows.every(r=>!r.urgent));
+  assert.equal(shots.filter(t=>t.height===410).length,1,'overlapping results cannot create a second visitor kill');
+  assert.ok(intervention(home,shots.find(t=>t.height===410)!,old));
+  const calls:string[]=[];
+  globalThis.fetch=async input=>{
+    const q=decodeURIComponent(String(input));calls.push(q);
+    if (q.includes('MsgStructAttack')) throw Error('No index');
+    if (q.includes('MsgPlanetRaidComplete')) return new Response('',{status:503});
+    return Response.json({tx_responses:[event(408,'1')],total:'30'});
+  };
+  assert.deepEqual((await missedEncounters(home,400,600,ctl.signal)).map(r=>r.line),['Vela took 1 ore from Nova.']);
+  assert.equal(calls.length,3,'a short server page with more history still gets bounded follow-ups');
+  globalThis.fetch=async input=>{
+    if (String(input).includes('message.action')) ctl.abort();
+    return Response.json({tx_responses:[event(408,'1')],total:'7'});
+  };
+  assert.deepEqual(await missedEncounters(home,400,600,ctl.signal),[],'switching pilots discards both sets of results');
+}
+for (const rows of [[],[end,{...event(411,'1'),events:end.events}],
+  [{...end,code:4}],[{...end,events:[raid]},{...event(411,'0'),events:[hit]}]])
+  assert.equal((await returnHome(rows)).report,undefined,'ambiguous, failed, split or absent receipts');
+store.players.set(helper,{...lyra,fleetId:'9-99'});
+assert.equal((await returnHome([end])).report,undefined,'stale shooter identity');
+store.players.delete(helper);
+assert.deepEqual((await returnHome([end])).report?.lines,['A visitor destroyed Vela’s flagship.']);
+const count=reads;
+for (const stale of [{commandStruct:''},{locationId:'2-99'},{locationListForward:'9-88'}]) {
+  store.fleets.set(front,{...visitor,...stale});
+  assert.equal((await returnHome([end])).report,undefined);
+}
+assert.equal(reads,count,'an unidentified ship or stale visitor alone never starts a history search');
+console.log('Return watch · formation, installations, damage, cargo, share, interrupted history, scope changes and visiting fleet replay passed.');

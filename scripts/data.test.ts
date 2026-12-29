@@ -2,8 +2,8 @@
  *   1. the NATS parser over real GRASS frames (scripts/fixtures/grass-frames.json, captured
  *      read-only from wss://beta.playstructs.com:1443), whole and split at every kind of boundary;
  *   2. GRASS payload parsing, subject matching, the ring, and the narration;
- *   3. the cache (memory fallback here: Node has no IndexedDB): TTL, namespaces, single-flight,
- *      stale-while-revalidate;
+ *   3. cache TTL, namespaces, single-flight, stale-while-revalidate and
+ *      roster races using a shared IndexedDB stub;
  *   4. the Guild API sign-in: the exact message, a signature the chain's verifier accepts, and the
  *      401 → sign in → retry flow against a mocked guild (nothing leaves this process), including
  *      late 401s from before the sign-in (no second signature) and a refused timestamp;
@@ -135,6 +135,104 @@ await cache.clear('ns1');
 ok((await cache.entry('a', 'ns1')) === null, 'clear a namespace');
 await saveRoster({ players: [{ id: '1-1' }], fleets: [], guilds: [] });
 ok((await loadRoster<{ id: string }, never, never>())?.players[0].id === '1-1' && (await loadRoster(-1)) === null, 'roster snapshot round trip and max age');
+const crowded = {
+  height: 43, at: Date.now(), guilds: [{ id: '0-4' }],
+  players: Array.from({length: 827}, (_,i) => ({ id:'1-'+i, name:'✧ 海 '+i, guildId:'0-4' })),
+  fleets: Array.from({length: 827}, (_,i) => ({ owner:'1-'+i, air:['','5-'+i] })),
+};
+await saveRoster(crowded);
+const restored = await loadRoster<typeof crowded.players[number], typeof crowded.fleets[number], {id:string}>();
+ok(restored?.at === crowded.at && restored.height === 43 && restored.players.length === 827 &&
+  restored.players[768].name === '✧ 海 768' && restored.fleets[826].air[1] === '5-826' &&
+  restored.guilds[0].id === '0-4' && !(await loadRoster(-1)), 'large roster chunks keep names, tails, time and height');
+const writing = saveRoster(crowded);
+await saveRoster({players: [], fleets: [], guilds: [], height: 44});
+await writing;
+ok((await loadRoster())?.height === 44, 'older background saves cannot overwrite a new reconnect');
+await Promise.all([saveRoster(crowded), cache.clear('roster')]);
+ok(!(await loadRoster()), 'a save in progress cannot restore data after a cache clear');
+
+// Two module instances stand in for tabs sharing the same v2 stores.
+// Process requests in transaction order, including puts made by onsuccess.
+{
+  type Row = { k:string; exp:number; v?:unknown };
+  const disk:Record<string,Map<string,Row>> = {kv:new Map(),meta:new Map()};
+  let reads=0, writes=0, beforeDelivery:(()=>void)|undefined;
+  const db = {
+    transaction(stores:string[],mode:string) {
+      const requests:(()=>void)[]=[];
+      const t = {
+        oncomplete:undefined as (()=>void)|undefined,
+        onabort:undefined as (()=>void)|undefined,
+        abort() {requests.length=0; t.oncomplete=undefined; t.onabort?.();},
+        objectStore(name:string) {
+          const table=disk[name];
+          ok(stores.includes(name),'cache transaction owns '+name);
+          return {
+            get(k:string) {
+              const req:{result?:Row;onsuccess?:()=>void}={};
+              requests.push(()=>{
+                req.result=structuredClone(table.get(k));
+                if (name==='kv') { reads++; beforeDelivery?.(); beforeDelivery=undefined; }
+                else ok(mode==='readwrite' && stores.includes('kv'),'compare metadata under the value write lock');
+                req.onsuccess?.();
+              });
+              return req;
+            },
+            put(row:Row) {
+              const copy=structuredClone(row);
+              requests.push(()=>{if(name==='kv') writes++;table.set(copy.k,copy);});
+            },
+            clear() {requests.push(()=>table.clear());},
+          };
+        },
+      };
+      queueMicrotask(()=>{for (const request of requests) request(); t.oncomplete?.();});
+      return t;
+    },
+  };
+  const idb=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+  const timers:ReturnType<typeof setTimeout>[]=[];
+  const native=globalThis.setTimeout;
+  try {
+    Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(_name:string,version:number) {
+      ok(version===2,'roster writes keep the v2 database');
+      const r={result:db,onsuccess:undefined as (()=>void)|undefined};
+      queueMicrotask(()=>r.onsuccess?.());
+      return r;
+    }}});
+    // A test tab must not leave the cache hit timer running after it closes.
+    Object.assign(globalThis,{setTimeout:(f:()=>void,ms:number)=>{
+      const timer=native(f,ms);timers.push(timer);return timer;
+    }});
+    const tab=(name:string):Promise<typeof import('../src/cache/idb')>=>import('../src/cache/idb.ts?tab='+name);
+    const [a,b]=await Promise.all([tab('one'),tab('two')]);
+    ok(a.cache!==b.cache && await a.cache.persistent() && await b.cache.persistent(),'two isolated tabs on one database');
+    const at=Date.now()-5000, small={players:[],fleets:[],guilds:[],height:45,at};
+    await b.saveRoster(small);
+    await a.saveRoster({...crowded,at:at-1});
+    ok(reads===0 && writes===1 && (await a.loadRoster())?.height===45,
+      'a slow tab cannot replace a newer roster or read back its large value while saving');
+    await b.saveRoster({...crowded,at:at+1,height:46});
+    await a.saveRoster(small);
+    ok(reads===1 && writes===2 && (await a.loadRoster())?.height===46,'older small snapshots also yield to newer chunks');
+    await a.saveRoster({...small,at:at+2,players:[()=>false]});
+    ok((await a.loadRoster())?.height===46,'failed clone inside the metadata callback keeps the prior snapshot');
+    let change:Promise<void>|undefined;
+    beforeDelivery=()=>{change=a.saveRoster({...small,at:at+2,height:47});};
+    ok(!(await a.loadRoster()),'discard a pending read superseded by this tab');
+    await change;
+    ok((await a.loadRoster())?.height===47,'a late read cannot restore an old memory copy over a newer save');
+    beforeDelivery=()=>{change=a.cache.clear();};
+    ok(!(await a.loadRoster()),'discard a pending read across a cache clear');
+    await change;
+    ok(!(await a.loadRoster()) && !(await b.loadRoster()),'a late read cannot revive a cleared roster in either tab');
+  } finally {
+    globalThis.setTimeout=native;
+    for(const timer of timers) clearTimeout(timer);
+    if(idb) Object.defineProperty(globalThis,'indexedDB',idb); else Reflect.deleteProperty(globalThis,'indexedDB');
+  }
+}
 
 /* ── 4. Guild API sign-in ───────────────────────────────────────────────── */
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';

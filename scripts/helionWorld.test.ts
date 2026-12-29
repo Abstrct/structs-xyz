@@ -1,11 +1,37 @@
 import { deepEqual, equal, notDeepEqual, notEqual, ok } from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { hash32 } from '../src/core/util';
 import { creditRack, HelionBay } from '../src/gfx/helionBay';
+import { finishHull, releaseHullFinish } from '../src/gfx/helionFinish';
+import { hullGeometry, prepareHull } from '../src/gfx/hull/recipes';
 import { shoreline, worldLook } from '../src/gfx/helionShore';
 import { lamps, type Hull } from '../src/gfx/helionKit';
 import { VoyageField } from '../src/gfx/voyageField';
 import { uploadInstances } from '../src/gfx/stream';
+
+// Capture the shared paint directly from the material hook. The reference
+// covers every slope, coating and scratch byte from the original generator.
+{
+  const paint=(id:string)=>{
+    const material=new THREE.MeshStandardMaterial();
+    const uniforms:Record<string,THREE.IUniform>={};
+    finishHull(material,id);
+    Reflect.apply(material.onBeforeCompile,material,[{uniforms,fragmentShader:''}]);
+    return uniforms.uHullFinish.value as THREE.DataTexture;
+  };
+  const sheet=paint('5-1');
+  equal(paint('5-4'),sheet,'Every ship shares the same hull finish');
+  const {width,height,data}=sheet.image;
+  ok(width===256 && height===256 && data instanceof Uint8Array);
+  equal(createHash('sha256').update(data).digest('hex'),
+    '2e947bcff11584ce54099839c868548b974cd444011e1327dddd7c32eda39b91','Hull finish texture parity');
+  let releases=0;
+  sheet.addEventListener('dispose',()=>releases++);
+  releaseHullFinish();
+  equal(releases,1);
+  equal(paint('5-3').image.data,data,'Recovery uploads the same paint without rebaking');
+}
 
 // No DOM, cube bake or WebGL context. Use two palettes so we also exercise
 // distinct harbors on planets with the same set of orbital colours.
@@ -29,6 +55,18 @@ deepEqual(a.sun,back.sun);
 deepEqual(a.surf,back.surf);
 
 const bay=new HelionBay();
+{
+  const retired=hullGeometry(4,false)!,portrait=hullGeometry(4)!;
+  let board=0,art=0;
+  retired.addEventListener('dispose',()=>board++);
+  portrait.addEventListener('dispose',()=>art++);
+  equal(prepareHull(5),false);
+  bay.root.userData.releaseContext();
+  equal(board,1,'Retired bodies still release listeners when no ship is mounted');
+  equal(art,0,'The portrait renderer keeps its separate body');
+  equal(hullGeometry(4,false),retired);
+  ok(hullGeometry(5,false)?.getAttribute('position'),'A partial recipe can still finish');
+}
 bay.arrange(2);
 bay.pad(0,1,-1,.72);
 bay.pad(1,-2,0,.84);

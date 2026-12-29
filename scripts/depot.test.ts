@@ -10,7 +10,7 @@ import { readView, verifySaleHull, prepareOrder, reviewOrder, terms, saleReady, 
 import { LCD_URL, type StructFull } from '../src/chain/lcd';
 import { checkBid, otherBids, yardPlan } from '../src/ui/economy/yardPlans';
 import { callsign } from '../src/game/callsign';
-import { arrivedHull } from '../src/ui/economy/depotArrival';
+import { arrivedHull, exposedWard, formation } from '../src/ui/economy/depotArrival';
 
 const memory = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => memory.get(k), setItem: (k: string, v: string) => memory.set(k, v) } });
@@ -152,6 +152,12 @@ let permission = '17', funded = '200', authorized = false, rank = 0;
 const liveYard = fixture(1);
 const liveHull = structuredClone(observed);
 liveHull.Struct.id = sale.structId;
+const liveWard=structuredClone(observed);
+Object.assign(liveWard.Struct,{id:'5-12',type:'1'});
+liveWard.structDefenders=[sale.structId,'5-8'];
+const wing=structuredClone(observed);
+Object.assign(wing.Struct,{id:'5-8',type:'8',slot:'0'});
+let missingWard=false;
 const saleQuote = { ...quote, unitPrice: '90', total: '90' };
 const calls: URL[] = [];
 globalThis.fetch = async req => {
@@ -168,6 +174,8 @@ globalThis.fetch = async req => {
   if (path === '/structs/fleet-depot/sell-work/5-1') return Response.json(work);
   if (path === '/structs/fleet-depot/12-1') return Response.json(liveYard);
   if (path === '/structs/struct/5-1') return Response.json(liveHull);
+  if (path === '/structs/struct/5-8') return Response.json(wing);
+  if (path === '/structs/struct/5-12') return missingWard ? new Response(null,{status:404}) : Response.json(liveWard);
   if (path === '/structs/fleet-depot/12-1/quote') return Response.json(url.searchParams.has('structId') ? saleQuote
     : url.searchParams.has('recipientDepotId') ? { ...quote, total: '200' } : quote);
   throw Error('Unexpected request ' + url);
@@ -180,12 +188,65 @@ assert.deepEqual(await reviewOrder(actor, source, tank, sale), sold);
 {
   const chosen = { ...escort, id: sale.structId, defenders: [...escort.defenders] };
   const at = Date.now();
-  const review = saleReview(actor, source, sale, chosen, sold, at);
+  const ward={...escort,id:'5-12',typeId:1,type:typeOf(1),defenders:[sale.structId,'5-8']};
+  const mate={...escort,id:'5-8',typeId:8,type:typeOf(8),slot:0};
+  const group=new Map([[chosen.id,chosen],[mate.id,mate]]);
+  const team=formation(ward,escort.locationId,group)!;
+  assert.deepEqual(team.blocks,[sale.structId,mate.id]);
+  const review = saleReview(actor, source, sale, chosen, sold, at, team);
   chosen.defenders.length = 0;
+  team.guards.length=team.blocks.length=0;
   const msg = { ...sold.msg, value: { ...sold.msg.value, creator: actor.address } };
   const job: TxJob = JSON.parse(JSON.stringify({ playerId: pid, signer: actor.address, msgs: [msg],
     review: { ...review, operator: 'structs1primary' } }));
   assert.ok(await matchesReview(job));
+  // The retiring guard never changes in these cases. Only the flagship
+  // knows that its other escort has left, arrived, or been replaced.
+  assert.equal(await saleStillReady({...review,post:undefined},msg),false);
+  // The IDs and bid never change. Moving the flagship or losing power
+  // on the other guard changes the cost of selling this one.
+  liveWard.Struct.operatingAmbit='air';
+  assert.equal(await matchesReview(job),false);
+  liveWard.Struct.operatingAmbit='land';
+  wing.structAttributes!.status='3';
+  assert.equal(await matchesReview(job),false);
+  mate.online=false;
+  const last=formation(ward,escort.locationId,group)!;
+  assert.deepEqual(last.blocks,[sale.structId]);
+  assert.ok(await saleStillReady({...review,post:last},msg));
+  wing.structAttributes!.status='7';
+  assert.equal(await saleStillReady({...review,post:last},msg),false);
+  wing.structAttributes!.protectedStructIndex='0';
+  assert.equal(await matchesReview(job),false);
+  wing.structAttributes!.protectedStructIndex='12';
+  for (const roster of [[sale.structId],['5-8'],[sale.structId,'5-8','5-18'],[sale.structId,'5-18'],
+    [sale.structId,sale.structId],[],undefined]) {
+    liveWard.structDefenders=roster;
+    assert.equal(await matchesReview(job),false);
+  }
+  liveWard.structDefenders=[sale.structId,'5-8'];
+  missingWard=true;
+  assert.equal(await matchesReview(job),false);
+  missingWard=false;
+  liveWard.Struct.owner='1-99';
+  assert.equal(await matchesReview(job),false);
+  liveWard.Struct.owner=pid;
+  liveWard.Struct.id='5-13';
+  assert.equal(await matchesReview(job),false);
+  liveWard.Struct.id='5-12';
+  liveWard.structAttributes!.isDestroyed=true;
+  assert.equal(await matchesReview(job),false);
+  liveWard.structAttributes!.isDestroyed=false;
+  assert.ok(await matchesReview(job));
+  // Unassigned ships have no ward to read. A stale roster cannot be
+  // reused to turn an approved guard retirement into a different sale.
+  liveHull.structAttributes!.protectedStructIndex='0';
+  const free={...review,hull:{...review.hull,protectedStructIndex:0}};
+  const start=calls.length;
+  assert.equal(await saleStillReady(free,msg),false);
+  assert.ok(await saleStillReady({...free,post:undefined},msg));
+  assert.equal(calls.slice(start).some(url=>url.pathname==='/structs/struct/5-12'),false);
+  liveHull.structAttributes!.protectedStructIndex='12';
   for (const diff of [{ creator: 'other' }, { minimumTotal: '1' }, { denom: 'ualpha' }, { depotId: '12-2' },
     { structId: '5-2' }, { referenceHeight: '491' }, { nonce: '11' }, { proof: 'b'.repeat(64) }, { extra: true }])
     assert.equal(await saleStillReady(review, { ...msg, value: { ...msg.value, ...diff } }), false);
@@ -280,7 +341,7 @@ for (const [playerId, wrapped] of [['1-9', true], ['1-10', false]] as const) {
     id:'delivery',label:'Buy Breakaway',lane:'action',source:'you',attempts:1,maxAttempts:1,createdAt:1,updatedAt:2,
     msgs:[{typeUrl:'/structs.structs.MsgFleetDepotBuy',value:{deliveryMode:'fleet',depotId:'12-1',typeId:'9'}}],
     events:[{type:'EventFleetDepotShipIn',data:details}]};
-  const hull={id:'5-8',typeId:9,type:typeOf(9),built:true,online:true,blockStartBuild:761,slot:1,
+  const hull={id:'5-8',typeId:9,type:typeOf(9),built:true,online:true,health:3,blockStartBuild:761,slot:1,
     locationId:'9-1',locationType:'fleet',ambit:'land',protectedStructIndex:0,defenders:[]};
   const other={...hull,id:'5-6',slot:0,blockStartBuild:740};
   const flagship={...hull,id:'5-2',typeId:1,type:typeOf(1),defenders:['5-8']};
@@ -316,5 +377,39 @@ for (const [playerId, wrapped] of [['1-9', true], ['1-10', false]] as const) {
   assert.match(arrivedHull(pilot,jobs)!.hint,/Offline/);
   pilot.fleet!.land[1]='';
   assert.equal(arrivedHull(pilot,jobs),undefined);
+  const old={...escort,id:sale.structId,locationId:pilot.fleetId,protectedStructIndex:2};
+  const post={ambit:'land',guards:[old.id],blocks:[old.id]};
+  const plan={...saleReview(actor,source,sale,old,sold,1,post),operator:actor.address};
+  const data={...details,structId:old.id,payment:{denom:plan.denom,payerId:plan.depot,payeeId:pid,total:'90'}};
+  const event={type:'EventFleetDepotShipOut',data:{eventFleetDepotShipOutDetail:data}};
+  const out:TxJob={...incoming,review:plan,msgs:[sold.msg],events:[event]};
+  const swept=()=>exposedWard(pilot,[out]);
+  assert.equal(swept(),undefined,'no warning while a different guard is assigned');
+  flagship.defenders=[];
+  pilot.structs.set(old.id,old);
+  assert.equal(swept(),undefined,'wait for the retiring hull to leave');
+  pilot.structs.delete(old.id);
+  assert.equal(swept()?.name,'Spearpoint');
+  assert.equal(swept()?.paid,90n);
+  assert.equal(swept()?.retired,'Breakaway');
+  for (const diff of [{height:803},{unknown:true},{account:1},{review:undefined},
+    {review:{...plan,post:{...post,guards:[old.id,other.id],blocks:[old.id,other.id]}}},{msgs:[purchase.msg]},{events:[]}])
+    assert.equal(exposedWard(pilot,[{...out,...diff}]),undefined);
+  for (const diff of [{payment:{...data.payment,payeeId:'1-9'}},{payment:null},
+    {structId:other.id},{typeId:'1'},{planetId:'2-3'},{callerAddress:'other'}])
+    assert.equal(exposedWard(pilot,[{...out,events:[{...event,data:{...data,...diff}}]}]),undefined);
+  flagship.defenders=[other.id];
+  assert.equal(swept(),undefined,'a relief guard ends the alert');
+  const soldBlocker={...out,review:{...plan,post:{...post,guards:[old.id,other.id]}}};
+  const risk=()=>exposedWard(pilot,[soldBlocker]);
+  other.protectedStructIndex=2;
+  assert.equal(risk(),undefined,'another Land ship can still block');
+  other.online=false;
+  assert.equal(risk()?.unguarded,false,'only the interceptor was lost, a guard is still assigned');
+  other.online=true;
+  other.ambit='air';
+  assert.equal(risk()?.name,'Spearpoint','the Air escort cannot block for a Land flagship');
+  flagship.ambit='air';
+  assert.equal(risk(),undefined,'a changed layer ends the old warning');
 }
 console.log('Fleet Depot v0.24 listings, quote ceilings, vaults, permissions, sale work and delivery handoffs passed');

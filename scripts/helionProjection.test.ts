@@ -2,7 +2,7 @@
  * The world needs canvas and image handles for its lights and sky. This
  * test projects the real 3D hulls and pins without drawing a frame. */
 import assert from 'node:assert/strict';
-import { WebGLCoordinateSystem, type WebGLRenderer } from 'three';
+import { WebGLCoordinateSystem, type Object3D, type WebGLRenderer } from 'three';
 import type { PlayerState } from '../src/game/empire';
 import type { FieldPiece } from '../src/gfx/voyageField';
 
@@ -20,6 +20,33 @@ Object.assign(globalThis,{
 });
 const {VoyageWorld}=await import('../src/gfx/voyage');
 const scene=new VoyageWorld();
+{
+  const {HelionWorld}=await import('../src/gfx/helion');
+  const {beginHelion}=await import('../src/game/helion');
+  const story=new HelionWorld(), s=beginHelion();
+  story.resize(390,844);
+  story.show('title',s);
+  story.update(0,true);
+  const sky=story.scene.background;
+  assert.equal(!!(story['sam'] || story['tank']),false,'The title does not need both shipyard models');
+  scene['backdrop']('homeworld');
+  assert.equal(scene.scene.background,sky,'One homeworld texture between story and live');
+  const crop=scene['art'].offset.clone();
+  scene.resize(844,390);
+  scene.update(0,true);
+  assert.ok(!scene['art'].offset.equals(crop));
+  story.update(0,true);
+  assert.ok(scene['art'].offset.equals(crop),'The title restores its own framing');
+  for (const fit of ['Tank','SAM'] as const) {
+    story.show('yard',{...s,fit,effect:'shot'},true);
+    story.update(.1,false);
+    const hull=story[fit==='Tank'?'tank':'sam'];
+    assert.ok(hull && story['ray'].visible && hull.root.visible && story['anchors'].fit===hull.root);
+  }
+  story.show('riptide',{...s,effect:'hit'},true);
+  story.update(.1,false);
+  assert.ok(story['ray'].visible && story['tank']?.root.position.x===4);
+}
 let checked=0;
 for (const types of [[8,8,8,8,8],[4,4,4,4,4],[15,8,9,4,1]]) {
   const fleet=types.map((typeId,i):FieldPiece=>({
@@ -46,6 +73,43 @@ for (const types of [[8,8,8,8,8],[4,4,4,4,4],[15,8,9,4,1]]) {
 }
 scene.release();
 console.log(checked+' guard layouts passed for land, wounded aircraft and mixed layers.');
+
+// A render-scale adjustment during a pan leaves camera easing intact.
+// Resizing the actual viewport must still reframe on the very next draw.
+scene.resize(390,844);
+scene.update(0,true);
+const eye=scene.camera.position.clone();
+scene.drag(65,0);
+scene.resize(390,844);
+scene.update(0,false);
+assert.ok(eye.equals(scene.camera.position),'a buffer resize cannot skip ahead in a pan');
+scene.resize(844,390);
+scene.update(0,false);
+assert.ok(eye.distanceTo(scene.camera.position)>1,'rotation should immediately reframe');
+
+// Rehearse Engine.releaseContext. Every parked pad and targeting object
+// needs the same cleanup as an active one, without reattaching to the field.
+const pieces=[1,2,3].map(n=>({id:'5-'+n,typeId:n,label:'Ship',value:'Ready'}));
+scene.field({kind:'attack',planet:'',lead:pieces[0],pieces:pieces.slice(1)});
+await scene['effects']({kind:'battle',units:[]},[]);
+const overlay=scene['overlay']!.root;
+const [active,...parked]=scene['board']['slots'];
+scene.field({kind:'fleet',planet:'',pieces:[pieces[0]]});
+const visits=new Map<Object3D,number>();
+const visit=(node:Object3D)=>{
+  node.userData.releaseContext?.(visit);
+  visits.set(node,(visits.get(node) || 0)+1);
+};
+scene.scene.traverse(visit);
+for (const pad of [active,...parked]) for (const node of [pad.icon,pad.lamp]) {
+  assert.equal(visits.get(node),1,'mounted and parked pads release exactly once');
+  assert.equal(!!node.parent,pad===active);
+}
+for (const root of [overlay,scene['radar'],scene['pulse']]) {
+  assert.ok(!root.parent);
+  root.traverse(node=>assert.equal(visits.get(node),1,'docked effects must also release'));
+}
+scene.release();
 
 // Preparing the first orbital view should neither attach a hidden world
 // to the harbor nor depend on an optimistic order or a stale fleet read.

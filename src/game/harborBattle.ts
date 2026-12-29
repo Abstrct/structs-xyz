@@ -120,6 +120,44 @@ export function lastStand(p:PlayerState,tx:LiveTx,old:{planet:string;fleet:strin
   return {height:tx.height,beats:beats.filter(b=>b.id.split(':')[1]===event)};
 }
 
+/** Two visiting fleets. Only a defeat in this transaction places the
+ * shot over this home. Replay just the impact from the shooter's side. */
+export function intervention(p:PlayerState,tx:LiveTx,old:{planet:string;front:string;raider?:string;flag?:string}) {
+  const home=p.planet?.Planet;
+  if (!home || home.id!==old.planet || home.owner!==p.playerId || old.planet!==p.planetId ||
+      home.locationListStart===old.front || !old.flag || !old.raider || old.raider===p.playerId ||
+      !Number.isSafeInteger(tx.height) || tx.height<=0 || !/^[\da-f]{64}$/i.test(tx.hash)) return;
+  let defeated=false,index=-1,beat:HarborBeat|undefined;
+  for (const {type,data} of tx.events) {
+    if (type==='EventRaid') {
+      const r=data?.eventRaidDetail ?? data;
+      if (r?.fleetId!==old.front) continue;
+      if (defeated || r.planetId!==old.planet || !['attackerDefeated','1'].includes(String(r.status))) return;
+      defeated=true;
+    }
+    if (type!=='EventAttack') continue;
+    index++;
+    const a=(data?.eventAttackDetail ?? data) as RawAttack;
+    if (!Array.isArray(a?.eventAttackShotDetail)) return;
+    for (const s of a.eventAttackShotDetail) {
+      if (s?.targetDestroyed!==true || s.targetStructId!==old.flag &&
+          !(s.targetStructLocationId===old.front && amount(s.targetStructTypeId)===1)) continue;
+      const from=actor(p,false,a,'attackerStruct'),to=actor(p,false,s,'targetStruct');
+      const hp=amount(s.targetHealthBefore),damage=amount(s.damage),before=amount(a.attackerHealthBefore);
+      if (beat || a.eventAttackShotDetail.length!==1 || a.attackerStructLocationType!=='fleet' || s.targetStructLocationType!=='fleet' ||
+          !from?.pilot || !from.ambit || from.pilot===p.playerId || from.pilot===old.raider ||
+          from.location===old.front || from.id===old.flag || !to?.ambit || to.typeId!==1 ||
+          to.id!==old.flag || to.location!==old.front || to.pilot!==old.raider ||
+          !before || !hp || !damage || damage<hp || amount(s.targetHealthAfter)!==0 ||
+          s.blocked || s.evaded || s.evadedByPlanetaryDefenses) return;
+      beat={id:tx.hash.toUpperCase()+':'+index+':0',kind:'shot',damage:hp,
+        from:{...from,side:'home',before},
+        to:{...to,before:hp,after:0,destroyed:true},...armament(from,a.weaponSystem,a.weaponControl,a.activeWeaponry)};
+    }
+  }
+  if (defeated && beat) return {height:tx.height,beats:[beat],visitors:true};
+}
+
 /** Sides follow the camera's pilot. In a raid, home means the pilot's
  * expedition and visitor includes the defending planet and its guns. */
 export function raidBeats(f:Arena,p:PlayerState,tx:LiveTx):HarborBeat[] {

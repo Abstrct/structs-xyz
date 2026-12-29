@@ -10,7 +10,7 @@ import { ice, ember } from './helionKit';
 
 export interface FieldPiece {
   id:string; label:string; value:string; typeId?:number; health?:number; ambit?:string;
-  built?:boolean; online?:boolean; hidden?:boolean;
+  built?:boolean; online?:boolean; hidden?:boolean; powerCut?:boolean;
   side?:'own'|'ally'|'target';
   state?:'open'|'blocked'|'selected'|'ready'|'locked'|'preview'|'critical'|'risk';
   intercept?:boolean; guards?:string[]; counters?:string[]; exposed?:boolean; forecast?:string; cannon?:boolean;
@@ -225,6 +225,15 @@ export class VoyageField {
     this.clear();
     for (const s of this.slots) s.dispose();
     this.slots=[];
+  }
+  releaseContext(release:(node:THREE.Object3D)=>void) {
+    // An empty formation can still own a stage. Smaller formations park
+    // the remaining pads outside the render tree until the next switch.
+    if (!this.root.parent) this.root.traverse(release);
+    for (let i=this.active;i<this.slots.length;i++) {
+      release(this.slots[i].lamp);
+      release(this.slots[i].icon);
+    }
   }
   add(piece:FieldPiece,hull?:Model) {
     const i=this.active++;

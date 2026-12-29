@@ -38,10 +38,21 @@ export function indexedHeight(): number {
 let lagUntil = 0;
 const LAG_PAUSE_MS = 30_000;
 
+/** A pilot can leave while another still needs this probe or guard list. */
+function shared<T>(read: Promise<T>, signal?: AbortSignal) {
+  if (!signal) return read;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    read.then(resolve, reject).then(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 /** The session's Guild API once its indexer has reached `minHeight` (default: the chain tip this
  * tab has seen), else null. Waits up to WAIT_MS. Without GRASS on the session's guild to vouch
  * for it, the guild is asked how far it got (at most once a second, shared by every read). */
-export async function guildAt(minHeight = live.height): Promise<GuildApi | null> {
+export async function guildAt(minHeight = live.height, signal?: AbortSignal): Promise<GuildApi | null> {
   const api = session.api();
   if (!api) return null;
   if (!minHeight || indexedHeight() >= minHeight) return api;
@@ -49,10 +60,10 @@ export async function guildAt(minHeight = live.height): Promise<GuildApi | null>
   const vouched = () => grass.guildId === session.status.guildId && grass.state === 'live';
   const until = Date.now() + WAIT_MS;
   while (Date.now() < until) {
-    if (!vouched()) await session.probeHeight().catch(() => 0);
+    if (!vouched()) await shared(session.probeHeight().catch(() => 0), signal);
     if (!session.open) return null;
     if (indexedHeight() >= minHeight) return session.api();
-    await sleep(250);
+    await shared(sleep(250), signal);
   }
   if (indexedHeight() >= minHeight) return session.api();
   lagUntil = Date.now() + LAG_PAUSE_MS;
@@ -94,43 +105,54 @@ export function structFromRow(r: StructRow, work: WorkRow[] = []): StructFull {
 
 /** The chain's guard links, all of them: the per-player struct route reports a link only while the
  * two structs stand together, but the link stays on chain (and "Stop guarding" needs it) when a
- * fleet sails off. One read per indexed block, shared. */
-let links: { height: number; at: number; p: Promise<Map<string, string>> } | null = null;
-function guardLinks(api: GuildApi): Promise<Map<string, string>> {
+ * fleet sails off. Read and index both directions once per indexed block. */
+type Guards = { targets: Map<string, string>; defenders: Map<string, string[]> };
+let links: { api: GuildApi; height: number; at: number; p: Promise<Guards> } | null = null;
+function guardLinks(api: GuildApi) {
   const h = indexedHeight();
-  if (!links || links.height !== h || Date.now() - links.at > 60_000) {
+  if (links?.api !== api || links.height !== h || Date.now() - links.at > 60_000) {
     const p = api.all<{ defending_struct_id: string; protected_struct_id: string }>('struct-defender/all', { limit: 10_000 }, 100_000)
-      .then((rows) => new Map(rows.map((r) => [r.defending_struct_id, r.protected_struct_id])));
-    links = { height: h, at: Date.now(), p };
+      .then((rows) => {
+        const targets = new Map<string, string>(), defenders = new Map<string, string[]>();
+        for (const r of rows) targets.set(r.defending_struct_id, r.protected_struct_id);
+        for (const [d, target] of targets) {
+          const group = defenders.get(target);
+          if (group) group.push(d);
+          else defenders.set(target, [d]);
+        }
+        for (const group of defenders.values()) if (group.length > 1) group.sort((a, b) => idIndex(a) - idIndex(b));
+        return { targets, defenders };
+      });
+    links = { api, height: h, at: Date.now(), p };
     p.catch(() => { if (links?.p === p) links = null; });
   }
   return links.p;
 }
 
 /** Every struct of these owners, by id, from one guild (two calls per owner, plus the guard links). */
-async function ownersFrom(api: GuildApi, owners: string[]): Promise<Map<string, StructFull>> {
+async function ownersFrom(api: GuildApi, owners: string[], signal?: AbortSignal): Promise<Map<string, StructFull>> {
   const out = new Map<string, StructFull>();
   const guards = guardLinks(api);
-  await Promise.all(owners.map(async (o) => {
+  const units = owners.map(async (o) => {
     // A failed clock read fails the lot (to the LCD): structs without their clocks would drop proofs.
-    const [rows, work] = await Promise.all([api.structsOf(o), api.workOf(o)]);
+    const [rows, work] = await Promise.all([api.structsOf(o, signal), api.workOf(o, signal)]);
+    signal?.throwIfAborted();
     for (const r of rows || []) out.set(r.id, structFromRow(r, work || []));
-  }));
+  });
   // The chain's links, wherever the structs stand.
-  const g = await guards;
-  const defenders = new Map<string, string[]>();
-  for (const [d, p] of g) { const l = defenders.get(p) ?? []; l.push(d); defenders.set(p, l); }
+  const [{ targets, defenders }] = await shared(Promise.all([guards, ...units]), signal);
   for (const x of out.values()) {
-    const prot = g.get(x.Struct.id);
+    const prot = targets.get(x.Struct.id);
     x.structAttributes!.protectedStructIndex = prot ? String(idIndex(prot)) : '0';
-    x.structDefenders = (defenders.get(x.Struct.id) ?? []).sort((a, b) => idIndex(a) - idIndex(b));
+    x.structDefenders = defenders.get(x.Struct.id)?.slice() ?? [];
   }
   return out;
 }
 
-async function lcdStructs(ids: string[], into = new Map<string, StructFull>()): Promise<Map<string, StructFull>> {
+async function lcdStructs(ids: string[], signal?: AbortSignal, into = new Map<string, StructFull>()): Promise<Map<string, StructFull>> {
   for (let i = 0; i < ids.length; i += 8) {
-    const chunk = await Promise.all(ids.slice(i, i + 8).map((id) => lcd.struct(id).catch(() => null)));
+    const chunk = await Promise.all(ids.slice(i, i + 8).map((id) => lcd.struct(id, signal).catch(() => null)));
+    signal?.throwIfAborted();
     for (const x of chunk) if (x) into.set(x.Struct.id, x);
   }
   return into;
@@ -140,31 +162,35 @@ async function lcdStructs(ids: string[], into = new Map<string, StructFull>()): 
  * it holds them all (src/chain/galaxy.ts; not with `fresh`, which your own empire asks for: its
  * proofs need exact clocks); else from the guild in one call per owner; anything the guild hasn't
  * got (or everything, without a session) from the LCD. */
-export async function structsByIds(ids: Iterable<string>, owners: Iterable<string>, minHeight = live.height, opts: { fresh?: boolean } = {}): Promise<Map<string, StructFull>> {
+export async function structsByIds(ids: Iterable<string>, owners: Iterable<string>, minHeight = live.height, { fresh, signal }: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<Map<string, StructFull>> {
+  signal?.throwIfAborted();
   const want = [...new Set([...ids].filter(Boolean))];
   if (!want.length) return new Map();
-  const snap = opts.fresh ? null : galaxy.want();
+  const snap = fresh ? null : galaxy.want();
   if (snap && want.every((id) => snap.structs.has(id))) {
     reads.snapshot++;
     return new Map(want.map((id) => [id, snap.structFull(id)!]));
   }
   const who = [...new Set([...owners].filter(Boolean))];
-  const api = who.length ? await guildAt(minHeight) : null;
+  const api = who.length ? await guildAt(minHeight, signal) : null;
+  signal?.throwIfAborted();
   if (api) {
     try {
-      const all = await ownersFrom(api, who);
+      const all = await ownersFrom(api, who, signal);
+      signal?.throwIfAborted();
       const out = new Map<string, StructFull>();
       const missing: string[] = [];
       for (const id of want) { const x = all.get(id); if (x) out.set(id, x); else missing.push(id); }
       reads.guild++;
-      if (missing.length) { reads.lcdStructs += missing.length; await lcdStructs(missing, out); }
+      if (missing.length) { reads.lcdStructs += missing.length; await lcdStructs(missing, signal, out); }
       return out;
     } catch (e) {
+      signal?.throwIfAborted();
       console.warn('[reader] guild structs failed, using the LCD', e);
     }
   }
   reads.lcdStructs += want.length;
-  return lcdStructs(want);
+  return lcdStructs(want, signal);
 }
 
 /* ── Grid attributes in bulk ────────────────────────────────────────────── */

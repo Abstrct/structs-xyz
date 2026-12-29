@@ -62,6 +62,11 @@ export function formatDecimal(v: bigint, decimals: number, opts: { maxFrac?: num
   return (neg ? '-' : '') + w + (frac ? '.' + frac : '');
 }
 
+/** A single milliwatt can stop a rig or expose a depot. Preserve the full
+ * share when showing the outcome of a decision to the crew. */
+export const tradePower=(n:bigint)=>n>=1_000_000n ? formatDecimal(n,6)+' kW' : formatDecimal(n,3)+' W';
+export const powerReserve=(mw:bigint)=>mw<0n ? tradePower(-mw)+' short' : tradePower(mw)+' free';
+
 /** "2.5 kg", "250mg", "1000 ualpha", "3" (alpha) → ualpha. */
 export function parseAlpha(input: string, defaultUnit = 'alpha'): bigint | null {
   const m = /^\s*([\d.,_]+)\s*([a-zA-Zμ]*)\s*$/.exec(String(input ?? ''));

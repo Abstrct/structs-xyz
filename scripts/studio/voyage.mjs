@@ -42,14 +42,22 @@ function install() {
   const read=window.fetch;
   window.fetch=(r,o={})=>{
     if ((o.method || r.method || 'GET')!=='GET') throw Error('No network writes');
+    if (new URL(r.url || r,location.href).pathname==='/cosmos/tx/v1beta1/txs')
+      return Promise.resolve(Response.json({tx_responses:[],total:'0'}));
     if (new URL(r.url || r,location.href).pathname.endsWith('/structs/planet/2-81'))
       return Promise.resolve(Response.json(mora.planet));
+    if (new URL(r.url || r,location.href).pathname==='/structs/player/'+p.playerId)
+      return Promise.resolve(Response.json({Player:{id:p.playerId,planetId:p.planetId,substationId:'4-5'},
+        gridAttributes:{capacity:String(p.capacity),load:String(p.load),structsLoad:String(p.structsLoad)}}));
+    if (new URL(r.url || r,location.href).pathname==='/structs/substation/4-5')
+      return Promise.resolve(Response.json({Substation:{id:'4-5'},gridAttributes:{connectionCapacity:String(p.connectionCapacity)}}));
     if (new URL(r.url || r,location.href).pathname.endsWith('/production/struct/5-14'))
       return Promise.resolve(Response.json({window:p.day,production:{...p.steps.get('5-14'),...window.fixture.change}}));
     return read(r,o);
   };
   window.touch=()=>{
-    p.readHeight++; live.height++; p.readAt=live.lastBlockAt=Date.now();
+    const p=window.fixture.p;
+    live.height=++p.readHeight; p.readAt=live.lastBlockAt=Date.now();
     empire.emit();
   };
   navigate('/live');
@@ -133,6 +141,29 @@ async function run(site,w,h,mobile) {
     await wait("$('.voyage').dataset.report==='orbit'");
     await wait("$('.hl-event')?.textContent.includes('Lyra · Ore stolen')");
     await frame('orbit');
+    // Lyra visited before. A fresh, unexplained loss belongs in the log,
+    // not in her history. The live crisis still owns the main actions.
+    const leave=async()=>{
+      await wait("x.screens().live.returning?.last?.height===f.p.readHeight");
+      await read("x.screens().live.returning.away()");
+    };
+    await leave();
+    await patch('p.ore=1');
+    await wait("$('.hl-event')?.textContent.includes('While away · Stored ore')");
+    assert.ok(await read("$('.voyage').dataset.report==='orbit' && !!$('[data-k=Log].vy-new') && !!$('[data-k=engage]')"));
+    await tap('notice');
+    await wait("$('[data-k=return-orbit]')?.textContent.includes('Lyra over Helion')");
+    assert.ok(await read("!$('[data-k=note-save],[data-k=return-intervention],[data-k=return-stand]')"));
+    // A contradictory roster arriving during the tap must return to Now.
+    await read("x.store.fleets.get('9-506').owner='1-510'");
+    await tap('return-orbit');
+    await wait("!$('.hl-drawer') && $('.voyage').dataset.tab==='now' && !$('[data-k=Log].vy-new')");
+    assert.ok(await read("!x.screens().live.station && !x.screens().live.field"));
+    await patch("store.fleets.get('9-506').owner='1-509'");
+    await wait("$('.hl-event')?.textContent.includes('Lyra · Ore stolen')");
+    await tap('notice');
+    await wait("!!$('[data-k=note-save]')");
+    await tap('Close');
     await tap('contact-orbit:2-80:9-506');
     await wait("$('.hl-dock').innerText.includes('Lyra')");
     await frame('contacts');
@@ -185,7 +216,8 @@ async function run(site,w,h,mobile) {
     await namesOnly();
     await tap('5-15');
     await wait("$('.voyage').dataset.report==='rig'");
-    await patch("p.ore=4;p.fleet.status='away';p.fleet.locationId='2-82'");
+    await leave();
+    await patch("p.ore=4;p.fleet.status='away';p.fleet.locationId='2-82';p.structs.get('5-1').health=2");
     await wait("$('.hl-event')?.textContent.includes('Now')");
     assert.equal(await read("$('.voyage').dataset.report"),'rig','focus held during escalation');
     await tap('tab-now');
@@ -197,7 +229,13 @@ async function run(site,w,h,mobile) {
     await wait("$('.hl-drawer')?.innerText.includes('Observation')");
     await namesOnly();
     assert.doesNotMatch(await read("$('.hl-drawer').innerText"),/\b(proofs?|blocks?|receipts?|transactions?)\b/i);
-    await tap('Close');
+    const checkHome=async()=>{
+      await tap('return-orbit');
+      await wait("x.screens().live.station?.exchange.planet===f.p.planetId && !!$('[data-k=Bridge]')");
+      assert.ok(await read("!$('.confirm-back,[data-k=commit-fire],[data-k=commit-build]') && f.orders.length===1"));
+      await tap('Bridge');
+    };
+    await checkHome();
     await tap('Bridge menu');
     await wait("!!$('.vy-stations')");
     await namesOnly();
@@ -205,6 +243,18 @@ async function run(site,w,h,mobile) {
     await tap('Standing priority');
     await tap('goal-fleet');
     assert.equal(await read("$('.voyage').dataset.report"),'orbit','emergency wins');
+    if (w===1360) {
+      await leave();
+      await patch(`window.fixture.oldFlag=p.structs.get('5-1');p.structs.delete('5-1');
+        Object.assign(p.fleet,{status:'onStation',locationId:p.planetId,commandStruct:''})`);
+      await wait("$('.hl-event')?.textContent.includes('Flagship berth empty')");
+      await tap('notice');
+      await wait("!!$('[data-k=return-rebuild]')");
+      assert.ok(await read("!!($('[data-k=return-orbit]').compareDocumentPosition($('[data-k=return-rebuild]')) & Node.DOCUMENT_POSITION_FOLLOWING)"));
+      await checkHome();
+      await patch(`p.structs.set('5-1',window.fixture.oldFlag);
+        Object.assign(p.fleet,{status:'away',locationId:'2-82',commandStruct:'5-1'})`);
+    }
     await patch("p.planet.Planet.locationListStart='';p.planet.Planet.locationListCount='0';p.steps.get('5-14').underRaid=false");
     await wait("$('.voyage').dataset.report==='fleet'");
     await help();

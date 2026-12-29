@@ -6,8 +6,8 @@ import { h, portrait, toast } from '../core/dom';
 import { live } from '../chain/live';
 import { AMBIT_NAME, type Ambit } from '../data/catalogue';
 import { controls, currentReading, orderLabel, orderStatus } from '../game/bridge';
-import { formatDecimal, gridHealth } from '../game/economy';
-import { blocksToDuration, formatPower } from '../core/util';
+import { formatDecimal, gridHealth, powerReserve } from '../game/economy';
+import { blocksToDuration } from '../core/util';
 import { empire, type PlayerState } from '../game/empire';
 import { displayName, machineName, orderProblem } from '../game/helionNames';
 import { replicants, sameAccount, type Role } from '../game/replicants';
@@ -234,9 +234,9 @@ export function showHelpers(aside:HTMLElement,p:PlayerState,host:Host):()=>void 
     if (!full) actions.append(pickButton(a),button(key+'report','Report',()=>openReport(a)));
     box.append(actions);
     if (full) {
-      if (actor && currentReading(actor)) {
+      if (actor && currentReading(actor) && !actor.gridPending) {
         const {headroom}=gridHealth(actor);
-        box.append(note((headroom<0n?formatPower(-headroom)+' short':formatPower(headroom)+' free')+' · Read at '+time(actor.readAt)));
+        box.append(note(powerReserve(headroom)+' · Read at '+time(actor.readAt)));
         const shared=r.rig && sharedShift(r,reports,check?.station);
         if (shared) {
           const {id,plan}=shared;

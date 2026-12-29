@@ -6,7 +6,7 @@ import { displayName, pilotName } from '../../game/helionNames';
 import { h } from '../../core/dom';
 import { LCD_URL } from '../../chain/lcd';
 import { live } from '../../chain/live';
-import { checkRent, reviewEnd, routeHeld } from './deliveryReview';
+import { checkRent, depotLoss, reviewEnd, routeHeld } from './deliveryReview';
 import { afterJoin, discloseConnect, impact, marginText, rigMargin, suggested, tradeAmount, tradePower, tradeUnit, verified } from './delivery';
 import { earlyReturn, exitRoute } from './rentalExit';
 import { store } from '../../chain/store';
@@ -206,7 +206,7 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
   const need = suggested(ctx, p);
   const delivery = (c: bigint) => !home || home.closing ? 'Choose a receiving station after renting.' :
     home.id === p.substationId ? 'Route elsewhere. ' + impact(ctx, source, 0n, c) :
-      'If connected here · ' + impact(ctx, home, c);
+      'If routed home · ' + impact(ctx, home, c);
   const problems = (c: bigint, b: bigint) => {
     const issues = agreementProblems(t, c, b, avail, p.accessPolicy, bal);
     if (!me.funds || avail == null || eco.galaxyError) issues.push('Refresh to verify funds and supply.');
@@ -218,9 +218,17 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
   const cap = field(ctx, 'rent-c:' + p.id, { value: need && need <= t.capMax && avail != null && need <= avail ? formatDecimal(need, 6) : undefined, placeholder: formatDecimal(t.capMin > MW_PER_KW ? t.capMin : MW_PER_KW, 6), unit: 'kW', label: 'Power', hint: `How much power: ${powerText(t.capMin)} – ${powerText(t.capMax)}${t.unit > 1n ? `, in steps of ${powerText(t.unit)}` : ''}` });
   const days = field(ctx, 'rent-d:' + p.id, { value:ctx.bridge && pd>=t.durMin && pd<=t.durMax?'1':undefined, placeholder: '1', unit: 'days', label: 'Time', hint: `For how long: ${dur(t.durMin)} – ${dur(t.durMax)}` });
   const blocksOf = () => { const d = parseDecimal(days.input.value, 4); return d == null ? null : (d * pd) / 10_000n; };
-  const go = btn('Rent it', () => {
+  let revision=0;
+  for (const i of [cap.input,days.input]) i.addEventListener('input',()=>revision++);
+  const go = btn('Rent it', async () => {
     const c = parsePower(cap.input.value), b = blocksOf();
     if (!c || !b || problems(c, b).length) return;
+    const quote=++revision;
+    go.disabled=true;
+    const risk=await depotLoss(source,0n,c);
+    if (quote!==revision || !go.isConnected) return;
+    go.disabled=false;
+    if (ctx.me!==me || parsePower(cap.input.value)!==c || blocksOf()!==b || problems(c,b).length) return;
     const cost = agreementCost(c, b, t.rate, t.unit);
     const pay = fromVault(me, cost, [M('MsgAgreementOpen', { providerId: p.id, duration: b.toString(), capacity: c.toString() })], p.rate.denom);
     const legs=pay.plan?.legs || [];
@@ -231,8 +239,9 @@ function rentForm(ctx: EcoCtx, p: ProviderRow) {
       title: ctx.bridge?'Rent from '+pilotName(p.owner,displayName(source?.name,'this supplier')):'Open agreement',
       identities:[p.owner,p.id,p.substationId,p.rate.denom,...legs.map(l=>showAmount(l.amount,p.rate.denom,6)+' from '+l.from)].join(' · '),
       label: `Rent ${powerText(c)} from ${p.id} for ${dur(b)}`,
-      text: `Pay ${showAmount(cost, p.rate.denom, 6)} now for ${powerText(c)} over ≈ ${dur(b)}. Billing starts before you connect. ${delivery(c)}. Ending early costs ${decPct(p.consumerPenalty)}% of the unused balance.${note}`,
-      msgs: pay.msgs, beforeQueue: () => checkRent(ctx, p, pay.msgs),
+      text: `Pay ${showAmount(cost, p.rate.denom, 6)} now for ${tradePower(c)} over ≈ ${dur(b)}.${note} Billing starts before you connect. Ending early costs ${decPct(p.consumerPenalty)}% of the unused balance.`,
+      outcome:delivery(c),warning:risk && 'Supplier · '+risk.text,
+      msgs: pay.msgs, beforeQueue: () => checkRent(me,p,pay.msgs,source,home,risk?.stamp),
     });
   }, 'solid mini');
   const pv = preview([cap.input, days.input], () => {
@@ -300,8 +309,8 @@ function rentalCard(ctx:EcoCtx,a:AgreementRow,p:ProviderRow|null,feed:AllocRow|u
     if (!dest || !flow || dest.closing) return warn('Other routes may lose power. Check the receiving station before ending delivery.');
     const grid=home && verified(me) ? gridHealth(me.grid) : null;
     const dark=grid?.online && grid.headroom+flow.change<0n;
-    const share=dest.connections ? dest.connections+(dest.connections===1n?' player':' players')+' · '+
-      tradePower(dest.share)+' → '+tradePower(flow.share)+' each' : 'No pilots connected';
+    const share=dest.connections ? dest.connections+' connected · '+
+      tradePower(dest.share)+' → '+tradePower(flow.share)+' each' : 'No connections';
     effect=displayName(dest.name,'Receiving station')+' · '+share+
       (grid?' · '+marginText(grid.headroom+flow.change):'')+'.'+(dark?' Your colony would lose power.':'');
     card.append(h('p',{class:dark?'warn':'t-tiny'},'When supply ends · '+effect));
@@ -322,12 +331,15 @@ function rentalCard(ctx:EcoCtx,a:AgreementRow,p:ProviderRow|null,feed:AllocRow|u
     stop.disabled=true;
     const msgs=[M('MsgAgreementClose',{agreementId:a.id})], at=Date.now();
     try {
+      const risk=await depotLoss(dest,-feed.power);
+      if (!stop.isConnected || ctx.me!==me) return;
       await act(ctx,{
         title:'End rental',tone:'enemy',ok:'End rental',label:'End rental',
         identities:[a.id,p.id,p.owner,p.rate.denom,source.id,feed.id,feed.destinationId].filter(Boolean).join(' · '),
-        text:'Stop '+tradePower(a.capacity)+' from '+seller+'? '+effect+' '+exit+' Return adjusts until service stops.',
+        text:'Stop '+tradePower(a.capacity)+' from '+seller+'? '+exit+' Return adjusts until service stops.',
+        outcome:effect,warning:risk?.text,
         msgs,beforeQueue:async()=>{
-          try { return await reviewEnd(me,msgs,a,source,dest,terms,height,at); }
+          try { return await reviewEnd(me,msgs,a,source,dest,terms,height,at,risk?.stamp); }
           catch (error) { ctx.drafts.set(staleKey,String(g.loadedAt));throw error; }
         },
       });

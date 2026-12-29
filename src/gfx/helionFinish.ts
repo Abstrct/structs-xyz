@@ -5,6 +5,9 @@ import { SW } from './hull/kit';
 // One seamless, linear texture for the entire fleet. RG holds the slope of
 // the surface, B the variation in paint and A the cuts through the coating.
 let sheet: THREE.DataTexture | undefined;
+// This uniform lives on a compiled program, outside the material's maps.
+export function releaseHullFinish() { sheet?.dispose(); }
+
 function finishMap() {
   if (sheet) return sheet;
   const n=256, count=n*n, rnd=rngFor('Helion hull finish');
@@ -31,10 +34,18 @@ function finishMap() {
   // Periodic value noise keeps broad changes in polish legible at a distance.
   const noise=(cells:number)=>{
     const values=Float32Array.from({length:cells*cells},()=>rnd()-.5);
-    const sample=(x:number,y:number)=>values[x%cells+(y%cells)*cells];
+    // Reuse each horizontal blend across scanlines. Keep the intermediate
+    // precision until the final texture is packed, including the seam.
+    const rows=new Float64Array((cells+1)*n);
+    for (let x=0;x<n;x++) {
+      const u=x*cells/n, a=Math.floor(u), t=smooth(u-a);
+      for (let j=0;j<cells;j++)
+        rows[j*n+x]=lerp(values[j*cells+a],values[j*cells+(a+1)%cells],t);
+    }
+    rows.copyWithin(cells*n,0,n);
     return (x:number,y:number)=>{
-      const u=x*cells/n, v=y*cells/n, a=Math.floor(u), b=Math.floor(v), t=smooth(u-a);
-      return lerp(lerp(sample(a,b),sample(a+1,b),t),lerp(sample(a,b+1),sample(a+1,b+1),t),smooth(v-b));
+      const v=y*cells/n, b=Math.floor(v);
+      return lerp(rows[b*n+x],rows[(b+1)*n+x],smooth(v-b));
     };
   };
   const broad=noise(6), grain=noise(32);
@@ -47,9 +58,9 @@ function finishMap() {
   }
   const encode=(s:number)=>Math.round(128+127*clamp(s,-1,1));
   for (let i=0;i<count;i++) {
-    const x=i%n,y=Math.floor(i/n);
-    data[i*4]=encode(height[at(x-1,y)]-height[at(x+1,y)]);
-    data[i*4+1]=encode(height[at(x,y-1)]-height[at(x,y+1)]);
+    const x=i%n, row=i-x;
+    data[i*4]=encode(height[row+((x-1)&(n-1))]-height[row+((x+1)&(n-1))]);
+    data[i*4+1]=encode(height[(i-n)&(count-1)]-height[(i+n)&(count-1)]);
   }
   sheet=new THREE.DataTexture(data,n,n);
   sheet.wrapS=sheet.wrapT=THREE.RepeatWrapping;

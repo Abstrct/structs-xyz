@@ -14,6 +14,10 @@ export function offline() {
     const url = new URL(request.url || request, location.href);
     if ((init.method || request.method || 'GET') !== 'GET') throw Error('Unexpected network write');
     if (url.origin === location.origin) return local(request, init);
+    const p = window.fixture?.p;
+    if (p && url.pathname==='/structs/owner/'+p.playerId+'/reactor-diversity')
+      return Response.json({stored:{ownerId:p.playerId},storedCapacity:String(p.capacity),
+        usablePrimaryCapacity:String(p.capacity),infusionInventoryComplete:true});
     if (/^\/structs\/(player|fleet|guild)$/.test(url.pathname)) return Response.json({ Player: [], Fleet: [], Guild: [] });
     throw Error('Offline test');
   };

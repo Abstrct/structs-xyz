@@ -7,6 +7,7 @@
  *   #/economy/depot[/<12-N>]  First Shipment, fleet construction and guild stock
  * Reads are live and public, so everything shows without a wallet; actions confirm exactly what
  * they will do and go through the transaction queue as the chosen account. */
+import { withStyles } from '../core/sceneAssets';
 import '../styles/economy.css';
 import '../styles/dc-trade.css';
 import type { Engine } from '../core/engine';
@@ -36,7 +37,7 @@ let depot: typeof import('../ui/economy/depot') | undefined;
 function mountDepot(ctx: EcoCtx) {
   if (depot) { depot.mountDepot(ctx); return; }
   ctx.host.append(blank('ship', 'Opening depot…'));
-  void import('../ui/economy/depot').then(m => {
+  void withStyles('shipyard',()=>import('../ui/economy/depot')).then(m => {
     depot = m;
     if (ctx.host.isConnected) m.mountDepot(ctx);
   }).catch(() => {

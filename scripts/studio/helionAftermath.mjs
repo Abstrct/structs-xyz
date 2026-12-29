@@ -89,7 +89,7 @@ async function run(site,w,h,mobile) {
         {type:'EventOreTheft',data:{thiefPlayerId:f.vela.id,victimPlayerId:p.playerId,amount:'1'}}]};
       for (const fn of live.txL) {fn(tx);fn(tx);}
     `);
-    await wait("$('[data-k=hold-loss]')?.textContent.includes('Vela took 1 ore from Nova')");
+    await wait("$('[data-k=hold-loss]')?.textContent.includes('Vela took 1 ore from you')");
     await tap('hold-loss');
     await wait("!!$('[data-k=scout-contact]')");
     assert.equal(await read('f.scouts'),0,'Reading an encounter must not start a scout');

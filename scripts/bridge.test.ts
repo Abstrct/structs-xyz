@@ -1,11 +1,16 @@
 /** Offline live-bridge decisions. The mock account has no key and cannot sign. */
 import assert from 'node:assert/strict';
-import { lcd, type ProductionView } from '../src/chain/lcd';
+import { lcd, type OwnerDiversity, type PlayerFull, type ProductionView } from '../src/chain/lcd';
 import { live } from '../src/chain/live';
 import type { FeedItem } from '../src/chain/store';
 import { typeOf } from '../src/data/catalogue';
 import { BridgeLog, controls, currentReading, leadStory, orderLabel, orderStatus, readyStep, type Priority } from '../src/game/bridge';
 import { empire, type OwnedStruct, type PlayerState } from '../src/game/empire';
+import { gridHealth } from '../src/game/economy';
+import { powered, readPower } from '../src/game/gridPower';
+import { rigCaption } from '../src/game/helionLife';
+import { rigRun } from '../src/game/landfall';
+import { powerChoice } from '../src/game/replicantPlan';
 import type { VoyageBeat } from '../src/game/voyage';
 import type { VoyageNetwork, VoyageSignal } from '../src/game/voyageNetwork';
 import { txq, type TxJob } from '../src/wallet/queue';
@@ -193,7 +198,54 @@ assert.equal(orderLabel(p,job),'Start mining');
 assert.equal(orderStatus({...job,status:'success'}),'Started');
 job.msgs[0].value.creator=account.address;
 lcd.production=async()=>({window:{...p.day!,height:'101'},production:step});
+const player={Player:{id:playerId,planetId,substationId:'4-23'},
+  gridAttributes:{capacity:'200000',load:'0',structsLoad:'300000'}} as PlayerFull;
+lcd.player=async()=>player;
+let share='650000';
+lcd.entity=async<T>()=>({Substation:{id:'4-23'},gridAttributes:{connectionCapacity:share}} as T);
+const proof={stored:{ownerId:playerId},storedCapacity:'200000',usablePrimaryCapacity:'150000',
+  initialized:false,livePortfolioComplete:false,infusionInventoryComplete:true} as OwnerDiversity;
+let report=proof;
+lcd.diversity=async()=>report;
+async function refresh() {
+  const grid=await readPower(player);
+  Object.assign(p,grid,{online:powered(grid)});
+}
+await refresh();
 assert.ok(await matchesReview(JSON.parse(JSON.stringify(job))));
+assert.ok(ready(),'exactly enough power after the usable primary correction');
+assert.equal(powerChoice(p,rig,now)?.kind,'power');
+share='630000';
+assert.equal(await matchesReview(job),false,'a late station change invalidates a queued activation even before the world updates');
+await refresh();
+assert.deepEqual([p.storedCapacity,p.capacity,p.connectionCapacity],[200000n,150000n,630000n]);
+assert.equal(gridHealth(p).headroom-BigInt(rig.type!.passiveDraw),-20000n);
+assert.equal(rigRun(p,'mine',[],now).phase,'power');
+assert.equal(ready(),undefined);
+assert.equal(powerChoice(p,rig,now),undefined);
+share='900000';
+for (const change of [{stored:{ownerId:'1-55'}},{storedCapacity:'200001'},{infusionInventoryComplete:false},
+  {usablePrimaryCapacity:'bogus'},{usablePrimaryCapacity:'200001'},{usablePrimaryCapacity:'-1'}]) {
+  report={...proof,...change} as OwnerDiversity;
+  await refresh();
+  assert.equal(p.gridPending,true);
+  assert.equal(rigCaption(p,rig,now,false),'Checking station power');
+  assert.equal(rigRun(p,'mine',[],now).phase,'sync');
+  assert.equal(ready(),undefined);
+  assert.equal(await matchesReview(job),false);
+}
+report=proof;
+await refresh();
+assert.ok(ready());
+for (const amount of ['-1','3.5','18446744073709551615','18446744073709551616']) {
+  player.gridAttributes!.structsLoad=amount;
+  assert.equal((await readPower(player)).gridPending,true,'failed or malformed load projection');
+  assert.equal(await matchesReview(job),false);
+}
+player.gridAttributes!.structsLoad='300000';
+p.retainedSteps=new Set([id]);
+assert.equal(ready(),undefined,'a retained shift is for inspection only');
+p.retainedSteps.clear();
 lcd.production=async()=>({window:{...p.day!,height:'99'},production:step});
 assert.equal(await matchesReview(job),false,'older window cannot authorize activation');
 lcd.production=async()=>({window:{...p.day!,height:'110',day:'49'},production:step});

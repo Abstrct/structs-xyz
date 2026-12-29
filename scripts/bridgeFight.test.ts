@@ -5,6 +5,7 @@ import { live, type LiveTx } from '../src/chain/live';
 import { fireBlock, fireKey, friendly, readArena, volleys, type Arena, type Salvo } from '../src/game/bridgeFight';
 import { empire, type PlayerState } from '../src/game/empire';
 import { asOwned, attackBlock, defenses } from '../src/screens/planetActions';
+import type { OrderHost } from '../src/screens/helionTargeting';
 import type { TxJob } from '../src/wallet/queue';
 import { wallet } from '../src/wallet/wallet';
 
@@ -35,7 +36,7 @@ const find = <T>(x:T|undefined) => {assert.ok(x);return structuredClone(x);};
 let missing = '';
 const reads:string[]=[];
 lcd.planet = async id=>{assert.equal(id,world.id); return {Planet:find(world),planetAttributes:{defensiveCannonQuantity:'0'}};};
-lcd.player = async id=>({Player:find(pilots.find(p=>p.id===id))});
+lcd.player = async id=>({Player:find(pilots.find(p=>p.id===id)),gridAttributes:{capacity:'0',load:'0',structsLoad:'0'}});
 lcd.fleet = async id=>{ reads.push(id); return find([home,first,last].find(f=>f.id===id)); };
 lcd.struct = async id=>{
   if (id===missing) throw Error('Unavailable');
@@ -50,6 +51,60 @@ assert.equal(field.issue,'');
 assert.deepEqual(field.fleets.map(f=>f.id),[home.id,first.id,last.id]);
 assert.equal(reads.includes('9-1'),false,'the owner record determines the fleet id');
 assert.deepEqual([...field.structs.keys()],units.map(x=>x.Struct.id),'slot order survives concurrent reads');
+
+// A return can overlap addresses from a complete scan. All evidence
+// still comes from new reads and the ordinary queue and slot checks.
+{
+  const original={planet:lcd.planet,player:lcd.player,fleet:lcd.fleet};
+  const calls:string[]=[];
+  let resume!:()=>void;
+  const gate=new Promise<void>(resolve=>{resume=resolve;});
+  lcd.planet=async(id,signal)=>{calls.push(id);await gate;return original.planet(id,signal);};
+  lcd.player=async(id,signal)=>{calls.push(id);return original.player(id,signal);};
+  lcd.fleet=async(id,signal)=>{calls.push(id);return original.fleet(id,signal);};
+  const revisit=readArena(world.id,undefined,field);
+  assert.deepEqual(calls,[world.id,world.owner,home.id,first.id]);
+  resume();
+  const latest=await revisit;
+  assert.ok(!latest.issue && latest.structs.size===field.structs.size);
+  assert.equal(calls.length,new Set(calls).size,'one read per identity');
+  assert.notEqual(latest.structs.get('5-10'),field.structs.get('5-10'),'no previous hull reused');
+  const stale=structuredClone(field);
+  stale.planet.locationListStart='9-800';
+  stale.pilots.get(world.owner)!.fleetId='9-801';
+  const discarded:string[]=[];
+  lcd.fleet=async(id,signal)=>{
+    if (!['9-800','9-801'].includes(id)) return original.fleet(id,signal);
+    return new Promise((_resolve,reject)=>signal!.addEventListener('abort',()=>{
+      discarded.push(id);reject(signal!.reason);
+    },{once:true}));
+  };
+  const restored=await readArena(world.id,undefined,stale);
+  assert.deepEqual(discarded.sort(),['9-800','9-801'],'stalled, displaced fleets are cancelled without waiting for a timeout');
+  assert.equal(restored.issue,'','unused responses cannot poison the actual formation');
+  assert.deepEqual(restored.fleets,field.fleets);
+  lcd.planet=async()=>{throw Error('Planet missing');};
+  discarded.length=0;
+  await assert.rejects(readArena(world.id,undefined,stale),/Planet missing/);
+  assert.equal(discarded.length,2,'failed planet query also closes its speculative fleet reads');
+  lcd.planet=async(id,signal)=>{calls.push(id);return original.planet(id,signal);};
+  for (const change of [{issue:'partial'},{planet:{...world,id:'2-9'}},{readAt:Date.now()-61_000}]) {
+    calls.length=0;
+    const cold=readArena(world.id,undefined,{...field,...change});
+    assert.deepEqual(calls,[world.id]);
+    await cold;
+  }
+  const abort=new AbortController();
+  const departing=readArena(world.id,abort.signal,field);
+  abort.abort();
+  await assert.rejects(departing,{name:'AbortError'});
+  lcd.fleet=async(id,signal)=>{
+    if (id===home.id) throw Error('No new formation');
+    return original.fleet(id,signal);
+  };
+  assert.ok((await readArena(world.id,undefined,field)).issue,'a missing new answer must never use the old fleet');
+  Object.assign(lcd,original);
+}
 
 // A Land SAM and Water Leviathan have different locks. Only the escort
 // in Space can block for a Space flagship, even when both can counter.
@@ -141,6 +196,95 @@ for (const mutate of [
   assert.notEqual(fireKey(p,changed,fire),key);
 }
 assert.notEqual(fireKey(p,field,{...fire,targets:['5-21']}),key);
+// An attacker can lose its station share at home without a single
+// change to the hulls, their assigned escorts, or the firing ship.
+{
+  const player=lcd.player, read=globalThis.fetch;
+  let share='225000', complete=true;
+  lcd.player=async id=>id!==first.owner ? player(id) : {Player:{...pilots[1],substationId:'4-2'},
+    gridAttributes:{capacity:'100000',load:'50000',structsLoad:'225000'}};
+  globalThis.fetch=async url=>{
+    const path=new URL(String(url)).pathname;
+    if (path==='/structs/owner/1-2/reactor-diversity') return Response.json({stored:{ownerId:first.owner},
+      storedCapacity:'100000',usablePrimaryCapacity:'50000',infusionInventoryComplete:complete});
+    if (path==='/structs/substation/4-2') return Response.json({Substation:{id:'4-2'},gridAttributes:{connectionCapacity:share}});
+    return read(url);
+  };
+  const scan=()=>readArena(world.id,undefined,field);
+  const ward=asOwned(units[3]), shooter=asOwned(units[1]);
+  const risk=(f:Arena)=>defenses(f,ward,shooter,'primaryWeapon');
+  const armed=await scan();
+  assert.deepEqual(risk(armed).guards,['5-21']);
+  assert.deepEqual(risk(armed).counters,['5-20','5-21']);
+  assert.equal(fireKey(p,armed,fire),key,'the power margin alone does not change readiness');
+  share='224999';
+  const dark=await scan();
+  assert.deepEqual(dark.structs,armed.structs);
+  assert.equal(why(dark),'','the live flagship can still be targeted');
+  assert.deepEqual(risk(dark).guards,[]);
+  assert.deepEqual(risk(dark).counters,[]);
+  assert.equal(risk(dark).line,'No power to respond');
+  assert.equal(defenses(dark,ward).line,risk(dark).line,'spectators see the same outage');
+  const outage=fireKey(p,dark,fire);
+  assert.notEqual(outage,key);
+  for (const [s,ready] of [['?',true],['225000',false]] as const) {
+    share=s;complete=ready;
+    const uncertain=await scan();
+    assert.equal(risk(uncertain).line,'Defense power unknown');
+    assert.deepEqual(risk(uncertain).guards,[]);
+    assert.deepEqual(risk(uncertain).counters,[]);
+    assert.notEqual(fireKey(p,uncertain,fire),key);
+    assert.notEqual(fireKey(p,uncertain,fire),outage);
+  }
+  complete=true;
+  assert.equal(fireKey(p,await scan(),fire),key);
+  globalThis.fetch=read;
+  lcd.player=player;
+}
+// Two visitors depending on one grid must see a single reading. Track
+// concurrent requests, including primary capacity and station share.
+{
+  const player=lcd.player, struct=lcd.struct, read=globalThis.fetch;
+  let busy=0,peak=0,stations=0;
+  async function delay<T>(go:()=>Promise<T>) {
+    peak=Math.max(peak,++busy);
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    try { return await go(); } finally { busy--; }
+  }
+  lcd.struct=id=>delay(()=>struct(id));
+  lcd.player=id=>delay(async()=>{
+    const report=await player(id);
+    if (id!==world.owner) {
+      report.Player.substationId='4-2';
+      report.gridAttributes={capacity:'1',structsLoad:id===first.owner?'101':'102',load:'0'};
+    }
+    return report;
+  });
+  globalThis.fetch=url=>delay(async()=>{
+    const path=new URL(String(url)).pathname;
+    if (path==='/structs/substation/4-2') {
+      stations++;
+      return Response.json({Substation:{id:'4-2'},gridAttributes:{connectionCapacity:String(99+stations)}});
+    }
+    const owner=/owner\/(1-[23])\/reactor-diversity$/.exec(path);
+    if (owner) return Response.json({stored:{ownerId:owner[1]},storedCapacity:'1',
+      usablePrimaryCapacity:'1',infusionInventoryComplete:true});
+    return read(url);
+  });
+  const one=await readArena(world.id,undefined,field);
+  assert.ok(!one.issue);
+  assert.equal(stations,1);
+  assert.equal(one.power!.get(first.owner),true);
+  assert.equal(one.power!.get(last.owner),false,'sharing the station does not imply equal demand');
+  const two=await readArena(world.id,undefined,one);
+  assert.equal(stations,2,'no shared promise survives the scan');
+  assert.equal(two.power!.get(last.owner),true);
+  assert.equal(peak,6);
+  assert.equal(busy,0);
+  globalThis.fetch=read;
+  lcd.player=player;
+  lcd.struct=struct;
+}
 missing='5-21';
 const partial=await readArena(world.id);
 assert.ok(partial.structs.has('5-20'));
@@ -276,4 +420,66 @@ assert.deepEqual(volleys(two,p.playerId,0),[],'malformed events still reserve th
 assert.deepEqual(volleys(two,p.playerId,1),rows);
 assert.deepEqual(volleys(two,p.playerId,3),rows.map(r=>({...r,id:r.id.replace(':1:',':3:')})));
 assert.deepEqual(volleys(two,p.playerId,4),[],'unavailable event cannot replay another encounter');
+
+// The same commander can be defending a mine and attacking a second
+// world in the same block. Preserve the original event and shot numbers.
+const mine={targetPlayerId:p.playerId,targetStructId:'5-1',targetStructLocationId:world.id,damage:'1'};
+const mixed={...receipt,events:[answer(attack),answer({eventAttackDetail:{...attack,
+  attackerStructLocationId:first.id,eventAttackShotDetail:[shot,mine]}})]};
+const atHome=(data:unknown)=>volleys({...receipt,events:[answer(data)]},p.playerId,undefined,vacant);
+const incoming={...attack,eventAttackShotDetail:[mine]};
+const overMine=volleys(mixed,p.playerId,undefined,vacant);
+assert.deepEqual(overMine.map(r=>r.id),[receipt.hash.toUpperCase()+':1:1']);
+assert.deepEqual(atHome({...incoming,attackerStructLocationId:last.id}),[]);
+assert.deepEqual(atHome({...incoming,attackerPlayerId:last.owner}),[]);
+for (const target of [
+  {...mine,targetStructLocationType:'fleet'}, {...mine,targetStructLocationId:'2-70'},
+  {...mine,blocked:true,blockedByStructId:'5-11'},
+  {...mine,eventAttackDefenderCounterDetail:[{counterByStructId:'5-11',counterDamage:'2'}]},
+]) assert.deepEqual(atHome({...attack,eventAttackShotDetail:[target]}),[]);
+assert.equal(volleys(receipt,p.playerId,undefined,field).length,2,'local guard intercepts when stationed');
+assert.equal(volleys(receipt,p.playerId,undefined,vacant).length,0,'the departed fleet is elsewhere');
+assert.deepEqual(volleys({...receipt,events:[answer({...attack,
+  eventAttackShotDetail:[{...mine,targetPlayerId:last.owner}]})]},first.owner,undefined,vacant),[],
+  'a pilot cannot claim another player’s installation in a shot');
+
+// Use the actual live subscription and targeting state, without a socket.
+Object.assign(globalThis,{window:{addEventListener(){}},document:{hidden:true}});
+const { HelionTargeting }=await import('../src/screens/helionTargeting');
+let scope=vacant, cancelled=0, updates=0;
+class Aim extends HelionTargeting {
+  protected override async scan() {this.roster=scope;}
+  lock(id:string) {this.picks=[id];}
+  get locks() {return this.picks;}
+}
+const originalTx=live.onTx;
+let receive:(tx:LiveTx)=>void=()=>assert.fail('missing subscription');
+live.onTx=fn=>{receive=fn;return ()=>true;};
+const aim=new Aim({fresh:()=>true,volley:()=>{cancelled++;},update:()=>{updates++;}} as OrderHost);
+const deployed={...p,fleet:{...home,status:'away',locationId:'2-70'}};
+aim.open(deployed,'battle',{planet:world.id});
+aim.lock('5-20');
+receive({...receipt,height:999,hash:'ff'.repeat(32)});
+assert.deepEqual([cancelled,updates,aim.locks,aim.exchange.shot],[0,0,['5-20'],undefined]);
+receive(mixed);
+receive(mixed);
+assert.deepEqual([cancelled,updates,aim.locks,aim.exchange.shot],[1,1,[],{...overMine[0],fromLayer:'space',toLayer:'land'}],
+  'a remote event cannot advance the live height fence and a mixed receipt plays its local row only once');
+aim.close();
+scope=field;
+aim.open(attacker,'battle');
+aim.lock('5-10');
+const assault={attackerPlayerId:former.id,attackerStructId:'5-40',attackerStructLocationId:former.fleetId,
+  eventAttackShotDetail:[{targetPlayerId:first.owner,targetStructId:'5-25',targetStructLocationId:attacker.planetId}]};
+const elsewhere={...receipt,hash:'cc'.repeat(32),events:[answer(assault)]};
+receive(elsewhere);
+assert.deepEqual([cancelled,updates,aim.locks,aim.exchange.shot],[1,1,['5-10'],undefined]);
+receive({...elsewhere,events:[answer(assault),answer(attack)]});
+assert.equal(cancelled,2,'the unrelated receipt must not consume the hash');
+assert.deepEqual(aim.locks,[]);
+aim['received'](elsewhere,true,0);
+assert.equal(aim.exchange.shot.to,'5-25','an explicit replay follows the historical event even after the fleet moved');
+assert.equal(cancelled,2,'replays do not interrupt live orders');
+aim.close();
+live.onTx=originalTx;
 console.log('ok   Bridge battlefield, fire review, incomplete scans, target filtering and confirmed volleys');

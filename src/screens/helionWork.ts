@@ -16,7 +16,7 @@ const tag=(label:string)=>h('span',{class:'hl-tag'},label);
 const button=(key:string,label:string,run:()=>void)=>h('button',{class:'hl-tool','data-k':key,onclick:run},label);
 const row=(label:string,detail:string,action?:HTMLElement,state='')=>h('div',{class:'hl-row ho-job','data-state':state},
   h('span',null,label,h('small',null,detail)),action);
-const canSubmit=(t:PowTask)=>!!t.best && ['idle','hashing'].includes(t.status) && !t.held &&
+const canSubmit=(t:PowTask)=>!txq.paused && !!t.best && ['idle','hashing'].includes(t.status) && !t.held &&
   passes(t.best.score,pow.limitAt(t)) && pow.secondsLeft(t)>0 && (t.holdUntil || 0)<=live.height;
 
 function taskLabel(p:PlayerState,t:PowTask) {
@@ -32,6 +32,7 @@ function taskStatus(t:PowTask) {
   if (t.status==='submitting') return txq.paused?'Waiting for orders to resume':'Finishing…';
   if (t.held==='under_raid') return 'Drive off the raider to finish';
   if (t.held==='no_ore') return 'Waiting for ore';
+  if (t.held==='checking_power') return 'Checking station power';
   if (t.held==='offline') return 'Restore power to finish';
   if (t.held) return 'Restart the machine';
   if (!pow.settings.enabled && !canSubmit(t)) return 'Work paused';

@@ -2,7 +2,7 @@
  * A sustained Helion session in a disposable browser. Compare like-for-like
  * checkpoints in one tab. The phone viewport runs on this desktop's GPU.
  *
- * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone | --touch] [--quick] [--control] [--profile]
+ * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone | --touch] [--quick] [--control] [--profile] [--pins]
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -32,8 +32,8 @@ const site=await serveSite();
 function measure(empty=false) {
   const started=performance.now();
   const meter=window.endurance={phase:empty?'blank':'harbor',frames:[],taps:[],limits:{},lost:0,started,
-    gaps:[],sizes:{},tasks:null,visibilityChanges:0};
-  let last=started,previous=meter.phase;
+    gaps:[],arrivals:[],sizes:{},tasks:null,render:null,minutes:[],visibilityChanges:0};
+  let last=started,previous=meter.phase,called=started;
   // Compare frame gaps to actual long tasks. An overlap is useful for
   // profiling, but doesn't by itself identify a cause or measure GPU time.
   if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
@@ -43,10 +43,31 @@ function measure(empty=false) {
     });
     observer.observe({type:'longtask'});
   }
+  // Keep duration buckets only. Browser attribution may include script
+  // URLs, function names or event targets. None belong in this report.
+  if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
+    meter.render=[];
+    const observer=new PerformanceObserver(list=>{
+      for (const t of list.getEntries()) {
+        const end=t.startTime+t.duration;
+        meter.render.push({
+          start:t.startTime,end,
+          durationMs:Math.round(t.duration),
+          beforeRenderMs:Math.round(t.renderStart?t.renderStart-t.startTime:t.duration),
+          styleToEndMs:Math.round(t.styleAndLayoutStart?end-t.styleAndLayoutStart:0),
+          scriptMs:Math.round(t.scripts.reduce((n,s)=>n+s.duration,0)),
+          forcedLayoutMs:Math.round(t.scripts.reduce((n,s)=>n+s.forcedStyleAndLayoutDuration,0)),
+          pauseMs:Math.round(t.scripts.reduce((n,s)=>n+s.pauseDuration,0)),
+        });
+      }
+    });
+    observer.observe({type:'long-animation-frame'});
+  }
   document.addEventListener('visibilitychange',()=>meter.visibilityChanges++);
   if (!empty) window.__structs.engine.canvas.addEventListener('webglcontextlost',()=>meter.lost++);
   document.addEventListener('click',event=>{
     const at=performance.now(),phase=meter.phase;
+    meter.input=at;
     const start=meter.frames.length;
     const key=phase==='choice' ? event.target.closest('[data-k]')?.dataset.k : undefined;
     // A double animation frame estimates time to the next painted response.
@@ -54,18 +75,34 @@ function measure(empty=false) {
   },true);
   const frame=now=>{
     const s=empty?null:window.__structs.engine.stats;
-    const dt=now-last;
+    const dt=now-last,at=performance.now();
     if (dt>0) {
+      // A slow handoff to the callback can be followed by a jump in the
+      // browser's frame timestamp. Keep actual arrival times separately.
+      const minute=meter.minutes[Math.floor((now-started)/60000)]??={frames:0,gaps:0,late:0};
+      minute.frames++;
+      if (dt>50) minute.gaps++;
+      if (at-called>50) {
+        minute.late++;
+        const dt=at-called;
+        if (meter.arrivals.length<8 || dt>meter.arrivals.at(-1).dt) {
+          meter.arrivals.push({begin:called,dt,previous,phase:meter.phase,lagMs:Math.round(at-now),
+            frameTimestampGapMs:Math.round(now-last),lastInputMs:meter.input?Math.round(at-meter.input):null});
+          meter.arrivals.sort((a,b)=>b.dt-a.dt);
+          meter.arrivals.length=Math.min(meter.arrivals.length,8);
+        }
+      }
       meter.frames.push([meter.phase,dt]);
       const size=empty?'blank':s.width+'×'+s.height;
       meter.sizes[size]=(meter.sizes[size] || 0)+1;
       if (dt>50 && (meter.gaps.length<8 || dt>meter.gaps.at(-1).dt)) {
-        meter.gaps.push({begin:last,dt,previous,phase:meter.phase,size,calls:s?.calls,triangles:s?.triangles,hidden:document.hidden});
+        meter.gaps.push({begin:last,dt,previous,phase:meter.phase,size,calls:s?.calls,triangles:s?.triangles,hidden:document.hidden,
+          callbackGapMs:Math.round(at-called),previousLagMs:Math.round(called-last),lagMs:Math.round(at-now)});
         meter.gaps.sort((a,b)=>b.dt-a.dt);
         meter.gaps.length=Math.min(meter.gaps.length,8);
       }
     }
-    last=now;previous=meter.phase;
+    last=now;previous=meter.phase;called=at;
     if (s) for(const k of ['triangles','calls','textures','geometries'])
       meter.limits[k]=Math.max(meter.limits[k] || 0,s[k] || 0);
     requestAnimationFrame(frame);
@@ -101,12 +138,18 @@ function summary() {
     }
     frontSwitches[action]={...cadence(ds),clickToSecondFrame:sample(clicks)};
   }
-  const stalls=gaps.map(({begin,dt,...snapshot})=>({
-    ...snapshot,atMs:Math.round(begin-started),gapMs:Math.round(dt),
-    longTaskOverlapMs:tasks && Math.round(tasks.reduce((ms,[a,b])=>
-      ms+Math.max(0,Math.min(b,begin+dt)-Math.max(a,begin)),0)),
-  }));
-  return {frames:cadence(frames.map(row=>row[1])),frontSwitches,stalls,visibilityChanges,renderSizes:sizes,
+  const {arrivals,render}=window.endurance;
+  const describe=({begin,dt,...snapshot})=>{
+    const animation=render?.filter(r=>r.start<begin+dt && r.end>begin).sort((a,b)=>b.durationMs-a.durationMs)[0];
+    return {
+      ...snapshot,atMs:Math.round(begin-started),gapMs:Math.round(dt),
+      animation:animation && Object.fromEntries(Object.entries(animation).filter(([k])=>k.endsWith('Ms'))),
+      longTaskOverlapMs:tasks && Math.round(tasks.reduce((ms,[a,b])=>
+        ms+Math.max(0,Math.min(b,begin+dt)-Math.max(a,begin)),0)),
+    };
+  };
+  return {frames:cadence(frames.map(row=>row[1])),minutes:window.endurance.minutes,frontSwitches,
+    stalls:gaps.map(describe),lateCallbacks:arrivals.map(describe),longAnimations:render?.length,visibilityChanges,renderSizes:sizes,
     scenes:Object.fromEntries(Object.entries(phase).map(([k,ds])=>[k,{
       ...cadence(ds),clickToSecondFrame:sample(taps.filter(([p])=>p===k).map(([,ms])=>ms)),
     }])),
@@ -165,6 +208,27 @@ try {
   await b.evaluate(`(${setup})(${JSON.stringify(types)}); (${installTactics})(); (${installLife})(); (${installRaid})();`);
   await wait("v?.active && !!$('[data-k=play-raid]')");
   await sleep(1200);
+  // An opt-in collection probe, strictly before the timed run. Reusing
+  // a pin while aiming must never keep old generations of buttons alive.
+  if (process.argv.includes('--pins')) {
+    await read('window.oldMarks=[]');
+    for (let i=0;i<5;i++) {
+      await hit('tab-home');
+      await wait("field?.phase==='browse' && !!$('.hl-pin')");
+      await read("window.oldMarks.push(...[...document.querySelectorAll('.hl-pin')].map(el=>new WeakRef(el)))");
+      await hit('tab-now');
+      await wait("!field && v.tab==='now'");
+    }
+    for (let i=0;i<2;i++) {
+      const answer=await b.send('HeapProfiler.collectGarbage');
+      assert.ok(!answer.error);
+      await sleep(100);
+    }
+    const [total,left]=await read("[window.oldMarks.length,window.oldMarks.filter(m=>m.deref() && !m.deref().isConnected).length]");
+    console.log(view,'retained pins',left,'of',total);
+    assert.ok(total>0 && !left,'Detached pins survived collection');
+    await read('delete window.oldMarks');
+  }
   await b.evaluate('('+measure+')()');
   const metrics=async()=>{
     const {result}=await b.send('Performance.getMetrics');
@@ -219,6 +283,10 @@ try {
       detached:v.world.rack?.size || 0,harborCombat:!!v.world.battle,
       heapMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576):null})`);
     assert.ok(row.detached<=8);
+    // Includes documents and listeners still waiting for GC. A plateau
+    // after collection is more useful than a single high-water mark.
+    const {result:counts}=await b.send('Memory.getDOMCounters');
+    if (counts) row.dom={documents:counts.documents,nodes:counts.nodes,listeners:counts.jsEventListeners};
     checkpoints.push(row);
     if (lap===1 || lap%5===0) console.log(view,JSON.stringify(row));
   } while(profiling && quick ? checkpoints.length<5 : Date.now()-began<seconds*1000);
@@ -244,11 +312,15 @@ try {
     controls,checkpoints,...data};
   writeFileSync(out+'/'+view+(quick?'-quick':'')+(profiling?'-profile':'')+'.json',JSON.stringify(report,null,2)+'\n');
   assert.equal(data.contextLosses,0);
+  assert.equal(data.minutes.reduce((n,m)=>n+m.frames,0),data.frames.samples);
+  assert.equal(data.minutes.reduce((n,m)=>n+m.gaps,0),data.frames.over50ms);
   assert.equal(Object.values(data.renderSizes).reduce((a,b)=>a+b),data.frames.samples);
   assert.equal(Object.values(data.scenes).reduce((sum,s)=>sum+s.clickToSecondFrame.samples,0),data.clickToSecondFrame.samples);
   for (const [action,timing] of Object.entries(data.frontSwitches))
     assert.equal(timing.clickToSecondFrame.samples,checkpoints.length,action);
   assert.ok(data.stalls.length<=8 && data.stalls.every((s,i)=>!i || s.gapMs<=data.stalls[i-1].gapMs));
+  assert.equal(data.lateCallbacks.length,Math.min(8,data.minutes.reduce((n,m)=>n+m.late,0)));
+  assert.ok(data.lateCallbacks.every((s,i)=>!i || s.gapMs<=data.lateCallbacks[i-1].gapMs));
   assert.ok(data.frames.samples>seconds*5 && data.clickToSecondFrame.samples>=checkpoints.length*10);
   assert.deepEqual(b.problems,[]);
   console.log(view,'laps',checkpoints.length,JSON.stringify(data.frames),'input',JSON.stringify(data.clickToSecondFrame),'peak',JSON.stringify(data.peak));

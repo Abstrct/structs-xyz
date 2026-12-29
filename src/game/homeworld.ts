@@ -33,6 +33,7 @@ export function recallReason(p: PlayerState, jobs: TxJob[]): string {
     return 'Fleet or home change pending.';
   if (ordersFor(p,jobs).some(j=>j.msgs.some(m=>m.typeUrl.endsWith('.MsgPlanetRaidComplete') && m.value.fleetId===f.id)))
     return 'Wait for the raid to finish before recalling the fleet.';
+  if (p.gridPending) return 'Checking station power.';
   if (!p.online) return 'Restore power first.';
   const ship = p.structs.get(f.commandStruct);
   if (!ship || ship.id !== f.commandStruct || ship.locationId !== f.id || ship.typeId !== 1 ||

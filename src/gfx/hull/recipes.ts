@@ -2,7 +2,7 @@
  * Nose along +x, near side +z; ships run about 2–2.7 units nose to tail, buildings stand on a
  * plinth about 1.7 across. Each one shows what it does: what it fires, where it fights. */
 import * as THREE from 'three';
-import { Hull, C, paint, ink, type Section } from './kit';
+import { Hull, C, paint, ink, releaseHullPaint, type Section } from './kit';
 import type { V3 } from '../droid/kit';
 
 type Recipe = (h: Hull) => void;
@@ -1165,8 +1165,16 @@ export const FOOTPRINT: Record<number, [number, number]> = {
 };
 
 const geoCache = new Map<string, THREE.BufferGeometry | ReturnType<Hull['build']>>();
+/** A hull can leave the last visible rack while its shared buffers still
+ * have listeners for the old renderer. Leave unfinished recipes alone. */
+export function releaseHullUploads() {
+  releaseHullPaint();
+  // Scenery belongs to the separate portrait renderer.
+  for (const [key,body] of geoCache) if (!key.endsWith('s') && !('next' in body)) body.dispose();
+}
+
 /** Shared geometry, or null for an unknown type. A visible hull finishes
- * any pending work immediately. Never dispose it or expose a partial mesh. */
+ * any pending work immediately. The cache owns the finished mesh. */
 export function hullGeometry(typeId: number, scenery = true) {
   return buildHull(typeId, scenery, false);
 }

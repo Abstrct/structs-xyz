@@ -46,10 +46,12 @@ function validate(r:TacticalReview,arena?:Arena,skip?:string) {
   return p;
 }
 
-async function verify(r:TacticalReview,skip?:string) {
+async function verify(r:TacticalReview,skip?:string,previous?:Arena) {
   const o=r.order;
   if (o.kind==='fire') {
-    const fresh=await readArena(o.planet);
+    // Only the originating view has a validated scan to suggest request
+    // addresses. The signer still walks the battlefield independently.
+    const fresh=await readArena(o.planet,undefined,previous);
     return validate(r,fresh,skip);
   }
   const p=validate(r,undefined,skip);
@@ -163,7 +165,7 @@ export async function issue(p:PlayerState,{order:o,arena,label}:Review,active:()
   }
   if (!active() || document.hidden) return;
   validate(r,arena);
-  const latest=await verify(r);
+  const latest=await verify(r,undefined,arena);
   if (!active() || document.hidden) return;
   if (validate(r,arena)!==latest) throw Error(changed(o));
   return dispatch(latest,r);

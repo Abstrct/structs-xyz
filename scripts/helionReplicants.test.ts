@@ -9,7 +9,8 @@ import { preview, nextDecision } from '../src/game/replicantPlan';
 import { helperReport } from '../src/game/replicantWait';
 import { Replicants, replicants, freshHelperIndex } from '../src/game/replicants';
 import { review } from '../src/ui/replicantReview';
-import { reviewActor } from '../src/wallet/orderReview';
+import { matchesReview,reviewActor } from '../src/wallet/orderReview';
+import type { Msg } from '../src/wallet/encode';
 import { txq, type TxJob, type EnqueueOpts } from '../src/wallet/queue';
 import type { VaultAccount } from '../src/wallet/vault';
 import { wallet } from '../src/wallet/wallet';
@@ -34,9 +35,11 @@ live.state = 'live';
 live.height = 500;
 live.lastBlockAt = Date.now();
 const writes: EnqueueOpts[] = [];
+const messages:Msg[]=[];
 let refuse = -1;
-txq.enqueue = (_, options = {}) => {
+txq.enqueue = (msgs, options = {}) => {
   if (options.account === refuse) throw Error('Rejected helper');
+  messages.push(...(Array.isArray(msgs)?msgs:[msgs]));
   writes.push(options);
   return {} as TxJob;
 };
@@ -152,7 +155,30 @@ p.connectionCapacity = 0n;
   assert.equal(report().wait,undefined);
   assert.equal(report().decision.kind,'power');
   assert.equal(report().gate,'Paused');
+  // Starting the shift books its 500 W. Another connection now takes
+  // 20 W of the share while the job and challenge remain online.
+  const active={...step,online:true,activationBlocker:'active',submissionBlocker:'',
+    job:{day:day.day,step:3,startHeight:'490',challenge:'fixture',work:'1'}};
+  blocked.steps.set(rig.id,active);
+  rig.online=true;
+  blocked.structsLoad+=500000n;
+  blocked.connectionCapacity-=20000n;
+  blocked.online=false;
+  blocked.gridPending=true;
+  assert.equal(report().wait,undefined);
+  assert.equal(report().decision.text,'Checking station power.');
+  blocked.gridPending=false;
+  assert.equal(report().state,'paused');
+  assert.match(report().wait!,/20 W short to finish/);
   assert.equal(engine.setPaused(owner,[miner],false)[0].ok,true);
+  assert.equal(report().state,'power');
+  assert.equal(report().decision.kind,'blocked');
+  assert.equal(report().rig?.short,20000n,'Never count an active rig twice');
+  blocked.connectionCapacity+=20000n;
+  blocked.online=true;
+  assert.equal(report().state,'routine');
+  assert.equal(report().decision.kind,'hold');
+  assert.equal(report().wait,undefined);
   assert.equal(writes.length,0);
   empire.players.set(p.playerId,p);
 }
@@ -243,9 +269,58 @@ engine.setPaused(owner, [raider], true);
 await engine.tick();
 assert.equal(writes.at(-1)?.label, 'Send 1.000001 alpha to 1-1');
 assert.equal(preview(engine,miner).interrupted,undefined);
-writes.length = 0;
+{
+  const sent=messages.at(-1)!;
+  const msg={...sent,value:{...sent.value,creator:miner.address}};
+  const sweep={...queued,review:writes.at(-1)!.review,msgs:[msg]};
+  writes.length=0;
+  assert.equal(sweep.review?.kind,'sweep');
+  assert.equal(reviewActor(sweep,miner,owner,owner),true);
+  assert.equal(reviewActor(sweep,miner,owner,{...owner,playerId:'1-30'}),false);
+  assert.equal(reviewActor(sweep,{...miner,role:'bait'},owner,owner),false);
+  assert.equal(reviewActor({...sweep,source:'you'},miner,owner,owner),false);
+  const rocks={amount:String(p.alpha),denom:'ualpha'};
+  Object.assign(lcd,{player:async()=>({Player:{id:p.playerId},playerInventory:{rocks}})});
+  assert.ok(await matchesReview(sweep));
+  rocks.amount='2000000';
+  assert.equal(await matchesReview(sweep),false,'A manual withdrawal left enough to send but not to keep the reserve');
+  rocks.amount=String(p.alpha);
+  for(const change of [{recipientOwnerId:'1-50'},{ownerId:'1-50'},{amount:[{denom:'ualpha',amount:'1'}]},
+    {amount:[{denom:'other',amount:'1000001'}]}])
+    assert.equal(await matchesReview({...sweep,msgs:[{...msg,value:{...msg.value,...change}}]}),false);
+  const manual={...sweep,review:undefined,source:'you',status:'success',updatedAt:p.readAt+1,height:p.readHeight} as TxJob;
+  for(const prior of [manual,{...manual,updatedAt:p.readAt-1,height:p.readHeight+1},
+    {...manual,status:'failed' as const,updatedAt:p.readAt-1,unknown:true}]) {
+    txq.jobs=[prior];
+    assert.equal(predict().decision.kind,'blocked');
+    await engine.tick();
+    assert.equal(writes.length,0,'Do not repeat a manual send before the balance is confirmed');
+  }
+  txq.jobs=[{...manual,playerId:owner.playerId}];
+  assert.equal(predict().decision.kind,'sweep','Other pilots have independent balances');
+  txq.jobs=[];
+}
 p.planet!.gridAttributes = { ore: '0' };
+const base=p.fleet!;
+const away={...base,status:'away',locationId:'2-9'};
+for (const fleet of [null,away,{...base,owner:'1-50'},{...base,locationId:'2-99'},{...base,id:'9-99'}])
+  assert.equal(nextDecision({...p,fleet},'productive',previous,'1-1',[],Date.now()).kind,'blocked');
+assert.equal(nextDecision({...p,fleet:away},'raider',{...previous,rally:''},'1-1',[],Date.now()).kind,'sail');
+assert.equal(nextDecision({...p,online:false},'productive',previous,'1-1',[],Date.now()).kind,'blocked');
 assert.equal(predict().decision.kind, 'explore');
+const grid={ore:'0',capacity:'0',load:'0',structsLoad:'0'};
+Object.assign(lcd,{player:async()=>({Player:{id:p.playerId,planetId:p.planetId,fleetId:p.fleetId},gridAttributes:grid})});
+lcd.planet=async()=>p.planet!;
+lcd.fleet=async()=>away;
+await engine.tick();
+assert.equal(writes.length,0,'Fleet moved during the read');
+lcd.fleet=async()=>base;
+grid.load='1';
+await engine.tick();
+assert.equal(writes.length,0,'Insufficient usable watts during the read');
+grid.load='0';
+await engine.tick();
+assert.equal(writes.pop()?.label,'Explore a new planet');
 lcd.planet = async () => { engine.setPaused(owner, [miner], true); return p.planet!; };
 await engine.tick();
 assert.equal(writes.length, 0, 'pause during a read wins');

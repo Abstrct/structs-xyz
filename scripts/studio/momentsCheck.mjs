@@ -5,7 +5,9 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { openBrowser, sleep } from './cdp.mjs';
 
-const page=pathToFileURL('studio/reports/first-move/index.html').href;
+const shores=process.argv.includes('--shores');
+const count=shores?8:6;
+const page=pathToFileURL('studio/reports/'+(shores?'both-shores':'first-move')+'/index.html').href;
 const shots=process.env.STUDIO_MOMENTS_SHOTS;
 if (shots) mkdirSync(shots,{recursive:true});
 for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
@@ -28,7 +30,7 @@ for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
         await b.send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code,
           text:key==='Enter' && type==='keyDown'?'\r':undefined});
     };
-    const home="document.querySelectorAll('.roles button').length===6";
+    const home="document.querySelectorAll('.roles button').length==="+count;
     const fit=async()=>assert.ok(await read('document.documentElement.scrollWidth<=innerWidth+1'),'Overflow at '+w);
     const aligned=async where=>{
       const [x,y]=await read(`(()=>{
@@ -47,15 +49,16 @@ for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
     })()`);
     await fit();
     await snap('entry');
-    for (let i=1;i<=6;i++) {
+    for (let i=1;i<=count;i++) {
       await click('.roles button:nth-child('+i+')');
       await click('main button.main');
       for (let j=0;j<2;j++) {
         await wait("document.querySelector('.turn img')?.naturalWidth && document.querySelector('.turn button:enabled')");
         await fit();
+        assert.ok(await read(`[...document.images].every(img=>Math.abs(img.width*img.naturalHeight/img.naturalWidth-img.height)<3)`),'Distorted image');
         if (mobile && w>h)
           assert.ok(await read("document.querySelector('.turn img').getBoundingClientRect().bottom<=innerHeight"),'Cropped landscape frame');
-        if (i===1 || i===6) await snap('frame-'+i+'-'+j);
+        if (i===1 || i===count || shores && i===2) await snap('frame-'+i+'-'+j);
         if (j) {
           if(i===1) {
             await click('#back');
@@ -74,10 +77,12 @@ for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
         if (large) {
           await click('.turn .zoom');
           await wait("document.querySelector('dialog[open] img')?.naturalWidth");
-          if (mobile && w>h) {
-            await read("(()=>{const d=document.querySelector('dialog[open]');d.scrollTop=d.scrollHeight*.65-innerHeight/2})()");
-            assert.ok(await read("document.querySelector('dialog[open]').scrollTop>0"));
-          }
+          await read(`(()=>{
+            const d=document.querySelector('dialog[open]'),img=d.querySelector('img');
+            d.scrollTop=img.height*.65-innerHeight/2;
+            d.scrollLeft=img.width*.37-innerWidth/2;
+          })()`);
+          if (mobile && w>h) assert.ok(await read("document.querySelector('dialog[open]').scrollTop>0"));
           if (i===1) await snap('full');
         }
         const point=await read(`(()=>{
@@ -116,14 +121,14 @@ for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
       await click('dialog[open] button');
       await wait("!document.querySelector('dialog')");
       await read(`(()=>{const s=document.querySelector('figure select');s.selectedIndex=2;s.dispatchEvent(new Event('change'))})()`);
-      if (i===6) await snap('review');
+      if (i===count) await snap('review');
       await click('#back');
       await wait(home);
     }
     await click('main>button:last-child');
     const payload=await read('testBlobs.at(-1).text()');
     const {samples}=JSON.parse(payload);
-    assert.equal(samples.length,6);
+    assert.equal(samples.length,count);
     assert.equal(samples[0].answers[1].views,2);
     for (const {answers} of samples) {
       assert.equal(answers.length,2);
@@ -155,7 +160,7 @@ for (const [w,h,mobile] of [[1360,900,false],[320,568,true],[844,390,true]]) {
     assert.match(await read("document.querySelector('figure:first-child small').textContent"),/^Spoken move/);
     assert.match(await read("document.querySelector('figure:last-child small').textContent"),/^Unsure/);
     assert.deepEqual(b.problems,[]);
-    console.log(w,'· six roles, enlarged taps, partial export, resume, keyboard choices and clean reload');
+    console.log(w,shores?'· Both shores':'· First move','· enlarged taps, partial export, resume, keyboard choices and clean reload');
   } finally {
     await b.close();
   }

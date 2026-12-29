@@ -1,11 +1,12 @@
 /** Fleet Depot v0.24. Posted prices are indicative. A side is tradable only
  * when its fill permits it. Every order gets a new account-specific quote. */
-import type { OwnedStruct } from '../../game/empire';
+import { toOwned, type OwnedStruct } from '../../game/empire';
 import { LCD_URL, lcd, type StructFull } from '../../chain/lcd';
 import { coinAmount } from '../../chain/vault';
 import { validDepot, validId } from '../../game/depotId';
 import { AMBITS, AMBIT_FLAG, typeOf } from '../../data/catalogue';
 import type { Msg } from '../../wallet/encode';
+import { formation } from './depotArrival';
 
 interface RawListing { typeId: string; bid: string; ask: string; maximum: string; stock: string }
 interface RawFill { typeId: string; bidQuantity: string; askQuantity: string }
@@ -17,7 +18,7 @@ export interface View {
 export interface Listing { typeId: number; ask: bigint; bid: bigint; maximum: bigint; stock: bigint; take: bigint; sell: bigint }
 export interface Depot {
   id: string; guildId: string; denom: string; vault: string; rows: Listing[];
-  powered: boolean; closing: boolean; draw: bigint; supply: bigint; height: bigint;
+  substationId?: string; powered: boolean; closing: boolean; draw: bigint; supply: bigint; height: bigint;
 }
 export type Order =
   | { kind: 'buy'; slot: number }
@@ -30,12 +31,13 @@ export interface Quote {
 interface SaleWork { structId: string; typeId: string; playerId: string; referenceHeight: string; height: string; expiresAt: string; blockedReason?: string }
 export interface Actor { playerId: string; address: string }
 export const QUOTE_MS = 45_000;
-type Sale = Extract<Order, { kind: 'sell' }>;
+export type Sale = Extract<Order, { kind: 'sell' }>;
 type SaleHull = Pick<OwnedStruct, 'id' | 'typeId' | 'locationId' | 'ambit' | 'slot' | 'health' |
   'online' | 'built' | 'destroyed' | 'protectedStructIndex' | 'defenders'>;
 export interface DepotReview {
   kind: 'sale'; player: string; address: string; depot: string; denom: string;
   at: number; height: string; total: string; power: string; order: Sale; hull: SaleHull;
+  post?:ReturnType<typeof formation>;
 }
 const UINT64_MAX = 18446744073709551615n;
 const must = (ok: boolean, problem: string) => { if (!ok) throw new Error(problem); };
@@ -71,7 +73,7 @@ export function readView(v: View): Depot {
     return { typeId, bid, ask, maximum, stock, take: powered ? take : 0n, sell: powered ? sell : 0n };
   });
   must(!fills.size, invalid);
-  return { id, guildId: v.guildId, denom: v.denom, vault: v.vaultAddress, powered, closing, draw, supply, height, rows };
+  return { id, guildId: v.guildId, denom: v.denom, vault: v.vaultAddress, substationId, powered, closing, draw, supply, height, rows };
 }
 
 export const ambitOf = (typeId: number) => AMBITS.find(a => !!(typeOf(typeId).possibleAmbit & AMBIT_FLAG[a]))!;
@@ -113,8 +115,9 @@ const reasons: Record<string, string> = {
   command_required: 'Bring the Command Ship online.', ship_capacity: 'Check your fleet limit and spare power.',
   ineligible_hull: 'Select a finished, online ship in your fleet.', damaged_or_unaccounted_ship: 'Only an undamaged hull can ship.',
 };
+export class DepotBlocked extends Error {}
 function checkBlock(reason?: string) {
-  if (reason) throw new Error(reasons[reason] || 'The chain refused this order · ' + reason);
+  if (reason) throw new DepotBlocked(reasons[reason] || 'The chain refused this order · ' + reason);
 }
 
 export async function checkKey(actor: Actor, mask: number) {
@@ -142,24 +145,59 @@ async function checkReceiver(d: Depot, playerId: string) {
   must(ranked, 'Import requires Transfer permission on the receiving depot.');
 }
 
-// The order quote validates sale eligibility. Guard assignments can change
-// without changing eligibility or price, so also compare the selected berth.
-export function verifySaleHull(playerId: string, hull: SaleHull, read: StructFull) {
-  const { Struct: s, structAttributes: a, structDefenders: guards = [] } = read;
-  const status = Number(a?.status);
-  must(hull.online && hull.built && !hull.destroyed && hull.health === typeOf(hull.typeId)?.maxHealth &&
-    s?.owner === playerId && s.id === hull.id && s.type === String(hull.typeId) && s.locationType === 'fleet' &&
-    s.locationId === hull.locationId && s.operatingAmbit === hull.ambit && Number(s.slot) === hull.slot &&
-    (status & 7) === 7 && !(status & (32 | 256)) && !a?.isDestroyed && !a?.isShippedOut &&
-    Number(a?.health) === hull.health && Number(a?.protectedStructIndex || 0) === hull.protectedStructIndex &&
-    [...guards].sort().join() === [...hull.defenders].sort().join(), 'Ship or guard assignment changed. Check the berth again.');
+function sameGuards(expected:string[], actual?:string[]) {
+  if (!Array.isArray(expected) || !Array.isArray(actual) || expected.length!==actual.length) return false;
+  const ids=new Set(actual);
+  return expected.every(id=>validId(id,'5-') && ids.delete(id));
 }
 
-export function saleReady(work: SaleWork, order: Extract<Order, { kind: 'sell' }>, playerId: string, type: number) {
+const changed='Ship or guard assignment changed. Check the berth again.';
+function checked(player:string,id:string,read:StructFull) {
+  const s=toOwned(read),a=read.structAttributes;
+  must(s.id===id && read.Struct.owner===player && s.materialized && !(s.status&(32|256)) &&
+    !a?.isDestroyed && !a?.isShippedOut,changed);
+  return s;
+}
+
+export function verifySaleHull(playerId:string,hull:SaleHull,read:StructFull) {
+  const s=checked(playerId,hull.id,read);
+  must(hull.online && hull.built && !hull.destroyed && hull.health===s.type?.maxHealth &&
+    read.Struct.type===String(hull.typeId) && s.locationType==='fleet' && s.locationId===hull.locationId &&
+    s.ambit===hull.ambit && Number(read.Struct.slot)===hull.slot && s.built && s.online && s.health===hull.health &&
+    s.protectedStructIndex===hull.protectedStructIndex && sameGuards(hull.defenders,s.defenders),changed);
+  return s;
+}
+
+// Assignment IDs alone miss a flagship changing layers or a wingmate
+// going dark. Repeat the same bounded check at review, approval and signing.
+export async function verifySaleFormation(player:string,hull:SaleHull,post?:DepotReview['post']) {
+  const ward=hull.protectedStructIndex ? '5-'+hull.protectedStructIndex : '';
+  const ids=post?[ward,...post.guards]:[hull.id];
+  must(!!ward===!!post && ward!==hull.id && ids.length<=18 && ids.includes(hull.id) && sameGuards(ids,ids),changed);
+  const units=new Map<string,OwnedStruct>();
+  await Promise.all(ids.map(async id=>{
+    const read=await lcd.struct(id);
+    units.set(id,id===hull.id?verifySaleHull(player,hull,read):checked(player,id,read));
+  }));
+  if (post) must(JSON.stringify(formation(units.get(ward),hull.locationId,units))===JSON.stringify(post),changed);
+}
+
+export function saleReady(work: SaleWork, order: Pick<Sale,'structId'|'referenceHeight'>, playerId: string, type: number) {
   checkBlock(work.blockedReason);
   must(work.structId === order.structId && work.playerId === playerId && work.typeId === String(type) && work.referenceHeight === order.referenceHeight,
     'Sale work belongs to a different ship, player or block.');
   must(uint(work.referenceHeight) <= uint(work.height) && uint(work.height) < uint(work.expiresAt), 'This proof has expired. Prepare a new one.');
+}
+
+export async function saleWork(ship:string, playerId:string, type:number, signal:AbortSignal) {
+  must(validId(ship,'5-') && validId(playerId,'1-'),'Check the ship again.');
+  const info=await query<SaleWork & { version:string; work:string; challenge:string; limit:string }>(
+    'fleet-depot/sell-work/'+ship, signal);
+  saleReady(info,{structId:ship,referenceHeight:info.referenceHeight},playerId,type);
+  must(info.version==='structs/fleet-depot-sell/v1' && uint(info.referenceHeight)>0n &&
+    uint(info.work)>0n && uint(info.limit)>0n && Number.isSafeInteger(Number(info.expiresAt)),
+    'Could not verify this handover.');
+  return info;
 }
 
 export function roomForSale(d: Depot, row: Listing) {
@@ -240,10 +278,10 @@ export async function reviewOrder(actor: Actor, d: Depot, r: Listing, order: Ord
 
 // Preserve exactly what the operator saw. Queue storage survives the originating
 // tab and cannot serialize the listing's bigint fields or a live player record.
-export function saleReview(actor: Actor, d: Depot, order: Sale, hull: SaleHull, quote: ReturnType<typeof prepareOrder>, at: number): DepotReview {
+export function saleReview(actor: Actor, d: Depot, order: Sale, hull: SaleHull, quote: ReturnType<typeof prepareOrder>, at: number, post?:DepotReview['post']): DepotReview {
   const { id, typeId, locationId, ambit, slot, health, online, built, destroyed, protectedStructIndex, defenders } = hull;
   return { kind: 'sale', player: actor.playerId, address: actor.address, depot: d.id, denom: d.denom,
-    at, height: String(quote.height), total: String(quote.total), power: String(quote.power), order: { ...order },
+    at, height: String(quote.height), total: String(quote.total), power: String(quote.power), order: { ...order }, post:post && structuredClone(post),
     hull: { id, typeId, locationId, ambit, slot, health, online, built, destroyed, protectedStructIndex, defenders: [...defenders] } };
 }
 
@@ -264,7 +302,7 @@ export async function saleStillReady(plan: DepotReview, msg: Msg): Promise<boole
     if (fresh.height < uint(plan.height) || fresh.total !== uint(plan.total) || fresh.power !== uint(plan.power) ||
         Object.keys(msg.value).length !== Object.keys(expected).length + 1 ||
         !Object.entries(expected).every(([k, v]) => msg.value[k] === v)) return false;
-    verifySaleHull(player, hull, await lcd.struct(hull.id));
+    await verifySaleFormation(player,hull,plan.post);
     return current();
   } catch { return false; }
 }

@@ -1,8 +1,10 @@
 import { lcd, type Grid, type RawAllocation, type RawProvider, type RawSubstation } from '../../chain/lcd';
 import type { Msg } from '../../wallet/encode';
 import { txq } from '../../wallet/queue';
-import { agreementProblems, big0, decOf, termsOf } from '../../game/economy';
-import { agreementRow, eco, getJson, providerRow, stationRow, type AgreementRow, type AllocRow, type Mine,
+import { agreementProblems, big0, decOf, stationFlow, termsOf } from '../../game/economy';
+import { depotRisk } from './depotRisk';
+import { gridAmount, knownLoad, readPrimary } from '../../game/gridPower';
+import { agreementRow, getJson, providerRow, stationRow, type AgreementRow, type AllocRow, type Mine,
   type ProviderRow, type RawAgreement, type RawProviderFull, type SubRow } from './data';
 import { earlyReturn, exitRoute } from './rentalExit';
 import type { EcoCtx } from './kit';
@@ -45,6 +47,7 @@ export interface DeliveryReview {
   kind:'delivery'; player:string; address:string; home:string; msgs:string;
   target:Station; receiving?:Station; terms:string; grid?:string;
   exit?:{provider:string; feed:string; height:number; at:number; grid?:string};
+  yards?:string;
   call?:string;
 }
 async function checkStation(s: Station) {
@@ -109,12 +112,21 @@ const gridTerms=(g:Mine['grid'])=>[g.capacity,g.load,g.structsLoad].join('/');
 // A power forecast goes stale if machinery comes online, even when the
 // station and its supplier have not changed at all.
 async function checkDraw(player:string,grid:Grid|undefined,expected:string|undefined) {
-  const diversity=grid?.capacity!=='0' ? await lcd.diversity(player) : null;
-  const usable=grid?.capacity==='0' ? '0' :
-    diversity?.infusionInventoryComplete && diversity.stored?.ownerId===player && diversity.storedCapacity===grid?.capacity
-      ? diversity.usablePrimaryCapacity : undefined;
-  if (!usable || expected!==[usable,grid?.load,grid?.structsLoad].join('/'))
+  const usable=gridAmount(grid?.capacity)?await readPrimary(player,BigInt(grid.capacity)):undefined;
+  if (usable===undefined || !grid || !knownLoad(grid) || expected!==[usable,grid.load,grid.structsLoad].join('/'))
     throw Error('Your power changed. Check the new share before sending the order.');
+}
+
+// Opening charges the supplier before delivery. Closing removes the feed
+// from the receiver. An empty station stores a hypothetical first share.
+export function depotLoss(s:SubRow|null|undefined,feed:bigint,sale=0n) {
+  if (!s?.connections) return;
+  const next=stationFlow(s,feed,sale);
+  return next ? depotRisk(s.id,s.share,next.share) : {stamp:'?',text:'Depot power unverified.'};
+}
+async function checkYards(r:DeliveryReview,s:SubRow|null,feed:bigint,sale=0n) {
+  if ((await depotLoss(s,feed,sale))?.stamp!==r.yards)
+    throw Error('Depot power changed. Check the rental again.');
 }
 
 // MsgAgreementClose has no minimum refund field. Authorize the displayed
@@ -137,6 +149,7 @@ async function exitReady(r:DeliveryReview,id:string,source:SubRow,receiver:SubRo
   if (a.id!==id || p.id!==x.provider || feed.id!==x.feed ||
       exitRoute(r.player,a,p,feed,source,receiver || undefined)!==r.terms)
     throw Error('Rental or route changed. Refresh before ending delivery.');
+  await checkYards(r,receiver,-feed.power);
   if (!Number.isSafeInteger(tip.height) || tip.height<x.height || tip.height-x.height>20 ||
       Date.now()-x.at>45_000 || BigInt(tip.height+1)>=a.endBlock || !earlyReturn(p,a,BigInt(tip.height)))
     throw Error('Return estimate expired. Check the rental again.');
@@ -169,7 +182,8 @@ export async function deliveryReady(r:DeliveryReview, msgs:Msg[]) {
        decOf(f.consumerCancellationPenalty),decOf(f.providerCancellationPenalty)].join('/')!==r.terms ||
       agreementProblems(termsOf(f),c,b,dest.capacity-dest.load,f.accessPolicy,null).length)
     throw Error('Offer changed. Refresh and compare again.');
-  await authority(me,f.id,f.owner,f.accessPolicy==='guildMarket'?262144:0);
+  await Promise.all([authority(me,f.id,f.owner,f.accessPolicy==='guildMarket'?262144:0),
+    checkYards(r,dest,0n,c)]);
   return true;
 }
 /** Use the same station, idle-feed and signer checks as the market. Scope
@@ -194,9 +208,9 @@ export async function reviewCall(me:Pilot,home:string,feed:AllocRow,dest:SubRow,
     throw e;
   }
 }
-export async function review(me:Mine, msgs:Msg[], target:SubRow, terms:string, receiving?:SubRow,exit?:DeliveryReview['exit']) {
+export async function review(me:Mine, msgs:Msg[], target:SubRow, terms:string, receiving?:SubRow,exit?:DeliveryReview['exit'],yards?:string) {
   const r:DeliveryReview={kind:'delivery',player:me.playerId,address:me.address,home:me.player.substationId || '',
-    msgs:messages(msgs,me.address),target:station(target),receiving:receiving && station(receiving),terms,exit};
+    msgs:messages(msgs,me.address),target:station(target),receiving:receiving && station(receiving),terms,exit,yards};
   if (!exit && me.powerVerified && (target.id===r.home || receiving?.id===r.home)) r.grid=gridTerms(me.grid);
   if (!await deliveryReady(r,msgs)) throw Error('Review the offer again.');
   checkPending(me);
@@ -204,9 +218,9 @@ export async function review(me:Mine, msgs:Msg[], target:SubRow, terms:string, r
 }
 
 export function reviewEnd(me:Mine,msgs:Msg[],a:AgreementRow,source:SubRow,receiver:SubRow|undefined,
-  terms:string,height:number,at:number) {
+  terms:string,height:number,at:number,yards?:string) {
   return review(me,msgs,source,terms,receiver,{provider:a.providerId,feed:a.allocationId,height,at,
-    grid:receiver?.id===me.player.substationId ? gridTerms(me.grid) : undefined});
+    grid:receiver?.id===me.player.substationId ? gridTerms(me.grid) : undefined},yards);
 }
 
 export async function reviewRoute(ctx:EcoCtx,feed:AllocRow,msgs:Msg[],dest:SubRow) {
@@ -221,8 +235,10 @@ export async function reviewRoute(ctx:EcoCtx,feed:AllocRow,msgs:Msg[],dest:SubRo
   }
 }
 
-export async function checkRent(ctx: EcoCtx, p: ProviderRow, msgs:Msg[]) {
-  const me = ctx.me!, g = eco.galaxy!, source = g.subs.get(p.substationId), home = g.subs.get(me.player.substationId);
-  if (!source || source.incomplete || source.closing) throw Error('Supply unavailable. Refresh the offers.');
-  return review(me,msgs,source,offer(p),home!==source?home:undefined);
+// A background directory refresh may replace both stations beneath the
+// quote. Recheck the rows that actually supplied the displayed shares.
+export async function checkRent(me:Mine,p:ProviderRow,msgs:Msg[],source?:SubRow,home?:SubRow,yards?:string) {
+  if (!source || source.id!==p.substationId || source.incomplete || source.closing || home && home.id!==me.player.substationId)
+    throw Error('Supply unavailable. Refresh the offers.');
+  return review(me,msgs,source,offer(p),home?.id!==source.id?home:undefined,undefined,yards);
 }

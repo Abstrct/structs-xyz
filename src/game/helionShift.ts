@@ -1,6 +1,7 @@
 /** A bookmark is a view, never a pending action. Only this tab and this commander
  * can recall it. A new attempt can still be inspected but can't inherit a click. */
 import { LCD_URL } from '../chain/lcd';
+import { AMBITS } from '../data/catalogue';
 import type { PlayerState, OwnedStruct } from './empire';
 
 export type Bearing = [number,number,number];
@@ -34,12 +35,23 @@ export function savedShift() {
     !Array.isArray(data.view) || data.view.length!==3 || !data.view.every(Number.isFinite)) return;
   return data;
 }
+/** null waits for the next reading. undefined retires the bookmark. */
 export function resumeShift(p:PlayerState,data?:Shift) {
   if (!data || data.at>Date.now()+1000 || Date.now()-data.at>86400000 || p.account<0 || p.playerId!==data.pilot || p.address!==data.address || p.account!==data.account ||
-    p.planetId!==data.planet || p.planet?.Planet.owner!==p.playerId || p.planet.Planet.id!==p.planetId ||
-    !(p.readHeight>=data.height) || !data.machine) return;
+    p.planetId!==data.planet || !data.machine || !Number.isSafeInteger(data.height) || data.height<1) return;
+  const home=p.planet?.Planet;
+  if (!home || !(p.readHeight>=data.height)) return null;
+  if (home.owner!==p.playerId || home.id!==p.planetId) return;
   const s=p.structs.get(data.machine);
-  if (!s || s.destroyed || s.locationId!==data.planet || s.typeId!==data.type || s.id!==data.machine) return;
+  if (!s) {
+    // A listed occupant may have timed out independently of its planet.
+    for (const layer of AMBITS) {
+      const row=home[layer];
+      if (!Array.isArray(row) || Number(home[`${layer}Slots`] ?? row.length)!==row.length || row.includes(data.machine)) return null;
+    }
+    return;
+  }
+  if (s.destroyed || s.locationId!==data.planet || s.typeId!==data.type || s.id!==data.machine) return;
   return {unit:s,changed:p.day?.day!==data.day || p.day?.deadline!==data.deadline ||
     data.attempt!==p.steps.get(s.id)?.attempt || !!p.retainedSteps?.has(s.id)};
 }

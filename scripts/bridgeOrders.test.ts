@@ -17,7 +17,8 @@ import { wallet } from '../src/wallet/wallet';
 type Fixture = {
   p:PlayerState;
   unit:(id:number, options:Record<string,unknown>)=>void;
-  foes:Map<string,{health:number}>;
+  foes:Map<string,{id:string;health:number;defenders?:string[]}>;
+  guardSupply?:string;
   away:()=>void;
   home:(visiting?:boolean)=>void;
 };
@@ -169,6 +170,74 @@ const attack=await checked({kind:'fire',planet:p.planetId,id:'5-4',weapon:'prima
   'MsgStructAttack',{operatingStructId:'5-4',weaponSystem:'primaryWeapon',targetStructId:['5-90']},arena);
 foes.get('5-90')!.health--;
 assert.equal(await matchesReview(attack),false,'a changed ship requires fresh approval');
+await assert.rejects(request(review(attack).order,arena),/Battle changed/);
+assert.equal(txq.jobs.length,0,'a changed target cannot be fired on with the previous scan');
+{
+  away();
+  const front=await readArena('2-89');
+  const volley:Operation={kind:'fire',planet:front.planet.id,id:'5-4',weapon:'primaryWeapon',targets:['5-88']};
+  assert.equal(operationBlock(p,volley,front),'');
+  // Block the planet endpoint, not the event loop. The other four
+  // addresses are already known when Fire is pressed on the raid front.
+  let release!:()=>void,resumePower!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const powerGate=new Promise<void>(resolve=>{resumePower=resolve;});
+  const paths:string[]=[];
+  const read=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{
+    const path=new URL(String(url)).pathname.slice('/structs/'.length);
+    paths.push(path);
+    if (path==='planet/2-89') await gate;
+    if (path==='substation/4-510') await powerGate;
+    return read(url,options);
+  };
+  const pending=request(volley,front);
+  const first=paths.slice();
+  release();
+  // Drain the mock reads while the station is still stalled.
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  const during=paths.slice();
+  resumePower();
+  const fired=await pending;
+  assert.ok(fired);
+  const ids=['planet/2-89','player/1-510','fleet/9-511','fleet/'+p.fleetId,'substation/4-510'];
+  assert.deepEqual(first.sort(),ids.sort(),'planet, resident, station, home fleet and first visitor overlap');
+  assert.ok(['substation/4-510','struct/5-88','struct/5-4'].every(path=>during.includes(path)),
+    'a delayed power check never serializes the hull reads');
+  assert.deepEqual(paths.filter(x=>x.startsWith('substation/') || x.startsWith('owner/')),['substation/4-510']);
+  for (const path of [...ids,'struct/5-88','struct/5-4'])
+    assert.equal(paths.filter(x=>x===path).length,1,path+' must be read fresh exactly once');
+  paths.length=0;
+  const saved=JSON.parse(JSON.stringify(fired)) as TxJob;
+  assert.ok(await verifyQueued(saved,review(saved)));
+  for (const path of [...ids,'struct/5-88','struct/5-4'])
+    assert.ok(paths.includes(path),'the signer independently reads '+path);
+  txq.jobs=[];
+
+  browser.fixture.guardSupply='174999';
+  assert.equal(await matchesReview(saved),false,'a lost station share invalidates a salvo even with identical hulls');
+  await assert.rejects(request(volley,front),/Battle changed/);
+  assert.equal(txq.jobs.length,0);
+  browser.fixture.guardSupply='?';
+  assert.equal(await matchesReview(saved),false,'a missing defense reading is not the readiness that was reviewed');
+  delete browser.fixture.guardSupply;
+  assert.equal(await matchesReview(saved),true);
+
+  // The same fleet now reports a replacement in precisely the same berth.
+  const guard=foes.get('5-88')!,flag=foes.get('5-89')!,fleet=store.fleets.get('9-511')!;
+  foes.set('5-188',{...guard,id:'5-188'});
+  flag.defenders=['5-188'];
+  fleet.space[0]='5-188';
+  paths.length=0;
+  await assert.rejects(request(volley,front),/target has left/);
+  assert.ok(paths.includes('struct/5-188') && !paths.includes('struct/5-88'),'the new formation alone picks hull reads');
+  assert.equal(txq.jobs.length,0);
+  assert.equal(await matchesReview(saved),false,'a newly occupied berth also invalidates a queued salvo');
+  fleet.space[0]=guard.id;
+  flag.defenders=[guard.id];
+  foes.delete('5-188');
+  globalThis.fetch=read;
+}
 home(false);
 const launch=await checked({kind:'launch',target:await scout('2-89')},'MsgFleetMove',
   {fleetId:p.fleetId,destinationLocationId:'2-89'});

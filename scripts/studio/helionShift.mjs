@@ -65,9 +65,30 @@ async function run(site,w,h,mobile) {
     await tap('trade-detail');
     await wait("location.pathname.endsWith('/economy/power/5-15') && !$('.voyage')");
     assert.equal(await read("$('.brand').getAttribute('href')"),'/live');
-    await read("f.p.steps.get('5-15').attempt='99'");
-    await read("$('.brand').click()");
+    // A current player read can arrive before the home and its occupants.
+    // Neither a missing planet nor an unread occupied pad retires the view.
+    await read(`(()=>{
+      const p=f.p;
+      p.steps.get('5-15').attempt='99';
+      f.colony={planet:p.planet,structs:p.structs};
+      p.planet=null;
+      p.structs=new Map([...p.structs].filter(([,s])=>s.locationId===p.fleetId));
+      $('.brand').click();
+    })()`);
+    await wait("v.active && !!$('.voyage[data-tab=now][data-report=sync]')");
+    await read("(f.p.planet=f.colony.planet,f.p.structs=new Map(f.colony.structs),f.p.structs.delete('5-15'),f.touch())");
+    await wait("!!$('.voyage[data-tab=now][data-report=orbit]')");
+    assert.equal(await read("!!v.focus || !!$('[data-k=Greybox]')"),false);
+    if (w===320) await tap('tab-guild');
+    await read("(f.p.structs=f.colony.structs,f.touch())");
+    if (w===320) {
+      // A deliberate change of view wins. The shortcut is still available.
+      await wait("!!$('[data-k=Greybox]')");
+      assert.ok(await read("v.tab==='guild' && !v.focus"));
+      await tap('Greybox');
+    }
     await wait("v.active && v.focus==='5-15' && v.world.bearing()[0]===.35");
+    assert.equal(await read('f.orders.length'),0);
     await shot('returned');
     await read('shiftChapter(2)');
     await tap('tab-now');

@@ -1,6 +1,6 @@
-import { feedNeeded, formatDecimal, stationFlow, type StationFlow } from '../../game/economy';
+import { feedNeeded, tradePower, stationFlow, type StationFlow } from '../../game/economy';
 
-export const tradePower=(n:bigint)=>n>=1_000_000n ? formatDecimal(n,6)+' kW' : formatDecimal(n,3)+' W';
+export { tradePower };
 export const marginText = (mw: bigint) => mw < 0n ? tradePower(-mw) + ' short' : tradePower(mw) + ' spare';
 
 /** Simulate one more connection to this station, holding the existing

@@ -22,8 +22,8 @@ export function installTactics() {
   });
   const nova = {id:p.playerId,name:p.name,planetId:p.planetId,fleetId:p.fleetId,guildId:p.guildId,
     substationId:p.substationId,primaryAddress:p.address};
-  const vela = {id:'1-510',name:'Vela',planetId:'2-89',fleetId:'9-511',guildId:'0-6',substationId:''};
-  const lyra = {id:'1-509',name:'Lyra',planetId:'2-82',fleetId:'9-506',guildId:'0-6',substationId:''};
+  const vela = {id:'1-510',name:'Vela',planetId:'2-89',fleetId:'9-511',guildId:'0-6',substationId:'4-510'};
+  const lyra = {id:'1-509',name:'Lyra',planetId:'2-82',fleetId:'9-506',guildId:'0-6',substationId:'4-509'};
   const pilots = [nova,vela,lyra];
   const foes = new Map();
   function enemy(owner,flag,guard) {
@@ -81,12 +81,16 @@ export function installTactics() {
     const url = new URL(request.url || request,location.href);
     const [,kind,id] = /^\/structs\/([a-z_]+)(?:\/(\d+-\d+))?$/.exec(url.pathname) || [];
     const json = value=>Response.json(value);
+    const stored=String(p.storedCapacity ?? p.capacity);
+    if (url.pathname==='/structs/owner/'+p.playerId+'/reactor-diversity')
+      return json({stored:{ownerId:p.playerId},storedCapacity:stored,
+        usablePrimaryCapacity:String(p.capacity),infusionInventoryComplete:true});
     if (kind === 'player') {
       if (!id) return json({Player:pilots});
       const Player=pilots.find(x=>x.id===id);
       if (Player) return json({Player,gridAttributes:id===p.playerId ?
-        {ore:String(p.ore),lastAction:String(p.lastAction),capacity:String(p.capacity),load:String(p.load),structsLoad:String(p.structsLoad)} :
-        {ore:id===vela.id?'8':'0',lastAction:'800'}});
+        {ore:String(p.ore),lastAction:String(p.lastAction),capacity:stored,load:String(p.load),structsLoad:String(p.structsLoad)} :
+        {ore:id===vela.id?'8':'0',lastAction:'800',capacity:'0',load:'0',structsLoad:'175000'}});
     }
     if (kind === 'fleet') {
       if (!id) return json({Fleet:fleets});
@@ -114,6 +118,9 @@ export function installTactics() {
     }
     if (kind==='substation' && id===p.substationId)
       return json({gridAttributes:{connectionCapacity:String(p.connectionCapacity)}});
+    if (kind==='substation' && (id===vela.substationId || id===lyra.substationId))
+      return json({Substation:{id},gridAttributes:{connectionCapacity:
+        (id===vela.substationId ? fixture.guardSupply : fixture.visitorSupply) ?? '175000'}});
     if (kind==='grid') {
       const last=url.searchParams.get('pagination.key')===btoa('11-1-');
       return json({gridRecords:[{attributeId:(last?'11-':'0-')+vela.id,value:last?'800':'8'}]});

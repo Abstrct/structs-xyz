@@ -6,7 +6,8 @@ import type { VoyageSignal } from '../src/game/voyageNetwork';
 
 const pilot='1-51', key='5-19', world='2-11', other='1-3';
 const rig={id:key,typeId:15,locationId:world} as OwnedStruct;
-const p={account:0,address:'alice',playerId:pilot,planetId:world,planet:{Planet:{id:world,owner:pilot}},
+const p={account:0,address:'alice',playerId:pilot,planetId:world,
+  planet:{Planet:{id:world,owner:pilot,land:[key],landSlots:'1',water:[''],air:[''],space:['']}},
   readHeight:8,structs:new Map([[key,rig]]),steps:new Map([[key,{attempt:'A'}]]),day:{day:'2',deadline:'3'}} as unknown as PlayerState;
 const store=new Map<string,string>();
 const storage={getItem:(k:string)=>store.get(k),setItem:(k:string,v:string)=>store.set(k,v),removeItem:(k:string)=>store.delete(k)};
@@ -14,8 +15,22 @@ Object.defineProperties(globalThis,{localStorage:{value:storage},sessionStorage:
 const shift=rememberShift(p,rig,[.2,.1,.3])!;
 assert.deepEqual(savedShift(),shift);
 assert.deepEqual(resumeShift(p,shift),{unit:rig,changed:false});
-for (const change of [{address:'bob'},{account:1},{account:-1},{planetId:'2-42'},{playerId:other},{readHeight:7},{structs:new Map()}])
+for (const change of [{address:'bob'},{account:1},{account:-1},{planetId:'2-42'},{playerId:other}])
   assert.equal(resumeShift({...p,...change},shift),undefined);
+const partial={...p,structs:new Map()};
+for (const change of [{planet:null},{readHeight:7},partial])
+  assert.equal(resumeShift({...p,...change},shift),null,'wait for a complete reading');
+assert.equal(resumeShift({...partial,planet:null,address:'bob'},shift),undefined,'never defer a different account');
+const pads=p.planet!.Planet;
+pads.land=[];
+assert.equal(resumeShift(partial,shift),null,'the row is shorter than its declared capacity');
+pads.land=[''];
+assert.equal(resumeShift(partial,shift),undefined,'confirmed empty');
+pads.land=['5-20'];
+assert.equal(resumeShift(partial,shift),undefined,'a replacement cannot inherit the bookmark');
+pads.water=[key];
+assert.equal(resumeShift(partial,shift),null,'a moved rig can still have an unread record');
+assert.deepEqual(resumeShift(p,savedShift()),{unit:rig,changed:false});
 assert.equal(resumeShift(p,{...shift,at:Date.now()-86400001}),undefined);
 assert.ok(resumeShift(p,{...shift,attempt:'B'})?.changed);
 assert.ok(resumeShift(p,{...shift,day:'3'})?.changed);

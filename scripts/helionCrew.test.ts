@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { addEcho, ingest, newRoom, settleEcho } from '../src/chat/model';
 import { messageContent, type Outgoing } from '../src/chat/format';
-import { answer, ask, calledRig, calls, choices, coverage, volunteers, membershipDesk, membershipReview, pendingRequest, standing } from '../src/game/helionCrew';
+import { answer, ask, calledRig, calls, choices, coverage, crewBalance, volunteers, membershipDesk, membershipReview, pendingRequest, standing } from '../src/game/helionCrew';
 import { readCrewStep } from '../src/game/helionCrewReport';
 import { readOrbit } from '../src/game/helionCrewScout';
-import { admission } from '../src/game/helionAdmission';
+import { admission, admissionImpact, admissionWarning } from '../src/game/helionAdmission';
 import { dispatches } from '../src/game/helionDispatch';
 import { matchesReview } from '../src/wallet/orderReview';
 import type { TxJob } from '../src/wallet/queue';
@@ -15,6 +15,14 @@ import type { RawGuild } from '../src/chain/lcd';
 
 const now=Date.UTC(2026,11,28,12);
 const gid='0-2',world='2-5',rig='5-6',alice='@1-10:chat.invalid',bob='@1-11:chat.invalid';
+{
+  const grid={capacity:0n,connectionCapacity:200000n,load:0n,structsLoad:300000n};
+  assert.match(crewBalance(grid),/100 W short/);
+  assert.match(crewBalance({...grid,capacity:150000n}),/50 W free/);
+  assert.match(crewBalance({...grid,capacity:99999n}),/0\.001 W short/);
+  assert.match(crewBalance(),/Waiting/);
+  for (const capacity of [0n,150000n]) assert.equal(crewBalance({...grid,capacity,gridPending:true}),crewBalance());
+}
 {
   const machine={id:rig,locationType:'planet',locationId:world,typeId:15,built:true,destroyed:false};
   const visitor={account:-1,playerId:'1-10',planetId:world,planet:{Planet:{id:world,owner:'1-10',status:'active'}},
@@ -201,6 +209,11 @@ assert.equal(map[0].name,'Guild member');
 assert.equal(dispatches({...crew,comms:{...crew.comms,nameOf:()=>alice}},gid,now)[0].name,'Guild member');
 assert.equal(dispatches({...crew,comms:{...crew.comms,nameOf:()=>'Mora'}},gid,now)[0].name,'Mora');
 assert.equal(map[0].playerId,undefined,'a sender need not own the named planet');
+assert.equal(map[0].shift,undefined,'the volunteer cannot take over the caller’s shift');
+const caller={...crew,wallet:{...crew.wallet,active:{address:'addr',playerId:'1-10'}},
+  empire:{commander:{playerId:'1-10',guildId:gid}},comms:{...crew.comms,me:alice,myPlayerId:'1-10',
+    session:{...crew.comms.session!,user_id:alice}}};
+assert.deepEqual(dispatches(caller,gid,now)[0].shift,{rig,day:'11',until:draft.until});
 assert.equal(map[0].planetId,world);
 assert.match(map[0].marker!,/Power/);
 assert.deepEqual(dispatches(crew,gid,draft.until),[]);
@@ -303,10 +316,12 @@ for(const change of [{joinType:'invite'},{registrationStatus:'approved'},{guildI
 const station={id:'4-1',name:'Harbor',owner:'1-1',deletion_pending:false};
 const supply={capacity:'2000000',load:'0',connectionCount:'2',connectionCapacityMaximum:'0',connectionCapacity:'900000'};
 const recruit={id:app.playerId,name:'Nimbus',planetId:'2-90',guildId:'0-5',guildRank:'50',substationId:'4-4'};
+const recruitGrid={capacity:'0',load:'0',structsLoad:'750000'};
 const data:Record<string,unknown>={
   'address/addr':key,'guild/0-2':{Guild:guild},'player/1-10':{Player:pilot},
-  'player/1-9':{Player:recruit,gridAttributes:{capacity:'0',load:'0',structsLoad:'750000'}},
+  'player/1-9':{Player:recruit,gridAttributes:recruitGrid},
   'substation/4-1':{Substation:station,gridAttributes:supply},
+  'fleet-depot/by-substation/4-1':{depots:[]},
   'guild_membership_application':{GuildMembershipApplication:[app,{...app,joinType:'invite'}]},
   'guild_membership_application/0-2/1-9':{GuildMembershipApplication:app},
   'guild_rank_permission/object/0-2/guild/0-2':{guildRankPermissionRecords:[rank]},
@@ -326,11 +341,144 @@ assert.deepEqual((await admission(app,'',true)).forecast,{station:'No station',b
 recruit.substationId=review.entry;
 assert.equal((await admission(app,review.entry,true)).forecast?.share,900000n,'an existing connection does not split the station twice');
 recruit.substationId='4-4';
+{
+  // The next connection dilutes the station's share. A real power call
+  // can now fall short again, even though the original feed is still live.
+  const at=Date.now(), saved={...supply};
+  const member={id:'1-11',guildId:gid,name:'Nova',planetId:world,substationId:station.id};
+  const request={...call,sender:bob,need:'Power needed' as const,world,rig,day:'11',until:at+120000,openedAt:at,closed:false};
+  let current=true;
+  const focus={...actor,call:request,owner:member.id,guild:gid,account:0,home:station.id,current:()=>current};
+  const machine={...observed,playerId:member.id,underRaid:false,attempt:'7',nextStep:6,hasOre:true,
+    activationBlocker:'',submissionBlocker:'inactive',job:null as {day:string;step:number;startHeight:string}|null};
+  const grid={capacity:'350000',load:'0',structsLoad:'0'};
+  const proof={stored:{ownerId:member.id},storedCapacity:grid.capacity,usablePrimaryCapacity:'300000',infusionInventoryComplete:true};
+  const shift={height:'120',day:'11',deadline:String(Math.floor(at/1000)+600)};
+  const planet={...orbit,owner:member.id,land:[rig],water:[],locationListCount:'0',locationListStart:''};
+  data['player/'+member.id]={Player:member,gridAttributes:grid};
+  data['owner/'+member.id+'/reactor-diversity']=proof;
+  data['planet/'+world]={Planet:planet};
+  data['production/struct/'+rig]={production:machine,window:shift};
+  Object.assign(supply,{capacity:'1000000',connectionCount:'4',connectionCapacity:'225000'});
+  const future=(await admission(app,review.entry,true)).forecast!;
+  assert.deepEqual([future.before,future.share],[225000n,180000n]);
+  const check=()=>admissionImpact(focus,station.id,future.before,future.share);
+  const warning=(await check())!;
+  assert.match(warning.text,/Nova’s Greybox at startup · 25 W spare → 20 W short/);
+  assert.ok(await warning.unchanged());
+  assert.equal(await admissionImpact(focus,station.id,future.before,future.before),undefined,'No new connection');
+  assert.equal(await admissionImpact(focus,'4-9',future.before,future.share),undefined,'Different station');
+  assert.equal(await admissionImpact(focus,station.id,future.before,1n),undefined,'Conflicting forecasts');
+  current=false;
+  assert.equal(await warning.unchanged(),false,'Closed, withdrawn or switched lobby');
+  assert.equal(await check(),undefined);
+  current=true;
+  grid.load='1';
+  assert.equal(await warning.unchanged(),false,'A new load invalidates the approval text');
+  grid.load='0';
+  machine.hasOre=false;
+  assert.equal(await check(),undefined);
+  machine.hasOre=true;
+  machine.online=true;
+  grid.structsLoad='500000';
+  assert.equal(await check(),undefined,'An unconfirmed shift is not evidence of a working rig');
+  Object.assign(machine,{job:{day:shift.day,step:6,startHeight:'110'},activationBlocker:'active',submissionBlocker:''});
+  assert.match((await check())!.text,/Nova’s Greybox · 25 W spare → 20 W short/,'A running rig already contributes to the load');
+  // A second call with enough reserve must not hide Nova's lost shift.
+  const other={...member,id:'1-12',name:'Iris',planetId:'2-12'};
+  const second={...focus,owner:other.id,call:{...request,id:'$other',sender:'@1-12:chat.invalid',world:other.planetId,rig:'5-12'}};
+  const otherGrid={...grid};
+  data['player/1-12']={Player:other,gridAttributes:otherGrid};
+  data['owner/1-12/reactor-diversity']={...proof,stored:{ownerId:other.id},usablePrimaryCapacity:'350000'};
+  data['planet/2-12']={Planet:{...planet,id:other.planetId,owner:other.id,land:[second.call.rig]}};
+  data['production/struct/5-12']={production:{...machine,playerId:other.id,planetId:other.planetId,structId:second.call.rig},window:shift};
+  const warn=(...rows:typeof focus[])=>admissionWarning(rows,station.id,future.before,future.share);
+  assert.match((await warn(second))!.text,/Iris’s Greybox · 75 W spare → 30 W spare/);
+  for (const rows of [[second,focus],[focus,second],[second,second,second,focus]]) {
+    const chosen=(await warn(...rows))!;
+    assert.match(chosen.text,/Nova’s Greybox · 25 W spare → 20 W short/);
+    grid.load='1';
+    assert.equal(await chosen.unchanged(),false,'Recheck the rig that was shown');
+    grid.load='0';
+  }
+  otherGrid.capacity='0';
+  assert.match((await warn(second,focus))!.text,/Nova’s Greybox/,'Prefer a new deficit over an existing one');
+  other.guildId='0-7';
+  assert.equal(await warn(second),undefined);
+  assert.match((await warn(second,focus))!.text,/Nova’s Greybox/,'An unverifiable pilot must not hide another rig');
+  const invalid=(day:string)=>({...second,call:{...second.call,day}});
+  assert.equal(await warn(invalid('9'),invalid('10'),second,focus),undefined,'Stop after three distinct checks');
+  proof.infusionInventoryComplete=false;
+  await assert.rejects(check(),/Supply unavailable/);
+  proof.infusionInventoryComplete=true;
+  shift.day='12';
+  await assert.rejects(check(),/Home changed/);
+  shift.day='11';
+  member.guildId='0-9';
+  await assert.rejects(check(),/Home changed/);
+  member.guildId=gid;
+  planet.land=[];
+  await assert.rejects(check(),/Rig changed/);
+  Object.assign(supply,saved);
+}
 const decision=membershipReview(actor,review,review.requests[0],true,preview.facts)!;
 const msg={typeUrl:'/structs.structs.MsgGuildMembershipRequestApprove',value:{creator:actor.address,guildId:gid,playerId:app.playerId}};
 const job:TxJob={id:'fixture',playerId:actor.playerId,account:0,signer:actor.address,review:decision,msgs:[msg],
   label:'Approve',lane:'immediate',source:'you',status:'queued',attempts:0,maxAttempts:1,createdAt:now,updatedAt:now};
 assert.ok(await matchesReview(job));
+{
+  const original={...supply};
+  Object.assign(supply,{connectionCount:'0',connectionCapacity:'1800000'});
+  const first=await admission(app,review.entry,true);
+  assert.deepEqual(first.forecast,{station:'Harbor',before:0n,share:1800000n,margin:1050000n});
+  assert.equal(first.risk,undefined);
+  // A pair of Breakaways needs 600 W. One more connection leaves the
+  // depot just one milliwatt short, even though both round to 600 W.
+  Object.assign(supply,{capacity:'1999999',connectionCount:'2',connectionCapacity:'899999'});
+  const view=(n:number)=>({depot:{id:'12-'+n,substationId:station.id,listings:[
+    {typeId:'9',stock:'2',maximum:'2',ask:'40',bid:'32'}]},guildId:'0-'+n,denom:'uguild.0-'+n,
+    vaultAddress:'structs1fixture',supply:'899999',draw:'600000',height:'111',
+    fills:[{typeId:'9',askQuantity:'2',bidQuantity:'0'}]});
+  const depots=[view(3)];
+  data['fleet-depot/by-substation/4-1']={depots};
+  const queue=async()=>{
+    const {risk,facts}=await admission(app,review.entry,true);
+    const plan=membershipReview(actor,review,review.requests[0],true,facts,risk?.id)!;
+    const restored:typeof plan=JSON.parse(JSON.stringify(plan));
+    assert.ok(await matchesReview({...job,review:restored}));
+    return {risk,restored};
+  };
+  const {risk,restored}=await queue();
+  assert.match(risk!.text,/0\.001 W short/);
+  assert.equal(restored.yard,'12-3','A reopened review keeps the affected depot, even for another guild');
+  for (const yard of ['12-2','12-03','4-1'])
+    assert.equal(await matchesReview({...job,review:{...restored,yard}}),false);
+  depots.push(view(2));
+  assert.equal(await matchesReview({...job,review:restored}),false,'Another yard now depends on the station');
+  const multiple=await queue();
+  assert.match(multiple.risk!.text,/2 depots/);
+  assert.equal(multiple.restored.yard,undefined,'Never choose one of several affected depots');
+  depots.length=0;
+  Object.assign(supply,original);
+}
+{
+  recruitGrid.capacity='200000';
+  const proof={stored:{ownerId:recruit.id},storedCapacity:'200000',usablePrimaryCapacity:'100000',infusionInventoryComplete:true};
+  data['owner/1-9/reactor-diversity']=proof;
+  const next=await admission(app,review.entry,true);
+  assert.equal(next.forecast?.margin,-50000n,'A new pilot can be short despite a larger stored supply');
+  const queued={...job,review:{...decision,facts:next.facts}};
+  assert.ok(await matchesReview(queued));
+  proof.usablePrimaryCapacity='150000';
+  assert.equal(await matchesReview(queued),false);
+  proof.infusionInventoryComplete=false;
+  const unknown=await admission(app,review.entry,true);
+  assert.equal(unknown.forecast?.margin,undefined);
+  assert.equal(unknown.forecast?.share,600000n,'Unknown private supply does not hide the public station effect');
+  assert.equal(await matchesReview(queued),false);
+  assert.ok(await matchesReview({...job,review:{...decision,facts:unknown.facts}}));
+  recruitGrid.capacity='0';
+}
 station.deletion_pending=true;
 assert.equal(await matchesReview(job),false,'closing station rejects approval');
 const denial=membershipReview(actor,review,review.requests[0],false,(await admission(app,review.entry,false)).facts)!;

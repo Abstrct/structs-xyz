@@ -44,7 +44,11 @@ The browser should spend work on the scene the player can see. The title stops c
 
 The [studio](STUDIO.md) measures independent gzip sizes of production JavaScript and CSS in KiB. It uses Vite's manifest to count static dependencies once per route. Fonts, HTML and live traffic are separate. The cover budget uses actual WebP and SVG bytes.
 
-| Measurement | Before at `4252788` | Current | Enforced limit |
+These measurements predate Helion and include **Your Shift**. For current values, run
+`pnpm studio --only=build` and open `studio/reports/index.html`. The [active budgets](../studio/budgets.json)
+now include separate checks for opening the live bridge, entering the field and following a raid.
+
+| Measurement | Before at `4252788` | Before Helion | Limit at the time |
 | --- | ---: | ---: | ---: |
 | Initial shell | 423 | 369 | 392 |
 | Shell plus galaxy | — | 456 | 470 |

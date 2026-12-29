@@ -164,7 +164,7 @@ const openConfirms = new Set<() => void>();
 /** Close every open confirm as "no" (screens call this on exit, so nothing dangles). */
 export function dismissConfirms() { [...openConfirms].forEach((f) => f()); }
 
-export function confirmBox(title: string, text: string, ok = 'Confirm', tone: 'player' | 'enemy' = 'enemy', identities?: string): Promise<boolean> {
+export function confirmBox(title: string, text: string | Node, ok = 'Confirm', tone: 'player' | 'enemy' = 'enemy', identities?: string): Promise<boolean> {
   return new Promise((resolve) => {
     const restore = rememberFocus();
     let settled = false;

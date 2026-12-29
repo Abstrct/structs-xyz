@@ -97,12 +97,13 @@ export class HelionWatch {
     const u=this.sky.material.uniforms;
     this.sky.visible=alarm>0;
     this.fans.visible=ground && alarm>0;
-    if (!this.sky.visible) return;
+    if (!this.sky.visible) return false;
     u.art.value=art;
     u.crop.value.set(art.repeat.x,art.repeat.y,art.offset.x,art.offset.y);
     u.alarm.value=alarm;
     this.fans.material.uniforms.time.value=time;
     this.fans.material.uniforms.alarm.value=alarm;
+    return true;
   }
   dispose() {
     for (const mesh of [this.sky,this.fans]) {

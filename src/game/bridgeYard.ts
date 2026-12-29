@@ -4,6 +4,7 @@ import { lcd, type RawFleet, type RawPlanet, type StructFull } from '../chain/lc
 import { AMBITS, AMBIT_FLAG, COMMAND_SHIP_ID, rigKind, typeOf, type Ambit, type StructType } from '../data/catalogue';
 import type { TxJob } from '../wallet/queue';
 import { validId } from './depotId';
+import { powered, readPower } from './gridPower';
 import type { OwnedStruct, PlayerState } from './empire';
 import { ordersFor, type Site } from './landfall';
 
@@ -105,8 +106,9 @@ export function wards(p:PlayerState,id:string):OwnedStruct[] {
 const atSite=(sites:Site[],o:{ambit:string;slot:number})=>sites.some(s=>s.ambit===o.ambit && s.slot===o.slot);
 
 function power(p:PlayerState,draw=0) {
+  if (p.gridPending) return 'Checking station power.';
   if (!p.online) return 'Restore power first.';
-  return p.load+p.structsLoad+BigInt(draw)>p.capacity+p.connectionCapacity ? 'Not enough free power.' : '';
+  return powered(p,draw) ? '' : 'Not enough free power.';
 }
 
 function pendingUnit(orders:TxJob[],id:string) {
@@ -241,20 +243,6 @@ function freshUnit(p:PlayerState,id:string,raw:StructFull):OwnedStruct {
     defenders:raw.structDefenders || [],ore:Number(raw.gridAttributes?.ore || 0)};
 }
 
-async function refreshPower(p:PlayerState,draw:number) {
-  const station=p.substationId ? await lcd.entity<{gridAttributes?:{connectionCapacity?:string}}>('substation',p.substationId) : null;
-  p.connectionCapacity=BigInt(station?.gridAttributes?.connectionCapacity || '0');
-  // Only count primary power if this order needs it. Stale reactor stakes
-  // can leave the stored capacity above the usable amount.
-  if (p.load+p.structsLoad+BigInt(draw)>p.connectionCapacity) {
-    const d=await lcd.diversity(p.playerId);
-    if (!d.infusionInventoryComplete || d.stored.ownerId!==p.playerId || BigInt(d.storedCapacity)!==p.capacity)
-      throw Error('Could not verify the power supply.');
-    p.capacity=BigInt(d.usablePrimaryCapacity);
-  }
-  p.online=p.load+p.structsLoad<=p.capacity+p.connectionCapacity;
-}
-
 /** Independent LCD reads only. The caller checks the cached review again
  * after awaiting this, including the account and any newly queued jobs. */
 export async function checkYard(p:PlayerState,o:YardOrder):Promise<void> {
@@ -262,11 +250,12 @@ export async function checkYard(p:PlayerState,o:YardOrder):Promise<void> {
   if (reason) throw Error(reason);
   const key=yardKey(p,o);
   const rig=o.kind==='off' && rigKind(p.structs.get(o.id)?.type) ? o.id : undefined;
-  const [{Player:owner,gridAttributes:g},planet,fleet,rows,production]=await Promise.all([
+  const [player,planet,fleet,rows,production]=await Promise.all([
     lcd.player(p.playerId),lcd.planet(p.planetId),lcd.fleet(p.fleetId),
     Promise.all(subjects(p,o).map(async id=>freshUnit(p,id,await lcd.struct(id)))),
     rig ? lcd.production(rig) : undefined,
   ]);
+  const owner=player.Player;
   if (owner.id!==p.playerId || owner.fleetId!==p.fleetId || owner.planetId!==p.planetId)
     throw Error('Commander or home changed.');
   const fresh={...p,planet,fleet,structs:new Map(p.structs),steps:new Map(p.steps),substationId:owner.substationId};
@@ -278,11 +267,9 @@ export async function checkYard(p:PlayerState,o:YardOrder):Promise<void> {
     fresh.steps.set(rig,r);
   }
   if (o.kind!=='cancel' && o.kind!=='off') {
-    if (!g) throw Error('Could not verify the grid.');
-    fresh.load=BigInt(g.load || '0');
-    fresh.structsLoad=BigInt(g.structsLoad || '0');
-    fresh.capacity=BigInt(g.capacity || '0');
-    await refreshPower(fresh,o.kind==='build'?typeOf(o.typeId).buildDraw:o.kind==='on'?fresh.structs.get(o.id)!.type!.passiveDraw:0);
+    const grid=await readPower(player);
+    if (grid.gridPending) throw Error('Could not verify the power supply.');
+    Object.assign(fresh,grid,{online:powered(grid)});
   }
   if (yardKey(fresh,o)!==key || yardKey(p,o)!==key) throw Error('The position changed. Choose a new order.');
   const blocked=yardBlock(fresh,o,[]);

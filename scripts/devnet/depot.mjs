@@ -1,9 +1,13 @@
-/* A purchase-only test. One Tank is initial inventory in a fresh genesis,
- * independent of any commercial transfer by another player. */
+/* One Tank is initial inventory in a fresh genesis. Pass --exchange to
+ * retire the delivered guard and buy a replacement from a second pilot. */
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { privateWorld, joinPilot } from './privateWorld.mjs';
 import { sleep } from '../studio/cdp.mjs';
+
+const handover=process.argv[2]==='--handover';
+const exchange=handover || process.argv[2]==='--exchange';
+assert.equal(process.argv.length,exchange?3:2,'Expected no arguments, --exchange or --handover');
 
 await privateWorld(async world=>{
   const {api,query,address,seed,browser}=world;
@@ -29,17 +33,18 @@ await privateWorld(async world=>{
   assert.equal(BigInt((await row()).stock),1n);
   console.log('Powered a funded Fleet Depot with one pre-stocked Tank.');
 
-  const {pilot,press,until,read,click,committed}=await joinPilot(world,'Reef');
+  const seller=await joinPilot(world,'Reef');
+  const {pilot,press,until,read,click,committed}=seller;
   const snap=async name=>{
     const folder=process.env.STUDIO_DEPOT_SHOTS;
-    if (!folder) return;
+    if (exchange || !folder) return;
     await sleep(600);
     writeFileSync(folder+'/'+name+'.jpg',await browser.shot('jpeg',91));
   };
   await mint('vault-send',guild,pilot,ask+coin);
   assert.equal(await balance(pilot),ask);
   const home=await read('p.fleetId');
-  const open=async()=>{
+  const open=async({press,until,read}=seller)=>{
     await press('Bridge menu');
     await until("!!$('[data-k=save-recovery]') && !$('.toasts .toast')");
     await press('Fleet Depot');
@@ -141,4 +146,9 @@ await privateWorld(async world=>{
   await check('depot:delivery');
   console.log('Old 0.04 offer refused. Paid 0.039 guild tokens and kept 0.001. Breakaway guards Spearpoint after reload.');
   assert.deepEqual(browser.problems,[]);
+  if (exchange) {
+    const {exchangeGuard}=await import('./exchange.mjs');
+    await exchangeGuard(world,seller,{home,flagship,replacement,open,balance,fleet,readHull,yard,mint,
+      guild,depot,coin,ask,bid,revised,handover});
+  }
 }, {prestock:true});

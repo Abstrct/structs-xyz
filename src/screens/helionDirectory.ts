@@ -1,12 +1,14 @@
 /** Secondary bridge views load only when the player asks for them. */
 import { chartName, displayName, machineName, pilotName, reportText, worldName } from '../game/helionNames';
 import { store } from '../chain/store';
-import { formatPower } from '../core/util';
+import { gridHealth, powerReserve } from '../game/economy';
 import { replicants } from '../game/replicants';
 import { h } from '../core/dom';
-import { controls, priorities, type Priority } from '../game/bridge';
+import { controls, currentReading, priorities, type Priority } from '../game/bridge';
 import { encountersWith, notebook, pilotNote, remembered, replayPath, savePilotNote, scoutContact } from '../game/helionMemory';
 import { resumeShift } from '../game/helionShift';
+import { voyagePosition } from '../game/voyage';
+import { firstVisitor } from '../game/voyageNetwork';
 import { togglePalette } from '../ui/reference';
 import { icon } from '../ui/icons';
 import { txq } from '../wallet/queue';
@@ -60,16 +62,16 @@ function offerScout(aside:HTMLElement,host:Host,id:string) {
 export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
   const {p,journal,net,age}=host;
   const route=(i:string,name:string,hint:string,path:string)=>row(i,name,hint,()=>host.go(path));
+  const reserve=()=>p && !p.gridPending && currentReading(p)?powerReserve(gridHealth(p).headroom):'Check supply';
   if (panel==='menu') {
     const owner=p && controls(p);
     if (p) aside.append(tag((owner?'Captain · ':'Watching · ')+displayName(p.name,pilotName(p.playerId))+
       (p.planetId?' / '+worldName(p.planetId,p):'')));
     if (p && owner) {
       const saved=resumeShift(p,host.bookmark);
-      const watts=p.capacity+p.connectionCapacity-p.load-p.structsLoad;
       const helpers=replicants.roster.length;
       aside.append(h('div',{class:'vy-stations'},
-        row('power','Power',formatPower(watts<0n?-watts:watts)+(watts<0n?' short':' free'),()=>host.open('supply'),'power'),
+        row('power','Power',reserve(),()=>host.open('supply'),'power'),
         row('team','Crew',net.guild || 'Find a guild',()=>host.open(p.guildId?'crew':'guilds'),'crew'),
         p.account===0 && route('robot','Replicants',helpers?helpers+' in the crew':'Build a helper','/ops/replicants'),
         route('build','Fleet Depot','Build or trade','/economy/depot')));
@@ -183,19 +185,50 @@ export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
       const {inspect,rebuild,lines,since}=pastWatch;
       aside.append(tag('While away · '+age(since)),
         h('div',{class:'hl-row'},h('span',null,lines[0],lines.length>1 && h('small',null,lines.slice(1,4).join(' · ')))));
+      if (lines.length>4) {
+        const more=h('details',{class:'vy-more',open:pastWatch.expanded},
+          h('summary',null,'More changes'),lines.slice(4).map(line=>h('p',null,line)));
+        more.ontoggle=()=>{pastWatch.expanded=more.open;};
+        aside.append(more);
+      }
+      // A fresh visitor can require attention even without a recording.
+      // Never infer the current opponent from the last shot.
+      const colony=host.colony(), front=colony && firstVisitor(colony);
+      if (front) {
+        const {id,owner}=front;
+        aside.append(row('shield','Check orbit',pilotName(owner,'A visitor')+' over '+worldName(p.planetId,p),()=>{
+          if (!host.samePilot()) return;
+          const now=host.colony();
+          const current=now && firstVisitor(now);
+          const position=now && voyagePosition(now);
+          if (!position || current?.id!==id || current.owner!==owner) return host.choose('now');
+          if (position.away || position.cover!=='Guarded') void host.start('battle',{planet:position.planet.id});
+          else host.go('/planet/'+position.planet.id);
+        },'return-orbit'));
+      }
       if (rebuild && p.fleet?.commandStruct==='') aside.append(row('build','Rebuild flagship','Choose a berth',
         ()=>{if (host.samePilot()) host.recover();},'return-rebuild'));
-      const last=pastWatch.replay;
-      if (last && host.canReplay()) aside.append(row('play','Replay the last stand','Recorded over '+worldName(p.planetId,p),async()=>{
-        const {HarborBattle}=await import('../gfx/harborBattle');
-        if (!aside.isConnected || !host.samePilot() || !host.canReplay() || pastWatch.replay!==last) return;
-        host.choose('home','','',true);
-        host.stage(HarborBattle).replay(last);
-        host.paint();
-      },'return-stand'));
+      for (const kind of ['replay','intervention'] as const) {
+        const clip=pastWatch[kind],stand=kind==='replay';
+        const ready=()=>stand?host.canReplay():!!host.colony()?.planet && !host.battle?.active;
+        if (!clip || !ready()) continue;
+        aside.append(row('play',stand?'Replay the last stand':'Replay the final hit','Recorded over '+worldName(p.planetId,p),async()=>{
+          const {HarborBattle}=await import('../gfx/harborBattle');
+          if (!aside.isConnected || !host.samePilot() || !ready() || pastWatch[kind]!==clip) return;
+          const stage=host.stage(HarborBattle);
+          if (stage.active) return;
+          host.choose(stand?'home':'now','','',true);
+          stage.replay(clip);
+          host.paint();
+        },stand?'return-stand':'return-intervention'));
+      }
       if (inspect && p.structs.has(inspect) && !p.structs.get(inspect)?.destroyed)
         aside.append(row('shield','Inspect '+machineName(inspect,p,'ship'),'Check health and guards',
           ()=>{if (host.samePilot()) host.recover(inspect);},'return-inspect'));
+      if (pastWatch.station && pastWatch.station===p.substationId)
+        aside.append(row('power','Check colony power',reserve(),()=>{
+          if (host.samePilot()) host.open('supply');
+        },'return-power'));
       for (const s of recorded)
         aside.append(row('book',reportText(s.line,p),'Recorded · '+age(s.at)+' · Encounters',
           ()=>{if (host.samePilot()) host.open('history',s.playerId);},'record-'+s.id));

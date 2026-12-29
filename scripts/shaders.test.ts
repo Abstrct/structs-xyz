@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import config from '../vite.config';
@@ -78,6 +78,36 @@ const strip = (source: string, verify: boolean) => source.replace(literal, (decl
 assert.equal(strip(original, false), strip(result, true));
 assert.equal(lines.size, entries.size);
 console.log('Game shaders and', lines.size, 'renderer chunks preserve directives, loops, operators and non-shader code.');
+
+// Exercise the actual Three module shipped by production. Scene assets
+// never cross a JSON boundary. Math values do, including when copying
+// uniforms stored in userData on a material.
+const assets = config.plugins?.find((p): p is Plugin => !!p && 'name' in p && p.name === 'structs-renderer-assets');
+assert.ok(assets?.apply === 'build' && typeof assets.transform === 'function' && typeof assets.generateBundle === 'function');
+const trim = assets.transform as (code: string, id: string) => string | undefined;
+const corePath = fileURLToPath(new URL('./three.core.js', import.meta.resolve('three')));
+assert.equal(trim('class Material { toJSON() {} }', id), undefined);
+const core = trim(readFileSync(corePath, 'utf8'), corePath);
+assert.ok(core);
+const T: typeof import('three') = await import('data:text/javascript;base64,' + Buffer.from(core).toString('base64'));
+const model = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial());
+for (const item of [model, model.material, model.geometry, new T.Texture()]) assert.equal(item.toJSON, undefined);
+assert.equal(T.TubeGeometry.fromJSON, undefined);
+model.material.userData.ink = new T.Color(0x16615c);
+assert.equal(model.material.clone().userData.ink, 0x16615c);
+assert.equal(model.clone().geometry, model.geometry);
+assert.deepEqual(new T.Sphere().fromJSON({ center: [1, 2, 3], radius: 4 }).center.toArray(), [1, 2, 3]);
+const verify = assets.generateBundle as unknown as (opt: unknown, bundle: unknown) => void;
+const withCore = (...renderedExports: string[]) => ({ three: { type: 'chunk', modules: { [corePath]: { renderedExports } } } });
+verify({}, withCore('TextureLoader', 'BufferGeometryLoader', 'Mesh'));
+for (const loader of ['ObjectLoader', 'MaterialLoader']) assert.throws(() => verify({}, withCore(loader)), new RegExp(loader));
+const src = new URL('../src/', import.meta.url);
+for (const path of globSync('**/*.ts', {cwd: src})) {
+  const code = readFileSync(new URL(path, src), 'utf8');
+  if (/from\s*['"]three\b/.test(code))
+    assert.doesNotMatch(code, /\.(?:toJSON|fromJSON)\b/, path + ' uses JSON methods. Verify they are available in the renderer.');
+}
+console.log('Renderer preserves model cloning and value serialization and guards against scene loaders.');
 
 // Only skip the direct preload if the browser can start import() now.
 // CSS anywhere in the module's static tree makes Vite wait first.

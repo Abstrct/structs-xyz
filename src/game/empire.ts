@@ -5,7 +5,7 @@
  * each. Unfinished builds, a raid in progress and each rig's daily step bring their proof-of-work job
  * from the chain. Refreshed when the chain says something of yours changed (live tx events), after your own
  * transactions land, and every few blocks as a backstop. */
-import { lcd, big, num, type PlayerFull, type PlanetFull, type ProductionView, type ProductionWindow, type RawFleet, type StructFull, type WorkView } from '../chain/lcd';
+import { lcd, big, num, gridRecord, type PlayerFull, type PlanetFull, type ProductionView, type ProductionWindow, type RawFleet, type StructFull, type WorkView } from '../chain/lcd';
 import { structsByIds } from '../chain/reader';
 import { grass, type GrassEvent } from '../grass/grass';
 import { live } from '../chain/live';
@@ -13,6 +13,7 @@ import { wallet } from '../wallet/wallet';
 import { txq } from '../wallet/queue';
 import { safeEach } from '../core/util';
 import { rigKind, typeOf, type StructType } from '../data/catalogue';
+import { gridAmount, powered, readPower } from './gridPower';
 
 export interface OwnedStruct {
   id: string; typeId: number; type: StructType | undefined;
@@ -38,7 +39,9 @@ export interface PlayerState {
   alpha: bigint;          // ualpha in the player's wallet (playerInventory)
   ore: number;            // stored ore (raidable)
   load: bigint; structsLoad: bigint; capacity: bigint; connectionCapacity: bigint;
-  /** A failed station read contributes no spendable power, but is not a verified outage. */
+  /** Only capacity is usable. The ledger reports deltas against storedCapacity. */
+  storedCapacity?: bigint;
+  /** An incomplete supply reading is not a verified outage. */
   gridPending?: boolean;
   lastAction: number;
   online: boolean;
@@ -47,9 +50,9 @@ export interface PlayerState {
   /** The planet our fleet sits at while away (a raid target), with its raid clock and shield. */
   target: PlanetFull | null;
   structs: Map<string, OwnedStruct>;
-  /** Timed jobs (v0.24): each unfinished build's, by struct id, and our fleet's raid. A read that
-   * failed keeps the last answer; missing means the chain has no such job. */
+  /** Unfinished builds, by struct id. A failed read keeps the last answer. */
   builds: Map<string, WorkView>;
+  /** Never carry a breach across a failed read. The same planet can close and reopen. */
   raid: WorkView | null;
   /** Each built extractor's and refinery's daily step, by struct id, and the day they are in. */
   steps: Map<string, ProductionView>;
@@ -58,6 +61,20 @@ export interface PlayerState {
   day: ProductionWindow | null;
   readAt: number;
   readHeight: number;
+}
+
+/** The fleet, target and raid clock are separate reads. A promotion can
+ * inherit the previous leader's clock. Check the queue as well as the start. */
+export function raidReport(p: PlayerState) {
+  const { fleet: f, target, raid: r } = p, w = target?.Planet;
+  if (!r || r.category !== 'raid' || !f || f.owner !== p.playerId || f.id !== p.fleetId || r.objectId !== f.id ||
+      f.status !== 'away' || f.locationType !== 'planet' || f.locationId !== r.planetId ||
+      !w || w.id !== r.planetId || !w.owner || w.owner === p.playerId || !['active', '0'].includes(w.status) ||
+      !w.locationListStart) return;
+  const first = w.locationListStart === f.id;
+  if (r.status === 'queued') return !first && f.locationListForward ? r : undefined;
+  if (first && !f.locationListForward && (r.status === 'waiting' || r.status === 'eligible') &&
+      Number(r.startHeight) > 0 && r.startHeight === target?.planetAttributes?.blockStartRaid) return r;
 }
 
 type Fn = () => void;
@@ -121,9 +138,13 @@ class Empire {
     // this signal drains these requests together with any backstop due that block.
     live.onReconnect(() => {
       const active = wallet.active?.playerId;
-      if (active) this.invalidate(active);
-      for (const id of this.watched.keys()) this.invalidate(id);
-      for (const [id, read] of this.reading) if (read) this.invalidate(id);
+      const refresh=(id:string)=>{this.awaitPower(id);this.invalidate(id);};
+      if (active) refresh(active);
+      for (const id of this.watched.keys()) refresh(id);
+      for (const [id, read] of this.reading) if (read) refresh(id);
+      // A missed connection can dilute a station-only helper's share too.
+      for (const p of this.players.values()) if (p.storedCapacity || p.substationId) refresh(p.playerId);
+      this.emit();
     });
     live.onBlock((b) => {
       // Midnight UTC switches every rig off, and no event says so.
@@ -143,11 +164,19 @@ class Empire {
       } else this.flush();
     });
     live.onTx((tx) => {
-      let affected = false;
-      const changed = (id: string) => this.invalidate(id, tx.height);
-      for (const e of tx.events) for (const id of touchedIds(e.type, e.data)) {
-        if (this.route(id, changed)) affected = true;
+      let affected = false, pending=false;
+      for (const e of tx.events) {
+        const g=e.type==='EventGrid' && gridRecord(e.data);
+        const power=e.type==='EventOwnerReactorDiversity' || g && (g.objectType===4 ? g.field==='connectionCapacity' :
+          g.objectType===1 && ['capacity','load','structsLoad'].includes(g.field));
+        for (const id of touchedIds(e.type, e.data)) {
+          if (this.route(id, pilot=>{
+            if (power) {this.awaitPower(pilot);pending=true;}
+            this.invalidate(pilot,tx.height);
+          })) affected=true;
+        }
       }
+      if (pending) this.emit();
       if (affected) this.flush();
     });
     txq.onSettled((j) => {
@@ -163,6 +192,11 @@ class Empire {
 
   onChange(f: Fn) { this.listeners.add(f); f(); return () => this.listeners.delete(f); }
   private emit() { safeEach(this.listeners, (f) => f()); }
+
+  private awaitPower(id:string) {
+    const p=this.players.get(id);
+    if (p) {p.gridPending=true;p.online=false;}
+  }
 
   get commander(): PlayerState | null {
     const a = wallet.active;
@@ -294,17 +328,14 @@ class Empire {
       const P = pf.Player;
       if (P.id !== playerId) throw Error('Player changed');
       const g = pf.gridAttributes || {};
-      const [planet, fleet, sub] = await Promise.all([
+      const [planet, fleet, grid] = await Promise.all([
         P.planetId ? lcd.planet(P.planetId, signal).catch(() => null) : Promise.resolve(null),
         P.fleetId ? lcd.fleet(P.fleetId, signal).catch(() => null) : Promise.resolve(null),
-        // Secondary capacity is the substation's per-connection share, not a grid record of the player.
-        P.substationId ? lcd.entity<{ Substation?: { id: string }; gridAttributes?: { connectionCapacity?: string } }>('substation', P.substationId).catch(() => null) : Promise.resolve(null),
+        readPower(pf,signal),
       ]);
-      const share = big(sub?.gridAttributes?.connectionCapacity);
       if (!this.reading.get(playerId)) return;
       if (planet && (planet.Planet.id !== P.planetId || planet.Planet.owner !== playerId) ||
-          fleet && (fleet.id !== P.fleetId || fleet.owner !== playerId) ||
-          sub?.Substation && sub.Substation.id !== P.substationId) throw Error('Colony changed');
+          fleet && (fleet.id !== P.fleetId || fleet.owner !== playerId)) throw Error('Colony changed');
       const target = fleet && fleet.status === 'away' && fleet.locationType === 'planet' && fleet.locationId
         ? await lcd.planet(fleet.locationId, signal).catch(() => null) : null;
       if (!this.reading.get(playerId)) return;
@@ -315,7 +346,7 @@ class Empire {
           for (const id of row || []) if (id) ids.set(id, site.id);
       if (fleet?.commandStruct) ids.set(fleet.commandStruct, fleet.id);
       const structs = new Map<string, OwnedStruct>();
-      for (const s of (await structsByIds(ids.keys(), [playerId], minHeight, { fresh: true })).values()) {
+      for (const s of (await structsByIds(ids.keys(), [playerId], minHeight, { fresh: true, signal })).values()) {
         const o = toOwned(s);
         if (!o.locationId || s.Struct.owner !== playerId || ids.get(o.id) !== o.locationId) throw Error('Roster changed');
         if (o.typeId) structs.set(o.id, o);
@@ -324,10 +355,12 @@ class Empire {
       const prev = this.players.get(playerId);
       const mineNow = [...structs.values()].filter((s) => !s.destroyed);
       const [builds, steps, raid] = await Promise.all([
-        jobs(mineNow.filter((s) => s.materialized && !s.built), (id) => lcd.buildWork(id), prev?.builds),
-        jobs(mineNow.filter((s) => s.built && rigKind(s.type)), (id) => lcd.production(id), undefined),
-        target && P.fleetId ? lcd.raidWork(P.fleetId).catch(() => (prev?.raid?.planetId === target.Planet.id ? prev.raid : null)) : Promise.resolve(null),
+        jobs(mineNow.filter((s) => s.materialized && !s.built), (id) => lcd.buildWork(id, signal), prev?.builds),
+        jobs(mineNow.filter((s) => s.built && rigKind(s.type)), (id) => lcd.production(id, signal), undefined),
+        target && P.fleetId ? lcd.raidWork(P.fleetId, signal).catch(() => null) : Promise.resolve(null),
       ]);
+      const scope = this.reading.get(playerId);
+      if (!scope) return;
       const stepOf = new Map([...steps].map(([id, x]) => [id, x.production]));
       const retainedSteps = new Set<string>();
       // A step that couldn't be read keeps its last answer, while its day lasts.
@@ -341,8 +374,6 @@ class Empire {
       const day = [...steps.values()].map((x) => x.window).sort((a, b) => Number(b.height) - Number(a.height))[0]
         // No rig, no day to wait for the end of.
         ?? (mineNow.some((s) => s.built && rigKind(s.type)) ? prev?.day : null) ?? null;
-      const scope = this.reading.get(playerId);
-      if (!scope) return;
       const current = wallet.byPlayer(playerId);
       if ((current?.index ?? -1) !== scope.account || current?.address !== scope.address) { this.sync(); return; }
       const st: PlayerState = {
@@ -350,15 +381,14 @@ class Empire {
         name: P.name || playerId, pfp: P.pfpClientRenderAttributes, guildId: P.guildId, substationId: P.substationId,
         planetId: P.planetId, fleetId: P.fleetId,
         alpha: big(pf.playerInventory?.rocks?.amount), ore: num(g.ore),
-        load: big(g.load), structsLoad: big(g.structsLoad), capacity: big(g.capacity), connectionCapacity: share,
-        gridPending: !!P.substationId && !sub,
+        ...grid,
         lastAction: num(g.lastAction),
-        online: big(g.load) + big(g.structsLoad) <= big(g.capacity) + share,
+        online: powered(grid),
         planet, fleet, target, structs, builds, raid, steps: stepOf, retainedSteps, day, readAt, readHeight: minHeight,
       };
       if (scope.patches) {
         for (const apply of scope.patches.values()) apply(st);
-        st.online = st.load + st.structsLoad <= st.capacity + st.connectionCapacity;
+        st.online = powered(st);
       }
       this.players.set(playerId, st);
       // Keep the vault's label in step with the chain name.
@@ -437,17 +467,26 @@ class Empire {
     // Holds `cur`? Then nothing to do. Holds the old value? Then patch. Else we're out of step.
     const step = (cur: string): 'same' | 'patch' | 'resync' => (cur === val ? 'same' : old == null || cur === old ? 'patch' : 'resync');
     const p = this.players.get(id);
+    const exact=typeof v!=='number' || Number.isSafeInteger(v);
     if (p) {
       const fields: Record<string, 'ore' | 'load' | 'structsLoad' | 'capacity' | 'lastAction'> = { ore: 'ore', load: 'load', structsLoad: 'structsLoad', capacity: 'capacity', lastAction: 'lastAction' };
       const f = fields[e.category];
       if (!f) return 'same';      // a value we don't hold (nonce, proxyNonce…)
-      const r = step(String(p[f]));
+      const r = step(String(f==='capacity'?p.storedCapacity ?? p.capacity:p[f]));
+      // Neither a raw capacity nor a raw structsLoad can replace its
+      // projection. Ask the keeper to discount stake and expired shifts.
+      if (r!=='same' && (f==='capacity' || f==='structsLoad' || f==='load' && (r==='resync' || !exact || !gridAmount(val)))) {
+        this.awaitPower(id);
+        this.invalidate(id);
+        this.flush();
+        return true;
+      }
       if (r !== 'patch') return r === 'same' ? 'same' : false;
       const write = (next: PlayerState) => {
         if (f === 'ore' || f === 'lastAction') next[f] = Number(val); else next[f] = big(val);
       };
       write(p);
-      p.online = p.load + p.structsLoad <= p.capacity + p.connectionCapacity;
+      p.online = powered(p);
       this.patched(id, f, write);
       return true;
     }
@@ -456,17 +495,24 @@ class Empire {
       if (!group) return null;
       const on = [...group].filter((x) => x.substationId === id);
       if (!on.length) return null;
-      if (on.some((x) => x.gridPending || step(String(x.connectionCapacity)) === 'resync')) return false;
+      const verified=exact && gridAmount(val);
       const next = big(val);
-      let changed = false;
-      for (const x of on) if (x.connectionCapacity !== next) {
+      let changed = false, resync=false;
+      for (const x of on) {
+        if (!verified || x.gridPending || step(String(x.connectionCapacity))==='resync') {
+          this.awaitPower(x.playerId);
+          resync=true;
+          continue;
+        }
+        if (x.connectionCapacity===next) continue;
         x.connectionCapacity = next;
-        x.online = x.load + x.structsLoad <= x.capacity + next;
+        x.online = powered(x);
         this.patched(x.playerId, id, (p) => {
-          if (p.substationId === id) { p.connectionCapacity = next; p.gridPending = false; }
+          if (p.substationId === id) p.connectionCapacity = next;
         });
         changed = true;
       }
+      if (resync) {this.emit();return false;}
       return changed || 'same';
     }
     if (e.category === 'ore') return this.patchWorld(id, e.category, (pl) => {
@@ -549,7 +595,7 @@ async function jobs<T>(list: OwnedStruct[], read: (id: string) => Promise<T>, pr
   return out;
 }
 
-function toOwned(s: StructFull): OwnedStruct {
+export function toOwned(s: StructFull): OwnedStruct {
   const a = s.structAttributes || {};
   const st = num(a.status);
   return {

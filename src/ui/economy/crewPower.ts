@@ -5,6 +5,7 @@ import { live } from '../../chain/live';
 import { typeOf } from '../../data/catalogue';
 import { validId } from '../../game/depotId';
 import { feedNeeded, stationFlow } from '../../game/economy';
+import { gridAmount, readPrimary } from '../../game/gridPower';
 import { displayName } from '../../game/helionNames';
 import type { Call } from '../../game/helionCrew';
 import { crewLine, readCrewStep } from '../../game/helionCrewReport';
@@ -15,7 +16,7 @@ export interface Rescue {
   call:Call; owner:string; guild:string; playerId:string; address:string; account:number; home:string;
 }
 
-const units=(n?:string)=>typeof n==='string' && /^(0|[1-9]\d{0,19})$/.test(n) && BigInt(n)<18446744073709551615n;
+const units=(n?:string)=>gridAmount(n) && n!=='18446744073709551615';
 const number=(n?:string)=>{
   if (!units(n)) throw Error('Missing power reading');
   return BigInt(n!);
@@ -47,10 +48,8 @@ export async function demand(r:Rescue) {
   if (s && (!s.attempt || typeof s.hasOre!=='boolean' ||
       ![w.land,w.water].some(pads=>Array.isArray(pads) && pads.includes(c.rig!)) ||
       s.underRaid!==!!(w.locationListStart || Number(w.locationListCount)>0))) throw Error('Rig changed');
-  const [target,d]=await Promise.all([station(p.substationId),number(g?.capacity) ? lcd.diversity(owner) : null]);
-  if (!target.connections || d && (d.infusionInventoryComplete!==true || d.stored?.ownerId!==owner ||
-      d.storedCapacity!==g?.capacity)) throw Error('Supply unavailable');
-  const local=number(d ? d.usablePrimaryCapacity : g?.capacity);
+  const [target,local]=await Promise.all([station(p.substationId),readPrimary(owner,number(g?.capacity))]);
+  if (!target.connections || local===undefined) throw Error('Supply unavailable');
   const load=number(g?.load)+number(g?.structsLoad);
   const extra=s && !s.online && !s.solvedToday ? BigInt(typeOf(s.kind+13)!.passiveDraw) : 0n;
   const margin=local+target.share-load-extra;

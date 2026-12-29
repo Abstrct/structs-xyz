@@ -61,11 +61,37 @@ async function play(site,w,h,mobile) {
       await read("window.savedFleet=fixture.p.fleet,fixture.p.fleet=null,fixture.touch()");
       await until("!!scene.p && !scene.p.fleet");
     }
+    // The flagship's pre-hit response is already on the wire. A live
+    // receipt can beat it to the screen even on the very first visit.
+    await read(`(()=>{
+      const fetch=window.fetch;
+      window.fetch=async(request,init)=>{
+        const response=await fetch(request,init);
+        if (scene.field?.request && new URL(request.url || request,location.href).pathname==='/structs/struct/5-1') {
+          window.fetch=fetch;
+          trial.first=scene.field.request;
+          await new Promise(resolve=>trial.resume=resolve);
+        }
+        return response;
+      };
+    })()`);
     await inspect('tab-fleet');
     if (process.argv.includes('--delayed')) {
       await until("scene.tab==='fleet' && !scene.field");
       await read("fixture.p.fleet=window.savedFleet,fixture.touch()");
     }
+    await until("!!trial.resume && field?.request===trial.first && !field.arena");
+    await read("trial.fire('incoming')");
+    assert.ok(await read('field.request===trial.first && !field.awaiting.size && !field.stage.beat'),
+      'Keep the read alive without accepting a hit before identifying the attacker');
+    await read('trial.resume()');
+    await until("!field.request && field.awaiting.get('5-1')===4 && scene.world.pool.get('5-1')?.health===4");
+    assert.equal(await read("fixture.p.structs.get('5-1').health"),6);
+    await read("trial.fire('repeat')");
+    assert.ok(await read("!field.stage.beat && field.awaiting.size===1"),'Do not replay the arrival shot');
+    await read('trial.settle()');
+    await inspect('raid-scan');
+    await until("!field.request && !field.awaiting.size && scene.world.pool.get('5-1')?.health===4");
     await until("/Raid watch/i.test(hud) && !!$('[data-k=pin-5-89]')");
     assert.match(await read('hud'),/Rill.*Shield 75.*Guns 1/is);
     await check('orbit');

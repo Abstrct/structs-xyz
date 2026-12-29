@@ -1,5 +1,6 @@
 /* A compact station over the world. The desktop trade shell stays unloaded. */
 .trade-station { --line:#8abddd4a; overflow-wrap:anywhere }
+.confirm-back .trade-result { border-left:3px solid var(--ice); padding:6px 10px; background:#83f8e412 }
 .trade-station :is(.trade-power,.trade-balance,.eco-item,.offer,.eco-form,.eco-labeled) {
   display:grid; grid-template-columns:minmax(0,1fr); gap:10px
 }

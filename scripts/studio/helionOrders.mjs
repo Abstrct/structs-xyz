@@ -138,6 +138,16 @@ async function run(site,w,h,mobile) {
     await tap('lock');
     await wait("!!$('[data-k=review-fire]')");
     await frame('away');
+    // A late shot from Lyra at home names our flagship, which is now
+    // over Rill. It must not interrupt the lock on Vela.
+    assert.ok(await read(`(()=>{
+      const station=x.screens().live.station;
+      station.received({height:x.live.height,hash:'ae'.repeat(32),time:Date.now(),
+        events:[{type:'EventAttack',data:{attackerPlayerId:'1-509',attackerStructId:'5-90',
+          attackerStructLocationId:'9-506',eventAttackShotDetail:[{targetPlayerId:f.p.playerId,
+            targetStructId:'5-1',targetStructLocationId:f.p.fleetId,damage:'1'}]}}]});
+      return !station.exchange.shot && station.picks.join()==='5-89' && !!$('[data-k=review-fire]:enabled');
+    })()`),'an attack from the other orbit interrupted the raid');
     // Keep the player’s original lock while changing the target under it.
     // Only the fresh read triggered by Fire sees the new health.
     await read("f.foes.get('5-89').health--");

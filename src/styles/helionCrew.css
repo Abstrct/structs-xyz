@@ -33,7 +33,7 @@
 .hc-power .hc-balance[data-short=true] { color:var(--fire) }
 .hc-power .hc-balance div { margin:5px 0 8px; border-radius:6px; background:#28405b; overflow:hidden }
 .hc-power .hc-balance i { display:block; height:6px; background:currentColor }
-.helion .hc-power .hl-tool[data-k^=supply-route] { background:var(--ice); color:var(--ink) }
+.helion .hc-power .hl-tool:is([data-k^=supply-route],[data-k=supply-start]) { background:var(--ice); color:var(--ink) }
 @media (max-width:540px) {
   .voyage[data-mode=watch] .vy-location:has([data-k="Return to request"])>span { display:none }
 }

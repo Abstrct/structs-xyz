@@ -148,14 +148,14 @@ export const lcd = {
   address: (addr: string) => get<RawAddress>(`/structs/address/${encodeURIComponent(addr)}`),
   vault: (ownerId: string) => get<RawVault>(`/structs/vault/${encodeURIComponent(ownerId)}`),
   stakeShare: (reactorId: string) => get<StakeShare>(`/structs/reactor/${encodeURIComponent(reactorId)}/stake-share`),
-  diversity: (ownerId: string) => get<OwnerDiversity>(`/structs/owner/${encodeURIComponent(ownerId)}/reactor-diversity`),
+  diversity: (ownerId: string, signal?: AbortSignal) => get<OwnerDiversity>(`/structs/owner/${encodeURIComponent(ownerId)}/reactor-diversity`, undefined, signal),
   /** The pilot's actual mining and refining assignments. A daily credit can
    * outlive the rig it came from in an individual machine report. */
   productionByPlayer: (id: string) => get<{window: ProductionWindow; mine: ProductionView; refine: ProductionView}>(`/structs/production/player/${encodeURIComponent(id)}`),
   /** One extractor's or refinery's daily step, with the window it is in. */
-  production: (structId: string) => get<{ window: ProductionWindow; production: ProductionView }>(`/structs/production/struct/${encodeURIComponent(structId)}`),
-  buildWork: (structId: string) => get<WorkView>(`/structs/work/build/${encodeURIComponent(structId)}`),
-  raidWork: (fleetId: string) => get<WorkView>(`/structs/work/raid/${encodeURIComponent(fleetId)}`),
+  production: (structId: string, signal?: AbortSignal) => get<{ window: ProductionWindow; production: ProductionView }>(`/structs/production/struct/${encodeURIComponent(structId)}`, undefined, signal),
+  buildWork: (structId: string, signal?: AbortSignal) => get<WorkView>(`/structs/work/build/${encodeURIComponent(structId)}`, undefined, signal),
+  raidWork: (fleetId: string, signal?: AbortSignal) => get<WorkView>(`/structs/work/raid/${encodeURIComponent(fleetId)}`, undefined, signal),
   /** One page of a player's registered addresses (v0.24 pages through that player's alone). */
   addressPage: (playerId: string, key = '') => get<{ address?: RawAddress[]; pagination?: { next_key: string | null } }>(`/structs/address_by_player/${encodeURIComponent(playerId)}?pagination.limit=1000${key ? `&pagination.key=${encodeURIComponent(key)}` : ''}`)
     .then((r) => ({ rows: r.address || [], next: r.pagination?.next_key || '' })),
@@ -164,24 +164,26 @@ export const lcd = {
   unbonding: (addr: string) => get<{ unbonding_responses?: { delegator_address: string; validator_address: string; entries: { creation_height: string; completion_time: string; initial_balance: string; balance: string }[] }[] }>(`/cosmos/staking/v1beta1/delegators/${encodeURIComponent(addr)}/unbonding_delegations`),
   planetsByPlayer: (id: string) => get<{ Planet: RawPlanet[] }>(`/structs/planet_by_player/${encodeURIComponent(id)}`).then((r) => r.Planet || []),
   /** Any entity with its grid attributes: reactor, substation, allocation, provider… */
-  entity: <T>(kind: string, id: string) => get<T>(`/structs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`),
+  entity: <T>(kind: string, id: string, signal?: AbortSignal) => get<T>(`/structs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, undefined, signal),
   latestHeight: (signal?: AbortSignal) => get<{ block: { header: { height: string; time: string } } }>(`/cosmos/base/tendermint/v1beta1/blocks/latest`, undefined, signal)
     .then((r) => ({ height: Number(r.block.header.height), time: r.block.header.time })),
 
   /** Page through a list endpoint. A stream-only consumer can release each raw page after use. */
-  async list<T>(entity: string, field: string, opts: { limit?: number; onPage?: (rows: T[]) => void; streamOnly?: boolean; signal?: { cancelled: boolean } } = {}): Promise<T[]> {
+  async list<T>(entity: string, field: string, opts: { limit?: number; onPage?: (rows: T[]) => void; streamOnly?: boolean; signal?: AbortSignal | { cancelled: boolean } } = {}): Promise<T[]> {
     const out: T[] = [];
+    const signal = opts.signal && 'aborted' in opts.signal ? opts.signal : undefined;
     let key = '';
     const limit = opts.limit ?? 5000;
     // The public node can return substantially fewer rows than the requested limit.
     // A partial walk must never masquerade as a complete roster or galaxy.
     const pages = new Set<string>();
     for (;;) {
-      if (opts.signal?.cancelled) break;
+      if (opts.signal && 'cancelled' in opts.signal && opts.signal.cancelled) break;
       if (pages.has(key) || pages.size >= 4096) throw new LcdError('Incomplete LCD pagination for ' + entity, 0);
       pages.add(key);
       const q = `pagination.limit=${limit}` + (key ? `&pagination.key=${encodeURIComponent(key)}` : '');
-      const page = await get<Record<string, unknown> & { pagination?: { next_key: string | null } }>(`/structs/${entity}?${q}`, 45000);
+      const page = await get<Record<string, unknown> & { pagination?: { next_key: string | null } }>(`/structs/${entity}?${q}`, 45000, signal);
+      signal?.throwIfAborted();
       const rows = (page[field] as T[]) || [];
       if (!opts.streamOnly) out.push(...rows);
       opts.onPage?.(rows);

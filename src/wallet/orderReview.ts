@@ -20,8 +20,11 @@ export interface TacticalReview {
   kind:'operation'; player:string; order:import('../game/bridgeOrders').Operation;
   key:string;
 }
+export interface SweepReview {
+  kind:'sweep'; operator:string; player:string; target:string; amount:string; balance:string;
+}
 type TradeReview = (import('../ui/economy/deliveryReview').DeliveryReview | import('../ui/economy/depotData').DepotReview) & {operator:string};
-export type OrderReview = import('../game/guildMove').GuildMove | import('../game/homeName').NameReview | StepReview | ReturnReview | TacticalReview | import('../game/helionCrew').MembershipReview | TradeReview;
+export type OrderReview = import('../game/guildMove').GuildMove | import('../game/homeName').NameReview | StepReview | ReturnReview | TacticalReview | SweepReview | import('../game/helionCrew').MembershipReview | TradeReview;
 
 // Active commander, selected market key and an explicitly managed helper can
 // be three different accounts. In every case verify the exact signing key.
@@ -31,6 +34,8 @@ export function reviewActor(job:TxJob, signer:VaultAccount|null, active:VaultAcc
       !job.playerId || signer.playerId!==job.playerId || r.player!==job.playerId) return false;
   if (r.kind==='delivery' || r.kind==='sale')
     return job.source==='you' && signer.address===r.address && !!r.operator && active?.address===r.operator;
+  if (r.kind==='sweep') return job.source==='replicant' && signer.index>0 && (!signer.role || signer.role==='productive') &&
+    !!primary && primary.address===r.operator && primary.playerId===r.target && r.target!==r.player;
   if ((r.kind==='mine' || r.kind==='refine') && r.operator) {
     if (r.operator!==primary?.address || !primary.playerId) return false;
     if (job.source==='autopilot') return signer.index===0 && signer.address===primary.address;
@@ -48,6 +53,16 @@ export async function matchesReview(job:TxJob) {
     return (await import('../ui/economy/deliveryReview')).deliveryReady(r,job.msgs);
   }
   if (!r || job.msgs.length!==1 || job.playerId!==r.player || !job.signer || msg.value.creator!==job.signer) return false;
+  if (r.kind==='sweep') {
+    const {ownerId,recipientOwnerId,amount}=msg.value;
+    if (job.source!=='replicant' || msg.typeUrl!=='/structs.structs.MsgVaultSend' || ownerId!==r.player ||
+        recipientOwnerId!==r.target || !Array.isArray(amount) || amount.length!==1 ||
+        amount[0]?.denom!=='ualpha' || amount[0].amount!==r.amount) return false;
+    // A manual withdrawal can leave enough to send, but less than the
+    // reserve this helper promised to keep. Require the observed balance.
+    const {Player,playerInventory}=await lcd.player(r.player);
+    return Player.id===r.player && playerInventory?.rocks?.denom==='ualpha' && playerInventory.rocks.amount===r.balance;
+  }
   if (r.kind==='world-name') return (await import('../game/homeName')).nameStillReady(r,job);
   if (r.kind==='sale') return (await import('../ui/economy/depotData')).saleStillReady(r,msg);
   if (r.kind==='guild-move') return job.source==='you' && (await import('../game/guildMove')).guildMoveReady(r,msg);

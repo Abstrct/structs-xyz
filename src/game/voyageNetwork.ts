@@ -31,6 +31,16 @@ export interface VoyageSignal {
   urgent: boolean;
   settled?: boolean;
   marker?: string;
+  shift?: {rig:string; day:string; until:number};
+  /** Receipt relative to this pilot. The permanent account names both
+   * pilots, even when the live bridge can address the commander as you. */
+  cargo?:{amount:string;loss:boolean};
+}
+export function cargoLine({name,line,cargo}:VoyageSignal) {
+  if (!cargo) return line;
+  const {amount,loss}=cargo;
+  if (amount==='0') return (loss?name:'You')+' left without ore.';
+  return loss ? name+' took '+amount+' ore from you.' : 'You took '+amount+' ore from '+name+'.';
 }
 export interface VoyageNetwork {
   guild: string;
@@ -53,7 +63,7 @@ const actor = (id?: string) => validId(id,'1-') ? id : undefined;
 const guild = (p: PlayerState) => validId(p.guildId,'0-') ? p.guildId : '';
 const route = (planetId: string) => '/planet/' + planetId;
 const atPlanet = (f: RawFleet) => f.status === 'away' && f.locationType === 'planet' && !!world(f.locationId);
-function ownerMatches(f: RawFleet) {
+export function ownerMatches(f: Pick<RawFleet,'owner'|'id'>) {
   const pilot = store.players.get(f.owner);
   return actor(f.owner) && validId(f.id,'9-') && (!pilot || pilot.id === f.owner && (!pilot.fleetId || pilot.fleetId === f.id));
 }
@@ -165,7 +175,7 @@ export function encounters(p: PlayerState, tx: LiveTx) {
       const self=displayName(clean(p.name),'') || person(p.playerId).name;
       const empty=amount==='0', who=loss?contact.name:self;
       rows.push({...contact, id:'theft:'+hash+':'+rows.length, height,at,source,
-        title:empty?'Raid ended':loss?'Ore stolen':'Ore seized', urgent:loss && !empty,
+        title:empty?'Raid ended':loss?'Ore stolen':'Ore seized', urgent:loss && !empty,cargo:{amount,loss},
         line:empty?who+' left without ore.':who+' took '+amount+' ore from '+(loss?self:contact.name)+'.',
         path:!loss && !empty?'/command/refine':'/command/'+p.playerId, label:!loss && !empty?'Refine ore':'Review fleet'});
     }

@@ -25,7 +25,7 @@ Object.defineProperty(wallet,'active',{value:null});
 live.lastBlockAt=now;
 live.state='live';
 const start=performance.now();
-store.hydrate({players,fleets,guilds:[]});
+await store.hydrate({players,fleets,guilds:[]});
 const feed=()=>voyageNetwork(me,[],[],now);
 assert.equal(feed().memberCount,2);
 assert.match(feed().crew[0]?.line,/Atlas’s fleet is at home/);

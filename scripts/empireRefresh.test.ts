@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
-import { lcd, type PlayerFull, type PlanetFull, type RawFleet, type StructFull } from '../src/chain/lcd';
+import { lcd, type Grid, type OwnerDiversity, type PlayerFull, type PlanetFull, type RawFleet, type StructFull } from '../src/chain/lcd';
 import { live, type LiveBlock, type LiveTx } from '../src/chain/live';
-import { empire } from '../src/game/empire';
+import { empire, raidReport } from '../src/game/empire';
 import { parseGrass } from '../src/grass/grass';
 import { txq, type TxJob } from '../src/wallet/queue';
 import { wallet } from '../src/wallet/wallet';
@@ -33,6 +33,7 @@ const patch = (subject: string, category: string, data: object) => game.applyGra
 const feed = (subject: string, category: string, data: object) => game.onGrass(parseGrass(subject, JSON.stringify({ category, ...data }))!);
 
 const starts: string[] = [];
+const wire = { struct: lcd.struct, raidWork: lcd.raidWork };
 const pending = new Map<string, { resolve: (p: PlayerFull) => void; reject: (error: Error) => void; signal?: AbortSignal }>();
 lcd.player = (id, signal) => new Promise((resolve, reject) => {
   if (pending.has(id) || pending.size >= 4) unexpected.push('Overlapping request ' + id);
@@ -57,14 +58,14 @@ lcd.struct = async (id) => ({
     operatingAmbit: id === '5-8' ? 'space' : 'land', slot: '0' },
   structAttributes: { status: '7', health },
 } as StructFull);
-async function finish(n: number, ore = 5) {
+async function finish(n: number, ore = 5, grid?:Grid) {
   const id = '1-' + n, read = pending.get(id);
   assert.ok(read, 'Expected a pending read for ' + id);
   pending.delete(id);
   read.resolve({
     Player: { id: mismatch === 'player' ? '1-99' : id, name: 'Pilot ' + n, primaryAddress: 'public' + n, planetId: '2-' + n,
       fleetId: n === 2 || n === 8 ? '9-' + n : '', substationId: n <= 2 || n === 8 ? '4-1' : '' },
-    gridAttributes: { ore: String(ore) },
+    gridAttributes: { ore: String(ore),...grid },
   } as PlayerFull);
   await turn();
 }
@@ -93,6 +94,39 @@ for (const n of [5, 1, 4, 6]) await finish(n);
 await roster;
 assert.equal(starts.length, 7, 'A wallet notification does not duplicate in-progress reads');
 assert.equal(game.ownerOf('5-1')?.playerId, '1-1');
+
+// The clock can change even when the fleet and destination remain the same.
+{
+  const saved = { planet: lcd.planet, raidWork: lcd.raidWork };
+  let start = '90', readable = true;
+  lcd.planet = async id => {
+    const target = await saved.planet(id);
+    if (id === '2-1') {
+      Object.assign(target.Planet, { status: 'active', locationListStart: '9-2' });
+      target.planetAttributes!.blockStartRaid = start;
+    }
+    return target;
+  };
+  lcd.raidWork = async id => {
+    if (!readable) throw Error('No raid report');
+    return { category: 'raid', planetId: '2-1', objectId: id, status: 'eligible', height: '110', startHeight: start } as never;
+  };
+  const refresh = async () => {
+    const read = game.refresh('1-2');
+    await finish(2);
+    await read;
+    return game.players.get('1-2')!;
+  };
+  assert.equal(raidReport(await refresh())?.status, 'eligible');
+  readable = false;
+  assert.equal((await refresh()).raid, null, 'an old report ahead of the socket cannot outlive a failed read');
+  start = '0';
+  assert.equal((await refresh()).raid, null, 'a restored shield does not inherit the previous breach');
+  start = '100';
+  readable = true;
+  assert.equal(raidReport(await refresh())?.startHeight, start);
+  Object.assign(lcd, saved);
+}
 
 // A combat receipt and manual refresh during the same read need just one successor.
 const pilot = () => game.players.get('1-1')!;
@@ -187,6 +221,65 @@ await turn();
 waiting(8);
 await finish(8);
 game.unwatch(guest);
+
+// Keep the real LCD transport but hold its responses locally. A spectator
+// leaving mid-batch frees one of the four slots and never starts batch two.
+{
+  const saved = { planet: lcd.planet, struct: lcd.struct, raidWork: lcd.raidWork };
+  const fallback = globalThis.fetch;
+  const held: { path: string; signal?: AbortSignal | null }[] = [];
+  globalThis.fetch = (input, init) => new Promise<Response>((_, reject) => {
+    const signal = init?.signal;
+    held.push({ path: new URL(String(input)).pathname, signal });
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const slots = Array.from({ length: 9 }, (_, i) => '5-' + (80 + i));
+  lcd.planet = async (id) => {
+    const p = await saved.planet(id);
+    if (id === '2-8') p.Planet.land = slots;
+    return p;
+  };
+  const attempted: string[] = [];
+  lcd.struct = (id, signal) => { attempted.push(id); return wire.struct(id, signal); };
+  lcd.raidWork = wire.raidWork;
+  game.watch(guest);
+  await finish(8);
+  assert.deepEqual(held.map(r => r.path), slots.slice(0, 8).map(id => '/structs/struct/' + id));
+  const waitingPilots = Promise.all([3, 4, 5, 6].map(n => game.refresh('1-' + n)));
+  waiting(3, 4, 5);
+  game.unwatch(guest);
+  await turn();
+  assert.ok(held.every(r => r.signal?.aborted));
+  assert.deepEqual(attempted, slots.slice(0, 8));
+  assert.ok(!game.players.has(guest));
+  waiting(3, 4, 5, 6);
+  for (const n of [3, 4, 5, 6]) await finish(n);
+  await waitingPilots;
+
+  // Interrupt a later read during all three types of work. A receipt must
+  // start its replacement without publishing an incomplete job list.
+  slots.length = 2;
+  held.length = 0;
+  lcd.struct = async (id) => id === '5-8' ? saved.struct(id) : ({
+    Struct: { id, type: '14', owner: guest, locationType: 'planet', locationId: '2-8' },
+    structAttributes: { status: id === '5-80' ? '1' : '7' },
+  } as StructFull);
+  game.watch(guest);
+  await finish(8);
+  assert.deepEqual(held.map(r => r.path).sort(), [
+    '/structs/production/struct/5-81', '/structs/work/build/5-80', '/structs/work/raid/9-8',
+  ]);
+  event('EventAttack', { attackerPlayerId: guest });
+  await turn();
+  assert.ok(held.every(r => r.signal?.aborted));
+  assert.ok(!game.players.has(guest));
+  waiting(8);
+  Object.assign(lcd, saved);
+  globalThis.fetch = fallback;
+  await finish(8);
+  assert.equal(game.players.get(guest)?.raid?.planetId, '2-1');
+  game.unwatch(guest);
+}
 
 // A burst about a visiting ship concerns its pilot, not the actor or everyone at that planet.
 mock.timers.enable({ apis: ['setTimeout'] });
@@ -296,7 +389,7 @@ mock.timers.tick(5000);
 waiting();
 
 // The first failure has no published player to look up. It re-enters at the normal
-// backstop, while a shorter websocket gap only needs the active pilot and observers.
+// backstop. A shorter gap also catches helpers using a shared supply.
 game.watch(guest);
 pending.get(guest)!.reject(Error('no initial report'));
 pending.delete(guest);
@@ -309,20 +402,31 @@ const advance = (height: number, gap = false) => {
   block({ height, time: new Date().toISOString(), receivedAt: Date.now(), txCount: 0 });
 };
 const helpers = [...game.players.values()].filter((p) => p !== game.commander).map((p) => p.account + 1);
+const connected = helpers.filter(n => n <= 2);
+const gridOnly = { capacity:'0', load:'300' };
+const helper = () => game.players.get('1-2')!;
 advance(120);
 waiting(7, ...helpers.slice(0, 3));
-for (const n of [7, ...helpers, 8]) await finish(n);
+for (const n of [7, ...helpers, 8]) await finish(n, 5, n === 2 ? gridOnly : undefined);
 waiting();
 assert.equal(game.players.get(guest)?.account, -1);
+assert.equal(helper().storedCapacity, 0n);
+assert.equal(helper().online, true);
+share = '200'; // Another pilot joined the station in a missed block.
 advance(122, true);
-waiting(7, 8);
-await finish(7);
-await finish(8);
+waiting(7, 8, ...connected);
+assert.equal(helper().gridPending, true, 'Never make a helper decision on its old share');
+assert.equal(helper().online, false);
+for (const n of [7, 8, ...connected]) await finish(n, 5, n === 2 ? gridOnly : undefined);
+assert.equal(helper().gridPending, false);
+assert.equal(helper().connectionCapacity, 200n);
+assert.equal(helper().online, false);
 advance(123);
 waiting();
+share = '400';
 advance(140, true);
-waiting(7, 8, ...helpers.slice(0, 2));
-for (const n of [7, 8, ...helpers]) await finish(n);
+waiting(7, 8, ...connected);
+for (const n of new Set([7, 8, ...connected, ...helpers])) await finish(n);
 waiting();
 game.unwatch(guest);
 
@@ -349,10 +453,11 @@ waiting();
 const interrupted = game.refresh('1-1');
 advance(143, true);
 assert.ok(pending.get('1-1')!.signal!.aborted);
-waiting(1, 7);
+waiting(1, 7, 2);
 await finish(1, 9);
 assert.equal(pilot().ore, 4);
 await finish(7);
+await finish(2);
 await finish(1, 4);
 await interrupted;
 waiting();
@@ -424,6 +529,68 @@ await finish(1, 3);
 await empty;
 assert.equal(pilot().connectionCapacity, 0n);
 assert.ok(!pilot().gridPending, 'A successful station read can confirm a zero share');
+// A GRASS capacity value is a stored amount, not a usable amount. The
+// initial fixture's empty grid required no diversity requests.
+activeIndex=0;
+share='630000';
+const grid={capacity:'200000',load:'0',structsLoad:'300000'};
+let usable='150000', legacy=false;
+lcd.entity=async<T>()=>({Substation:{id:'4-1'},gridAttributes:{connectionCapacity:share}} as T);
+lcd.diversity=async(ownerId,signal)=>{
+  assert.ok(signal);
+  if (legacy) throw Error('No diversity endpoint');
+  return {stored:{ownerId},storedCapacity:grid.capacity,usablePrimaryCapacity:usable,infusionInventoryComplete:true} as OwnerDiversity;
+};
+const reload=async()=>{
+  const read=game.refresh('1-1');
+  await finish(1,5,grid);
+  await read;
+};
+await reload();
+assert.equal(pilot().storedCapacity,200000n);
+assert.equal(pilot().capacity,150000n);
+assert.equal(pilot().online,true);
+const capacity=(before:string,after:string)=>patch('structs.grid.player.1-1.1-1','capacity',{value_old_p:before,value_p:after});
+assert.ok(capacity('130000','200000'));
+assert.equal(pilot().capacity,150000n,'an identical stored amount cannot restore discounted stake');
+waiting();
+assert.ok(capacity('200000','210000'));
+assert.equal(pilot().gridPending,true);
+assert.equal(pilot().online,false);
+waiting(1);
+grid.capacity='210000';
+usable='140000';
+await finish(1,5,grid);
+assert.equal(pilot().capacity,140000n);
+assert.equal(pilot().gridPending,false);
+event('EventGrid',{gridRecord:{attributeId:'2-1-1',value:'220000'}});
+assert.equal(pilot().gridPending,true,'wait for the new supply even before the LCD responds');
+grid.capacity='220000';
+usable='100000';
+await finish(1,5,grid);
+assert.equal(pilot().capacity,100000n);
+assert.equal(pilot().online,true);
+advance(145,true);
+assert.equal(pilot().gridPending,true);
+legacy=true;
+await finish(2);
+await finish(1,6,grid);
+assert.equal(pilot().ore,6);
+assert.equal(pilot().capacity,0n);
+assert.equal(pilot().gridPending,true);
+assert.ok(patch('structs.grid.player.1-1.1-1','load',{value_p:'1',value_old_p:'0'}));
+assert.equal(pilot().online,false,'a later load patch cannot vouch for a missing primary reading');
+legacy=false;
+await reload();
+assert.ok(pilot().online);
+assert.equal(pilot().capacity,100000n);
+legacy=true;
+grid.capacity='0';
+await reload();
+assert.equal(pilot().capacity,0n);
+assert.equal(pilot().gridPending,false,'zero stored capacity requires no diversity endpoint');
+assert.ok(pilot().online);
+waiting();
 mock.reset();
 assert.deepEqual(unexpected, []);
 console.log('Empire refresh scheduling, live updates, watch handoffs and retry checks passed.');

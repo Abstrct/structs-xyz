@@ -27,7 +27,7 @@ aside{margin:24px 0 0;padding:14px 0;border-top:1px solid #61819c55;color:var(--
 .turn button{margin:5px 5px 5px 0}
 .turn h2{margin:10px 0 20px}
 figure{margin:0}
-.shot{position:relative;display:table;max-width:100%;margin:0 auto}
+.shot{position:relative;width:fit-content;min-width:0;max-width:100%;margin:0 auto}
 .shot img{max-width:100%;height:auto;max-height:78svh;border-radius:14px;display:block;box-shadow:0 12px 38px #01091588}
 .turn img{cursor:crosshair;touch-action:manipulation}
 dialog{color:inherit;background:transparent;border:0;padding:0;max-width:100vw;max-height:100dvh;text-align:center}
@@ -46,7 +46,8 @@ label select{display:block;margin-top:6px}
 body{padding:12px}header{margin-bottom:12px;padding-bottom:8px}
 .turn,.roles,.pair{display:block}.turn section{display:contents}.turn{display:flex;flex-direction:column;gap:10px;align-items:stretch}
  .turn h2{margin:0;font-size:18px}.turn small{font-size:12px}.turn .row{order:3;gap:5px;justify-content:center}.turn button{margin:0;font-size:14px;padding:6px}
-.turn img{max-height:calc(100svh - 232px);min-height:260px}
+ .turn img{max-height:calc(100svh - 232px)}
+ .turn .shot:not(.wide) img{min-height:260px}
 .roles button,figure{width:100%;margin:12px 0}
 .roles button{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;font-size:16px;padding:14px}
 .pair img{max-height:64svh}figure{margin-bottom:32px}header button{font-size:14px}
@@ -62,14 +63,29 @@ body{padding:12px}header{margin-bottom:12px;padding-bottom:8px}
   dialog .shot img{width:min(390px,100vw - 200px);max-height:none}
   dialog button{position:sticky;top:12px;margin-inline:6px}
 }
+@media(min-width:631px) and (min-height:521px){
+  .turn:has(.wide){display:flex;flex-direction:column;gap:8px;align-items:stretch}
+  .turn:has(.wide) h2{font-size:22px;margin-block:4px}
+  .turn .wide img{max-height:max(300px,100svh - 278px)}
+}
+/* A landscape battle should still be legible on a portrait phone.
+   Drag the full-size view, with the exit always within reach. */
+dialog:has(.wide){display:block;overscroll-behavior:contain}
+dialog .wide{max-width:none}
+dialog .wide img{width:min(1360px,max(900px,94vw));max-width:none;max-height:none}
+dialog:has(.wide) button{position:sticky;bottom:6px;left:8px;display:block;top:auto}
 @media print{body{background:white;color:black}p,figure p,label,select,aside,small,strong{color:black!important}button{display:none}.pair{display:grid}}
 </style></head>
 <body>
 <header><strong>Helion · First move</strong><button id="back" hidden>All roles</button></header>
 <main id="stage"></main>
 <script>
-const {started,data}=/*FRAMES*/null;
+const {started,data,shores}=/*FRAMES*/null;
 const stage=document.getElementById('stage'),back=document.getElementById('back');
+if(shores){
+  document.querySelector('header strong').textContent=document.title='Helion · Both shores';
+  back.textContent='All encounters';
+}
 const records=new Map(),views=new Map();
 function el(tag,text,cls){
   const n=document.createElement(tag);
@@ -102,8 +118,9 @@ function home(){
     b.append(el('small',done?'Review ✓':answers?'Continue →':'Begin →'));
     list.append(b);
   }
-  show(el('small','Six viewpoints / Twelve moments'),el('h1','What would you do next?'),
-    el('p','Choose a role and talk through two game screens. Tap the place you would use, or say why you would wait. The frames are stills from local play. Taps cannot issue orders.'),
+  show(el('small',shores?'Eight encounters / Sixteen moments':'Six viewpoints / Twelve moments'),
+    el('h1',shores?'Who felt that move?':'What would you do next?'),
+    el('p',(shores?'Choose an encounter. Read one screen, then see how the same story unfolded.':'Choose a role and talk through two game screens.')+' Tap the place you would use, or say why you would wait. The frames are stills from local play. Taps cannot issue orders.'),
     list,el('aside','For an observer · Let the player speak first. Time runs from image load to the recorded choice, including speech and enlargement. Save even a partial pair before reloading or closing this page.'));
   back.hidden=true;
   if(records.size)stage.append(button('Save observations',save));
@@ -111,7 +128,8 @@ function home(){
 back.onclick=home;
 function intro(item){
   show(el('small',item.role),el('h1','Two moments, one at a time'),
-    el('p','Say what you see and what you want to do. If you prefer, describe your move aloud and choose “Spoken move”. The second moment is a separate example.'),
+    el('p','Say what you see and what you want to do. If you prefer, describe your move aloud and choose “Spoken move”. '+
+      (shores?'The second moment may belong to another pilot.':'The second moment is a separate example.')),
     button('Show the first moment',()=>turn(item,[]),true));
 }
 function intermission(item,answers){
@@ -120,6 +138,7 @@ function intermission(item,answers){
 }
 function frame(f,point){
   const box=el('div',null,'shot'),img=el('img');
+  img.onload=()=>box.classList.toggle('wide',img.naturalWidth>img.naturalHeight);
   img.src=f.src;img.alt='Helion gameplay still. '+f.prompt;img.draggable=false;
   box.append(img);
   if(point){
@@ -178,7 +197,7 @@ function turn(item,answers){
     views.set(f,(views.get(f)||0)+1);
     start=performance.now();
     for(const b of row.children)b.disabled=false;
-  }).catch(()=>{if(wrap.isConnected)side.append(el('p','Unable to open this frame. Return to All roles.'))});
+  }).catch(()=>{if(wrap.isConnected)side.append(el('p','Unable to open this frame. Return to '+back.textContent+'.'))});
 }
 function review(item,answers){
   const pair=el('div',null,'pair');
@@ -193,7 +212,7 @@ function review(item,answers){
     pair.append(fig);
   });
   const row=el('div',null,'row');
-  row.append(button('All roles',home,true),button('Save observations',save));
+  row.append(button(back.textContent,home,true),button('Save observations',save));
   show(el('small',item.role),el('h1','Did the screen tell the story?'),pair,
     el('aside','Ask what the pilot thought would happen. Waiting can be a sound decision. A marker shows a proposed tap, never a completed order.'),row);
 }
@@ -203,7 +222,7 @@ function save(){
   }))}));
   const link=el('a');
   link.href=URL.createObjectURL(new Blob([JSON.stringify({buildStarted:started,samples},null,2)],{type:'application/json'}));
-  link.download='helion-observations.json';link.click();
+  link.download=shores?'helion-shores.json':'helion-observations.json';link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),10000);
 }
 home();

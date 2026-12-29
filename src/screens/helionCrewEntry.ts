@@ -1,4 +1,4 @@
-/** Loaded only while a commander's own guild lobby is unavailable. Joining
+/** Offered only while a commander's own guild lobby is unavailable. Joining
  * chat neither requests guild membership nor publishes the selected call. */
 import { hiddenRoom } from '../chat/model';
 import { comms } from '../chat/matrix';

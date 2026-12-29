@@ -13,7 +13,11 @@ import type { UnitView, SideV } from './battle/view';
 /* ── Rules ───────────────────────────────────────────────────────────────── */
 
 /** What the map knows: the world, the fleets in its orbit (home fleet and raiders), every struct read. */
-export interface Field { planet: RawPlanet; fleets: RawFleet[]; structs: Map<string, StructFull> }
+export interface Field {
+  planet: RawPlanet; fleets: RawFleet[]; structs: Map<string, StructFull>;
+  /** Live scans only. A missing pilot reading is not a confirmed outage. */
+  power?: Map<string,boolean>;
+}
 
 export type Arm =
   | { kind: 'attack'; struct: string; weapon: WeaponSystem; picks: string[] }
@@ -131,23 +135,28 @@ export function defenses(f:Field, ward:OwnedStruct, shooter?:OwnedStruct, weapon
   const target=f.structs.get(ward.id), attacker=shooter && f.structs.get(shooter.id);
   const blockable=!weapon || !shooter || weaponField(shooter.type!,weapon,'Blockable');
   const counterable=weapon && shooter?.type?.attackCounterable && weaponField(shooter.type,weapon,'Counterable');
-  let missing=false;
+  let issue='', dark=false;
   for (const id of new Set([ward.id,...ward.defenders])) {
     const s=f.structs.get(id), type=s && typeOf(s.Struct.type);
-    if (!s || !type || !target) {missing=true;continue;}
+    if (!s || !type || !target) {issue='Cover uncertain';continue;}
     if (s===attacker || !canAct(s)) continue;
     const from=s.Struct.operatingAmbit as Ambit;
-    if (s!==target) {
-      if (!type.canDefend || !protecting(f,s,target)) continue;
-      if (blockable && from===ward.ambit) guards.push(id);
+    if (s!==target && (!type.canDefend || !protecting(f,s,target))) continue;
+    const block=s!==target && blockable && from===ward.ambit;
+    const reply=counterable && attacker && reachable(f,s,attacker) && counterReach(type,from,attacker.Struct.operatingAmbit as Ambit);
+    if (!block && !reply) continue;
+    if (f.power && !f.power.get(s.Struct.owner)) {
+      if (f.power.has(s.Struct.owner)) dark=true;
+      else issue='Defense power unknown';
+      continue;
     }
-    if (!counterable || !attacker || !reachable(f,s,attacker)) continue;
-    const to=attacker.Struct.operatingAmbit as Ambit;
-    if (counterReach(type,from,to)) counters.push(id);
+    if (block) guards.push(id);
+    if (reply) counters.push(id);
   }
-  const line=missing?'Cover uncertain':(guards.length?guards.length+' can intercept':'No interceptors')+
-    ' · '+(counters.length?counters.length+' can counter':'No counterfire');
-  return {guards,counters,line};
+  if (dark && !guards.length && !counters.length) issue||='No power to respond';
+  const line=issue || (guards.length?guards.length+' can intercept':'No interceptors')+
+    (weapon?' · '+(counters.length?counters.length+' can counter':'No counterfire'):'');
+  return {guards,counters,line,issue};
 }
 
 /** Why `defenderId` cannot guard `wardId`, or null. Wards are the defender's own structs (the

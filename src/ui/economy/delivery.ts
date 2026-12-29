@@ -54,8 +54,8 @@ export function afterJoin(s:SubRow|undefined,margin:bigint|null,feed=0n) {
 export function impact(ctx: EcoCtx, s: SubRow | undefined, feed: bigint, sale = 0n): string {
   const flow = s && stationFlow(s, feed, sale);
   if (!s || !flow) return 'Share uncertain. Refresh the grid.';
-  if (!s.connections) return 'No players connected. Nobody gains power yet.';
-  const recipients = s.connections === 1n ? '1 player' : s.connections + ' players';
+  if (!s.connections) return 'No connections. Nobody gains power yet.';
+  const recipients = s.connections + ' connected';
   const own = ctx.me?.player.substationId === s.id;
   const margin = own ? rigMargin(ctx) : null;
   const extra=ctx.bridge && feed>0n && afterJoin(s,margin,feed);

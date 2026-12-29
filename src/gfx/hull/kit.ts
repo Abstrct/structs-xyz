@@ -284,7 +284,7 @@ export function swatchColors(f: Faction, v: Variant = 'base'): { color: string[]
 }
 
 const atlases = new Map<string, { map: THREE.CanvasTexture; glow: THREE.CanvasTexture }>();
-/** The shared atlas textures for a faction and variant (never dispose them). */
+/** The shared atlas textures for a faction and variant. Owned by the cache. */
 export function hullAtlas(f: Faction, v: Variant = 'base') {
   const key = f + v;
   let a = atlases.get(key);
@@ -310,6 +310,11 @@ export function hullAtlas(f: Faction, v: Variant = 'base') {
 
 /** Which swatch a UV points at (for reading colours back on the CPU). */
 export const swatchAt = (u: number) => Math.min(ATLAS_W - 1, Math.max(0, Math.floor(u * ATLAS_W)));
+
+/** Release renderer listeners on context loss, retaining the cached paint. */
+export function releaseHullPaint() {
+  for (const {map,glow} of atlases.values()) {map.dispose();glow.dispose();}
+}
 
 const materials = new Map<string, THREE.MeshStandardMaterial>();
 /** A plain shared hull material (portraits, the lab). The boards use model.ts's, with effects. */

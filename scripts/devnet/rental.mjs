@@ -26,14 +26,22 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
   const providers=async()=> (await query('provider')).Provider;
   const agreements=async()=> (await query('agreement')).Agreement || [];
   const allocations=async()=> (await query('allocation')).Allocation || [];
+  const yard=async()=> (await query('fleet-depot/12-1')).view;
 
   async function supplier() {
     const seller=(await query('address/'+address('tp0'))).playerId;
-    await seed('tp0','structs','allocation-create',seller,'2000000','--allocation-type','dynamic');
+    await seed('tp0','structs','allocation-create',seller,'1400000','--allocation-type','dynamic');
     const supply=(await allocations()).find(a=>a.sourceObjectId===seller && !a.destinationId);
     assert.ok(supply,'Separate source feed');
     await seed('tp0','structs','substation-create',seller,supply.id);
     const source=(await query('allocation/'+supply.id)).Allocation.destinationId;
+    // Allow the local officer to power the same stored hull from the
+    // seller's station first. The sale draws on it before any routing.
+    const officer=(await query('address/'+address('alice'))).playerId;
+    await seed('tp0','structs','permission-grant-on-object',source,officer,'1024');
+    await seed('alice','structs','substation-fleet-depot-connect','12-1',source);
+    assert.equal(share(await station(source)),1260000n);
+    assert.equal((await yard()).shortage,'0');
     await seed('tp0','structs','provider-create',source,'2ualpha','open-market','0.1','0.1',
       '250000','1000000','10','500000','--rate-capacity','250000');
     const offer=(await providers()).find(p=>p.owner===seller && p.substationId===source);
@@ -56,7 +64,7 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
   const before=await balance(account), original=await station(destination);
   const load=async()=>BigInt((await query('provider/'+offer.id)).gridAttributes.load);
   assert.equal(await load(),0n);
-  async function buy() {
+  async function buy(suppliesYard=false) {
     const before=await balance(account);
     await openPower('power-trade');
     await press('form:rent:'+offer.id);
@@ -66,6 +74,8 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
     const consent=await until("$('.confirm-back')?.innerText");
     assert.match(consent,/Billing starts before you connect/);
     assert.match(consent,/Ending early costs 10%/);
+    if (suppliesYard) assert.match(consent,/Supplier · One depot would be 40 W short.*sabotaged/is);
+    else assert.doesNotMatch(consent,/sabotage|unverified/i);
     const price=consent.match(/Pay (\d+(?:\.\d{1,6})?) Alpha now/);
     assert.ok(price,consent);
     await click('.confirm-back .btn.solid');
@@ -78,11 +88,17 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
     assert.equal(await balance(account),before-cost);
     return {rental,cost,start,end,consent};
   }
-  const {rental,cost,start,end,consent}=await buy();
+  const {rental,cost,start,end,consent}=await buy(true);
   assert.equal(await load(),1000000n);
   const feed=async()=> (await query('allocation/'+rental.allocationId)).Allocation;
   assert.equal((await feed()).destinationId,'');
   assert.equal(share(await station(destination)),share(original));
+  assert.equal(share(await station(offer.substationId)),260000n);
+  const sellerYard=await yard();
+  assert.equal(sellerYard.shortage,'40000');
+  assert.equal(sellerYard.depot.listings.find(x=>x.typeId==='9').stock,'1');
+  await seed('alice','structs','substation-fleet-depot-disconnect','12-1',offer.substationId);
+  console.log('Supplier · the stored Breakaway lost cover by 40 W when the rental began, before delivery');
   console.log('Purchase · '+cost+' µAlpha debited, service started, no delivery yet');
 
   await openPower('power-grid');
@@ -96,8 +112,12 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
   assert.equal(BigInt(connected.capacity),BigInt(original.capacity)+1000000n);
   assert.ok(share(connected)>share(original));
 
-  // A new member joins while the first pilot is deciding whether to keep
-  // paying. Read the new share from the station before requesting consent.
+  // Leave the bridge after delivery. A new member joins while this pilot
+  // is away. The return report should lead back to the new share.
+  await read('a.empire.refresh(p.playerId)');
+  await until("a.screens().live.returning?.last?.grid==='"+share(connected)+"'");
+  await read("a.navigate('/helion')");
+  await until("!$('.voyage') && !!$('.helion')");
   const validator=(await api('/cosmos/staking/v1beta1/validators')).validators[0].operator_address;
   const guild=(await query('guild/0-1')).Guild;
   await seed('tp2','staking','delegate',validator,'500000ualpha');
@@ -112,15 +132,41 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
   }
   console.log('Station · '+[original,connected,shared].map(share).join(' → ')+' mW per connection');
 
-  await openPower('power-grid');
+  await read('a.empire.refresh(p.playerId)');
+  await read("a.navigate('/live')");
+  await until("!!$('.voyage[data-mode=command]') && !!a.screens().live.returning?.report?.station",15000);
+  await press('Log');
+  await until("!!$('[data-k=return-power]')");
+  assert.ok((await read("$('.hl-drawer').innerText")).includes('Grid share · '+kw(connected)+' → '+kw(shared)));
+  await press('return-power');
+  await until("$('.supply-view')?.innerText.includes('"+kw(shared)+" grid')");
+  assert.equal(await read('a.txq.active.length'),0);
+  await press('power-grid');
+  await until("!!$('.trade-station .trade-tabs')");
   const button='end-rental:'+rental.id;
   await press(button);
-  assert.match(await until("$('.confirm-back')?.innerText"),/Alpha fee/);
+  const preliminary=await until("$('.confirm-back')?.innerText");
+  assert.match(preliminary,/Alpha fee/);
+  assert.doesNotMatch(preliminary,/sabotage|unverified/i);
   await click('.confirm-back .btn.ghost');
   assert.equal(await balance(account),before-cost);
   assert.equal((await feed()).destinationId,destination);
+  await press('Close');
+
+  // A sixth connection is a yard. The officer can commit the station's
+  // spare power before this pilot stops paying for the only feed keeping
+  // the stored ship safe. The rental itself still belongs to this pilot.
+  await seed('alice','structs','substation-fleet-depot-connect','12-1',destination);
+  const free=BigInt(shared.capacity)*9n/10n-BigInt(shared.load);
+  await seed('alice','structs','allocation-create',destination,String(free-1800000n),'--allocation-type','dynamic');
+  const outgoing=(await allocations()).find(a=>a.sourceObjectId===destination && !a.destinationId);
+  assert.ok(outgoing);
+  assert.equal(share(await station(destination)),300000n);
+  assert.equal((await yard()).shortage,'0');
+  await openPower('power-grid');
   await press(button);
   const loss=await until("$('.confirm-back')?.innerText");
+  assert.match(loss,/6 connected · 300 W → 150 W each.*depot would be 150 W short.*sabotaged/is);
   const amounts=loss.match(/≈ ([\d.]+) Alpha back · ([\d.]+) Alpha fee/);
   assert.ok(amounts,loss);
   const quoted=micro(amounts[1]), charge=micro(amounts[2]);
@@ -134,10 +180,17 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
   assert.equal(await load(),0n);
   assert.ok(!(await agreements()).some(a=>a.id===rental.id));
   assert.ok(!(await allocations()).some(a=>a.id===rental.allocationId));
+  const exposed=await yard();
+  assert.equal(exposed.shortage,'150000');
+  assert.equal(exposed.depot.listings.find(x=>x.typeId==='9').stock,'1');
+  await seed('alice','structs','allocation-delete',outgoing.id);
+  assert.equal((await yard()).shortage,'0');
+  await seed('alice','structs','substation-fleet-depot-disconnect','12-1',destination);
   const final=await station(destination);
   assert.equal(BigInt(final.capacity),BigInt(shared.capacity)-1000000n);
   assert.ok(share(final)<share(shared));
-  assert.ok(loss.includes(shared.connectionCount+' players · '+kw(shared)+' → '+kw(final)+' each'),loss);
+  assert.ok(preliminary.includes(shared.connectionCount+' connected · '+kw(shared)+' → '+kw(final)+' each'),preliminary);
+  console.log('Depot · sixth connection lost 150 W as forecast. Restoring the station cleared the shortage.');
   const checkOutcome=async count=>{
     await press('play-orders');
     await until("!!$('.hl-drawer .ho-job[data-state=success]')");
@@ -221,4 +274,4 @@ await privateWorld(async ({browser,base,api,query,address,seed,receipt})=>{
   assert.ok(!(await providers()).some(p=>p.id===offer.id));
   assert.deepEqual(browser.problems,[]);
   console.log('Supplier closing · '+remaining+' µAlpha unused + '+compensation+' compensation, no fee, supply retired');
-});
+},{prestock:true});

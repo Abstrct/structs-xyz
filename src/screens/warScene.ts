@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { LOOK, PIXEL_RATIO } from '../core/engine';
 import { clamp, damp, hash32, lerp, rngFor } from '../core/util';
-import { NOISE_GLSL } from '../gfx/space';
+import { NOISE_GLSL } from '../gfx/bake';
 
 export interface World {
   id: string;

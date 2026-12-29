@@ -94,15 +94,60 @@ await reading;
 check(store.homeOf.get('2-333') === '1-1' && !store.byAddress.has('structs1alice') && store.byAddress.get('structs1new') === '1-1', 'live owner and address changes survive a slow roster read');
 check(store.fleets.get('9-1')?.locationId === '2-333' && store.guilds.has('0-2'), 'new fleets and guilds survive a slow roster read');
 
-// An LCD outage during reconnection must leave the last good board intact and retryable.
-globalThis.fetch = async () => new Response('{}', { status: 503 });
-for (const f of (live as unknown as { reconnectL: Set<() => void> }).reconnectL) f();
+// A network handover while page two is stalled must free the connection.
+// Even if a cached response wins the race with abort, it cannot fetch page three.
+const reconnect = () => { for (const f of (live as unknown as { reconnectL: Set<() => void> }).reconnectL) f(); };
+let held!: (res:Response) => void, second!: () => void, pageTwo:AbortSignal|undefined, extra = false;
+const stalled = new Promise<void>(resolve => { second = resolve; });
+let reads = 0;
+store.onRosterRead = snap => {
+  ++reads;
+  check(snap.fleets[0]?.locationId === '2-88' && snap.players[0]?.planetId === '2-333', 'only the replacement roster is cached, including live movements');
+};
+let replacing = false;
+globalThis.fetch = async (url, init) => {
+  const key = new URL(String(url)).searchParams.get('pagination.key');
+  if (key === 'second') {
+    pageTwo = init!.signal!;
+    return new Promise<Response>(resolve => { held = resolve; second(); });
+  }
+  if (key === 'third') extra = true;
+  if (replacing) return Response.json({ ...roster, Player:[store.players.get('1-1')] });
+  return Response.json({ ...roster, pagination: {next_key:String(url).includes('/player?') ? 'second' : ''} });
+};
+reconnect();
+const firstRead = store.loadCore().then(() => check(reads === 1, 'initial roster callers await the replacement'));
+await stalled;
+replacing = true;
+reconnect();
+check(pageTwo?.aborted, 'the next reconnect aborts the in-flight page');
+ingest([{ type:'EventFleet', data:{id:'9-1', owner:'1-1', status:'away', locationId:'2-88'} }]);
+held(Response.json({ ...roster, pagination: {next_key:'third'} }));
+await Promise.all([firstRead,store.loadCore()]);
+check(!extra && reads === 1 && store.fleets.get('9-1')?.locationId === '2-88', 'superseded scans stop paging, even on a late success');
+store.onRosterRead = null;
+
+// A single LCD outage must stop the remaining walks, keep the board intact and allow retry.
+let aborted = 0;
+globalThis.fetch = async (url, init) => {
+  if (String(url).includes('/guild?')) return new Response('{}', { status:503 });
+  return new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener('abort', () => {
+    aborted++;
+    reject(init!.signal!.reason);
+  }, { once:true }));
+};
+reconnect();
 const failed = await store.loadCore().then(() => false, () => true);
-check(failed && store.playerPlanet('1-1') === '2-333', 'a failed reconnect does not erase the old board');
+check(aborted === 2 && failed && store.playerPlanet('1-1') === '2-333', 'a failed reconnect cancels both other requests without erasing the old board');
 globalThis.fetch = async () => Response.json(roster);
 await store.loadCore();
 check(store.playerPlanet('1-1') === '2-10' && !store.homeOf.has('2-333'), 'a later call can retry the failed refresh');
 check(store.members('0-1') === 1, 'guild membership matches the roster');
+check(store.hasCallSign('Alice'), 'Alice has a name on the roster');
+globalThis.fetch = async () => Response.json({ ...roster, Player:[{ ...alice, name:'Isla' }] });
+reconnect();
+await store.loadCore();
+check(store.hasCallSign('ISLA') && !store.hasCallSign('Alice'), 'reconnect refreshes names even at the same player count');
 ingest([{ type: 'EventPlayer', data: { ...alice, guildId: '0-5' } }]);
 check(store.members('0-1') === 0 && store.members('0-5') === 1, 'guild membership updates live');
 
@@ -135,6 +180,46 @@ const streamed = await lcd.list('planet', 'Planet', { streamOnly: true, onPage: 
 check(received === 205 && !streamed.length, 'all planet pages stream exactly once');
 globalThis.fetch = async () => Response.json({ Planet: [], pagination: { next_key: 'repeat' } });
 check(await lcd.list('planet', 'Planet').then(() => false, error => error instanceof LcdError), 'a cursor loop is not a completed survey');
+
+// Force a frame boundary in the middle of indexing an older list. The
+// current commander and fleet must remain coherent on either side of it.
+{
+  const clock = Object.getOwnPropertyDescriptor(performance, 'now');
+  const scheduler = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
+  const rows = [alice, ...Array.from({length:512},(_,i)=>({id:'1-'+(100+i),name:'Nacre '+i,guildId:'0-9'}))];
+  globalThis.fetch = async () => Response.json({ ...roster, Player:rows });
+  let t=0, observed=0, saved=false;
+  const before=store.players;
+  const onFrame=async()=>{
+    if (observed++) return;
+    check(store.players===before && !store.players.has('1-100') && store.members('0-5')===1, 'no incomplete guild on a staging frame');
+    ingest([
+      {type:'EventPlayer',data:{...alice,planetId:'2-77',guildId:'0-4'}},
+      {type:'EventFleet',data:{id:'9-1',owner:'1-1',status:'away',locationId:'2-78'}},
+    ]);
+  };
+  store.onRosterRead=snap=>{saved=snap.players[0].planetId==='2-77' && snap.fleets[0].locationId==='2-78';};
+  try {
+    Object.defineProperty(performance,'now',{configurable:true,value:()=>t+=10});
+    Object.defineProperty(globalThis,'scheduler',{configurable:true,value:{postTask:onFrame}});
+    reconnect();
+    await store.loadCore();
+    check(observed>0 && saved && store.members('0-4')===1 && store.members('0-9')===512 &&
+      !store.homeOf.has('2-10') && store.homeOf.has('2-77') && store.fleets.list('away')?.get('9-1')?.locationId==='2-78',
+      'the last movement during indexing wins for the fleet, address book, guild and disk snapshot');
+    // A cached roster yields to the first live updates, even between batches.
+    store.coreLoaded=false;
+    const warming=store.hydrate({players:[alice],fleets:[],guilds:[]});
+    ingest([{type:'EventPlayer',data:{...alice,planetId:'2-81',guildId:'0-7'}}]);
+    await warming;
+    check(store.playerPlanet('1-1')==='2-81' && store.members('0-7')===1 && !store.homeOf.has('2-10'),
+      'a warm start keeps early movement events');
+  } finally {
+    if (clock) Object.defineProperty(performance,'now',clock); else Reflect.deleteProperty(performance,'now');
+    if (scheduler) Object.defineProperty(globalThis,'scheduler',scheduler); else Reflect.deleteProperty(globalThis,'scheduler');
+    store.onRosterRead=null;
+  }
+}
 
 if (failures) { console.error(failures + ' failure(s)'); process.exit(1); }
 console.log('store ok', items.length, 'items');

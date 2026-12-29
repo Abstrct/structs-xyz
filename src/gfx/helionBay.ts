@@ -1,8 +1,23 @@
 import * as THREE from 'three';
+import { asset } from '../core/base';
 import { GeoBuilder, type Paint, type V3 } from './droid/kit';
+import { releaseHullUploads } from './hull/recipes';
 import type { HelionMirror } from './helionMirror';
 import type { shoreline } from './helionShore';
 import type { RigMode } from '../game/helionLife';
+
+// The campaign and the live port use the same renderer, one view at a
+// time. Each camera sets the crop before drawing. Keep a single upload.
+const skies = new Map<string, THREE.Texture>();
+export function baySky(name:string) {
+  let map=skies.get(name);
+  if (!map) {
+    map=new THREE.TextureLoader().load(asset('/img/'+name+'.webp'));
+    map.colorSpace=THREE.SRGBColorSpace;
+    skies.set(name,map);
+  }
+  return map;
+}
 
 // The mineral port. The hulls sit on the y=0 datum above the tramway.
 // Batch even the moving cars into the quay. uv.x identifies a light circuit,
@@ -473,6 +488,10 @@ export class HelionBay {
   private mirror?:HelionMirror;
   releaseMirror() { this.mirror?.release(); }
   constructor(reflections=false,extra?:PortDetail) {
+    this.root.userData.releaseContext=()=>{
+      for (const sky of skies.values()) sky.dispose();
+      releaseHullUploads();
+    };
     this.arrange();
     const geometry = port(extra);
     const quay = this.quay = new THREE.Mesh(geometry.quay,new THREE.ShaderMaterial({

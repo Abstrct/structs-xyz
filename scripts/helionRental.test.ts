@@ -42,10 +42,11 @@ assert.equal(exitRoute(playerId,a,p,feed,start),undefined,'missing delivery stat
 assert.equal(exitRoute(playerId,a,p,{...feed,power:1n},start,dest),undefined);
 assert.equal(exitRoute('1-7',a,p,feed,start,dest),undefined);
 
-let tip=Number(height), permissions='4', usable=meter.capacity;
+let tip=Number(height), permissions='4', usable=meter.capacity,complete=true;
 globalThis.fetch=async(url,opts)=>{
   assert.equal(opts?.method || 'GET','GET');
   const path=new URL(String(url)).pathname;
+  if (path.endsWith('/fleet-depot/by-substation/'+home.id)) return Response.json(complete?{depots:[]}:{});
   if (path.endsWith('/substation/'+source.id)) return Response.json({Substation:source,gridAttributes:supply});
   if (path.endsWith('/substation/'+home.id)) return Response.json({Substation:home,gridAttributes:receiving});
   if (path.endsWith('/player/'+playerId)) return Response.json({Player:player,gridAttributes:meter});
@@ -69,6 +70,9 @@ async function prepare() {
 }
 const job=await prepare();
 assert.ok(await matchesReview(job));
+complete=false;
+await assert.rejects(matchesReview(job),/Depot power changed/);
+complete=true;
 assert.equal(await matchesReview({...job,signer:'other'}),false);
 assert.equal(await matchesReview({...job,msgs:[...job.msgs,...job.msgs]}),false);
 const changed=structuredClone(job);

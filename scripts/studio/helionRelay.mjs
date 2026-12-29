@@ -355,13 +355,30 @@ async function roundTrip(site,relay,profiles) {
     const receipt=await a.text('.hc-power');
     assert.match(receipt,/2 connected · 1\.05 kW each.*Vela connected a feed · 1 kW now.*Without this feed · 200 W short.*250 W spare.*The raid still blocks.*700 W each · 100 W short/is);
     assert.doesNotMatch(receipt,/Power ready|Review|credit/i);
+    assert.equal(await a.read("!!$('[data-k=supply-start]')"),false);
     assert.equal(await a.read("!!$('[data-k^=supply-route-]')"),false);
     await a.check('received');
     await b.tap('supply-refresh');
     await b.wait("$('.hc-power')?.innerText.includes('feed is connected here')");
     assert.match(await b.text('.hc-power'),/250 W spare.*The raid still blocks.*feed is connected here.*Without this feed · 200 W short/is);
     await b.check('delivered');
+    // Power and flight reports arrive independently. Once the blockade
+    // lifts, only Nova may start Greybox. Dilution can still stop her.
+    relay.blockade(false);
+    await a.read('x.empire.refresh("1-340")');
+    for (const p of [a,b]) {
+      await p.tap('supply-refresh');
+      await p.wait("$('.hc-power')?.innerText.includes('250 W spare')");
+    }
+    assert.equal(await b.read("!!$('[data-k=supply-start]')"),false);
+    assert.match(await a.text('.hc-power'),/Start Greybox · ⚡/);
+    await a.check('restart');
     relay.joinStation();
+    await a.tap('supply-start');
+    await a.wait("!!$('[data-k=supply-refresh]') && !$('.hc-power')?.innerText.includes('250 W spare')");
+    await a.check('diluted');
+    relay.blockade(true);
+    await a.read('x.empire.refresh("1-340")');
     await gridUpdate(b,'7-4-5','3');
     await b.wait("$('.hc-power')?.innerText.includes('The colony changed')");
     assert.doesNotMatch(await b.text('.hc-power'),/250 W spare/);
@@ -415,6 +432,12 @@ async function roundTrip(site,relay,profiles) {
   await a.wait("$('.hc-rig')?.innerText.includes('Refining shift complete today')");
   assert.equal(relay.log.length,2,'Only the production reading changed');
   await b.check('verified');
+  await a.tap('crew-/live/1-340/5-15');
+  await a.wait("!!$('[data-k=rig-call]') && !$('.hl-drawer,.toast')");
+  await a.check('credited-rig',true);
+  await a.tap('rig-call');
+  await a.wait("$('.hc-rig')?.innerText.includes('Refining shift complete today')");
+  assert.equal(relay.log.length,2,'Viewing a call does not close it');
   await a.tap('crew-'+request.event_id+'-Thanks, crew · Call closed');
   await a.draft(/Nova.*Close your call.*Thanks, crew/s);
   await a.press('.confirm-back .solid');
@@ -424,6 +447,7 @@ async function roundTrip(site,relay,profiles) {
   assert.equal(relay.log[2].sender,request.sender);
   assert.equal(relay.log[2].content['m.relates_to']['m.in_reply_to'].event_id,request.event_id);
   await a.check('closed');
+  await a.wait("!$('[data-k=rig-call]')");
   await b.tap('crew-back');
   await b.wait("$('.hc-summary')?.innerText.includes('0 calls unfilled')");
   assert.equal(await b.read("!!$('.hc-world')"),false);
@@ -432,6 +456,7 @@ async function roundTrip(site,relay,profiles) {
   // cannot reopen a panel or steal the caller's focus after leaving it.
   await a.escape();
   await a.wait("!!$('[data-k=crew-Calls]')");
+  await a.tap('crew-Calls');
   await a.tap('crew-Scout orbit');
   await a.draft(/Scout orbit/);
   await holdSend();

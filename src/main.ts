@@ -41,6 +41,7 @@ import { comms } from './chat/matrix';
 import type { RawFleet, RawGuild, RawPlayer } from './chain/lcd';
 import { currentRoute, goTo, interceptLinks, normalizeRoute, setPageMeta } from './core/nav';
 import { asset, withBase } from './core/base';
+import { withStyles } from './core/sceneAssets';
 import { describeRoute } from './data/seo';
 import { academy } from './game/academy';
 import { buildHubNav, type HubNav } from './ui/hubs';
@@ -110,10 +111,24 @@ const LOADERS: Record<RouteName, () => Promise<() => Screen>> = {
 };
 
 /* ── Router ─────────────────────────────────────────────────────────────── */
-let current: { name: RouteName; screen: Screen; key: string } | null = null;
+let current: { name: RouteName; screen: Screen; key: string; url:string } | null = null;
 let switching = false;
 let entering: Screen | null = null;
 let pending: string | null = null;
+// Start the import during the fade and handle an early rejection even
+// if navigation changes before we reach the awaiting route.
+function prepare(name:RouteName) {
+  const load=withStyles(name,LOADERS[name]);
+  void load.catch(()=>{});
+  return load;
+}
+let openingScreen:{name:RouteName;load:ReturnType<typeof prepare>} | undefined;
+function approach() {
+  const route=currentRoute();
+  if (!/^\/(live|helion)(\/|$)/.test(route)) return;
+  const {name}=parse(route);
+  openingScreen={name,load:prepare(name)};
+}
 /** A URL the entering screen rewrote itself to (replaceRoute during enter). */
 let replaced: string | null = null;
 
@@ -165,32 +180,60 @@ export function navigate(path: string) { goTo(path); }
 
 function safeDecode(s: string) { try { return decodeURIComponent(s); } catch { return s; } }
 
-async function route() {
+async function route(fallback?:'helion'|'live') {
   if (switching) { pending = currentRoute(); return; }
   switching = true;
   try {
-    const { name, params } = parse(currentRoute());
+    const url=location.href, destination=currentRoute();
+    const { name, params } = parse(destination);
     const key = name + JSON.stringify(params);
     if (current && current.key === key) return;
-    // The page names itself after the screen (screens refine this once they know more).
-    setPageMeta(describeRoute(name, params));
     const sameScreen = current && current.name === name;
     closeGuide();
     document.querySelector('.more-menu')?.remove();
-    // Fetch during the fade. Observe failures immediately but surface them only
-    // after cleanup, so an early rejection cannot race the outgoing screen.
-    const load = !screens[name] && LOADERS[name]().catch(error => () => { throw error; });
+    // Fetch during the fade. Keep the current world until the next
+    // screen's code and styles are available, even on a dropped connection.
+    const load = !screens[name] && (openingScreen?.name===name ? openingScreen.load : prepare(name));
+    openingScreen=undefined;
+    if (current && !sameScreen) await fade(true);
+    let create:(()=>Screen)|undefined;
+    if (load) {
+      const note = h('div', { class: 'dc-now-loading', 'aria-hidden': 'true' }, 'NOW LOADING');
+      const t = setTimeout(() => document.body.appendChild(note), 300);
+      try { create = await load; }
+      catch (error) {
+        // Leave the requested destination in place while a missing chunk
+        // checks for a release. Going back must cancel this recovery.
+        if (await (releaseChecks.get(error as object) ?? checkRelease())) return;
+        if (pending || location.href!==url) { await fade(false); return; }
+        // The installed icon has no explicit destination. Try the other
+        // playable opening once if only that scene is available offline.
+        if (!current && fallback) {
+          pending='/'+fallback;
+          history.replaceState(history.state,'',withBase(pending)+location.search+location.hash);
+          return;
+        }
+        if (!current) throw error;
+        history.replaceState(null,'',current.url);
+        toast('Signal lost. Reconnect to open that view.', 'enemy');
+        await fade(false);
+        return;
+      } finally { clearTimeout(t); note.remove(); }
+    }
+    // Back or an in-place game URL change can win even a successful
+    // download. Don't tear down the world the player decided to keep.
+    if (currentRoute()!==destination) {
+      pending=currentRoute();
+      await fade(false);
+      return;
+    }
+    setPageMeta(describeRoute(name, params));
     if (current) {
-      if (!sameScreen) await fade(true);
       engine.exitScreen();
       clearScreenUi();
     }
     if (name === 'helion' || current?.name === 'helion') holdNotices(name === 'helion');
-    if (load) {
-      const note = h('div', { class: 'dc-now-loading', 'aria-hidden': 'true' }, 'NOW LOADING');
-      const t = setTimeout(() => document.body.appendChild(note), 300);
-      try { screens[name] = (await load)(); } finally { clearTimeout(t); note.remove(); }
-    }
+    if (create) screens[name] = create();
     const screen = screens[name]!;
     engine.setScreen(screen);
     entering = screen;
@@ -202,7 +245,7 @@ async function route() {
     // Only its own rewrite counts; a real navigation meanwhile is queued in pending and entered next.
     const now = replaced ? parse(replaced) : null;
     replaced = null;
-    current = { name, screen, key: now && now.name === name ? name + JSON.stringify(now.params) : key };
+    current = { name, screen, url:now ? location.href : url, key: now && now.name === name ? name + JSON.stringify(now.params) : key };
     setActiveNav(name);
     if (!sameScreen) { engine.materialize(); riseIn(); }
     await fade(false);
@@ -225,7 +268,7 @@ async function route() {
     await fade(false);
   } finally {
     switching = false;
-    if (pending) { pending = null; void route(); }
+    if (pending) { pending = null; await route(); }
   }
 }
 
@@ -557,13 +600,34 @@ function toggleHelp() {
 }
 
 /* ── Start ──────────────────────────────────────────────────────────────── */
-// A deploy replaced the chunks under a running tab: reload once to pick up the new build.
 /** A shortcut key on its own: not part of a system chord (Cmd/Ctrl+P, Cmd+M…), not auto-repeat,
  * and not typed into a field (a recovery phrase, a chat message). */
 function plainKey(e: KeyboardEvent) { return !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !isTyping(e); }
 function isTyping(e: KeyboardEvent) { const t = e.target as HTMLElement | null; return !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable); }
 
-window.addEventListener('vite:preloadError', () => { if (!sessionStorage.getItem('structs.reloaded')) { sessionStorage.setItem('structs.reloaded', '1'); location.reload(); } });
+// A missed download on the road should not throw the pilot out of
+// battle. Only recover by reloading when a newer release is available.
+const buildId=document.documentElement.dataset.build;
+const releaseChecks=new WeakMap<object,Promise<boolean|undefined>>();
+window.addEventListener('vite:preloadError', event => {
+  const error=(event as Event & {payload?:object}).payload;
+  if (error && typeof error==='object')
+    releaseChecks.set(error,checkRelease());
+});
+async function checkRelease() {
+  if (!navigator.onLine || !buildId) return;
+  const screen=current, url=location.href;
+  try {
+    if (sessionStorage.getItem('structs.reloaded')) return;
+    const r=await fetch(asset('/'),{cache:'no-cache',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(3000)});
+    const id=r.ok && /<html[^>]+data-build="([a-z0-9]+)"/.exec(await r.text())?.[1];
+    if (id && id!==buildId && !pending && url===location.href && screen===current && !sessionStorage.getItem('structs.reloaded')) {
+      sessionStorage.setItem('structs.reloaded','1');
+      location.reload();
+      return true;
+    }
+  } catch { /* keep the current scene */ }
+}
 
 async function boot() {
   // Old #/… links open the same screens at their path form.
@@ -574,11 +638,14 @@ async function boot() {
   const fonts = Promise.allSettled(['900 10px "DC Display"', '500 14px "DC Text"', '800 14px "DC Text"']
     .map(font => document.fonts.load(font)));
   const fontDeadline = new Promise(resolve => setTimeout(resolve, 700));
+  // Explicit flight links can download the scene during vault and
+  // font restoration. Don't guess the root visitor's opening screen.
+  approach();
   setBoot(0.3, 'Reading your last visit', 2);
   applySettings(engine, loadSettings());
   // Instant boot: last visit's roster paints first; the live read replaces it.
-  store.onRosterRead = (snap) => { void saveRoster(snap); };
-  void loadRoster<RawPlayer, RawFleet, RawGuild>().then((r) => { if (r) store.hydrate(r); }).catch(() => { /* no cache */ });
+  store.onRosterRead = (snap) => { void saveRoster(snap).catch(()=>{ /* optional cache */ }); };
+  void loadRoster<RawPlayer, RawFleet, RawGuild>().then(r => r ? store.hydrate(r) : undefined).catch(() => { /* no cache */ });
   onGuilds((list) => store.setGuildNames(list.map((g) => ({ id: g.id, name: g.meta?.name, tag: g.meta?.tag }))));
   void guilds().catch(() => { /* names fall back to ids */ });
   const grassOn = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GRASS_URL !== 'off';
@@ -617,12 +684,17 @@ async function boot() {
   wallet.onChange(resumeEnlist); resumeEnlist();
   // Choose an opening only on a cold visit to the site root. Replace that history
   // entry once, so Back, links to the map and explicit launch URLs stay predictable.
+  let fallback:'live'|'helion'|undefined;
   if (currentRoute() === '/') {
     const { startIn } = loadSettings();
     const opening = startIn === 'auto'
       ? wallet.active?.playerId || commander.id ? 'live' : wallet.state === 'empty' ? 'helion' : ''
       : startIn === 'helion' || startIn === 'live' ? startIn : '';
-    if (opening) history.replaceState(history.state, '', withBase('/' + opening) + location.search + location.hash);
+    if (opening) {
+      fallback=opening==='live'?'helion':'live';
+      history.replaceState(history.state, '', withBase('/' + opening) + location.search + location.hash);
+      approach();
+    }
   }
   const helion = currentRoute() === '/helion';
   if (currentRoute() === '/live') bootTip.textContent = 'Your bridge follows the latest readings from your world.';
@@ -631,7 +703,10 @@ async function boot() {
   if (wallet.state === 'locked' && txq.active.length) notify({ source: 'Orders', level: 'attention',
     text: 'Queued moves are waiting for your vault to unlock.', action: { label: 'Vault', run: () => openVault() } });
   void store.loadCore().catch((e) => { console.warn(e); notify({ source: 'System', level: 'attention', text: 'Live reports unavailable. Check the connection.', action: { label: 'Connection', run: () => navigate('/ops/health') } }); });
-  await Promise.race([fonts, fontDeadline]);
+  // The bridge is a responsive DOM overlay. The voyage observes its
+  // changing bounds, so a delayed typeface needn't hold up the first
+  // draw or hide an incoming raid. Canvas screens still wait to measure.
+  if (currentRoute() !== '/live') await Promise.race([fonts, fontDeadline]);
   buildTopbar();
   ui();
   engine.start();
@@ -643,7 +718,10 @@ async function boot() {
     if (entering) { replaced = (e as CustomEvent<string>).detail; return; }
     if (!current) return;
     const { name, params } = parse((e as CustomEvent<string>).detail);
-    if (name === current.name) current.key = name + JSON.stringify(params);
+    if (name === current.name) {
+      current.key = name + JSON.stringify(params);
+      current.url = location.href;
+    }
     academy.visit((e as CustomEvent<string>).detail);
     hubNav?.setActive(currentRoute(), false);
   });
@@ -654,7 +732,7 @@ async function boot() {
     lastOffer = Date.now();
     notify({ source: 'Intel', level: 'ambient', text: item.text, action: { label: 'Watch battle', run: () => navigate('/combat/' + item.hash) } });
   });
-  await route();
+  await route(fallback);
   setBoot(1, 'Ready');
   if (current?.name === 'helion' || current?.name === 'live' || document.querySelector('.title-overlay')) markWelcomed();
   // (Elsewhere, a newcomer finds the welcome from the Structs mark, the hubs or More › Welcome.)
@@ -686,10 +764,24 @@ async function boot() {
   }), 1500);
 }
 
-void boot();
+const started=boot();
 // Installed or not, the app shell works offline (production builds only; dev serves fresh files).
 if ((import.meta as { env?: { PROD?: boolean } }).env?.PROD && 'serviceWorker' in navigator) {
-  // The build id names the cache, so each deploy starts clean and the last one's chunks are dropped.
-  // Registered from the base path, so its scope is the site (a GitHub project page included).
-  window.addEventListener('load', () => { navigator.serviceWorker.register(asset('/sw.js') + '?v=' + encodeURIComponent(__BUILD_ID__)).catch(() => { /* optional */ }); });
+  // A third-party script can hold window.load long after the first move.
+  void started.then(async () => {
+    const sw=navigator.serviceWorker;
+    const url=location.origin+asset('/sw.js')+'?v='+buildId;
+    // The first visit can load the whole scene before the worker takes
+    // control. Only this build's worker should adopt those static files.
+    const seed=()=>{
+      if (sw.controller?.scriptURL!==url) return;
+      sw.removeEventListener('controllerchange',seed);
+      const files=performance.getEntriesByType('resource').map(r=>r.name)
+        .filter(u=>u.startsWith(location.origin+asset('/')) && !/[?#]/.test(u) && /\/(assets|fonts|img|sound)\//.test(u));
+      sw.controller.postMessage({visited:[...new Set(files)].slice(0,256)});
+    };
+    await sw.register(url);
+    sw.addEventListener('controllerchange',seed);
+    seed();
+  }).catch(()=>{ /* offline storage is optional */ });
 }

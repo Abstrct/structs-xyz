@@ -50,6 +50,44 @@ function installCoverage(comms,newRoom) {
   f.observation={window:{height:'1001',day:'11',deadline:String(Math.ceil(Date.now()/1000)+2000)},
     production:{structId:'5-771',playerId:'1-510',planetId:'2-89',kind:2,required:6,progress:5,
       online:false,underRaid:true,solvedToday:false}};
+  f.admission=()=>{
+    // The next shift on Rill needs the same station as a new recruit.
+    // An officer may approve once, via an in-memory recorder only.
+    if (!txq.paused || txq.jobs.length || f.orders.length) throw Error('Expected an empty offline queue');
+    const pilot=store.players.get('1-510');
+    pilot.substationId='4-5';
+    room.members.set(vela,{userId:vela,membership:'join'});
+    f.receive('closed',vela,'Call closed','$power');
+    f.receive('urgent',vela,'Power needed · 0-5 · 2-89 · 5-771 · day 12 · until '+end(8));
+    f.observation.window.day='12';
+    Object.assign(f.observation.production,{solvedToday:false,progress:5,nextStep:6,attempt:'7',
+      hasOre:true,job:null,activationBlocker:'',submissionBlocker:'inactive'});
+    const grid=f.admissionGrid={capacity:'350000',load:'0',structsLoad:'0'};
+    const reads={
+      '/structs/fleet-depot/by-substation/4-5':f.depotFeed={depots:[{
+        depot:{id:'12-5',substationId:'4-5',listings:[{typeId:'9',stock:'1',ask:'10',bid:'1',maximum:'1'}]},
+        supply:'300000',draw:'300000',height:'120',guildId:'0-5',denom:'uguild.0-5',vaultAddress:'structs1fixture',
+        fills:[{typeId:'9',bidQuantity:'0',askQuantity:'1'}]}]},
+      '/structs/player/1-510':{Player:pilot,gridAttributes:grid},
+      '/structs/owner/1-510/reactor-diversity':{stored:{ownerId:pilot.id},storedCapacity:grid.capacity,
+        usablePrimaryCapacity:'225000',infusionInventoryComplete:true},
+      '/structs/planet/2-89':{Planet:{id:'2-89',name:'Rill',owner:pilot.id,status:'active',
+        land:['5-771'],water:[],locationListStart:'',locationListCount:'0'}},
+      '/structs/player/1-620':{Player:{id:'1-620',name:'Nimbus',planetId:'2-400',substationId:'4-7'},
+        gridAttributes:{capacity:'0',load:'0',structsLoad:'195000'}},
+      '/structs/substation/4-5':{Substation:{id:'4-5',owner:f.p.playerId,name:'Harbor',deletion_pending:false},
+        gridAttributes:{capacity:'1000000',load:'0',connectionCount:'3',connectionCapacityMaximum:'0',connectionCapacity:'300000'}},
+    };
+    const read=window.fetch;
+    window.fetch=async(r,o={})=>{
+      if ((o.method || r.method || 'GET')!=='GET') throw Error('Unexpected write');
+      const value=reads[new URL(r.url || r,location.href).pathname];
+      return value ? Response.json(value):read(r,o);
+    };
+    txq.enqueue=(msg,{review})=>{f.orders.push({msg,review});return {id:'local'};};
+    txq.paused=false;
+    f.home(false);
+  };
   f.home(false);
 }
 
@@ -72,6 +110,7 @@ function install() {
       case '/structs/guild/0-5': return Response.json({ Guild: guild });
       case '/structs/address/fixture': return Response.json({ address: p.address, playerId: p.playerId, permissions: f.permissions });
       case '/structs/guild_membership_application': return Response.json({ GuildMembershipApplication: [request] });
+      case '/structs/guild_membership_application/0-5/1-620': return Response.json({ GuildMembershipApplication: request });
       default: return read(r, options);
     }
   };
@@ -192,8 +231,39 @@ async function run(site, w, h, mobile, joined) {
     await until("$('.hc-crew')?.innerText.includes('original call is unavailable')");
     assert.equal(await read('f.posts.length'),1);
     assert.deepEqual(await read('[f.orders.length,x.txq.paused]'),[0,true]);
+    await tap('crew-back');
+    await read('f.admission()');
+    await tap('crew-Members');
+    await tap('crew-approve-1-620');
+    await until("!!$('.confirm-back button.solid')");
+    assert.match(await named('.confirm-back'),/Nimbus.*Harbor.*300\sW.*225\sW.*30\sW free.*Vela’s Greybox at startup · 25 W spare → 50 W short.*75 W short.*sabotaged/s);
+    await view('shared-station');
+    await read("f.admissionGrid.load='1000'");
+    await press('.confirm-back button.solid');
+    await until("!$('.confirm-back') && $('.hc-crew')?.innerText.includes('power or rights changed')");
+    assert.equal(await read('f.orders.length'),0,'Recheck Vela even when the station and applicant are unchanged');
+    await tap('crew-refresh');
+    await tap('crew-approve-1-620');
+    await until("!!$('.confirm-back button.solid')");
+    assert.match(await named('.confirm-back'),/Vela’s Greybox at startup · 24 W spare → 51 W short/);
+    await read('f.depotFeed.depots=[]');
+    await press('.confirm-back button.solid');
+    await until("!$('.confirm-back') && $('.hc-crew')?.innerText.includes('power or rights changed')");
+    assert.equal(await read('f.orders.length'),0,'Depot exposure changed while deciding');
+    await tap('crew-refresh');
+    await tap('crew-approve-1-620');
+    await until("!!$('.confirm-back button.solid')");
+    assert.doesNotMatch(await named('.confirm-back'),/sabotaged/);
+    await press('.confirm-back button.solid');
+    await until('f.orders.length===1');
+    await read('x.txq.paused=true');
+    const [record]=await read('f.orders');
+    assert.equal(record.msg.typeUrl,'/structs.structs.MsgGuildMembershipRequestApprove');
+    assert.equal(record.msg.value.playerId,'1-620');
+    assert.doesNotMatch(JSON.stringify(record),/chat.invalid|Vela|\$urgent|5-771|1-510/,'The order carries no call or caller');
+    assert.deepEqual(await read('[f.posts.length,x.txq.jobs.length]'),[1,0]);
     assert.deepEqual(b.problems,[]);
-    console.log(w+' × '+h+' · isolated lobby fixture · grouped calls, changed reply, volunteer, visit, independent credit, chart and replaced session passed');
+    console.log(w+' × '+h+' · isolated lobby fixture · grouped calls, volunteer, visit, credit, chart, session and rechecked shared station passed');
   }
   try {
     await b.send('Network.setBlockedURLs', { urls: ['https://*', 'wss://*'] });

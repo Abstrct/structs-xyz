@@ -8,7 +8,8 @@
  *      included), anything missing from the LCD, and the LCD when the guild hasn't indexed the block;
  *   5. bulk grids fill zeros the guild doesn't store;
  *   6. GRASS patches the empire in place only when the value follows from the one held. */
-export {};
+import assert from 'node:assert/strict';
+import { setImmediate as turn } from 'node:timers/promises';
 
 const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)); }, removeItem: (k: string) => { m.delete(k); }, clear: () => m.clear(), key: () => null, length: 0 }; };
 (globalThis as Record<string, unknown>).localStorage = mem();
@@ -121,6 +122,74 @@ const got = await structsByIds(['5-1', '5-2', '5-9'], ['1-77'], undefined, { fre
 ok(got.size === 3 && got.get('5-1')?.structAttributes?.health === '3' && got.get('5-9')?.Struct.operatingAmbit === 'water', 'two structs from the guild, the one it hasn’t got from the LCD');
 ok(calls.filter((c) => c.url.includes('/structs/struct/')).length === 1 && calls.filter((c) => c.url.includes('api.guild.example')).length === 4, 'one guild read each for the structs and the clocks, the guard links in two pages (the second confirms the end); one LCD read for the straggler');
 ok(JSON.stringify(got.get('5-1')?.structDefenders) === '["5-2","5-3"]' && got.get('5-2')?.structAttributes?.protectedStructIndex === '1', 'guard links are the chain’s, even for a guard whose fleet sailed off');
+{
+  const saved = globalThis.fetch;
+  let resume!: () => void, advance!: () => void, guardReads = 0, probes = 0;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const probe = new Promise<void>(resolve => { advance = resolve; });
+  const held: (AbortSignal | undefined | null)[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/api/block')) { probes++; await probe; }
+    if (url.includes('/struct-defender/all/page/1?')) {
+      if (++guardReads === 1) await gate;
+      if (guardReads === 2) return reply(503, { success: false });
+      return env(['5-12', '5-2'].map(id => ({ defending_struct_id: id, protected_struct_id: '5-1' })));
+    }
+    if (url.endsWith('/player/1-78')) return new Promise<Response>((_, reject) => {
+      const signal = init?.signal;
+      held.push(signal);
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    return saved(input, init);
+  };
+  calls.length = 0;
+  const read = (signal?: AbortSignal, owner = '1-77') => structsByIds(['5-1'], [owner], live.height, { fresh: true, signal });
+  live.height = ++host.height;
+  (session as unknown as { probedAt: number }).probedAt = 0;
+  const first = new AbortController();
+  let detached = false;
+  const early = assert.rejects(read(first.signal), { name: 'AbortError' }).then(() => { detached = true; });
+  const observer = new AbortController();
+  let stopped = false;
+  const gone = assert.rejects(read(observer.signal), { name: 'AbortError' }).then(() => { stopped = true; });
+  const peer = read(), other = read();
+  await turn();
+  assert.equal(probes, 1);
+  first.abort();
+  await turn();
+  assert.ok(detached, 'A pilot can leave during the shared guild height probe');
+  advance();
+  await early;
+  await turn();
+  assert.equal(calls.filter(c => c.url.endsWith('/struct/player/1-77')).length, 3);
+  assert.equal(guardReads, 1);
+  observer.abort();
+  await turn();
+  assert.ok(stopped, 'Leaving a shared guard read frees the pilot without waiting for the response');
+  resume();
+  const [a, b] = await Promise.all([peer, other, gone]);
+  assert.deepEqual(a.get('5-1')?.structDefenders, ['5-2', '5-12']);
+  a.get('5-1')!.structDefenders!.pop();
+  assert.deepEqual(b.get('5-1')?.structDefenders, ['5-2', '5-12']);
+  assert.deepEqual((await read()).get('5-1')?.structDefenders, ['5-2', '5-12']);
+  assert.equal(guardReads, 1, 'Concurrent and later readers share this height, never a mutable result');
+
+  const pilot = new AbortController();
+  const cancelled = assert.rejects(read(pilot.signal, '1-78'), { name: 'AbortError' });
+  await turn();
+  assert.equal(held.length, 2);
+  pilot.abort();
+  await cancelled;
+  assert.ok(held.every(signal => signal?.aborted), 'Cancel both the private roster and its work clocks');
+  assert.ok(!calls.some(c => c.url.includes('/structs/struct/')), 'Leaving does not launch LCD fallback reads');
+
+  session.status.height = ++host.height;
+  assert.equal((await read()).get('5-1')?.Struct.operatingAmbit, 'water', 'Failure at a new height cannot reuse the older guard list');
+  assert.deepEqual((await read()).get('5-1')?.structDefenders, ['5-2', '5-12']);
+  assert.equal(guardReads, 3, 'A failed shared lookup is retried at this height');
+  globalThis.fetch = saved;
+}
 host.workFails = true;
 calls.length = 0;
 const noClocks = await structsByIds(['5-2'], ['1-77'], undefined, { fresh: true });

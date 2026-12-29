@@ -6,15 +6,16 @@ chain and the guilds directly.
 
 | Workflow | File | Runs on | Does |
 |---|---|---|---|
-| **CI** | `ci.yml` | every PR, push to `main`, manual | Typecheck, tests, two builds, then the studio gates and the smoke test in parallel |
+| **CI** | `ci.yml` | every PR, push to `main`, manual | Typecheck, tests, two builds, then Studio, Helion and smoke checks in parallel |
 | **Deploy to GitHub Pages** | `pages.yml` | push to `main`, manual | Typecheck, tests, build with repo variables, publish `dist/` to Pages |
 
-The two run on their own: **the deploy doesn't wait for CI**. It repeats typecheck and tests, so a
-red unit test still blocks the release. A failing studio or smoke job does **not** block it.
+**Pages runs independently of CI.** Its own typecheck, unit tests and build must pass.
+Failures in the Studio, Helion or smoke jobs do not block the Pages release.
 
 ```
 push to main ──┬─► CI ── check ──┬─► studio   (soak, build+budgets, cert, playtest, padtour)
-               │                 └─► smoke    (every screen in headless Chrome vs. live testnet)
+               │                 ├─► helion   (six roles and layer captures)
+               │                 └─► smoke    (selected routes vs. live testnet)
                │
                └─► Pages ── build (typecheck, test, vite build + prerender) ──► deploy-pages
 ```
@@ -42,15 +43,22 @@ tsc --noEmit  &&  vite build  &&  tsx scripts/prerender.ts
 ```
 
 1. **Typecheck** the app.
-2. **Vite build** into `dist/`. `three.js` goes into its own long-cached chunk, and assets are
-   hashed under `dist/assets/`.
-3. **Prerender** (`scripts/prerender.ts`): a real HTML page for every route, built from the shell
+2. **Vite build** into `dist/`. The shared Three.js renderer, screens and styles have content-hashed
+   names under `dist/assets/`. The build stamp lives in the HTML. [Vite](../vite.config.ts) embeds
+   the anonymous shell in `dist/sw.js` before prerendering. Deploy the worker alongside the site.
+3. **Prerender** (`scripts/prerender.ts`) creates an HTML page for each listed route, built from the shell
    plus that route's title, description, canonical URL, Open Graph tags and a text body.
    - Route lists come from `src/data/seo.ts`, the codex, the academy and the glossary.
    - It also writes `sitemap.xml`, fills in `robots.txt`, and writes **`404.html`**.
 
 `404.html` is how routing works on Pages. Pages has no rewrites, so a route with no prerendered page
 (`/planet/2-7`) is served `404.html`. That file is the app shell, and the app routes itself.
+
+On a secure origin the [worker](../scripts/shell-worker.js) keeps static files used by the game
+under its deployment path. It can reopen a cached shell if the host is unavailable or slow.
+Previously unvisited screens may still need a connection. To rehearse an update, build two releases
+under the same base path in separate directories, then run
+`STUDIO_DIST=before/dist STUDIO_ALT_DIST=after/dist pnpm run test:helion-offline`.
 
 ### Base path
 
@@ -90,7 +98,7 @@ concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }   # new p
 | Step | What |
 |---|---|
 | `pnpm typecheck` | `tsc` for the app **and** for `scripts/` |
-| `pnpm test` | About 20 `tsx` suites, plain Node with no test framework. They cover rules/sim, combat, store, wallet, proof-of-work, GPU, data, direct guild calls, session, galaxy, chat, economy, planet actions, learning, base path, droid, lobby and hulls. |
+| `pnpm test` | [Node and TypeScript checks](../package.json) cover the simulator, live orders, combat, power, helpers, guilds, rendering, return reports and [offline cache migration](../scripts/shell.test.mjs), among other systems. |
 | `pnpm build` | Root build (custom domain or container) |
 | Build under a project path | `VITE_SITE_URL=https://example.github.io/structs-xyz pnpm build`, then asserts `dist/404.html` and `dist/codex/index.html` exist |
 
@@ -113,7 +121,7 @@ gate fails.
 | Gate | Checks |
 |---|---|
 | `soak` | Hundreds of seeded AI-vs-AI battles: invariants, determinism, balance |
-| `build` | Production build; gzipped entry and total bundle size measured against `studio/budgets.json` |
+| `build` | Measure the gzipped entry, cold routes and all chunks together, plus artwork sizes, against [the Studio budgets](../studio/budgets.json). |
 | `cert` | Every route in `budgets.json` at TV, desktop and phone sizes: visible word count, min font 11 px, tap targets (24 px fine / 40 px coarse), frame cost. Budgets under `enforce` fail; fps only warns, because CI renders with SwiftShader (a software GPU). |
 | `playtest` | A bot with a virtual controller plays from the title screen to a finished battle |
 | `padtour` | The same bot reaches every hub tile using only the d-pad, A and Back |
@@ -122,6 +130,14 @@ These gates run headless Chrome with SwiftShader, so new procedurally baked art 
 enough not to stall it.
 
 Download the reports from the run page under **Artifacts → studio-reports**.
+
+### `helion` (60 min, after `check`)
+
+`pnpm studio --only=build,helion` runs the [six player perspectives](STUDIO.md)
+with local fixtures and intercepted orders. The job allows 50 minutes for that step and five
+minutes for `pnpm run test:helion-layers`. The **helion-reports** artifact retains available
+results for 14 days, including `helion.json` and the layer captures when those steps reached them.
+The [private chain checks](../scripts/devnet/README.md#independent-private-worlds) run separately on a local node.
 
 ### `smoke` (40 min, after `check`): end-to-end against the live testnet
 
@@ -132,12 +148,9 @@ Download the reports from the run page under **Artifacts → studio-reports**.
 - uses: actions/upload-artifact@v7          # if: failure() → smoke-shots, 7 days
 ```
 
-`scripts/smoke.mjs` builds into its own directory, serves it, and opens every screen in headless
-Chrome:
-
-- at desktop and phone sizes,
-- with the testnet unreachable,
-- with the testnet coming back mid-visit.
+[`scripts/smoke.mjs`](../scripts/smoke.mjs) serves its own build. In headless Chrome it opens
+15 routes at desktop and phone sizes online, repeats those routes on desktop with the testnet
+unreachable and checks the galaxy recovers when connectivity returns.
 
 A check fails on:
 
@@ -147,7 +160,7 @@ A check fails on:
 - a blank 3D view,
 - a live screen with no chain data online, no outage message offline, or no recovery.
 
-The second run serves the site under `/structs-xyz/`, and **any request outside the base 404s and
+The second run checks the 15 online desktop routes under `/structs-xyz/`. **Any site request outside the base 404s and
 fails the check**. That catches hard-coded root paths.
 
 It depends on the public testnet, so it can go red when the testnet is down. That's why it doesn't
@@ -236,7 +249,10 @@ pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test && pnpm build
 VITE_SITE_URL=https://example.github.io/structs-xyz pnpm build   # project-page build
 pnpm studio --only=soak,build,cert,playtest,padtour              # report at studio/reports/index.html
+pnpm studio --only=build,helion
+pnpm run test:helion-layers
 pnpm smoke                                                       # needs Chrome and the testnet
+SMOKE_QUICK=1 VITE_SITE_URL=https://example.github.io/structs-xyz node scripts/smoke.mjs
 ```
 
 Run the studio gates on a build, not against the HMR dev server. The scripts above build for you.

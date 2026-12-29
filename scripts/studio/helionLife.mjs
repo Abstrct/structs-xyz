@@ -105,6 +105,37 @@ async function run(site,w,h,mobile) {
     await frame('arrival',mobile?0:330);
     await wait('world.alarm>.9');
     await frame('held',260);
+    // Draw a frozen view both ways. The alarm must cover every pixel
+    // without paying for the original sky under it. Include any reflection
+    // camera, but keep its own refresh out of the per-pass count.
+    assert.ok(await read('world.scene.background===null && world.weather.sky.visible'));
+    const skies=await read(`(()=>{
+      const {renderer:r,sceneTarget}=x.engine, {scene,camera,art,bay}=world;
+      const target=new sceneTarget.constructor(137,91), old=r.getRenderTarget();
+      const mirror=bay.mirror, next=mirror?.next, sea=mirror?.sea;
+      const draw=(eye,background)=>{
+        scene.background=background;
+        const pixels=new Uint8Array(target.width*target.height*4);
+        r.setRenderTarget(target);
+        const start=r.info.render.calls;
+        r.render(scene,eye);
+        r.readRenderTargetPixels(target,0,0,target.width,target.height,pixels);
+        return {calls:r.info.render.calls-start,pixels};
+      };
+      try {
+        if (mirror) mirror.next=Infinity;
+        return [camera,mirror?.target && mirror.eye].filter(Boolean).map(eye=>{
+          if (eye!==camera) sea.visible=false;
+          const before=draw(eye,art), after=draw(eye,null);
+          return {saved:before.calls-after.calls,changes:before.pixels.filter((n,i)=>n!==after.pixels[i]).length};
+        });
+      } finally {
+        if (mirror) {mirror.next=next;sea.visible=true;}
+        scene.background=null;r.setRenderTarget(old);target.dispose();
+      }
+    })()`);
+    for (const pass of skies) assert.deepEqual(pass,{saved:1,changes:0});
+    console.log('Identical alert pixels with one fewer sky draw on '+skies.length+' camera(s).');
     assert.deepEqual(await read('racks()'),[['held',9],['held',12]]);
     const held=await pose();
     assert.notEqual(held.sun,before.sun,'The visitor changes the light on the hulls');
@@ -119,6 +150,7 @@ async function run(site,w,h,mobile) {
     await read('window.sceneLife.clear()');
     await wait("!world.alert && world.alarm===0 && rigs('running') && !world.pool.has('9-506')");
     await frame('clear');
+    assert.ok(await read('world.scene.background===world.art && !world.weather.sky.visible'));
     const clear=await pose();
     assert.equal(clear.sun,before.sun,'The harbor returns to daylight');
     assert.ok(clear.rigs.every(r=>!r.stripes),'Both gates reopen after the blockade');

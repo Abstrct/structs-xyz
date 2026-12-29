@@ -7,20 +7,26 @@ import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const scenarios = [
+  ['fronts','duel','Check home with a shot lined up. Return to the wounded ships, finish the raid and compare the two holds.','--fronts'],
   ['relief','duel','Lyra arrives at Morning Star while Vela has a lock over Sundown. Release aim, stay, recall and defend home through counterfire.','--relief'],
-  ['duel','duel','Both pilots see an exchange over Sundown and the visitor returns home.'],
+  ['intervention','duel','Lyra displaces Vela while Nova is away. Replay the last shot and check the current visitor.','--intervention'],
+  ['duel','duel','Cut power at Sundown during aim. Fire without a counter, restore power, answer and recall.'],
   ['lookout','lookout','Free power for Greybox and restore the colony’s shield and cannon.'],
   ['invitation','invitation','Check the invitation, station and new power share before joining Horizon.'],
   ['remember','remember','Reopen the game after a missed shift and return to the chosen machine.'],
-  ['admission','admission','Visit an applicant’s world, recheck approval rights and verify the new station share.'],
+  ['week','campaign','Credit three mining and six refining shifts. Verify one ore becomes one Alpha on the same colony.','--week'],
+  ['crossing','campaign','Exhaust a colony, cancel once, reload during departure and build a refinery at the next shore.','--crossing'],
+  ['admission','admission','Visit an applicant’s world, check the depot warning on both sides and verify the new station share and stopped trade.'],
   ['team','helperTeam','Watch two helpers under a power cut, pause one and account for work already started.'],
   ['helper','helper','Pause one producer during construction and check the completed job.'],
   ['help-call','helpCall','Ask for help, visit a working rig and distinguish an answer from a completed shift.'],
   ['help-power','helpCall','Connect a spare feed, verify the recipient’s share, then watch the first credit.','--power'],
   ['rental','rental','Check power received and the early settlement on both sides of a rental.'],
   ['depot','depot','Review a changed price, buy a hull from initial stock and put it on guard.'],
+  ['exchange','depot','Reef gives up an escort with prepared documents. Shoal buys a fresh hull from the restocked depot.','--exchange'],
+  ['handover','depot','Prepare in the shipyard, cancel, review the sale and let another pilot buy from the depot.','--handover'],
   ['rebuild','duel','Lose a flagship, reclaim the empty berth and follow its replacement.','--last-stand'],
-  ['night','duel','Close the defender’s browser before the last hit. Follow the recorded loss back to the berth.','--night'],
+  ['night','duel','Close the defender’s browser before the last hit. Recover the loss and the cargo from a short history page.','--night'],
   ['cargo','duel','Run three shifts, raid the stored ore and compare both holds.','--cargo'],
 ];
 const {values} = parseArgs({options:{only:{type:'string'},list:{type:'boolean'},recheck:{type:'boolean'}}});

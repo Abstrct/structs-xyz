@@ -6,12 +6,16 @@ import { blocksToDuration } from '../core/util';
 import { live, type LiveTx } from '../chain/live';
 import { gridRecord } from '../chain/lcd';
 import { typeOf } from '../data/catalogue';
+import { readyStep } from '../game/bridge';
 import { stationFlow } from '../game/economy';
-import { touchedIds } from '../game/empire';
+import { empire, touchedIds } from '../game/empire';
 import { displayName, pilotName } from '../game/helionNames';
+import { rigChoice } from '../game/rigChoice';
 import { chooseFeed, lacksOre, supplyCheck, type Rescue, type SupplyCheck } from '../ui/economy/crewPower';
+import { receivedPower } from '../ui/economy/crewReceipt';
 import { marginText, nextPilot, tradePower as watts } from '../ui/economy/crewShare';
 import { txq } from '../wallet/queue';
+import { inactiveStep } from '../wallet/productionReview';
 
 const note=(text:string)=>h('p',null,text);
 const button=(id:string,text:string,onclick:()=>void)=>h('button',{class:'hl-tool','data-k':'supply-'+id,onclick},text);
@@ -22,19 +26,32 @@ function balance(text:string,margin:bigint,draw:bigint) {
     h('div',{'aria-hidden':'true'},h('i',{style:{width:fill+'%'}})));
 }
 
-export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void) {
-  type Incoming=Awaited<ReturnType<typeof import('../ui/economy/crewReceipt').receivedPower>>;
+export type Start=(kind:'mine'|'refine',id:string,valid:()=>boolean)=>Promise<void>;
+export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void,host:{start:Start;go:(path:string)=>void}) {
+  type Incoming=Awaited<ReturnType<typeof receivedPower>>;
   const mine=r.playerId===r.owner;
   const watch=new Set<string>();
   let report:SupplyCheck|Incoming|undefined,message='',busy=false,revision=0,auto=0,stationId=r.home;
   const ready=(s:SupplyCheck)=>active() && Date.now()-s.at<45000 && (!s.n.rig || live.now()<s.n.rig.deadline);
   const feeds=(s:SupplyCheck|Incoming)=>'deliveries' in s?s.deliveries:s.routes?.connected || [];
+  // An incoming feed isn't permission to run. Match the live commander,
+  // shift and station to the report before offering the normal field order.
+  function launch(s:Incoming) {
+    const p=empire.commander,{n}=s,step=n.rig?.step;
+    if (!mine || !s.deliveries.length || !p?.fleet || !step || !inactiveStep(step) ||
+        p.playerId!==r.owner || p.substationId!==n.target.id || p.connectionCapacity!==n.target.share ||
+        p.capacity!==n.local || p.load+p.structsLoad!==n.load || n.margin<0n) return;
+    const plan=readyStep(p,step.kind===1?'mine':'refine',step.structId);
+    if (plan && plan.attempt===step.attempt && plan.progress===step.progress && plan.required===step.required &&
+        plan.day===r.call.day && Number(plan.deadline)*1000===n.rig!.deadline)
+      return {...plan,compare:!!rigChoice(p,plan.id)};
+  }
   async function refresh() {
     if (busy || !active()) return;
     const start=revision;
     busy=true;report=undefined;message='Checking the station…';paint();
     try {
-      const next=mine?await (await import('../ui/economy/crewReceipt')).receivedPower(r,active):await supplyCheck(r,active);
+      const next=mine?await receivedPower(r,active):await supplyCheck(r,active);
       if (start===revision && ready(next)) {
         report=next;message='';stationId=next.n.target.id;
         watch.clear();
@@ -58,6 +75,7 @@ export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void) {
         return g && (g.objectId===stationId || g.field==='power' && watch.has(g.objectId) ||
           g.objectId===r.owner && ['capacity','load','structsLoad','ore'].includes(g.field));
       }
+      if (e.type==='EventOwnerReactorDiversity') return touchedIds(e.type,e.data).includes(r.owner);
       return /Allocation|Substation|Production|Raid|Player|Planet|Struct/.test(e.type) &&
         touchedIds(e.type,e.data).some(id=>id===stationId || id===r.call.rig || id===r.call.world || id===r.owner || watch.has(id));
     })) return;
@@ -102,8 +120,22 @@ export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void) {
     } else box.append(note(n.name+' · '+watts(n.local)+' local + '+share+' from the station · '+watts(n.load)+' in use'));
     box.append(balance((n.extra?'With the rig drawing '+watts(n.extra):'Current balance')+' · '+marginText(n.margin),n.margin,n.load+n.extra));
     if (step && !step.solvedToday && lacksOre(step)) box.append(note('The rig also needs ore.'));
-    else if (rig && n.extra && n.margin>=0n && step && !step.underRaid && step.activationBlocker==='' && !step.job)
-      box.append(note('Power ready · '+(mine?'Return to '+rig+' to start it.':n.name+' still needs to start '+rig+'.')));
+    else if (rig && n.extra && n.margin>=0n && step && inactiveStep(step)) {
+      const plan='deliveries' in s && launch(s);
+      if (plan) {
+        const valid=()=>report===s && ready(s) && JSON.stringify(launch(s))===JSON.stringify(plan);
+        box.append(row(button('start',plan.compare?'Mine or refine?':'Start '+rig+' · ⚡ '+plan.charge,async()=>{
+          if (busy || report!==s) return;
+          if (!valid()) {changed();return;}
+          if (plan.compare) return host.go('/live/'+plan.player+'/'+plan.id);
+          busy=true;message='Checking '+rig+'…';paint();
+          try { await host.start(plan.kind,plan.id,valid); }
+          finally {
+            busy=false;report=undefined;message='';paint();
+          }
+        })));
+      } else box.append(note('Power ready · '+(mine?'Check '+rig+' before starting.':n.name+' still needs to start '+rig+'.')));
+    }
     if (step?.underRaid && !step.solvedToday) box.append(note('The raid still blocks this step.'));
     // Round a suggested contribution up to a whole watt. Keep actual
     // deliveries, reviews and margins exact.

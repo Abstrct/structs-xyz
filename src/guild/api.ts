@@ -152,8 +152,8 @@ export class GuildApi {
     return b;
   }
 
-  async get<T>(path: string, q?: Record<string, string | number | boolean | undefined | null>): Promise<T> {
-    return (await this.call<T>(path + qs(q))).data;
+  async get<T>(path: string, q?: Record<string, string | number | boolean | undefined | null>, signal?: AbortSignal): Promise<T> {
+    return (await this.call<T>(path + qs(q), { signal })).data;
   }
 
   /** A cached GET: shared across tabs of the app via IndexedDB, stale-while-revalidate. */
@@ -253,7 +253,7 @@ export class GuildApi {
   /* ── Structs and fleets ──────────────────────────────────────────────── */
 
   struct(id: string) { return this.get<StructRow>(`struct/${enc(id)}`); }
-  structsOf(playerId: string) { return this.get<StructRow[]>(`struct/player/${enc(playerId)}`); }
+  structsOf(playerId: string, signal?: AbortSignal) { return this.get<StructRow[]>(`struct/player/${enc(playerId)}`, undefined, signal); }
   structTypes() { return this.cachedGet<Record<string, unknown>[]>('struct/type', 86_400_000); }
   structStatusCounts() { return this.cachedGet<StructStatusCounts>('struct/status/counts', 120_000); }
   structCount(destroyed?: boolean) { return this.get<{ count: number }>('struct/count', { is_destroyed: destroyed }); }
@@ -305,7 +305,7 @@ export class GuildApi {
 
   /* ── Work, leaderboards, stats, misc ─────────────────────────────────── */
 
-  workOf(playerId: string) { return this.get<WorkRow[]>(`work/player/${enc(playerId)}`); }
+  workOf(playerId: string, signal?: AbortSignal) { return this.get<WorkRow[]>(`work/player/${enc(playerId)}`, undefined, signal); }
   work(scope: 'all' | { guild: string } = 'all', page = 1) { return this.page<WorkRow>(scope === 'all' ? 'work/all' : `work/guild/${enc(scope.guild)}`, page); }
   workCount() { return this.get<{ count: number }>('work/count'); }
   leaderboard<K extends LeaderboardKind>(kind: K, q: { order?: string; limit?: number } = {}, onUpdate?: (v: LeaderRows[K][]) => void) {

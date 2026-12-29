@@ -2,11 +2,18 @@
 import {strict as assert} from 'node:assert';
 import {writeFileSync,mkdirSync} from 'node:fs';
 import {openBrowser,sleep} from './cdp.mjs';
+import {practiceSite} from './practiceSite.mjs';
 
-const base='http://127.0.0.1:5217/';
+const site=await practiceSite({frontier:true,dist:process.env.STUDIO_DIST || 'dist'});
+const base=site.resolvedUrls.local[0];
 const shots=process.env.STUDIO_FRONTIER_SHOTS;
 if (shots) mkdirSync(shots,{recursive:true});
-for (const [w,h,mobile] of [[1360,820,false],[390,844,true]]) {
+try {
+  await run(1360,820,false);
+  await run(390,844,true);
+} finally {await site.close();}
+
+async function run(w,h,mobile) {
   const b=await openBrowser({w,h,mobile,dpr:1},{siteBase:base,reducedMotion:mobile,
     flags:['--mute-audio','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   const external=[];
@@ -31,7 +38,10 @@ for (const [w,h,mobile] of [[1360,820,false],[390,844,true]]) {
     const pt=await read(`(()=>{const el=$('${selector}'),r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
       return el.contains(document.elementFromPoint(x,y))?{x,y}:null;})()`);
     assert.ok(pt,selector+' must be reachable');
-    for (const type of ['mousePressed','mouseReleased']) await b.send('Input.dispatchMouseEvent',{...pt,type,button:'left',clickCount:1});
+    if (mobile) {
+      await b.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt]});
+      await b.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    } else for (const type of ['mousePressed','mouseReleased']) await b.send('Input.dispatchMouseEvent',{...pt,type,button:'left',clickCount:1});
     await sleep(320);
   };
   const take=async name=>{
@@ -55,9 +65,9 @@ for (const [w,h,mobile] of [[1360,820,false],[390,844,true]]) {
     assert.match(await read("$('.hf-hud').textContent"),/Lyra’s fleet over Helion.*reset/);
     await take('choice');
     await press('raid-home');
-    await wait("v.field?.inspectedId==='5-14' && !$('[data-k=practice-rejoin]').hidden");
+    await wait("v.field?.inspectedId==='5-14' && !!$('[data-k=rejoin-raid]')");
     await take('rig');
-    await press('practice-rejoin');
+    await press('rejoin-raid');
     await wait("!!$('.hr-strip') && !v.field.source && !v.field.targets.length");
     assert.equal(await orders(),1);
     if (!mobile) {

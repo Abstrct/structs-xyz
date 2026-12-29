@@ -4,7 +4,8 @@ import { displayName } from '../../game/helionNames';
 import '../../styles/depot.css';
 import { h, toast, portrait as droid } from '../../core/dom';
 import { audio } from '../../core/audio';
-import { lcd } from '../../chain/lcd';
+import { live } from '../../chain/live';
+import { pow } from '../../pow/pow';
 import { store } from '../../chain/store';
 import { txq } from '../../wallet/queue';
 import { wallet } from '../../wallet/wallet';
@@ -20,10 +21,11 @@ import { structPortrait } from '../../gfx/hull/portrait';
 import { icon } from '../icons';
 import { openVault } from '../vault';
 import { act, blank, field, powerText, select, spendable, tokenText, tradeError, type EcoCtx } from './kit';
-import { ambitOf, checkKey, loadDepots, QuoteChanged, QUOTE_MS, reviewOrder, saleReview, verifySaleHull, type Depot, type Listing, type Order } from './depotData';
+import { tradePower } from './crewShare';
+import { ambitOf, checkKey, DepotBlocked, loadDepots, QuoteChanged, QUOTE_MS, reviewOrder, saleReview, verifySaleFormation, type Depot, type Listing, type Order } from './depotData';
 import { checkBid, openBid, otherBids, yardPlan, type YardPlan } from './yardPlans';
 import { hullName } from '../../game/callsign';
-import { arrivedHull } from './depotArrival';
+import { arrivedHull, exposedWard, formation, lastInterceptor } from './depotArrival';
 
 let cache: Depot[] | undefined, readAt = 0, revision = 0;
 let loading: Promise<void> | undefined;
@@ -52,10 +54,12 @@ const modes = ['Build', 'Buy', 'Sell', 'Import'] as const;
 type Mode = typeof modes[number];
 const seen=new WeakSet<object>();
 export function delivery(p:PlayerState,station=false) {
-  const item=arrivedHull(p,txq.jobs);
+  const arrived=arrivedHull(p,txq.jobs), loss=exposedWard(p,txq.jobs);
+  const item=loss && (!arrived || loss.job.height!>arrived.job.height!)?
+    {...loss,hint:loss.retired+' sold · '+tokens(loss.paid)+(loss.unguarded?' · Unguarded':' · No interceptor')}:arrived;
   if (!item || (!station && (seen.has(item.job) || Date.now()-item.job.updatedAt>120_000))) return;
   const {id,name,type,hint,job}=item;
-  return {id,label:'Inspect '+name,hint,type,dismiss:()=>{seen.add(job);}};
+  return {id,label:'Inspect '+name,hint,type,sale:'unguarded' in item?(item.unguarded?'Last guard sold':'Last interceptor sold'):'',dismiss:()=>{seen.add(job);}};
 }
 
 /** A dispatch changes with the live hull and the player's local test record.
@@ -83,13 +87,13 @@ export function mountDepot(ctx: EcoCtx) {
   const show = (...content: HTMLElement[]) => {
     const owner=ctx.bridge && !ctx.arg && !viewingHull && ctx.current?.() && empire.commander;
     const item=owner && ctx.me?.address===owner.address && delivery(owner,true);
-    if (item && owner) content.unshift(h('button',{class:'fd-arrival','data-k':'depot:delivery',onclick:()=>{
+    if (item && owner) content.unshift(h('button',{class:'fd-arrival','data-k':item.sale?'depot:exposed':'depot:delivery',onclick:()=>{
       const current=empire.commander;
       if (current && delivery(current,true)?.id===item.id && current.playerId===owner.playerId) {
         item.dismiss();
         ctx.navigate('/live/'+current.playerId+'/'+item.id);
       } else ctx.repaint();
-    }},portrait(item.type),h('span',{class:'hl-tag'},'Latest delivery'),h('b',null,item.label),h('small',null,item.hint)));
+    }},portrait(item.type),h('span',{class:'hl-tag'},item.sale || 'Latest delivery'),h('b',null,item.label),h('small',null,item.hint)));
     if (!ctx.bridge && trip?.via === 'depot' && ctx.arg === (trip.depot ? trip.depot + '-' : '') + 'hull-' + trip.hull) {
       content.unshift(button('‹ Back to Watch', 'watch', () => returnToYard(trip.hull), 'secondary'));
     }
@@ -213,6 +217,11 @@ export function mountDepot(ctx: EcoCtx) {
   const board = h('div', { class: 'fd' }, ctx.bridge ?
     h('div',{class:'fd-head'},h('span',{class:'hl-tag'},home===d?'Guild shipyard':'Visiting yard'),pick) : title,
     listening ? dispatch(stage) : null);
+  if (ctx.bridge && !d.closing && d.draw>d.supply) {
+    board.append(h('p',{class:'c-warn'},tradePower(d.draw-d.supply)+' short · Trade halted. Stored ships risk sabotage.'));
+    if (me && d.substationId && d.substationId===me.player.substationId)
+      board.append(button('Check station supply','supply',()=>ctx.navigate('/economy/market')));
+  }
   viewingHull=!!row;
   show(board);
   if (row) {
@@ -272,7 +281,7 @@ export function mountDepot(ctx: EcoCtx) {
   if (!ctx.bridge) board.append(
     h('div', { class: 'fd-foot' }, h('span', null, d.denom, ' · #', String(d.height)),
       h('span', { class: 'fd-star', title: 'Win a test flight for each hull. Saved on this device.' }, '★ ', stars.size + '/12'),
-      h('span', { class: d.powered ? '' : 'c-warn' }, glyph('power'), d.powered ? `${powerText(d.draw)} / ${powerText(d.supply)}` : 'Offline')));
+      h('span', { class: d.powered ? '' : 'c-warn' }, glyph('power'), d.powered ? `${tradePower(d.draw)} / ${tradePower(d.supply)}` : 'Offline')));
   if (!cards.length) board.append(say('No listings in this battleground.'));
 }
 
@@ -347,11 +356,20 @@ function bidUpdate(ctx:EcoCtx, all:Depot[], key:string, watch:YardPlan) {
 }
 interface Ticket { key: string; mode?: string; switchMode: (mode: Mode) => void; back: () => void; exact: boolean }
 function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerState | undefined, ticket: Ticket) {
-  const { key, switchMode, back, exact } = ticket;
+  const { key, exact } = ticket;
   const t = typeOf(row.typeId), ambit = ambitOf(t.id), me = ctx.me;
   const hulls = p ? [...p.structs.values()].filter(s => s.typeId === t.id && s.locationId === p.fleetId && !s.destroyed) : [];
   const bid = ctx.bridge ? openBid(d,row) : !!row.take;
   const mode = ticket.mode || (hulls.some(s => s.online) && bid ? 'Sell' : 'Build');
+  const visit=ctx.bridge?.handover;
+  const stop=()=>{
+    if (!visit) return;
+    visit.draft?.control.abort();
+    visit.draft=undefined;
+    visit.selected=undefined;
+  };
+  const back=()=>{stop();ticket.back();};
+  const switchMode=(name:Mode)=>{if (name!==mode) stop();ticket.switchMode(name);};
   const building = mode === 'Build' && hulls.find(s => !s.built);
   const offline = mode === 'Build' && !building && hulls.find(s => !s.online);
   const actions = h('div', { class: 'fd-actions' });
@@ -409,7 +427,10 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     actions.append(button(ctx.bridge?'Keep on patrol':'Take on patrol', 'patrol',
       () => ctx.navigate(ctx.bridge?'/live/'+pid+'/'+patrol.id:'/command/raid')));
   }
-  if (busy.has(pid) || pending(pid)) return blocked('Fleet order in progress.', 'Orders', '/ops/queue');
+  // A normal colony refresh during confirmation still needs to render
+  // the selected guard. A changed formation invalidates the draft below.
+  if (pending(pid) || busy.has(pid) && !(mode==='Sell' && visit?.draft?.ready))
+    return blocked('Fleet order in progress.', 'Orders', '/ops/queue');
   const confirmActor = () => {
     const a = wallet.account(me.account);
     if (ctx.current?.()===false || !wallet.unlocked || !a || a.playerId !== pid || a.address !== me.address || !empire.commands(pid) || pending(pid))
@@ -434,19 +455,23 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
         if (!ctx.host.isConnected || btn.disabled) ctx.repaint();
       }
     }, danger ? 'danger' : 'solid');
+    btn.disabled=busy.has(pid);
     actions.append(msg, btn);
   };
   const callSign = (s:OwnedStruct) => ctx.bridge && p ? hullName(p,s) : t.defaultCosmeticName;
-  const loss = (hull: OwnedStruct) => {
+  const postFor = (hull: OwnedStruct) => hull.protectedStructIndex && p ?
+    formation(p.structs.get('5-'+hull.protectedStructIndex),p.fleetId,p.structs) : undefined;
+  const loss = (hull: OwnedStruct, post:ReturnType<typeof postFor>) => {
     const ward = hull.protectedStructIndex ? '5-' + hull.protectedStructIndex : '';
     const name = (id: string) => p?.structs.get(id)?.type?.defaultCosmeticName || (ctx.bridge ? 'another ship' : id);
-    const guards = ward && p?.structs.get(ward)?.defenders;
     return (ward ? name(ward) + ' loses this guard. ' : 'No guard duty. ') +
-      (ctx.bridge && guards && guards.length===1 && guards[0]===hull.id ? 'No other guards are assigned. ' : '') +
+      (post?.guards.length===1 ? 'No other guards are assigned. ' :
+        lastInterceptor(post,hull.id) ? 'This is its last interceptor. ' : '') +
       (hull.defenders.length ? 'Released guards · ' + hull.defenders.map(name).join(', ') + '. ' : '') +
       'Frees ' + powerText(BigInt(t.passiveDraw)) + (ctx.bridge ? ' and a ' : ' and ') + AMBIT_NAME[ambit] + (ctx.bridge ? ' berth.' : ' slot ' + (hull.slot + 1) + '.');
   };
-  const review = async (order: Order) => {
+  const review = async (order: Order, active?:()=>boolean) => {
+    if (active && !active()) {ctx.repaint();return;}
     ctx.drafts.delete(refused);
     const changed=(e:unknown)=>{
       if (!ctx.bridge || !ctx.current?.() || !(e instanceof QuoteChanged)) return false;
@@ -456,11 +481,12 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
       return true;
     };
     const hull = order.kind === 'sell' ? hulls.find(s => s.id === order.structId) : undefined;
+    const post = hull && postFor(hull);
     const quote = async () => {
       const q = await reviewOrder(me, d, row, order);
       if (order.kind === 'sell') {
         if (!hull) throw Error('Choose a ship again.');
-        verifySaleHull(pid, hull, await lcd.struct(hull.id));
+        await verifySaleFormation(pid,hull,post);
       }
       return q;
     };
@@ -470,18 +496,20 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     const { msg: tx, total, power, height } = offer;
     confirmActor();
     const at = Date.now();
-    const reviewed = order.kind === 'sell' && hull ? saleReview(me, d, order, hull, offer, at) : undefined;
-    if (!ctx.host.isConnected) throw new Error('Listing refreshed. Please review the current price.');
+    const reviewed = order.kind === 'sell' && hull ? saleReview(me, d, order, hull, offer, at,post) : undefined;
+    if (active ? !active() : !ctx.host.isConnected) throw new Error('Listing refreshed. Please review the current price.');
     const sell = order.kind === 'sell', importing = order.kind === 'import';
     const label = ctx.bridge ? (sell?'Sell ':importing?'Import ':'Buy ')+t.defaultCosmeticName : sell ? 'Sell ' + order.structId : importing ? 'Import ' + order.quantity + ' × ' + t.type : 'Buy ' + t.type;
     const cost = ctx.bridge?price(total)+' ('+yardName(d)+')':price(total);
     const subject=ctx.bridge ? hull ? callSign(hull) : t.defaultCosmeticName : t.type;
     const from=ctx.bridge ? yardName(d) : d.id;
     const text = sell
-      ? `Permanently retire ${subject}${ctx.bridge?'':' '+order.structId}. ${loss(hull!)} ${from} pays your vault at least ${cost}.`
+      ? `Permanently retire ${subject}${ctx.bridge?'':' '+order.structId}. ${loss(hull!,post)} ${from} pays your vault at least ${cost}.`
       : importing ? `Move ${order.quantity} × ${subject} from ${from} to ${ctx.bridge?yardName(order.receiver):order.receiver.id}. The receiving depot’s vault pays at most ${cost} total.`
       : `Buy one online ${subject} from ${from} into ${ctx.bridge?'an open '+ambit+' berth':ambit+' slot '+(order.slot+1)}. Your vault pays at most ${cost}.`;
-    await act(ctx, { title: label, identities:[d.id,d.denom,sell ? order.structId : importing ? order.receiver.id : ambit+' '+(order.slot+1)].join(' · '), text: text + ` ${powerText(power)} required. Stock is not reserved.`,
+    // act checks current() again after approval and after the final
+    // asynchronous quote, immediately before queueing the sale.
+    await act(active ? {...ctx,current:active} : ctx, { title: label, identities:[d.id,d.denom,sell ? order.structId : importing ? order.receiver.id : ambit+' '+(order.slot+1)].join(' · '), text: text + ` ${powerText(power)} required. Stock is not reserved.`,
       ok: sell ? 'Retire and sell' : importing ? 'Approve import' : 'Approve purchase', tone: sell ? 'enemy' : 'player',
       ticket:order.kind==='buy'?ctx.bridge?.escort?.()?.ticket:undefined,
       label, msgs: [tx], beforeQueue: async () => {
@@ -543,21 +571,25 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     if (t.buildLimit && hulls.length >= t.buildLimit) return blocked('You have reached this type’s build limit.');
   } else {
     if (mode === 'Sell' && bid) {
-      actions.append(say(`Depot · ${row.stock}/${row.maximum} stored · needs ${powerText(4n * BigInt(t.passiveDraw))} of ${powerText(d.supply - d.draw)} spare.`));
+      actions.append(say(`Depot · ${row.stock}/${row.maximum} stored · needs ${tradePower(4n * BigInt(t.passiveDraw))} of ${tradePower(d.supply - d.draw)} spare.`));
     }
     if (!d.powered || !(mode === 'Sell' ? bid : row.sell)) {
       actions.append(say(!d.powered ? 'This depot is offline. Your fleet builds independently.' : 'Check another ship or depot for offers.'));
       return manifest;
     }
-    if (!p.online || p.fleet.locationId !== p.planetId || p.fleet.status === 'away') return blocked('Return your fleet home and restore power first.');
+    if (p.fleet.locationId !== p.planetId || p.fleet.status === 'away') return blocked('Return your fleet home first.');
+    if (p.gridPending) return blocked('Checking station power.');
+    if (!p.online) return blocked('Restore power first.');
+    const planet=p.planet?.Planet;
+    if (!planet || !['active','0'].includes(planet.status)) return blocked('Trade needs an active home planet.');
+    if (planet.locationListStart || planet.locationListLast || Number(planet.locationListCount))
+      return blocked(mode==='Sell'?'Clear orbit before handover.':'Clear orbit before delivery.');
   }
   if (mode === 'Build' || mode === 'Buy') {
     // The comparison already resolved a particular opening on the field.
     // Both the depot and the formation must still agree on that berth.
     if (mode==='Buy' && ctx.bridge) {
-      const planet=p.planet?.Planet, flag=p.structs.get(p.fleet.commandStruct);
-      if (!planet || planet.locationListStart || planet.locationListLast || Number(planet.locationListCount))
-        return blocked('Clear orbit before delivery.');
+      const flag=p.structs.get(p.fleet.commandStruct);
       if (!flag?.built || flag.destroyed || !flag.online) return blocked('Your flagship must be online for delivery.');
       actions.append(say('Arrives online. Assign a guard after delivery.'));
     }
@@ -566,7 +598,7 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     if (!free.length) return blocked('No open ' + AMBIT_NAME[ambit] + ' berth in your fleet.');
     const slot = select(ctx, key + 'slot', free.map(i => [String(i), AMBIT_NAME[ambit] + ' · ' + (i + 1)]), { label: 'Fleet slot' });
     if (mode==='Build' && ctx.bridge) {
-      actions.append(say(bid ? 'Current bid · '+price(row.bid)+'. Bids can close while you build. Check here before selling. You’ll need proof from outside Helion.' : 'No buyer here. You can still build for patrol.'),
+      actions.append(say(bid ? 'Current bid · '+price(row.bid)+'. Bids can close while you build. Return with an undamaged ship to sell.' : 'No buyer here. You can still build for patrol.'),
         button('Choose '+AMBIT_NAME[ambit]+' berth','place',()=>{
           if (ctx.current?.()===false) return;
           if (bid) plans.set(actor(me),yardPlan(d,row));
@@ -596,24 +628,63 @@ function detail(ctx: EcoCtx, all: Depot[], d: Depot, row: Listing, p: PlayerStat
     const pick = select(ctx, key + 'hull', eligible.map(s => [s.id, ctx.bridge
       ? callSign(s) + ' · ' + (s.protectedStructIndex ? 'Guarding '+(p.structs.get('5-'+s.protectedStructIndex)?.type?.defaultCosmeticName || 'an ally') : 'No guard duty')
       : s.id + ' · ' + AMBIT_NAME[ambit] + ' ' + (s.slot + 1)]), { label: 'Retire hull' });
-    pick.sel.onchange = () => { pick.sel.blur(); ctx.repaint(); };
+    pick.sel.onchange = () => { stop(); pick.sel.blur(); ctx.repaint(); };
     const ship = pick.sel.value, prefix = key + ship;
     const ref = field(ctx, prefix + ':block', { label: 'Reference block', mode: 'numeric' });
     const proof = field(ctx, prefix + ':proof', { label: 'Sale proof', mode: 'text' });
     const nonce = field(ctx, prefix + ':nonce', { label: 'Nonce', mode: 'numeric' });
     if (!ctx.bridge || eligible.length>1) actions.append(pick.el);
-    actions.append(say(loss(eligible.find(s => s.id === ship)!)),
+    const hull=eligible.find(s=>s.id===ship)!, post=postFor(hull);
+    if (hull.protectedStructIndex && !post?.guards.includes(hull.id))
+      return blocked('Check guard duty again before selling.', 'Check guard duty', '/live/'+pid+'/'+ship);
+    actions.append(say(loss(hull,post)),
       button('Keep on patrol', 'keep', () => ctx.navigate('/live/' + pid + '/' + ship)));
-    const forms=[say('Sale removes the ship permanently. Prepare the sale in structsd.'),
-      h('code', null, 'structsd tx structs fleet-depot-sell-compute --proof-only -- ' + ship), ref.el, proof.el, nonce.el];
-    if (ctx.bridge) {
+    if (ctx.bridge && visit) {
       const unlock=prefix+':prepare', open=ctx.drafts.get(unlock)==='1';
-      actions.append(button(open?'Hide sale documents':'Prepare permanent sale','prepare',()=>{
+      const focus=JSON.stringify([pid,me.account,me.address,d.id,ship,hull.protectedStructIndex,hull.defenders,post]);
+      const draft=visit.draft?.key===focus ? visit.draft : undefined;
+      if (!open) {
+        visit.selected=focus;
+        const selected=()=>visit.selected===focus && !!ctx.current?.();
+        if (draft && !draft.error && !(draft.ready && live.height>=draft.ready.expires)) {
+          const ready=draft.ready;
+          if (ready) {
+            actions.append(say(callSign(hull)+' is ready for handover. Check the latest bid before selling.'));
+            submit('Review sale',()=>review(ready.order,()=>selected() && visit.draft===draft &&
+              !draft.control.signal.aborted && draft.ready===ready && live.height<ready.expires),true);
+          } else actions.append(say('Preparing '+callSign(hull)+'… Keep the shipyard open. Your ship stays on duty.'));
+          actions.append(button('Cancel handover','cancel-handover',()=>{if (visit.draft===draft) stop();ctx.repaint();}));
+          return manifest;
+        }
+        if (!pow.settings.enabled) actions.append(say('Work is paused. Resume it in Orders to prepare this handover.'),
+          button('Open orders','orders',ctx.bridge.orders,'solid'));
+        else actions.append(say(draft?.error || (draft ? 'Handover expired. Prepare again.' :
+          'A sale retires this ship permanently. You’ll review the bid first.')),
+          button('Prepare handover','handover',async()=>{
+            if (!ctx.host.isConnected || !selected() || visit.draft!==draft || !pow.settings.enabled) return;
+            const control=new AbortController();
+            const job:NonNullable<typeof visit.draft>={key:focus,control};
+            visit.draft=job;
+            ctx.repaint();
+            const active=()=>!control.signal.aborted && visit.draft===job && selected();
+            try {
+              const {prepareSale}=await import('./handover');
+              job.ready=await prepareSale(me,ship,t.id,control.signal,active);
+            } catch (e) {
+              job.error=e instanceof DepotBlocked ? tradeError(ctx,e) :
+                txq.signerHere?'Handover paused. Check your connection and work settings, then try again.':
+                'Prepare the handover in the window running your fleet.';
+            }
+            if (active()) ctx.repaint();
+          },'solid'));
+      }
+      actions.append(button(open?'Back to shipyard':'Use existing sale documents','prepare',()=>{
         ctx.drafts.set(unlock,open?'0':'1');ctx.repaint();
       }));
       if (!open) return manifest;
     }
-    actions.append(...forms);
+    actions.append(say('Sale removes the ship permanently. Prepare the sale in structsd.'),
+      h('code', null, 'structsd tx structs fleet-depot-sell-compute --proof-only -- ' + ship), ref.el, proof.el, nonce.el);
     submit('Quote sale', () => review({ kind: 'sell', structId: ship, referenceHeight: ref.input.value.trim(), nonce: nonce.input.value.trim(), proof: proof.input.value.trim() }), true);
   }
   return manifest;

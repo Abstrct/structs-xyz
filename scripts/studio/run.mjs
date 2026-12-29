@@ -99,17 +99,21 @@ async function bundle() {
     ['homeworld naming', routeBytes('voyage','src/screens/homeName.ts'), b.liveGzKB],
     ['pilot reports', routeBytes('voyage','src/screens/helionDirectory.ts'), b.directoryGzKB],
     ['support drawer', routeBytes('voyage','src/screens/helionSupply.ts'), b.supportGzKB],
-    ['guild invitations', routeBytes('voyage','src/screens/helionGuilds.ts'), b.crewGzKB],
+    ['guild invitations', routeBytes('voyage','src/screens/helionGuilds.ts','src/ui/economy/depotData.ts'), b.crewGzKB],
+    // The crew drawer includes joining, shift reports, escort and scout responses.
     ['crew drawer', routeBytes('voyage','src/screens/helionCrew.ts'), b.crewGzKB],
-    ['escort response', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionCrewEscort.ts'), b.crewGzKB],
-    ['membership decision', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionAdmissions.ts'), b.admissionsGzKB],
-    ['scout response', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionCrewScout.ts'), b.crewScoutGzKB],
+    ['escort response', routeBytes('voyage','src/screens/helionCrew.ts'), b.crewGzKB],
+    ['membership decision', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionAdmissions.ts',
+      'src/ui/economy/depotData.ts','src/ui/economy/crewPower.ts'), b.admissionsGzKB],
+    ['scout response', routeBytes('voyage','src/screens/helionCrew.ts'), b.crewScoutGzKB],
     ['power response', routeBytes('voyage','src/screens/helionCrew.ts','src/screens/helionCrewPower.ts'), b.crewPowerGzKB],
     ['helper drawer', routeBytes('voyage','src/screens/helionHelpers.ts'), b.helpersGzKB],
-    ['bridge market', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/market.ts'), b.liveMarketGzKB],
+    ['bridge market', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/market.ts',
+      'src/ui/economy/depotData.ts'), b.liveMarketGzKB],
     ['provider', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/market.ts',
       'src/ui/economy/bridgeProvider.ts'), b.liveMarketGzKB],
     ['bridge depot', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/depot.ts'), b.liveDepotGzKB],
+    ['shipyard handover', routeBytes('voyage','src/screens/helionTrade.ts','src/ui/economy/depot.ts','src/ui/economy/handover.ts'), b.liveDepotGzKB],
     ['replicants', routeBytes('ops'), b.replicantsGzKB],
     ['live operations', routeBytes('voyage','src/screens/helionOrders.ts'), b.operationsGzKB],
     ['interactive field', routeBytes('voyage','src/screens/helionField.ts',
@@ -140,8 +144,8 @@ async function bundle() {
  * may substitute for this build and its full set of viewports. */
 async function helionGate() {
   const profiles = {
-    'New commander': ['helion', 'hangar', 'landfall', 'helionIdentity'],
-    'Returning pilot': ['voyage', 'helionShift', 'helionField', 'harborBattle', 'helionRaid', 'helionLife', 'helionOrders', 'helionMove', 'helionReviewPad', 'helionCrossing', 'helionInterrupt', 'helionAftermath', 'helionWatchRaid', 'rememberRig'],
+    'New commander': ['helion', 'hangar', 'landfall', 'helionIdentity', 'helionOffline'],
+    'Returning pilot': ['voyage', 'helionShift', 'helionField', 'harborBattle', 'helionRaid', 'helionLife', 'helionRecovery', 'helionOffline', 'frontierPreviewCheck', 'helionOrders', 'helionMove', 'helionReviewPad', 'helionCrossing', 'helionInterrupt', 'helionAftermath', 'helionWatchRaid', 'rememberRig'],
     'Guild leader': ['helionShift', 'helionOperators', 'helionReviewPad', 'helionRelay', 'helionGuilds', 'helionWatchRaid'],
     'Replicant builder': ['helionOperators', 'helionHelpers'],
     'Energy trader': ['helionShift', 'delivery', 'helionRelay'],
@@ -173,7 +177,7 @@ async function helionGate() {
     const start = Date.now();
     const options=id==='helionWatchRaid'?['--delayed']:id==='helionRelay'?['--power','--escort']:[];
     const r = await sh(process.execPath, [join(playable || join(ROOT,'scripts/studio'),id+'.mjs'), ...options], {
-      ...capture, STUDIO_DIST: dist, STUDIO_URL: '', STUDIO_HARBOR_WIDTH: '',
+      ...capture, STUDIO_DIST: dist, STUDIO_ALT_DIST: '', STUDIO_URL: '', STUDIO_HARBOR_WIDTH: '',
     });
     checks[id] = { ok: r.code === 0, seconds: Math.round((Date.now() - start) / 1000), evidence: r.tail };
     report();

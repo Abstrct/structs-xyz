@@ -40,6 +40,18 @@ With the shift preview running, open [Guard drill](http://127.0.0.1:5199/?drill)
 
 The [escort exercise](vision/COVER.md) uses weapon reach and interception rules. **Test cover** works from a live plan too. It never submits an order. **Flyby** appears only on this offline host. The [practice scenario](../scripts/studio/guardFixture.mjs) stages one successful hit and a withdrawal, regardless of whether the bomber takes return fire. The live game uses reported outcomes.
 
+## The last escort
+
+Start in a [disposable world](../scripts/devnet/README.md#independent-private-worlds) with `npm run test:devnet:handover`. The two pilots should be able to explain the same trade from opposite ends of the shipyard.
+
+1. Reef has one guard on Spearpoint. Inspect Breakaway’s duty and compare the shipyard bid with leaving it on patrol. Choose **Prepare handover**. Cancel while it’s working. Who still protects Spearpoint?
+2. Prepare again. Decline one review. A review can stay open while the guild changes the bid. Try accepting the old amount. The guard should remain at its post and the balances should stay put.
+3. Review the new offer. Only **Retire and sell** should commit the sale. Reef receives 0.031 guild tokens and frees 75 W. The yard now carries the design in stock and draws 300 W more.
+4. Reopen the depot. **Last guard sold** leads to Spearpoint. Select **Find cover** to compare replacements. Going there should never place an order.
+5. Shoal buys from the same yard for 0.039. Inspect the delivery. It has full health and no duty. The old ship’s guard order belonged to Reef.
+
+The [handover](../src/ui/economy/handover.ts) borrows the existing work budget. Closing the yard abandons the preparation. The [order review](../src/ui/economy/depotData.ts) checks the quote, the ship and the protected unit’s guard list again before dispatch and before signing. `npm run test:devnet:exchange` exercises prepared documents separately. Both cases use disposable pilots, local test balances and an isolated v0.24.0 chain.
+
 ## Play both sides of the alarm
 
 After building the game, start `npm run preview:helion-frontier`. Open [the local rehearsal](http://127.0.0.1:5217/) in a fresh guest window. Look for **Offline practice** and **Restart**. This preview stages the raid and the interruption, intercepts the orders and blocks outside connections.
@@ -50,9 +62,13 @@ After building the game, start `npm run preview:helion-frontier`. Open [the loca
 4. Pick a returning ship or use **Defend**. Aim at Lyra’s flagship. Watch the damage after each hit. You can return to the pier and choose another hull. After the last shot, inspect Lasersword. It is working on its last step. It still needs to finish.
 5. **Restart** and choose **Stay**. Aim again. Break the flagship, finish the raid and check the ten ore back at Helion. Lyra is still there. Compare the health of your ships before choosing a defender. [Bringing the fleet home](vision/HOMECOMING.md) follows that decision into the crew and the shipyard.
 
-With the preview still running, `npm run test:helion-frontier` takes both routes in isolated guest profiles. [The private three-commander scenario](../scripts/devnet/duel.mjs) exercises a real recall on the local chain. It has its own pilots, worlds and outcome. See [Two fronts](vision/FRONTIER.md) for the six questions to ask after play.
+After a build, `npm run test:helion-frontier` opens its own temporary preview and takes both routes in isolated guest profiles. The phone run uses touch input. The `Rejoin raid` control belongs to the game, so this rehearsal also tests the route back to the fight. See [Two fronts](vision/FRONTIER.md) for the six questions to ask after play.
+
+For independent pilots, run the [private chain scenarios](../scripts/devnet/README.md). In `test:devnet:relief`, three pilots check a recall while the second fleet is still at home. In `test:devnet:fronts`, the raider spends part of the exchange at home. Check the damaged ship against both pilots’ readings before picking a new target. Then compare both ore balances after the raid.
 
 ## Follow a change across two screens
+
+[Both shores](vision/BOTH-SHORES.md) maps a commander’s decision to the report the other player receives, the evidence behind it and the next action.
 
 Use two guest profiles for the crew exercise. The [relay](../scripts/studio/helionRelay.mjs) supplies both pilots and a local guild. After building, run `STUDIO_DIST=dist STUDIO_SILENT=1 npm run test:helion-relay -- --power --escort`. The [private worlds](../scripts/devnet/README.md#independent-private-worlds) exercise actual game orders on disposable chains.
 
@@ -60,11 +76,16 @@ Use two guest profiles for the crew exercise. The [relay](../scripts/studio/heli
 | --- | --- | --- |
 | **Answer a power request** | Open **Watch** from the request. A current call takes the volunteer to the named rig on the caller’s world. **Return to call** keeps the conversation. | If the shift changed or the rig vanished, the visitor can still look around. No empty pad is selected. The visitor cannot start the machine. |
 | **Route a feed** | The caller can check incoming power, the current share and the estimated balance without that feed. An open blue arc on the caller’s dock marks a rig ready to start. A running circuit closes. | A third pilot can dilute the share. A raid can still hold a step. The crew checks the shift separately for credit. A fresh reading replaces the previous estimate. |
+| **Restart a rig** | With a verified delivery, the caller can start the named rig from the call. Follow the camera to that machine. If only one of two shifts can run, inspect the choice first. | Change station share, rig assignment or blockade before the tap. No order should survive a lost requirement. A start leaves the request open and only a credited step counts. |
+| **Admit a pilot** | Compare the applicant’s home with the first matching help call and any depot losing cover at that station. After approval, reopen the confirmed posting and follow **Inspect depot** to the affected yard. | Change the caller’s load or depot stock during review. Check the new balance. A missing reading leaves the reserve unknown. A single yard link requires one verified outage. |
+| **Rent power** | Check the seller’s depot when the bill starts. Check the receiver’s depot when supply ends. A connection can belong to a yard, even when its operator belongs to another guild. | Change the amount before the quote arrives. Then change the stock while a price is on screen. The previous offer must not spend anything. |
 | **Pause a helper** | Watch the producer and the raider separately. Check the hull already under construction and the next order after power returns. | Work already accepted can finish. Power returning cannot resume a paused helper. |
 | **Pick a target** | A cloaked ship keeps its callsign when you switch shooters. Inspect it to see which layer can lock it. | A fresh scan can clear a lock. A press held across a volley must never select the ship behind the animation. |
 | **Return after a fight** | Open the ship log. Compare the hold, hulls, guards and power share. Use a recorded encounter to scout the other pilot’s current home. | A missing installation can be a scrap. A fuller hold can be mining. Only a confirmed encounter identifies an opponent. A new scout checks the current owner before offering an order. |
 
-The incoming power check reads one page of at most 16 recent connections and verifies up to two candidate feeds against current ownership and station data. A blank result leaves the supplier unknown. The [return watch](../src/game/helionReturn.ts) can look back through at most 64 transactions and show up to eight encounters. A partial surface reading waits for the next complete layout. Replays never issue orders.
+The incoming power check reads one page of at most 16 recent connections and verifies up to two candidate feeds against current ownership and station data. A blank result leaves the supplier unknown. The [yard check](../src/ui/economy/depotRisk.ts) reads up to 32 depots on the affected station when its share would fall. A partial list or inconsistent supply leaves depot power unverified. A warning predicts the effect of one decision at current stock levels. Another pilot can still change the outcome before settlement.
+
+The [return watch](../src/game/helionReturn.ts) checks 64 recent transactions and shows up to eight encounters. A full or truncated page can trigger two narrower searches, each limited to 32 transactions in the same interval. One looks for attacks, the other for completed raids. A confirmed loss of ore keeps a place in the three visible rows. Older actions can still fall outside this window. A partial surface reading waits for the next complete layout. Replays never issue orders.
 
 When testing a return, hold back the full colony reading while a faster event changes the hold or damages an escort. Reopening the game must preserve the pilot’s previous watch until the next complete reading. Test both a hidden tab and a reload. Drop just the station response too. The cargo comparison should still work, and the power panel should wait for a new reading before recommending a shutdown.
 
@@ -82,6 +103,32 @@ Run `npm run studio:helion-moments` to build the game and run all six automated 
 Run `npm run test:helion-moments` to [check the sheet](../scripts/studio/momentsCheck.mjs) on desktop and in portrait and landscape phone views. It checks keyboard responses, taps on enlarged images after scrolling, marker positions, partial saves, resume and clearing the page. The test intercepts its own download. It leaves no observations behind.
 
 These are stills. Compare the results with the same person's choices in the playable exercises. Test the [quarterly targets](vision/ROADMAP.md) with real play, especially the transition from practice to live orders.
+
+## Both shores
+
+Can two people agree on what just changed? This [second observer sheet](../scripts/studio/shores.mjs) pairs 16 stills from eight private games. In some pairs the camera changes pilots. In others it stays with the same commander until the decision plays out. Ask each person to explain the first view before revealing the second. Compare their predictions with what each pilot can actually do.
+
+| Encounter | Listen for |
+| --- | --- |
+| The second visitor | A recorded kill and the threat still overhead belong to different moments. |
+| The call from home | Checking home preserves the raid. Recalling the fleet ends it. |
+| One load of ore | The empty hold and the chance to build a refinery belong to different pilots. |
+| The missing shift | The last hit has already landed. Replaying it leaves the berth empty. |
+| Standing orders | A paused pilot can finish a ship already under construction. |
+| The spare feed | Connecting power helps the caller. The next move belongs to the rig owner. |
+| A place in Horizon | A recruit can have power to spare while the shared depot loses protection. |
+| The last escort | The buyer gets a hull. The seller’s old guard assignment ends. |
+
+Follow the [private world setup](../scripts/devnet/README.md#independent-private-worlds) and set `STRUCTSD` to the absolute path to v0.24.0. Run these commands in the same shell.
+
+```sh
+export STUDIO_PRIVATE_SHOTS=studio/reports/shore-captures
+npm run test:devnet:studio
+npm run studio:helion-shores
+npm run test:helion-shores
+```
+
+Open `studio/reports/both-shores/index.html` offline. For a shorter capture, use `npm run test:devnet:studio -- --recheck --only=intervention,relief,fronts,night,team,help-power,admission,handover` and `npm run studio:helion-shores -- --recheck`. All eight cases must pass in that run. The sheet copies only the named gameplay stills. Use the same tap, zoom and local save procedure as [First move](#first-move). Ask the players to repeat their decisions in a playable session before drawing conclusions about attention, timing or difficulty.
 
 ## Five seconds over the harbor
 
@@ -108,7 +155,7 @@ The [capture script](../scripts/studio/layerRead.mjs) uses the actual 3D guard p
 | Jun | [Two local phones](../scripts/studio/helionRelay.mjs) send and answer a named call. A [visiting pilot](../scripts/devnet/helpCall.mjs) watched a real shift advance without control of its owner’s rig and returned to the same request. | Two people on separate devices must find the right audience without coaching. Include an unanswered call. |
 | Jul | [Guild invitations](../src/screens/helionGuilds.ts) compare rank and power. An [officer](../scripts/devnet/admission.mjs) handled a withdrawal, a changed grant, denial and approval across two active worlds. A [private pilot](../scripts/devnet/invitation.mjs) withdrew a request, rejected a revoked offer and changed guilds with the forecast power. | Have an officer on another device answer a new pilot. Check absence, changed rank and an expired call. |
 | Aug | A [private helper](../scripts/devnet/helper.mjs) completed a single authorized build through a pause. A [Producer and a Raider](../scripts/devnet/helperTeam.mjs) faced a 300 W cap. The paused Raider finished an existing Gambit. Only the Raider’s two authorized messages advanced the three account sequences. [Group tests](../scripts/studio/helionHelpers.mjs) isolate one blocked actor among fourteen. | Exercise delegated actions, locked signing and a partially completed group on separate devices. |
-| Sep | [Depot review](../src/ui/economy/depot.ts) shows guard loss, capacity, bid and currency. [Purchase from initial stock](../scripts/devnet/depot.mjs) rejects a changed price, follows the delivered ship into service and checks its guard assignment after reload. | Sale proof still comes from `structsd`. Verify support, bid expiry, retired hull, stock and vault payment before claiming a sale. |
+| Sep | [Depot review](../src/ui/economy/depot.ts) shows guard loss, capacity, bid and currency. [Purchase from initial stock](../scripts/devnet/depot.mjs) rejects a changed price, follows the delivered ship into service and checks its guard assignment after reload. | In [the handover](#the-last-escort), verify that the original guard leaves the formation and the buyer receives a new hull. Ask both pilots who now needs cover. |
 | Oct | [Repeatable shorelines](../src/gfx/helionShore.ts) and [surf](../src/core/audio.ts). Each commander can recall up to 32 [dated encounters](../src/game/helionMemory.ts) on this device. | Ask returning players to identify two worlds and distinguish a recorded encounter from a current threat. |
 | Nov | A [private crossing](../scripts/devnet/campaign.mjs) survived a reload. The old world closed, the original flagship and five ore arrived and Greybox was built on the new shore. [Flight](../scripts/studio/helionCrossing.mjs) checks interruptions. | Compare a second real opening with an empty hold. Check that a returning player understands why another mine would be useful. |
 | Dec | [Offline shift](../scripts/studio/helionShift.mjs) checks the detour, cancellation and staged landing at desktop and phone widths. | Run a real-calendar week, quiet return, multi-role crisis and second landing on reference devices. Rehearse rollback before rollout. |
@@ -172,11 +219,15 @@ The same world should give each player a useful move. These are findings from is
 
 **Browser evidence** · The [six profiles](../scripts/studio/run.mjs) share a set of desktop and phone playthroughs. Check the report from a single build for the current pass count. A player, guild response, market or order inside these Chrome fixtures is simulated. The controller checks use synthetic gamepad inputs. Neither test supplies a human success rate.
 
-**Download budget** · The [budget file](../studio/budgets.json) measures the entry separately from every cold route and from the combined catalogue. Optional guides, pilot history, guard selection, the scout chart, providers and specialist stations load on demand. Check the guard and raid paths as well as their shared field before adding a new import. Compared with `982d827`, the combined allowance grew from 1,262 to 1,346 KiB compressed. Existing entry and play-path limits remain in force. [Shader checks](../scripts/shaders.test.ts) protect the Three.js includes, preprocessor directives, loop expansion and token boundaries. The [optional Mastery games](../src/game/mastery/drills.ts) now share a single lazy download. Measure its first use separately from the shell.
+**Download budget** · The [budget file](../studio/budgets.json) measures the entry separately from every cold route and from the combined catalogue. Optional guides, pilot history, guard selection, the scout chart, providers and specialist stations load on demand. Check the guard and raid paths as well as their shared field before adding a new import. The combined allowance grew from 1,262 KiB compressed at `982d827` to 1,346 KiB at `a76543f`. The in-game sale, return search and reconnect changes share another 4 KiB across the catalogue, bringing the total to 1,350 KiB. The existing entry and play-path limits remain in force. The shipyard with handover preparation counts against the same 514 KiB limit as the depot. [Shader checks](../scripts/shaders.test.ts) protect the Three.js includes, preprocessor directives, loop expansion and token boundaries. The [optional Mastery games](../src/game/mastery/drills.ts) now share a single lazy download. Measure its first use separately from the shell.
+
+**Build assumptions** · The [renderer plugin](../vite.config.ts) omits Three.js asset serialization in production. The game constructs those assets from local recipes and keeps the math types intact. The build checks for use of ObjectLoader and MaterialLoader. Revisit the plugin before introducing scene-file import, export or saved Three.js objects. Opening the crew drawer now brings the lobby entry, scout, escort and shift report with it. Only the first power check or officer decision loads its specialist controls. Helion’s menus share one on-demand stylesheet, separate from the two combat views. On a slow first visit to Planet, select Fleet immediately. The new view should wait for its controls, retry the sheet if it fails and respect the last destination.
 
 **Private chain evidence** · A fresh pilot on disposable `structsd` v0.24.0 with the local guild previewed a land pad without queuing a build, placed Lasersword with one tap and inspected power. The pilot stayed on `/live` for three mining shifts, built Greybox and completed six refining shifts. The node confirmed one stored ore, then an empty hold and one additional Alpha. The second run checked visible step counts, the wait for the next shift and the absence of a second action on a credited day. The [private checks](../scripts/devnet/README.md#campaign-journey-on-a-disposable-devnet) use 24-second days. The separate campaign suite also exercises a Tank patrol and fleet arrival over another world.
 
-[Independent private worlds](../scripts/devnet/README.md#independent-private-worlds) check more than the opening campaign. The named battle over Sundown used separate Chrome profiles and two guilds. In [a cold return](../scripts/devnet/duel.mjs) Chrome exited before the final shot. The defender recovered the two missed events and the empty berth. A missing or incomplete history leaves only the observed changes. Both pilots saw damage on their respective machines and the node confirmed the withdrawing fleet at home. A second duel ended in the loss and rebuilding of the flagship. With ore aboard, both private pilots saw the same transfer after three mining shifts. The raider returned to a refinery plan. A third exercise took Vela from a firing lock over Sundown to defending Morning Star. Both clients saw a hit at home, and the returning flagship took counterfire. Sundown stayed intact. The signup service was a loopback fixture. The [two-phone relay](../scripts/studio/helionRelay.mjs) used a local chat server.
+The [crossing](../scripts/devnet/shifts.mjs) follows five ore to a new shore. The pilot cancels the first departure, then reloads during the one that goes through. Check the new refinery site and the lost buildings on the old planet. The [power rental](../scripts/devnet/rental.mjs) and [membership](../scripts/devnet/admission.mjs) cases follow a different kind of loss. A depot falls short while the hull is still in stock. The supplier’s 40 W shortage, the receiver’s 150 W shortage and the applicant’s 75 W warning are three separate decisions.
+
+[Independent private worlds](../scripts/devnet/README.md#independent-private-worlds) check more than the opening campaign. The named battle over Sundown used separate Chrome profiles and two guilds. During the [power cut](vision/BOTH-SHORES.md#what-a-power-cut-looks-like-in-battle), a station officer reduced Nova’s share to 74.999 W. Vela lost aim before firing. The next shot landed without a counter. On restoring 75 W, Nova could answer. In [a cold return](../scripts/devnet/duel.mjs) Chrome exited before the final shot. The defender recovered the two missed events and the empty berth. A missing or incomplete history leaves only the observed changes. Both pilots saw damage on their respective machines and the node confirmed the withdrawing fleet at home. A second duel ended in the loss and rebuilding of the flagship. With ore aboard, both private pilots saw the same transfer after three mining shifts. The raider returned to a refinery plan. A third exercise took Vela from a firing lock over Sundown to defending Morning Star. Both clients saw a hit at home, and the returning flagship took counterfire. Sundown stayed intact. The signup service was a loopback fixture. The [two-phone relay](../scripts/studio/helionRelay.mjs) used a local chat server.
 
 Run from the repository root with Node 24 and Chrome. To check the preview controls and network isolation, leave the server running and use `npm run test:helion-shift` in a second terminal. The following checks run independently of that server.
 
@@ -185,6 +236,23 @@ npm run typecheck
 npm test
 npm run studio -- --only=helion
 ```
+
+### Arrive, reconnect and play through an outage
+
+Use production builds on disk. Unset `STUDIO_URL`. Each check opens a disposable Chrome profile with a loopback host. Run them individually.
+
+```sh
+STUDIO_DIST=dist STUDIO_CPU_THROTTLE=4 STUDIO_DPR=3 STUDIO_FONT_MS=500 npm run test:helion-arrival
+STUDIO_DIST=dist STUDIO_CPU_THROTTLE=4 STUDIO_DPR=3 STUDIO_FONT_MS=0 STUDIO_FONT_NETWORK_MS=1400 npm run test:helion-arrival
+STUDIO_DIST=dist STUDIO_CPU_THROTTLE=4 STUDIO_DPR=3 npm run test:helion-handoff
+STUDIO_DIST=dist STUDIO_CPU_THROTTLE=4 STUDIO_DPR=3 STUDIO_ROSTER_MS=40 npm run test:helion-roster
+STUDIO_DIST=dist npm run test:helion-offline
+```
+
+* **First landing.** Set `STUDIO_FONT_NETWORK_MS` to delay the font files themselves and check controls after the typeface changes. Open `/live` and change pilots while holding a control. Watch for a world still showing the previous owner or a press that carries through the change. Repeat with `STUDIO_FONT_MS=0`. The delay holds the font promises at boot. To alternate two builds, use `STUDIO_DIST=before/dist:after/dist STUDIO_LAPS=3`. Use `STUDIO_DIAGNOSTICS=1` separately for nested timings of the first live frame, the first command and the next pilot's first draw. These stop at CPU submission.
+* **Story to home.** Take My bridge from the title to Nova's harbor. Go back and repeat. Check both cameras' framing, first usable control, settled texture count and uploads of the homeworld artwork.
+* **Busy sky.** During a refresh of 16,000 pilots and their fleets, two fleet movements arrive before the older pages finish. Check that the game keeps both movements through a reload with networking held. Inspect draw gaps alongside the time spent saving and restoring public data. Several measurements nest inside the same task.
+* **Lost connection.** Start the story with an unrelated script still loading. Clear the HTTP cache and restart with the game host unavailable. Attempt a move to an unvisited view, then reconnect, visit the live guest view and try again without service. Verify the story resumes, the guest remains unable to issue orders and private reads bypass the shell. Drop styles alone, retry and press Back before styles arrive. Then lose the field controls on Home and go straight to Fleet. Both the shared controls and the orbit strip must work without reloading or sending an order. The same campaign must remain open. Retry once more and verify the live bridge layout. Repeat with the scripts unavailable. Add `STUDIO_ALT_DIST=next/dist` to deploy a second build on the same path. Check its new build stamp even when the JavaScript is unchanged.
 
 ### Repeat the busy shift
 
@@ -203,8 +271,39 @@ To investigate a hitch, run `STUDIO_DIST=dist STUDIO_SILENT=1 npm run test:helio
 - Compare browser animation callbacks during play with the two 15-second blank-page samples under `controls`. Stalls with the game unloaded warrant another run on an idle machine. Smooth controls on their own cannot isolate a GPU or script problem.
 - Check visibility changes. For each of the eight largest gaps over 50 ms, compare the scenes on either side, the most recent render size and the time overlapping a browser long task. A gap can span a scene transition.
 - Click timing runs from delivery of the click to the second animation callback. It excludes time spent waiting for the event to reach the page. Verify input to display latency separately on the device.
+- Compare `minutes[].gaps` (animation timestamps) with `minutes[].late` (actual callback delivery over 50 ms). The callback can arrive late even when the timestamp advances normally. `lateCallbacks` retains the eight largest delivery delays, elapsed time since the last input and timing from overlapping long animation frames where supported. These timings overlap. Do not add them together.
+- Look at the document, node and listener counts on successive returns to the same harbor. Some detached DOM is normal between browser collections. Run `STUDIO_DIST=dist STUDIO_SILENT=1 npm run test:helion-endurance -- --touch --quick --pins` separately to check retention. It makes five trips, holds only weak references to Planet buttons and asks the disposable browser to collect garbage before timing starts. All retired buttons must become collectible. Repeat without `--touch` for the desktop check.
+
+### Play through a hit on a phone
+
+Use a local production build. Run one browser at a time and keep the desktop otherwise idle.
+
+```sh
+STUDIO_DIST=dist STUDIO_SILENT=1 npm run test:helion-recovery
+STUDIO_DIST=dist STUDIO_SILENT=1 STUDIO_CPU_THROTTLE=4 STUDIO_DPR=3 STUDIO_LAPS=5 node scripts/studio/helionCombatTiming.mjs
+```
+
+The recovery check rotates the view during counterfire, switches the page out of sight and forces WebGL to restart. A finger held on the rig before the restart must never select a new position. A hit during the interruption must survive recovery even when the next scan trails the fighting. Hold the rig’s final reading across a blackout and again across a tab switch. Only a new press can start the mine. Repeat the combat checks as a spectator with reduced motion.
+
+The timing run measures from touch release through the first frame submitted with the requested change. Inspect the dispatch delay, time to click, handler cost and frame time separately. Keep results from the same browser, render scale, emulated display density and CPU setting together. These measurements end before the GPU finishes and the screen presents the frame. Verify the feel on a physical device before making a mobile performance claim.
 
 ### Compare two builds
+
+Use `STUDIO_RTT_MS=80` with the combat timing command to add 80 ms to each individual rejoin read. Look at `rejoinReads` for the number of reads, peak concurrency, duplicate requests, time until the alarm and time until the formation is ready. The exercise replaces damaged ships between laps and changes one surface defense. The defending pilot’s station supplies the last 175 W needed for a response. Rejoining also reads that station. Expect one fresh reading, no duplicate addresses and at most six requests in flight. A new pilot report decides which station counts. Changing stations can discard a speculative reading, and a missing or late supply report leaves defense power unknown. A cached target, a premature lock or a network write fails the run.
+
+For a separate diagnostic pass, set `STUDIO_DIAGNOSTICS=1`. Check resource creation and disposal per lap, the first draw and impact in each phase, and time spent laying out controls. The measurements overlap. Disable diagnostics again for the timing comparison.
+
+For paired combat timings, send each run’s JSON to its own file. Here `before/dist` and `after/dist` are two local production builds.
+
+```sh
+export STUDIO_SILENT=1 STUDIO_CPU_THROTTLE=4 STUDIO_DPR=3 STUDIO_LAPS=20 STUDIO_RTT_MS=80
+STUDIO_DIST=before/dist node scripts/studio/helionCombatTiming.mjs > before.json
+STUDIO_DIST=after/dist node scripts/studio/helionCombatTiming.mjs > after.json
+npm run studio:helion-compare -- before.json after.json --combat
+unset STUDIO_CPU_THROTTLE STUDIO_DPR STUDIO_LAPS STUDIO_RTT_MS
+```
+
+The two alarm readings answer different questions. The first measures how quickly a new threat appears during combat. The second starts when the player taps **Fleet** with an existing threat at home. Check when the alarm reappears and when fresh targets become available. Both timings end at frame submission. Add `--json` for measured fields only. The comparator rejects instrumented runs and mismatched test settings.
 
 Use the same current harness, host, browser, GPU backend and viewport on both builds. Set `STUDIO_DIST` to each production directory in turn. Use a fresh output folder for each build. This example writes the candidate measurements.
 

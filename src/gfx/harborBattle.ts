@@ -15,10 +15,14 @@ const V=THREE.Vector3;
 const {smoothstep}=THREE.MathUtils;
 const {min,sin,exp}=Math;
 const side=(a:HarborActor)=>a.side==='home' ? -1 : 1;
+function pilotOf(a:HarborActor) {
+  const pilot=a.pilot && pilotName(a.pilot,'');
+  return pilot && pilot.length<=18?pilot:'';
+}
 function name(a:HarborActor) {
   if (!a.typeId) return 'Planetary cannon';
-  const pilot=a.pilot && pilotName(a.pilot,'');
-  const owner=pilot && pilot.length<=18?pilot+'’s ':a.side==='visitor'?'Visiting ':'';
+  const pilot=pilotOf(a);
+  const owner=pilot?pilot+'’s ':a.side==='visitor'?'Visiting ':'';
   return owner+typeOf(a.typeId).defaultCosmeticName;
 }
 const receiver=(b:HarborBeat)=>b.guard || b.to;
@@ -33,7 +37,7 @@ const ports=[[],[.356,-.138,.744],[1.387,.469,.092],[.52,-.069,.415],
   [.527,.047,.466],[.038,-.117,.45],[.137,-.104,.123],[.056,.029,.586],
   [1.303,1.493,0],[1.351,.57,0],[-.027,1.278,0],[.64,.688,.054],[.66,.372,.077],[.659,.207,0]];
 
-type Exchange={beats:HarborBeat[];height:number;cannon?:string};
+type Exchange={beats:HarborBeat[];height:number;cannon?:string;visitors?:boolean};
 
 export class HarborBattle {
   readonly root=new THREE.Group();
@@ -97,6 +101,11 @@ export class HarborBattle {
   }
   get title() {
     const b=this.active!,hit=receiver(b);
+    // In a recorded duel the camera follows the visitor who fired, not the home pilot.
+    if (this.replaying && this.current?.visitors) {
+      const from=pilotOf(b.from), to=pilotOf(hit);
+      if (from && to) return this.landed?to+'’s flagship lost':from+' fires';
+    }
     if (this.landed && hit.destroyed && !b.guard && b.kind==='shot')
       return typeOf(hit.typeId).defaultCosmeticName+(hit.side==='home'?' lost':' destroyed');
     if (this.landed && b.miss) return b.miss==='planet' ? 'Planetary intercept' : 'Evasive action';

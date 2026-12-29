@@ -50,11 +50,12 @@ empire.players.set(account.playerId, commander);
 empire.refresh = async () => {};
 store.loadCore = async () => {};
 Object.defineProperty(galaxy, 'enabled', { value: false });
-store.hydrate({ players, fleets, guilds: [] });
+await store.hydrate({ players, fleets, guilds: [] });
 lcd.player = async id => {
   const i = players.findIndex(p => p.id === id);
   return { Player: players[i], gridAttributes: { ore: String(ore[i]), capacity: '10' } };
 };
+lcd.diversity=async ownerId=>({stored:{ownerId},storedCapacity:'10',usablePrimaryCapacity:'10',infusionInventoryComplete:true});
 lcd.planet = async id => {
   const i = worlds.findIndex(w => w.id === id);
   return { Planet: worlds[i], planetAttributes: { planetaryShield: String(shield[i]), defensiveCannonQuantity: '1' } };

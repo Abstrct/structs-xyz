@@ -13,7 +13,8 @@ import { openBrowser, serveSite, sleep } from '../studio/cdp.mjs';
  * running devnet, remembered credentials or existing Chrome profile.
  * STRUCTSD must name the absolute path of the pinned binary.
  */
-export async function privateWorld(run,{view={w:390,h:844,mobile:true},prestock=false,blockTime='350ms',shortDays=false}={}) {
+export async function privateWorld(run,{view={w:390,h:844,mobile:true},prestock=false,twoVisitors=false,blockTime='350ms',shortDays=false}={}) {
+  assert.ok(!prestock || !twoVisitors,'Choose one starting world');
   assert.match(blockTime,/^[1-9]\d*(ms|s)$/);
   const binary=process.env.STRUCTSD;
   assert.ok(binary && isAbsolute(binary),'Set STRUCTSD to the absolute path of a v0.24.0 binary.');
@@ -100,43 +101,65 @@ export async function privateWorld(run,{view={w:390,h:844,mobile:true},prestock=
   process.once('exit',clean);
   try {
     setup('init');
-    const emptyState=prestock && readFileSync(join(home,'data/priv_validator_state.json'));
+    const emptyState=(prestock || twoVisitors) && readFileSync(join(home,'data/priv_validator_state.json'));
     setup('start');
     await ready();
     setup('bootstrap');
-    if (prestock) {
-      // A distinct disposable chain with one unit of initial inventory.
-      // No hull is built, sold or destroyed to supply this fixture.
+    // Export an idle world into a separate disposable genesis. The node
+    // validates the new fixture before any of the tested moves take place.
+    async function configuredWorld(planet,depot='12-1') {
       setup('stop');
       const path=join(root,'bootstrap.json');
       await sleep(500);
       execFileSync(binary,['export','--home',home,'--output-document',path],{env});
       const genesis=JSON.parse(readFileSync(path,'utf8'));
       assert.equal(genesis.chain_id,chain);
-      const yard=genesis.app_state.structs.fleetDepotList.find(d=>d.id==='12-1');
-      const row=yard.listings.find(l=>l.typeId==='9');
-      assert.equal(Number(row.stock||0),0);
-      row.stock='1';
-      row.maximum='1';
-      const next=join(root,'stocked');
+      const state=genesis.app_state.structs;
+      if (planet) {
+        // Queue links are generated exclusively by actual fleet moves.
+        const row=state.planetList.find(p=>p.id===planet);
+        assert.equal(Number(row.locationListCount||0),0);
+        assert.equal(Number(row.locationListExtra||0),0);
+        row.locationListExtra='1';
+      } else {
+        // No hull is built, sold or destroyed to supply the depot test.
+        const yard=state.fleetDepotList.find(d=>d.id===depot);
+        assert.ok(yard,'Missing initial shipyard');
+        const row=yard.listings.find(l=>l.typeId==='9');
+        assert.equal(Number(row.stock||0),0);
+        row.stock='1';
+        row.maximum='1';
+      }
+      const label=planet?'rivals':'stocked';
+      const next=join(root,label);
       mkdirSync(next);
       for (const name of ['config','keyring-test']) cpSync(join(home,name),join(next,name),{recursive:true});
       mkdirSync(join(next,'data'));
       writeFileSync(join(next,'data/priv_validator_state.json'),emptyState);
       env.DEVNET_HOME=home=next;
-      genesis.chain_id=env.CHAIN_ID=chain=chain+'-stocked';
+      genesis.chain_id=env.CHAIN_ID=chain=chain+'-'+label;
       writeFileSync(join(home,'config/genesis.json'),JSON.stringify(genesis));
       execFileSync(binary,['genesis','validate','--home',home],{env});
       try { setup('start'); }
       catch(e) { console.error(readFileSync(join(home,'node.log'),'utf8').slice(-1800));throw e; }
       await ready();
     }
-    setup('guild');
-    assert.equal((await query('guild/0-1')).Guild.endpoint,guildUrl);
-    for (let i=0;;i++) {
-      try { assert.equal((await request(guildUrl)).guild.name,'Devnet Guild');break; }
-      catch (e) { if (i>=50 || e.cause?.code!=='ECONNREFUSED') throw e; await sleep(100); }
+    async function startGuild() {
+      setup('guild');
+      assert.equal((await query('guild/0-1')).Guild.endpoint,guildUrl);
+      for (let i=0;;i++) {
+        try { assert.equal((await request(guildUrl)).guild.name,'Devnet Guild');break; }
+        catch (e) { if (i>=50 || e.cause?.code!=='ECONNREFUSED') throw e; await sleep(100); }
+      }
     }
+    if (prestock) {
+      // A second guild needs to exist in the export before it can have
+      // starting inventory. No transaction is under test during setup.
+      const depot=typeof prestock==='function'?await prestock({address,query,seed,guildUrl}):'12-1';
+      assert.match(depot,/^12-[1-9]\d*$/);
+      await configuredWorld(undefined,depot);
+    }
+    await startGuild();
     delete process.env.STUDIO_URL;
     process.env.STUDIO_DIST=join(root,'site');
     Object.assign(process.env,{VITE_GRASS_URL:'off',VITE_DEFAULT_GUILD:'0-1',VITE_LCD_URL:lcd,
@@ -151,7 +174,22 @@ export async function privateWorld(run,{view={w:390,h:844,mobile:true},prestock=
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
     await browser.send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
     await guard();
-    return await run({browser,base:site.base,ports:reserved,lcd,rpc,guildUrl,cli,address,request,api,
+    let resident;
+    if (twoVisitors) {
+      resident=await joinPilot({browser,base:site.base,receipt},'Nova');
+      // The exported state has balances and sequence numbers but not
+      // the first chain's transaction index. Finish the signup first.
+      const planet=await resident.until('p.fleet?.commandStruct && !a.txq.active.length && p.planetId');
+      await resident.committed('MsgPlanetExplore');
+      await browser.restart(async()=>{
+        await configuredWorld(planet);
+        assert.equal(Number((await query('planet/'+planet)).Planet.locationListExtra),1);
+        await startGuild();
+      });
+      await browser.send('Page.navigate',{url:site.base+'/live'});
+      await resident.until(`p?.playerId==='${resident.pilot}' && p?.planetId==='${planet}' && !!$('.voyage[data-mode=command]')`);
+    }
+    return await run({browser,base:site.base,resident,ports:reserved,lcd,rpc,guildUrl,cli,address,request,api,
       query,seed,guard,receipt,setup,home,chain});
   } finally {
     try { await browser?.close(); }

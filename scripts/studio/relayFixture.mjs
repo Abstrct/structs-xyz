@@ -52,6 +52,8 @@ function readings(day,phase) {
   for(const [i,p] of pilots.entries()) {
     data['/structs/player/'+p.id]={Player:p,playerInventory:{rocks:{amount:done&&!i?'4000000':'3000000'}},
       gridAttributes:{ore:i?'0':done?'1':'2',capacity:'1000000',load:'0',structsLoad:i?'125000':running?'1800000':'1300000',lastAction:'980'}};
+    data['/structs/owner/'+p.id+'/reactor-diversity']={stored:{ownerId:p.id},storedCapacity:'1000000',
+      infusionInventoryComplete:true,usablePrimaryCapacity:'1000000'};
     data['/structs/fleet/'+p.fleetId]={Fleet:fleets[i]};
     data['/structs/planet/'+p.planetId]={Planet:planets[i],gridAttributes:{ore:'5'},planetAttributes:{planetaryShield:'40'}};
   }
@@ -79,8 +81,6 @@ export async function startRelay(origin,{power=false}={}) {
     Object.assign(lcd,{
       '/structs/substation/4-5':{Substation:{id:nova.substationId,name:'Sundown',owner:nova.id},gridAttributes:{
         capacity:'2000000',connectionCount:'2',connectionCapacity:'600000',connectionCapacityMaximum:'0',load:'600000'}},
-      '/structs/owner/1-340/reactor-diversity':{stored:{ownerId:nova.id},storedCapacity:'1000000',
-        infusionInventoryComplete:true,usablePrimaryCapacity:'1000000'},
       '/structs/address/fixture-vela':{address:vela.primaryAddress,playerId:vela.id,permissions:'2048'},
       '/structs/allocation':{Allocation:[f]},'/structs/allocation/6-8':{Allocation:f,gridAttributes:{power:'1000000'}},
       '/cosmos/tx/v1beta1/txs':{tx_responses:[]},
@@ -89,9 +89,6 @@ export async function startRelay(origin,{power=false}={}) {
   return {...chat,day:window.day,
     stock:available=>{
       const hulls=available?['8','9']:['9'];
-      // Opening the depot reads the colony's current usable supply again.
-      lcd['/structs/owner/1-340/reactor-diversity']={stored:{ownerId:'1-340'},storedCapacity:'1000000',
-        infusionInventoryComplete:true,usablePrimaryCapacity:'1000000'};
       lcd['/structs/fleet-depot']={depots:[{
         depot:{id:'12-53',substationId:'4-5',listings:hulls.map(typeId=>({typeId,stock:'1',maximum:'2',bid:'0',ask:'40000'}))},
         guildId:guild.id,denom:'uguild.'+guild.id,height:'1001',supply:'1000000',draw:'150000',vaultAddress:'structs1fixture',
@@ -115,6 +112,12 @@ export async function startRelay(origin,{power=false}={}) {
       Object.assign(grid,{connectionCount:'3',connectionCapacity:grid.capacity==='3000000'?'700000':'400000'});
     },
     divert:()=>{lcd['/structs/allocation/6-8'].Allocation.destinationId='4-7';},
+    blockade:held=>{
+      const planet=lcd['/structs/planet/2-80'].Planet;
+      planet.locationListStart=held?'9-506':'';
+      planet.locationListCount=held?'1':'0';
+      lcd['/structs/production/struct/5-15'].production.underRaid=held;
+    },
     // Intentionally leave the machine and its production report unchanged.
     // Only a fresh read of Nova's planet can detect the missing refinery.
     greyboxPad:occupied=>{
@@ -233,10 +236,11 @@ export function localOnly(base,power=false) {
       url.searchParams.get('query')==="message.action='/structs.structs.MsgSubstationAllocationConnect'" &&
       url.searchParams.get('order_by')==='ORDER_BY_DESC' && url.searchParams.get('limit')==='16')
       return send(base+url.pathname,init);
-    if(power && ['/structs/address/fixture-vela','/structs/owner/1-340/reactor-diversity',
+    if(power && ['/structs/address/fixture-vela',
       '/structs/allocation','/structs/allocation/6-8','/cosmos/base/tendermint/v1beta1/blocks/latest'].includes(url.pathname))
       return send(base+url.pathname,init);
     if(url.pathname==='/structs/fleet-depot' || url.href==='https://crew.invalid/guild.json' ||
+      /^\/structs\/owner\/1-(?:340|510)\/reactor-diversity$/.test(url.pathname) ||
       /^\/structs\/(?:player|fleet|planet|struct|guild)$/.test(url.pathname) ||
       /^\/structs\/(?:player|fleet|planet|struct|substation)\/\d+-\d+$/.test(url.pathname) ||
       url.pathname.startsWith('/structs/production/'))

@@ -3,57 +3,46 @@
 import { audio } from '../core/audio';
 import { h } from '../core/dom';
 import { formatPower } from '../core/util';
-import { AMBITS, AMBIT_FLAG, AMBIT_NAME, WEAPON_SYSTEMS, hasWeapon, reachLabel, rigKind, roleOf, typeOf, weaponField, weaponLabel,
+import { AMBITS, AMBIT_FLAG, AMBIT_NAME, reachLabel, rigKind, roleOf, typeOf, weaponField, weaponLabel,
   type Ambit, type WeaponSystem } from '../data/catalogue';
 import { formatDraw } from '../game/actions';
 import { live } from '../chain/live';
 import { critical, rigCaption, rigMarker, rigReading } from '../game/helionLife';
+import { defendedShift, homeOrbit, survivingRig } from '../game/raidHome';
+import { homePosition, recallReason, visitorCount } from '../game/homeworld';
 import { rememberRig, rememberedRig } from '../game/rememberRig';
 import { rigChoice, shiftWatts } from '../game/rigChoice';
 import { controls, currentReading, readyStep } from '../game/bridge';
-import { fireKey, friendly } from '../game/bridgeFight';
-import { cost, operationBlock, type Review } from '../game/bridgeReadiness';
+import { fireKey, friendly, lostContact } from '../game/bridgeFight';
 import { moveSites, wards, yardKey } from '../game/bridgeYard';
 import type { OwnedStruct, PlayerState } from '../game/empire';
 import { defaultLayer, flagshipPad, layerPads, type Pad, type Yard } from '../game/fieldSlots';
 import { displayName, pilotName, worldName } from '../game/helionNames';
+import { firstVisitor } from '../game/voyageNetwork';
 import { structPortrait } from '../gfx/hull/portrait';
 import type { FieldView, FieldPiece, TacticalView } from '../gfx/voyage';
-import { icon } from '../ui/icons';
 import { txq } from '../wallet/queue';
 import { callsign, hullName } from '../game/callsign';
-import { wallet } from '../wallet/wallet';
-import { HelionTargeting, batteryReport, guardLine, leaving, interceptors, layerChoices, lostContact, moveLine, type OrderHost, type Station, type Selection } from './helionTargeting';
+import { badge, bar, check, info, key, nameOf, unit, weapons, type Item } from './helionControls';
+import { HelionTargeting, batteryReport, guardLine, leaving, interceptors, layerChoices, moveLine, type OrderHost, type Station, type Selection } from './helionTargeting';
 import { asOwned, attackBlock, defenses } from './planetActions';
-import '../styles/helionField.css';
 
 export type EscortLookup=()=>{name:string;layer:Ambit;types:number[];slot:number;pick?:number;ticket:{id:string}}|undefined;
 export interface FieldHost extends OrderHost {
   home:(id?:string)=>void;
+  returning:()=>boolean;
   station:(mode:Station,opt?:Selection)=>void;
   inspect:(s:OwnedStruct)=>void;
   support:(id:string)=>void;
+  call:(id:string)=>(()=>void)|undefined;
   escort:(check:EscortLookup)=>void;
   witnessed:(hash:string)=>void;
 }
 type Mode='browse'|'build'|'unit'|'guard'|'attack'|'move';
 export interface Picture { view:FieldView; raid?:import('../gfx/raidStage').RaidStage; hud:HTMLElement; shot?:TacticalView; note?:string; version?:number|string; recovery?:boolean }
-type Item=HTMLElement|false|undefined|null;
-const badge=(name:string,n=19)=>h('span',{class:'hl-glyph',html:icon(name,n)});
-export const key=(k:string,text:string,i:string,fn:()=>void,style='',help='',block='')=>h('button',{
-  class:'hf-key '+style,type:'button','data-k':k,onclick:fn,title:block||help||text,disabled:!!block,
-},i?badge(i):null,h('span',null,text,help && h('small',null,help)));
-export const info=(name:string,hint:string,sub='')=>h('div',{class:'hf-info','aria-live':'polite'},sub && h('small',null,sub),
-  h('h2',null,name),hint && h('p',null,hint));
-export const bar=(...bits:Item[])=>h('div',{class:'hf-bar'},bits);
-export const nameOf=(s:OwnedStruct)=>s.type?.defaultCosmeticName || 'Unknown unit';
 // A registered guard can stay switched on while its owner's grid is down.
 export const guardStatus=(p:PlayerState)=>!currentReading(p) || p.online==null?'Checking guards':p.online?'':'Grid offline';
 const where=(pad:Pad)=>AMBIT_NAME[pad.ambit]+(pad.command?' · Flagship':pad.yard==='fleet'?' · Fleet':' · Planet');
-export const unit=(s:OwnedStruct,side:FieldPiece['side']='own',state?:FieldPiece['state']):FieldPiece & TacticalView['units'][number]=>({
-  side,state,id:s.id,ambit:s.ambit,label:nameOf(s),typeId:s.typeId,health:s.health,built:s.built,online:s.online,hidden:s.hidden,
-  value:!s.built?'Building':!s.online?'Off':s.hidden?'Stealth':s.health+'/'+s.type!.maxHealth,
-});
 export const blank=(pad:Pad):FieldPiece=>({id:pad.id,ambit:pad.ambit,label:pad.loss || (pad.command?'Flagship':pad.yard==='fleet'?'Berth':'Pad'),
   value:pad.loss?'Lost':pad.blocked?(pad.blocked.includes('pending')?'Pending':'—'):'Build',state:pad.blocked?'blocked':'open'});
 const place=(pad:Pad):FieldPiece=>{
@@ -62,20 +51,9 @@ const place=(pad:Pad):FieldPiece=>{
   const t=typeOf(pad.starting);
   return {id:pad.id,ambit:pad.ambit,label:t.defaultCosmeticName,typeId:t.id,built:false,health:t.maxHealth,state:'blocked',value:'Starting'};
 };
-export const weapons=(s:OwnedStruct)=>WEAPON_SYSTEMS.filter(w=>hasWeapon(s.type!,w));
 const planetOf=(p:PlayerState)=>p.fleet?.locationId || p.planetId;
 const perPage=4;
 const pickLayer=(s:OwnedStruct)=>s.ambit as Ambit;
-
-export function check(host:OrderHost,p:PlayerState,review:Review) {
-  const {order,label}=review;
-  if (p.account<0) return key('field-vault','Choose commander','key',host.vault,'prime','Preview only');
-  if (!wallet.unlocked) return key('field-vault','Unlock','key',host.vault,'prime');
-  const why=operationBlock(host.reading(),order,review.arena);
-  const c=cost(p,order);
-  return key('commit-'+order.kind,label+(c?' · ⚡ '+c:''),order.kind==='fire'?'target':order.kind==='defend'?'shield':'check',
-    ()=>host.send(review),'prime',why,why);
-}
 
 export class HelionField {
   private cover?:import('./helionCover').HelionCover;
@@ -95,10 +73,11 @@ export class HelionField {
   private until=0;
   private epoch=0;
   private shot='';
+  private defended:ReturnType<typeof defendedShift>;
   private lockFacts='';
   private lostFlagship='';
   private player:PlayerState;
-  constructor(private host:FieldHost,p:PlayerState,readonly yard:Yard,id='',attack=false,blueprint=0) {
+  constructor(private host:FieldHost,p:PlayerState,readonly yard:Yard,id='',attack=false,blueprint=0,rig?:string) {
     this.reader=new HelionTargeting(host);
     this.origin=this.address(p);
     this.layer=defaultLayer(p,yard,txq.jobs);
@@ -124,7 +103,7 @@ export class HelionField {
     if (item && !item.destroyed && item.type) {
       this.layer=pickLayer(item);
       this.source=id; this.mode='unit';
-      if (attack && p.account>=0) this.beginAttack();
+      if (attack && p.account>=0) this.beginAttack(rig);
       else if (item.typeId!==1) this.page=Math.floor(item.slot/perPage);
     } else if (id && p.account>=0) {
       const site=AMBITS.flatMap(a=>layerPads(p,yard,a,txq.jobs)).find(pad=>pad.id===id);
@@ -143,10 +122,14 @@ export class HelionField {
     if (!this.cover?.idea) return;
     this.cover=undefined;this.entries.clear();this.epoch++;this.host.update();
   }
+  dropAim() {
+    this.targets=[];this.entries.clear();this.cover?.clear();
+    this.epoch++;
+  }
   interrupt() {
     this.dismissIdea();
-    this.targets=[];this.entries.clear();this.cover?.clear();
-    this.reader.interrupt();this.epoch++;
+    this.dropAim();
+    this.reader.interrupt();
   }
   finishExchange() {this.reader.finishExchange();}
   close() {this.epoch++; this.reader.close(); this.entries.clear();}
@@ -204,8 +187,9 @@ export class HelionField {
   private select(s:OwnedStruct) {
     this.mode='unit';this.source=s.id;this.site='';this.plan=0;this.targets=[];
   }
-  private beginAttack() {
+  private beginAttack(rig?:string) {
     this.mode='attack';this.page=0;this.targets=[];this.weapon=undefined;this.lockFacts='';
+    this.defended=currentReading(this.player)?defendedShift(this.player,live.now(),this.host.lost,rig):undefined;
     this.reader.open(this.player,'battle',{unit:this.source});
   }
   private pages(size:number) {
@@ -244,8 +228,14 @@ export class HelionField {
       this.lostFlagship=this.player.structs.get(previous)?.type?.defaultCosmeticName || 'Flagship';
     this.player=p;
     if (this.address(p)!==this.origin) {
+      // A returning fleet changes what the pilot can do for this rig.
+      // Preserve only a living selection at the very same home.
+      const rig=this.mode==='unit' && this.yard==='planet' && !this.cover && this.origin.startsWith(
+        [p.playerId,p.planetId,p.fleetId,''].join('/')) && p.structs.get(this.source);
       this.lostFlagship='';this.reset(); this.origin=this.address(p);this.epoch++;
-      this.say(p.account<0?'Fleet position changed.':'Fleet position changed. Choose a new order.');
+      if (rig && rigKind(rig.type) && rig.locationId===p.planetId && !rig.destroyed && !this.host.lost(rig.id))
+        this.select(rig);
+      else this.say(p.account<0?'Fleet position changed.':'Fleet position changed. Choose a new order.');
     }
     const pads=layerPads(p,this.yard,this.layer,txq.jobs);
     let command=this.yard==='fleet'?flagshipPad(p,this.layer,txq.jobs):undefined;
@@ -406,6 +396,8 @@ export class HelionField {
     const saved=rig && rememberedRig(p,now);
     const marked=saved && saved.id===s.id;
     const credit=rig && p.account>=0 && currentReading(p)?rigReading(p,s,now):undefined;
+    const call=credit?.solvedToday && this.host.call(s.id);
+    const response=credit && !credit.solvedToday && credit.hasOre && !run && this.defense(p,s);
     const end=credit?.solvedToday && credit.activationBlocker!=='bound_elsewhere' && credit.attempt && p.day?.day?
       new Date(Number(p.day.deadline)*1000):undefined;
     let next='';
@@ -453,11 +445,13 @@ export class HelionField {
       this.changed();
     };
     return this.actions(status,
+      response,
       ready && t.canDefend && key('order-guard','Guard ally','shield',()=>choose('guard'),'cool'),
       ready && weapons(s).length>0 && key('order-attack','Attack','battle',()=>choose('attack'),'hot'),
       ready && t.movable && key('order-move','Move','send',()=>choose('move')),
       !!run && !!rig && key('order-step',(rig==='mine'?'Mine':'Refine')+' · ⚡ '+t.activateCharge,'power',()=>this.host.step(rig,s.id),'prime'),
       compare,
+      call && key('rig-call','Back to call','team',call,'cool'),
       !!(next || marked) && key('remember-rig',(marked?'Forget ':'Remember ')+nameOf(s),'clock',toggle,'cool',
         marked?'Saved here':saved?'Replace '+saved.name:'On this browser'),
       (t.category==='planet' || t.id===1) && (s.built || s.materialized) &&
@@ -469,6 +463,27 @@ export class HelionField {
         label:'Power up'+(t.planetaryShieldContribution?' · +'+t.planetaryShieldContribution+' shield':'')}),
       (t.category==='planet' || !s.built) && key('order-report','Report','book',()=>this.host.inspect(s)),
       key('order-more','Systems','gear',()=>this.station(s)));
+  }
+  private defense(p:PlayerState,rig:OwnedStruct) {
+    // A held shift can precede a confirmed visitor. Don't suggest
+    // giving up a raid before we know there's a fleet to face.
+    const fleet=p.fleet,front=p.planet?.Planet.locationListStart;
+    if (!fleet || !front || front===fleet.id || !homePosition(p) || !p.online || this.host.returning()) return;
+    const ship=p.structs.get(fleet.commandStruct);
+    if (!ship?.built || !ship.online || ship.destroyed || this.host.lost(ship.id)) return;
+    const away=fleet.status==='away', at=fleet.locationId;
+    const respond=()=>{
+      const current=this.host.reading();
+      if (!controls(current) || !currentReading(current) || !homePosition(current) || current.planetId!==p.planetId ||
+          current.fleet?.locationId!==at || current.planet?.Planet.locationListStart!==front ||
+          this.host.lost(rig.id) || this.host.returning()) return this.recheck('Orbit changed. Check the colony.');
+      if (away) this.host.recall();
+      else this.host.fight();
+    };
+    if (away) return key('rig-recall','Recall fleet','back',respond,'hot','Ends raid',recallReason(p,txq.jobs));
+    const visitor=firstVisitor(p);
+    return key('rig-defend','Defend','battle',respond,'prime',visitorCount(p)>1?'Fleets in orbit':
+      (visitor?pilotName(visitor.owner,'Fleet'):'Fleet')+' in orbit');
   }
   private guard(p:PlayerState,s:OwnedStruct):Picture {
     const candidates=wards(p,s.id).sort((a,b)=>Number(b.ambit===s.ambit)-Number(a.ambit===s.ambit) ||
@@ -544,7 +559,36 @@ export class HelionField {
         label:p.account>=0 && x!.Struct.owner===p.playerId?'Your ship':undefined,ambit:i?shot.toLayer:shot.fromLayer}))}:undefined,
         hud:this.actions(info('Exchange',shot.line,shot.toLayer || orbit))};
     }
+    const state=homeOrbit(p,f,live.now());
+    if (state==='changed' || state==='checking') {
+      if (this.targets.length) {this.targets=[];this.epoch++;}
+      // A visitor can move between scans. Follow the newer colony reading
+      // once, then leave a manual scan if the readings still disagree.
+      if (!loading && f.readAt<p.readAt) this.reader.recheck();
+      return {view,hud:this.actions(info(state==='changed'?'Orbit changed':'Checking orbit',
+        'Checking for visitors before taking aim.',orbit),!loading && retry)};
+    }
     const rivals=[...f.structs.values()].filter(x=>x.Struct.owner!==p.playerId && !this.host.lost(x.Struct.id) && !x.structAttributes?.isDestroyed && !!typeOf(x.Struct.type));
+    if (!rivals.length) {
+      if (this.targets.length) {this.targets=[];this.epoch++;}
+      const resume=()=>{
+        const current=this.host.reading(), now=live.now(), exchange=this.reader.exchange;
+        if (!this.defended || exchange.arena!==f || exchange.loading || exchange.shot ||
+            !controls(current) || !currentReading(current) || this.address(current)!==this.origin ||
+            this.host.lost(this.defended.id) || homeOrbit(current,f,now)!=='clear') return;
+        return survivingRig(current,f,this.defended,now);
+      };
+      const active=!loading && state==='clear' && resume();
+      const title=loading?'Checking orbit':state==='occupied'?'Fleet still in orbit':state==='held'?'Shift still held':'Orbit clear';
+      const line=active?hullName(p,active.rig)+' · '+rigMarker(active.step)+' complete':
+        state==='held'?'Waiting for the rig to report.':'No opposing ships in sight.';
+      return {view,version:f.readAt,note:report,hud:this.actions(info(title,line,orbit),
+        active?key('field-rig','Visit rig','planet',()=>{
+          const next=resume();
+          if (next) this.host.home(next.rig.id);
+          else this.recheck('Shift changed. Check the colony.');
+        }):!loading && state==='clear' && key('field-raid','Scout','ship',()=>this.host.station('raid')), !loading && retry)};
+    }
     const block=(id:string,w:WeaponSystem)=>friendly(p,f,f.structs.get(id)!.Struct.owner)?'Friendly pilot':attackBlock(f,s.id,id,w);
     const arms=weapons(s);
     if (!arms.length) return {view,hud:this.actions(info('No weapons','Choose another ship.',nameOf(s)))};
@@ -559,18 +603,28 @@ export class HelionField {
     const pager=this.pages(choices.length);
     const visible=choices.slice(this.page*perPage,(this.page+1)*perPage);
     const known=choices.map(x=>x.foe);
+    const pilot=(id:string)=>{
+      const owner=f.structs.get(id)!.Struct.owner;
+      return displayName(f.pilots.get(owner)?.name,pilotName(owner,'')).slice(0,22);
+    };
+    const contact=(foe:OwnedStruct)=>{
+      const who=pilot(foe.id);
+      return (who?who+'’s ':'')+callsign(foe,known);
+    };
     // A multi-target weapon can require more than one page. For a
     // single shot the target must always be in the pilot's sight.
     this.targets=this.targets.filter(id=>(limit>1?choices:visible).some(x=>x.foe.id===id && !x.why));
     for (const {foe,why} of visible) {
       const id=foe.id, locked=this.targets.includes(id);
       this.entries.set(id,()=>{
-        if (why) {this.say(callsign(foe,known)+' · '+why);return;}
+        if (why) {this.say(contact(foe)+' · '+why);return;}
         this.targets=locked?this.targets.filter(x=>x!==id):[...this.targets.slice(Math.max(0,this.targets.length+1-limit)),id];
         this.lockFacts=facts();
       });
       const item=unit(foe,why==='Friendly pilot'?'ally':'target',why?'blocked':locked?'locked':'ready');
-      item.label=callsign(foe,known);
+      if (f.power?.get(f.structs.get(id)!.Struct.owner)===false) item.powerCut=true;
+      // One flagship per visitor. Keep each escort's own callsign on its pin.
+      item.label=(item.side==='target' && foe.typeId===1 && pilot(id)) || callsign(foe,known);
       if (why) item.value=why==='Friendly pilot'?'Ally':foe.hidden?'Stealth':'Out';
       view.pieces.push(item);
     }
@@ -580,17 +634,15 @@ export class HelionField {
     },arm===w?'cool':'',stats(arm)+' · '+reachLabel(s.type!,arm)));
     const chosen=this.targets.map(id=>asOwned(f.structs.get(id)!));
     const target=chosen.at(-1);
-    const owner=target && f.structs.get(target.id)!.Struct.owner;
-    const pilot=owner && displayName(f.pilots.get(owner)?.name,pilotName(owner,'')).slice(0,22);
     const recoil=Number(weaponField(s.type!,w,'RecoilDamage'));
     const risk=(s.hidden?' Firing reveals your ship.':'')+(recoil?' Recoil '+recoil+'.':'');
     const locked=chosen.length===limit;
     const text=target?target.health+' HP · '+AMBIT_NAME[pickLayer(target)]+' · '+defenses(f,target,s,w).line:
-      !choices.length?'No opposing units. Scout a raid or return to the fleet.':
-        choices.every(x=>x.why)?'No target in range. Select a hull to see why.':'Choose '+(limit>1?limit+' targets':'a target')+' in orbit.';
-    const title=target?(pilot?pilot+'’s ':'')+callsign(target,known):choices.length?'Acquire target':'Clear orbit';
+        choices.every(x=>x.why)?'No target in range. Select a hull to see why.':
+        choices.length===1 && limit===1?contact(choices[0].foe)+' in orbit.':'Choose '+(limit>1?limit+' targets':'a target')+' in orbit.';
+    const title=target?contact(target):'Acquire target';
     const fire=locked && check(this.host,p,{order:{kind:'fire',planet,id:s.id,weapon:w,targets:[...this.targets]},arena:f,label:'Fire'});
     return {view,version:f.readAt,note:report,hud:this.actions(info(title,text+risk,hullName(p,s)+' / '+(limit>1?chosen.length+' of '+limit+' locked':orbit)),
-      pager,...(choices.length?buttons:[key('field-raid','Scout','ship',()=>this.host.station('raid'))]),fire || retry)};
+      pager,...buttons,fire || retry)};
   }
 }

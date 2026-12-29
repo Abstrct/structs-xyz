@@ -33,9 +33,9 @@ export function rigCaption(p:PlayerState,s:OwnedStruct,now:number,ready:boolean)
   if (v.solvedToday) return (v.progress?v.progress+count+' done · '+(visiting?'Next shift':'Resume'):'Done today · Next shift')+' in '+left;
   if (v.activationBlocker==='bound_elsewhere') return 'Another rig has this shift';
   if (v.activationBlocker==='no_ore' || v.submissionBlocker==='no_ore') return v.kind===1?'Vein empty':'Needs ore';
-  if (harborAlert(p,now)) return v.progress+count+(visiting?' done · Orbit blocked':' done · Clear orbit');
+  if (harborAlert(p,now)) return v.progress+count+' done · Orbit blocked';
   if (s.online!==v.online) return 'Checking shift';
-  if (p.gridPending && !p.online) return 'Checking station power';
+  if (p.gridPending) return 'Checking station power';
   const mode=rigMode(s,v,p.online,false);
   if (visiting && mode==='idle') return v.progress+count+' done · Idle';
   if (ready || mode==='running') {
@@ -61,7 +61,7 @@ export function crewStatus(step:ProductionView,powered?:boolean) {
   return powered?'Working · awaiting credit':'Shift started · power unverified';
 }
 
-function shiftMode(step:ProductionView,blocked:boolean):RigMode {
+export function shiftMode(step:ProductionView,blocked:boolean):RigMode {
   if (!step.attempt) return 'off';
   if (step.solvedToday) return !step.online && !step.job && (!step.activationBlocker ||
     step.activationBlocker==='solved_today') ? 'credited' : 'off';

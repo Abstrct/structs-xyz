@@ -1,5 +1,6 @@
 /** Trade stays over the current commander's world. Never fall through to
  * a remembered market actor, or carry that actor's drafts into this visit. */
+import { withStyles } from '../core/sceneAssets';
 import { h, dismissConfirms } from '../core/dom';
 import { live } from '../chain/live';
 import { controls,currentReading } from '../game/bridge';
@@ -29,6 +30,11 @@ interface TradeHost {
 export function showTrade(aside:HTMLElement,initial:PlayerState,host:TradeHost) {
   const {playerId,planetId,account,address}=initial;
   const draft=new Map<string,string>();
+  const handover:import('../ui/economy/handover').Handover={};
+  const stop=()=>{
+    handover.draft?.control.abort();
+    handover.draft=undefined;
+  };
   const panel=h('div',{class:'trade-station'});
   const heading=aside.querySelector('h2')!;
   const yard=host.path.startsWith('/economy/depot');
@@ -46,7 +52,7 @@ export function showTrade(aside:HTMLElement,initial:PlayerState,host:TradeHost) 
     failed=false;
     try {
       if (yard) {
-        depot=await import('../ui/economy/depot');
+        depot=await withStyles('shipyard',()=>import('../ui/economy/depot'));
         depot.invalidate();
         await eco.loadMine();
       } else {
@@ -59,6 +65,7 @@ export function showTrade(aside:HTMLElement,initial:PlayerState,host:TradeHost) 
   };
   const navigate=(target:string)=>{
     if (!owner()) return;
+    if (yard && target==='/economy/market') return host.go(target);
     if (target==='/ops/queue' || target==='/ops/proofs') return host.orders();
     if (/^\/economy\/(market|power|depot|supplying)(\/|$)/.test(target)) {
       path=target;aside.scrollTop=0;schedule();
@@ -86,7 +93,7 @@ export function showTrade(aside:HTMLElement,initial:PlayerState,host:TradeHost) 
     }
     // The buyer's own queued order invalidates the quote. Close the same
     // visit even then, without ever dismissing a later one.
-    const bridge={...host,close:()=>{if (owner() && path===route) host.close();}};
+    const bridge={...host,handover,close:()=>{if (owner() && path===route) host.close();}};
     const ctx:EcoCtx={host:trade,bridge,me,arg,current,navigate,drafts:draft,repaint:schedule,rig:resolveRig(me,arg)};
     if (yard) depot!.mountDepot(ctx);
     else {
@@ -105,7 +112,9 @@ export function showTrade(aside:HTMLElement,initial:PlayerState,host:TradeHost) 
         dirty=true;return;
       }
       const top=aside.scrollTop;
+      handover.selected=undefined;
       keepFocus(panel,draw);
+      if (handover.draft && handover.selected!==handover.draft.key) stop();
       aside.scrollTop=top;
     },80);
   }
@@ -123,6 +132,7 @@ export function showTrade(aside:HTMLElement,initial:PlayerState,host:TradeHost) 
   void refresh();
   return ()=>{
     closed=true;
+    stop();
     for (const stop of off) stop();
     clearInterval(check); clearTimeout(timer);
     window.removeEventListener('pointerup',release,true);

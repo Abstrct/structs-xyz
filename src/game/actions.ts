@@ -1,7 +1,7 @@
 /* Game verbs: every struct, fleet and planet action as one call that checks what it can,
  * names itself, prices its charge and queues the transaction. UIs (the Command Deck, the
  * planet map, the palette, replicants) all act through here. */
-import type { OrderReview, StepReview, ReturnReview, TacticalReview } from '../wallet/orderReview';
+import type { OrderReview, StepReview, ReturnReview, TacticalReview, SweepReview } from '../wallet/orderReview';
 import { txq, type TxJob } from '../wallet/queue';
 import { confirmBox } from '../core/dom';
 import { wallet } from '../wallet/wallet';
@@ -51,9 +51,9 @@ export const act = {
   setPortrait: (p: PlayerState, attrs: Record<string, number>, source?: string) => q(p, 'MsgPlayerUpdatePfpClientRenderAttributes', { playerId: p.playerId, pfpClientRenderAttributes: JSON.stringify(attrs) }, 'New portrait', undefined, source),
   /** Alpha out of the player's vault: to a player or guild id, vault to vault; to an address, from the
    * vault to exactly that address (its vault address must have been read: src/chain/vault.ts). */
-  send(p: PlayerState, to: string, ualpha: bigint, source?: string) {
+  send(p: PlayerState, to: string, ualpha: bigint, source?: string, review?:SweepReview) {
     const amount = [{ denom: 'ualpha', amount: ualpha.toString() }];
-    if (isOwnerId(to)) return q(p, 'MsgVaultSend', { ownerId: p.playerId, recipientOwnerId: to, amount }, `Send ${alphaWords(ualpha)} to ${to}`, undefined, source);
+    if (isOwnerId(to)) return q(p, 'MsgVaultSend', { ownerId: p.playerId, recipientOwnerId: to, amount }, `Send ${alphaWords(ualpha)} to ${to}`, undefined, source,review);
     const vault = vaultAddressNow(p.playerId);
     if (!vault) throw new Error(`${p.playerId}'s vault hasn't been read yet: try again in a moment`);
     return q(p, 'MsgPlayerSend', { from_address: vault, to_address: to, amount, fromOwnerId: p.playerId }, `Send ${alphaWords(ualpha)}`, undefined, source);
@@ -63,6 +63,7 @@ export const act = {
 /** Why the chain would refuse a build for this player right now (BuildInitiateReadiness and
  * MsgStructBuildInitiate), or null when it would take it. */
 export function buildBlock(p: PlayerState, t?: StructType): string | null {
+  if (p.gridPending) return 'Checking station power.';
   if (!p.online) return 'Not enough power: you can’t build until your machines use less power than you have';
   const f = p.fleet;
   if (!f || f.status === 'away') return 'Your fleet is away: bring it home to build';
@@ -74,7 +75,8 @@ export function buildBlock(p: PlayerState, t?: StructType): string | null {
 }
 
 /** Why struct actions (attack, guard, move, stealth, activate) would be refused for the player, or null. */
-export const actionBlock = (p: PlayerState): string | null => (p.online ? null : 'Not enough power: your machines can’t act until they use less power than you have');
+export const actionBlock = (p: PlayerState): string | null => p.gridPending ? 'Checking station power.' :
+  p.online ? null : 'Not enough power: your machines can’t act until they use less power than you have';
 
 /** Slots a queued build or move is already headed for ("planet:land:0"): don't offer them twice. */
 export function reservedSlots(playerId: string, jobs: readonly TxJob[] = txq.active): Set<string> {

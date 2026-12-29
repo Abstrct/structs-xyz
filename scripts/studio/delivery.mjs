@@ -39,6 +39,17 @@ function init() {
     if ((opts?.method || url.method || 'GET') !== 'GET') { f.writes++; throw Error('GET only'); }
     if (u.origin === location.origin) return original(url, opts);
     const path = u.pathname, json = Response.json.bind(Response);
+    if (path.endsWith('/fleet-depot/by-substation/'+src.id) && f.stock) {
+      const qty=String(f.stock);
+      if (f.wait) await new Promise(resolve=>{f.release=resolve;});
+      return json({depots:[{
+        guildId:'0-2',denom:'uguild.0-2',vaultAddress:'structs1fixture',supply:'8000000',
+        draw:String(Number(qty)*400000),height:'5000000',depot:{id:'12-2',substationId:src.id,
+          listings:[{typeId:'3',stock:qty,ask:'10',bid:'1',maximum:qty}]},
+        fills:[{typeId:'3',bidQuantity:'0',askQuantity:qty}],
+      }]});
+    }
+    if (path.startsWith('/structs/fleet-depot/by-substation/')) return json({depots:[]});
     if (path === '/structs/fleet') return json({ Fleet: [fleet] });
     if (path === '/structs/fleet/9-1') return json({ Fleet: fleet });
     if (path === '/structs/struct/5-1') return json({ Struct: { id:'5-1', type:'1', index:'1', owner:p.id, locationType:'fleet',
@@ -68,7 +79,7 @@ function init() {
     if (path.startsWith('/structs/substation/')) {
       const home = path.endsWith('1');
       return json({ Substation: home ? dest : src, gridAttributes: { capacity: home ? f.connected?'1000000':'0' : '10000000', load: home?'0':'1000000',
-        connectionCapacity: home ? f.connected?'225000':'0' : '8000000', connectionCount: home ? '4' : '1', connectionCapacityMaximum: '0' } });
+        connectionCapacity: home ? f.connected?'225000':'0' : '8000000', connectionCount: home ? f.joined?'5':'4' : '1', connectionCapacityMaximum: '0' } });
     }
     const supplier={...provider,closing:!!f.closing,providerCancellationPenalty:'0.1'};
     if (path === '/structs/provider') {
@@ -214,12 +225,44 @@ async function check(view) {
     assert.match(await read("$('.offer .eco-preview').innerText"),/pay now 0\.432 alpha/i);
     assert.equal(await read('delivery.jobs.length'),1);
     await snap('rent');
+    await read('Object.assign(delivery,{stock:19,wait:true})');
+    await tap('.trade-station .eco-form button');
+    await until("!!delivery.release");
+    await tap('[data-k="size-10-1-1250000"]');
+    await read('delivery.wait=false,delivery.release()');
+    await sleep(250);
+    assert.equal(await read("!!$('.confirm-back')"),false,'Quote was for a different amount');
+    await tap('[data-k="size-10-1-1000000"]');
     await tap('.trade-station .eco-form button');
     await until("!!$('.confirm-back')");
     assert.match(await read("$('.confirm-back').innerText"), /Billing starts before you connect/);
+    assert.match(await read("$('.confirm-back').innerText"), /Supplier · One depot would be 600 W short/);
     assert.doesNotMatch(await read("$('.confirm-back').innerText"), /\d+-\d+|structs1fixture/);
     assert.match(await read("$('.confirm-back details').textContent"), /structs1fixture.*10-1/);
-    await tap('.confirm-back .btn.ghost');
+    await snap('supplier-yard');
+    // A live refresh can replace the market rows behind an open offer.
+    // Joining a station changes the recipient's share without changing price.
+    await read(`(() => {
+      delivery.joined=true;
+      const {live}=window.__structs;
+      const tx={height:live.height,hash:'ab'.repeat(32),time:Date.now(),signer:'structs1fixture',events:[]};
+      for (const receive of [...live.txL]) receive(tx);
+    })()`);
+    await until("$('.trade-balance')?.textContent.includes('5 connected') && $('.offer .eco-preview')?.textContent.includes('20 W short')");
+    assert.match(await read("$('.confirm-back .trade-result').innerText"), /25 W spare/);
+    await tap('.confirm-back .btn.solid');
+    await until("document.body.textContent.includes('This grid changed')");
+    assert.equal(await read('delivery.jobs.length'),1);
+    await read('delivery.joined=false');
+    await tap('.trade-tools button:first-child');
+    await until("$('.trade-balance')?.textContent.includes('4 connected') && $('.offer .eco-preview')?.textContent.includes('25 W spare')");
+    await tap('.trade-station .eco-form button');
+    await until("!!$('.confirm-back')");
+    await read('delivery.stock=18');
+    await tap('.confirm-back .btn.solid');
+    await until("document.body.textContent.includes('Depot power changed')");
+    assert.equal(await read('delivery.jobs.length'),1);
+    await read('delivery.stock=0');
     await tap('[data-k=trade-supplying]');
     await until("$('.supplier')?.innerText.includes('600 W spare')");
     assert.match(await read("$('.supplier .supply-test').innerText"),/Mira’s 1 kW rental at risk/);

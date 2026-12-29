@@ -599,8 +599,6 @@ class Comms {
   myGuildId(): string | null { const p = this.myPlayerId; return (p && store.players.get(p)?.guildId) || this.session?.guildId || null; }
   myNames(): string[] { const p = this.myPlayerId; const n = p ? store.players.get(p)?.name : ''; return n ? [n] : []; }
 
-  private playerNames: Set<string> | null = null;
-  private playerNamesSize = -1;
   /** A display name for a Matrix user: the chain's name for players, else their Matrix name
    * (flagged with the real id when it borrows a player's name). */
   nameOf(userId: string, room?: Room | null): string {
@@ -608,11 +606,7 @@ class Comms {
     if (pid) return store.players.get(pid)?.name || pid;
     const dn = room?.members.get(userId)?.displayName ?? this.anyDisplayName(userId);
     if (!dn) return localpart(userId);
-    if (this.playerNamesSize !== store.players.size) {
-      this.playerNames = new Set([...store.players.values()].map((p) => (p.name || '').toLowerCase()).filter(Boolean));
-      this.playerNamesSize = store.players.size;
-    }
-    return this.playerNames!.has(dn.toLowerCase()) ? `${dn} (${localpart(userId)})` : dn;
+    return store.hasCallSign(dn) ? `${dn} (${localpart(userId)})` : dn;
   }
   private anyDisplayName(userId: string) {
     for (const r of this.chat.rooms.values()) { const m = r.members.get(userId); if (m?.displayName) return m.displayName; }

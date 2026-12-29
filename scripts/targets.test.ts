@@ -47,14 +47,17 @@ for (const type of STRUCT_TYPES.filter(t => t.category === 'fleet')) {
 
 store.loadCore = async () => {};
 Object.defineProperty(galaxy, 'enabled', { value: false });
-store.hydrate({ players, fleets, guilds: [] });
+await store.hydrate({ players, fleets, guilds: [] });
 Object.defineProperty(wallet, 'accounts', { value: [{ playerId: mine.owner }] });
 let complete = false, visitor = '', powered = true, fleetOnline = true;
+let primary='2';
 let count = '', extra = '', guards: string[] = [];
 const structureReads: string[] = [];
 globalThis.fetch = async input => {
   const url = new URL(String(input));
   const id = url.pathname.split('/').at(-1)!;
+  if (url.pathname==='/structs/owner/'+p.playerId+'/reactor-diversity')
+    return Response.json({stored:{ownerId:p.playerId},storedCapacity:'2',usablePrimaryCapacity:primary,infusionInventoryComplete:true});
   if (url.pathname.includes('/player/')) {
     return Response.json({ Player: players.find(x => x.id === id), gridAttributes: { ore: '12', load: powered ? '1' : '3', capacity: '2' } });
   }
@@ -146,6 +149,9 @@ const capped = await scout(t.planetId);
 assert.match(raidBlock(p, capped, false), /full/);
 assert.ok(!sameRaid(room, capped), 'new visitor behind the same head needs another review');
 assert.equal(await checkFleet(p), 12);
+primary='0';
+await assert.rejects(checkFleet(p), /power/, 'Stored capacity is not proof of usable supply');
+primary='2';
 fleetOnline = false;
 await assert.rejects(checkFleet(p), /online/);
 fleetOnline = true;

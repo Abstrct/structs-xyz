@@ -4,6 +4,7 @@ import { AMBITS, AMBIT_FLAG, type Ambit, type StructType } from '../data/catalog
 import type { PlayerState, OwnedStruct } from './empire';
 import type { TxJob } from '../wallet/queue';
 import { buildBlock, formatDraw } from './actions';
+import { powered } from './gridPower';
 
 export type Track = 'mine' | 'refine' | 'raid' | 'depot';
 export const tracks: Track[] = ['mine', 'refine', 'raid', 'depot'];
@@ -44,7 +45,8 @@ export function ordersFor(p: PlayerState, jobs: TxJob[]): TxJob[] {
 
 export function powerReason(p: PlayerState, s: OwnedStruct) {
   if (!s.type || !s.built || s.destroyed || s.online || s.locked) return 'Check this machine on deck.';
-  if (!p.online || p.capacity + p.connectionCapacity - p.load - p.structsLoad < BigInt(s.type.passiveDraw))
+  if (p.gridPending) return 'Checking station power.';
+  if (!p.online || !powered(p,s.type.passiveDraw))
     return `Free up ${formatDraw(s.type.passiveDraw)} of grid capacity to power this machine.`;
   return null;
 }
@@ -66,6 +68,7 @@ export function rigRun(p: PlayerState, kind: 'mine' | 'refine', pending: TxJob[]
   if (!step || step.structId !== rig.id || step.playerId !== p.playerId || step.planetId !== p.planetId ||
       !p.day || !(Number(p.day.deadline) * 1000 > now)) return view('sync', 'Checking shift');
   if (step.solvedToday) return view('done', 'Done today');
+  if (p.gridPending) return view('sync', 'Checking station power');
   const blocked=(reason:string)=>view('blocked','Shift held',
     reason==='bound_elsewhere'?'Another rig has this shift.':
     reason==='building'?'Finish construction first.':

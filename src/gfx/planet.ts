@@ -8,7 +8,7 @@
  * side burns orange along the terminator. A spent world is basalt split
  * by glowing fissures under a thin brown haze. */
 import * as THREE from 'three';
-import { NOISE_GLSL, bakeEpoch, bakeScale } from './space';
+import { NOISE_GLSL, bakeEpoch, bakeScale } from './bake';
 import { LOOK, softwareGL } from '../core/engine';
 
 /** Worlds seen across Helion, the galaxy and the simulator: sea, lowland, highland. */

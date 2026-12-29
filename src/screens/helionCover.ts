@@ -14,7 +14,8 @@ import type { FieldPiece } from '../gfx/voyage';
 import { hullName } from '../game/callsign';
 import { arrivedHull } from '../ui/economy/depotArrival';
 import { txq } from '../wallet/queue';
-import { bar, check, guardStatus, info, key, unit, type FieldHost, type Picture } from './helionField';
+import { bar, check, info, key, unit } from './helionControls';
+import { guardStatus, type FieldHost, type Picture } from './helionField';
 import { guardLine, leaving } from './helionTargeting';
 
 const ready=(s:OwnedStruct)=>s.built && s.online && s.health>0;

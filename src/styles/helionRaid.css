@@ -35,6 +35,9 @@
 .voyage .vy-location .hr-alarm { background:#522333eb; border-color:#ff9879a8; color:#ffdebd; max-width:min(68vw,43ch);
   text-align:left; font-variant-numeric:tabular-nums; min-height:36px; white-space:normal; line-height:1.15 }
 .voyage .vy-location .hr-alarm:is(:hover,:focus-visible) { background:#843641; color:white }
+.voyage .vy-location .hr-return { background:#103957eb; border-color:#88f8e5a8; color:#b8fff2 }
+.voyage .vy-location .hr-return:is(:hover,:focus-visible) { background:#1c5168; color:white }
+.voyage .vy-location .hr-return span { overflow-wrap:anywhere }
 .voyage .vy-location .hr-alarm svg,.voyage .hr-alarm~.vy-list { flex-shrink:0 }
 .voyage .hr-alarm span { text-wrap:balance; overflow-wrap:normal }
 .voyage .hr-alarm~.vy-list { white-space:nowrap }
