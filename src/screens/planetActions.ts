@@ -70,7 +70,7 @@ export function attackBlock(f: Field, shooterId: string, targetId: string, ws: W
   if (!flags(b).isBuilt) return 'still under construction — it can’t be targeted yet';
   const from = a.Struct.operatingAmbit as Ambit, to = b.Struct.operatingAmbit as Ambit;
   if (!canTargetAmbit(t, ws, from, to)) return `out of range — reaches ${reachLabel(t, ws)}, target in ${AMBIT_NAME[to] || to}`;
-  if (flags(b).isHidden && to !== from) return `stealthed — only structs in ${AMBIT_NAME[to] || to} can see it`;
+  if (flags(b).isHidden && to !== from) return `Ship stealthed · Attack from ${AMBIT_NAME[to] || to}`;
   if (!reachable(f, a, b)) return 'out of reach — not next to this fleet in the planet’s queue';
   return null;
 }

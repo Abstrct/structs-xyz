@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { displayName, orderProblem, reportText, worldName } from '../src/game/helionNames';
 import { labelChart } from '../src/game/helionCharts';
+import { scoutContact } from '../src/game/helionMemory';
 import { lcd, LcdError, type RawFleet, type RawGuild, type RawPlayer } from '../src/chain/lcd';
 import { live, type LiveTx } from '../src/chain/live';
 import { store, type FeedItem } from '../src/chain/store';
 import type { PlayerState } from '../src/game/empire';
-import { firstVisitor, voyageNetwork, watchVoyageNetwork, type VoyageNetwork } from '../src/game/voyageNetwork';
+import { encounters, firstVisitor, voyageNetwork, watchVoyageNetwork, type VoyageNetwork } from '../src/game/voyageNetwork';
 import type { PulseEvent } from '../src/game/watch/pulse';
 import type { Signal } from '../src/ui/war/signals';
 import { wallet } from '../src/wallet/wallet';
@@ -170,6 +171,14 @@ try {
   assert.match(shots[0].line,/destroyed the target/);
   assert.equal(shots[0].urgent,true);
   const loss = {type:'EventOreTheft',data:{victimPlayerId:'1-1',thiefPlayerId:'1-3',amount:'19'}};
+  const slip={hash,height:101,time:now,events:[loss]};
+  const [defender,raider]=[me,{...me,playerId:'1-3'}].map(p=>encounters(p,slip)[0]);
+  assert.equal(defender.line,'Wave took 19 ore from Cove.');
+  assert.equal(raider.line,defender.line);
+  assert.deepEqual([defender.playerId,raider.playerId],['1-3','1-1']);
+  assert.equal(encounters({...me,playerId:'1-4'},slip).length,0);
+  for (const amount of [null,['19'],-1,1.3,Number.MAX_SAFE_INTEGER+1,'019','18446744073709551616'])
+    assert.deepEqual(encounters(me,{...slip,events:[{...loss,data:{...loss.data,amount}}]}),[]);
   wire?.({hash:'DE'.repeat(32),height:86,time:now-62_000,events:[loss]});
   exchange.update(independent);
   const theft = logs.at(-1)!.nearby.find(s=>s.title === 'Ore stolen')!;
@@ -206,6 +215,17 @@ try {
   wire?.({hash:'CA'.repeat(32),height:126,time:now,events:[attack]});
   exchange.update(independent);
   assert.equal(logs.at(-1)!.nearby.find(s=>s.source==='Encounter')!.urgent,true);
+  wire?.({hash:'CA'.repeat(31)+'CD',height:127,time:now,events:[attack,outcome('0')]});
+  exchange.update(independent);
+  const ended=logs.at(-1)!.nearby.filter(r=>r.height===127);
+  assert.deepEqual(ended.map(r=>r.title),['Raid ended','Earlier exchange']);
+  assert.equal(ended[1].urgent,false);
+  wire?.({hash:'D8'.repeat(32),height:128,time:now,events:[outcome('0'),attack]});
+  exchange.update(independent);
+  assert.equal(logs.at(-1)!.nearby[0].title,'Incoming fire');
+  wire?.({hash:'D9'.repeat(32),height:128,time:now,events:[outcome('0')]});
+  exchange.update(independent);
+  assert.equal(logs.at(-1)!.nearby[0].title,'Incoming fire','equal heights cannot order different transactions');
   exchange.update({...independent,account:-1});
   assert.equal(exchange.receipts.length,0);
   assert.ok(logs.at(-1)!.nearby.every(r=>!r.id.startsWith('theft:') && !r.id.startsWith('shot:')));
@@ -214,6 +234,47 @@ try {
   live.onTx = onTx;
 }
 assert.equal(wire,undefined);
+
+// A cargo report gives the other pilot, never a destination. The public
+// chart still lists Wave at the old home while the current colony is Rill.
+{
+  const before={player:lcd.player,planet:lcd.planet};
+  const visits:string[]=[];
+  const other={...pilot(3,'Wave','0-8'),planetId:'2-73',fleetId:''};
+  let owner=other.id, guild=other.guildId;
+  const ctl=new AbortController();
+  const check=(id='1-3')=>scoutContact(me,id,ctl.signal);
+  lcd.player=async (id,signal)=>{
+    signal?.throwIfAborted();
+    visits.push(id);
+    return {Player:id===other.id?{...other,guildId:visits.at(-2)==='2-73'?guild:other.guildId}:
+      {...pilot(5,'Tide'),planetId:'2-73',fleetId:''},gridAttributes:{ore:'8'}};
+  };
+  lcd.planet=async id=>{
+    visits.push(id);
+    return {Planet:{id,name:'Rill',owner,status:'active'},planetAttributes:{planetaryShield:'40'}} as Awaited<ReturnType<typeof before.planet>>;
+  };
+  try {
+    for (const invalid of [me.playerId,'1-3/a','1-03','1-18446744073709551616']) assert.equal(await check(invalid),undefined);
+    assert.deepEqual(visits,[]);
+    const report=await check();
+    assert.deepEqual(visits,['1-3','2-73','1-3']);
+    assert.deepEqual([report?.playerId,report?.worldName,report?.ore,report?.shield],['1-3','Rill',8,40]);
+    assert.equal(store.players.get('1-3')?.planetId,'2-3');
+    guild=gid;
+    assert.equal(await check(),undefined,'Guild changed during the scout');
+    owner='1-5';
+    assert.equal(await check(),undefined,'A new occupant cannot become the destination');
+    const end=visits.length;
+    other.planetId=me.planetId;
+    assert.equal(await check(),undefined);
+    other.planetId='2-073';
+    assert.equal(await check(),undefined);
+    ctl.abort();
+    await assert.rejects(check(),{name:'AbortError'});
+    assert.deepEqual(visits.slice(end),['1-3','1-3']);
+  } finally { Object.assign(lcd,before); }
+}
 
 const lookup=lcd.planet, reads:string[]=[];
 lcd.planet=async id=>{

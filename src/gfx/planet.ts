@@ -11,6 +11,16 @@ import * as THREE from 'three';
 import { NOISE_GLSL, bakeEpoch, bakeScale } from './space';
 import { LOOK, softwareGL } from '../core/engine';
 
+/** Worlds seen across Helion, the galaxy and the simulator: sea, lowland, highland. */
+export const WORLD_PALETTES: [number, number, number][] = [
+  [0x0d2140, 0x332b21, 0x6b5c47],   // temperate
+  [0x062a3a, 0x1d4a3a, 0x5d7e5a],   // jungle
+  [0x13203a, 0x6a5a48, 0xb3a38c],   // desert
+  [0x1a2c48, 0x7894a8, 0xd8e4ec],   // ice
+  [0x1a0d12, 0x4a1e18, 0x8a3a20],   // volcanic
+  [0x101a30, 0x3e3456, 0x7a6a9a],   // amethyst
+];
+
 export interface PlanetOptions {
   radius: number;
   /** Sea, lowland, highland. */
@@ -25,6 +35,8 @@ export interface PlanetOptions {
   tilt?: [number, number];
   /** Surface cube face size in texels (default 1024; the data cube is ¾ of it). Small or dim planets need less. */
   detail?: number;
+  /** Optional silhouette resolution for small discs, shared by all three layers. */
+  segments?: number;
 }
 
 const BAKE_COMMON = /* glsl */ `
@@ -142,13 +154,7 @@ const BAKE_UNIFORMS = {
 const bakeMats = new Map<string, THREE.ShaderMaterial>();
 let bakeRig: { box: THREE.Mesh; scene: THREE.Scene } | null = null;
 
-function bakeCube(renderer: THREE.WebGLRenderer, size: number, frag: string, target?: THREE.WebGLCubeRenderTarget) {
-  const rt = target ?? new THREE.WebGLCubeRenderTarget(Math.min(Math.round(size * bakeScale(renderer)), renderer.capabilities.maxCubemapSize), {
-    generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false,
-  });
-  // Three replaces the default attachment with a CubeTexture. Restore the owner
-  // link so context loss can release its six framebuffers before the next bake.
-  rt.texture.renderTarget = rt;
+function bakeScene(frag:string) {
   let mat = bakeMats.get(frag);
   if (!mat) {
     mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthTest: false, depthWrite: false, uniforms: BAKE_UNIFORMS, vertexShader: BAKE_VERT, fragmentShader: frag });
@@ -161,10 +167,20 @@ function bakeCube(renderer: THREE.WebGLRenderer, size: number, frag: string, tar
     bakeRig = { box, scene };
   }
   bakeRig.box.material = mat;
+  return bakeRig.scene;
+}
+
+function bakeCube(renderer: THREE.WebGLRenderer, size: number, frag: string, target?: THREE.WebGLCubeRenderTarget) {
+  const rt = target ?? new THREE.WebGLCubeRenderTarget(Math.min(Math.round(size * bakeScale(renderer)), renderer.capabilities.maxCubemapSize), {
+    generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false,
+  });
+  // Three replaces the default attachment with a CubeTexture. Restore the owner
+  // link so context loss can release its six framebuffers before the next bake.
+  rt.texture.renderTarget = rt;
   const cam = new THREE.CubeCamera(0.1, 10, rt);
   const autoClear = renderer.autoClear;
   renderer.autoClear = true;
-  cam.update(renderer, bakeRig.scene);
+  cam.update(renderer, bakeScene(frag));
   renderer.autoClear = autoClear;
   return rt;
 }
@@ -386,7 +402,7 @@ export class Planet {
     const R = opts.radius;
     // Shading is per pixel from the baked cube, so the mesh only draws the outline: the Dreamcast
     // look keeps it to a console's budget (an 80-sided limb at ~480 lines still reads as round).
-    const seg = LOOK.dc ? 64 : 160;
+    const seg = opts.segments ?? (LOOK.dc ? 64 : 160);
 
     this.surfMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -425,10 +441,20 @@ export class Planet {
       vertexShader: ATMO_VERT,
       fragmentShader: ATMO_FRAG,
     });
-    this.atmo = new THREE.Mesh(new THREE.SphereGeometry(R * 1.045, LOOK.dc ? 48 : 128, LOOK.dc ? 24 : 64), this.atmoMat);
+    const halo = opts.segments ?? (LOOK.dc ? 48 : 128);
+    this.atmo = new THREE.Mesh(new THREE.SphereGeometry(R * 1.045, halo, halo / 2), this.atmoMat);
     this.atmo.renderOrder = 2;
     this.group.add(this.atmo);
     this.applyWorldUniforms();
+  }
+
+  /** Queue the programs without drawing any faces or allocating maps. */
+  prepare(renderer:THREE.WebGLRenderer,camera:THREE.Camera,scene:THREE.Scene) {
+    if (!softwareGL(renderer)) {
+      renderer.compile(bakeScene(BAKE_SURFACE),camera);
+      renderer.compile(bakeScene(BAKE_DATA),camera);
+    }
+    renderer.compile(this.group,camera,scene);
   }
 
   /** Repaint for another world: palette, terrain seed, spent or alive (rebaked at the next draw). */

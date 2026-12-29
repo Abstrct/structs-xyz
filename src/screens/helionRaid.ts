@@ -187,7 +187,8 @@ export class HelionRaid {
       this.next=0;
       void empire.refresh(this.host.reading().playerId);
     }
-    this.host.update();
+    // End gestures that began on a ship before this impact.
+    this.change();
   }
   finishExchange=()=>{
     this.stage.travel=approach;
@@ -195,7 +196,7 @@ export class HelionRaid {
     this.change();
   };
   tick(dt:number) {
-    if (!currentReading(this.host.reading())) {
+    if (!this.host.fresh()) {
       if (this.arena || this.request) this.interrupt();
       return;
     }
@@ -286,10 +287,9 @@ export class HelionRaid {
     const available=lines[this.line];
     const actor=watch?undefined:own.find(s=>s.id===this.source);
     if (this.source && (!actor || !ready(actor))) {this.source='';this.clear();this.weapon=undefined;this.serial++;}
-    // Resolve callsigns before paging so the same ship keeps its letter
-    // when it moves into view. Hidden contacts cannot rename a visible one.
-    const visible=ships.filter(s=>s.locationId===this.fleet || !s.hidden || s.ambit===actor?.ambit);
-    const nameOf=(s:OwnedStruct)=>callsign(s,visible);
+    // Stealth changes which ships can lock a target. Keep the same
+    // callsigns when the pilot switches guns, layers or pages.
+    const nameOf=(s:OwnedStruct)=>callsign(s,ships);
     const weaponsHere=actor && this.source?weapons(actor):[];
     const allied=(id:string)=>friendly(p,f,f.structs.get(id)?.Struct.owner || '');
     const blocked=(s:OwnedStruct,w:WeaponSystem)=>allied(s.id)?'Ally':
@@ -330,10 +330,7 @@ export class HelionRaid {
       if (guards.length===1) opens.set(guards[0],nameOf(ward));
     }
     const exposure=(s:OwnedStruct)=>opens.has(s.id)?'If '+nameOf(s)+' falls, '+opens.get(s.id)+' loses cover':'';
-    const names=(ids:string[])=>ids.map(id=>{
-      const s=asOwned(f.structs.get(id)!);
-      return s.hidden && s.ambit!==actor?.ambit?'Hidden escort':nameOf(s);
-    }).join(', ');
+    const names=(ids:string[])=>ids.map(id=>nameOf(asOwned(f.structs.get(id)!))).join(', ');
     const captain=(s:OwnedStruct)=>{
       const id=f.structs.get(s.id)!.Struct.owner;
       return displayName(f.pilots.get(id)?.name,pilotName(id,s.locationId===this.fleet?'Attacker':'Defender'));
@@ -361,6 +358,7 @@ export class HelionRaid {
           piece.counters.length && names(piece.counters)+' may counter',cannon(s),exposure(s)].filter(Boolean).join(' · ');
       }
       if (ally) piece.value='Ally';
+      else if (s.hidden) piece.value='Stealth';
       else if (why) piece.value='Out';
       else if (s.built && s.online) piece.value=s.id===command && !locked?'Flagship':s.health+' HP';
       piece.label=nameOf(s);
@@ -427,7 +425,7 @@ export class HelionRaid {
     const hint=target && aiming?[pilot,AMBIT_NAME[target.ambit as Ambit],
       cannon(target)?cover.replace(' · No counterfire',''):cover,
       limit>1 && chosen.length+'/'+limit+' locked',cannon(target),exposure(target)].filter(Boolean).join(' · '):
-      focus?AMBIT_NAME[focus.ambit as Ambit]+' · '+detail:
+      focus?(focus.hidden && w && actor?.ambit!==focus.ambit?'':AMBIT_NAME[focus.ambit as Ambit]+' · ')+detail:
       aiming && (defended || queued)?pieces.some(s=>s.forecast)?['Select '+(limit>1?limit+' targets':'a target'),
         pieces.some(s=>s.guards?.length) && 'Shields mark cover',
         pieces.some(s=>s.cannon) && 'Cannon fire possible',

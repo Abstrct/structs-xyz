@@ -8,7 +8,7 @@ import { checkRent, recheckRoutes, reviewRoute, routeHeld } from '../src/ui/econ
 import { reviewedActors } from '../src/ui/economy/actors';
 import type { EcoCtx } from '../src/ui/economy/kit';
 import type { RawSubstation } from '../src/chain/lcd';
-import { decOf } from '../src/game/economy';
+import { decOf, stationFlow } from '../src/game/economy';
 import { nextPilot, rentalSize } from '../src/ui/economy/crewShare';
 
 // A wallet change during group review invalidates every move. The player
@@ -162,8 +162,9 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   const station={id:'4-8',owner:'1-5',name:'Harbor',deletion_pending:false};
   const destination={capacity:'2000000',load:'0',connectionCount:'4',connectionCapacity:'450000',connectionCapacityMaximum:'0'};
   const colony={id:owner,name:'Nova',planetId:world,guildId:guild,substationId:station.id};
+  const planet={id:world,owner,status:'active',land:[rig],water:[],locationListStart:'',locationListCount:'0'};
   const day={height:'111',day:'22',deadline:String(Math.floor(now/1000)+1800)};
-  const step={playerId:owner,structId:rig,planetId:world,kind:1,progress:0,required:3,attempt:'1',job:null,
+  const step={playerId:owner,structId:rig,planetId:world,kind:1,progress:0,required:3,attempt:'1',nextStep:1,job:null as {day:string;step:number;startHeight:string}|null,
     solvedToday:false,underRaid:false,online:false,activationBlocker:'',hasOre:true};
   const rigGrid={capacity:'200000',load:'0',structsLoad:'300000'};
   const portfolio={infusionInventoryComplete:true,stored:{ownerId:owner},storedCapacity:'200000',usablePrimaryCapacity:'150000'};
@@ -172,11 +173,12 @@ console.log('Helion market · queued funding, signer, price, permissions and del
     allocationId:feed.id};
   const service={...provider,closing:false};
   const idle={...feed,power:undefined};
+  const feedMeter={power:'1000000'};
   const sourceMeter={...grid,connectionCapacity:'8000000',load:'1000000'};
   const readings:Record<string,unknown>={
     ['player/'+owner]:{Player:colony,gridAttributes:rigGrid},
     ['player/'+playerId]:{Player:{...player,guildId:guild}},
-    ['planet/'+world]:{Planet:{id:world,owner,status:'active'}},
+    ['planet/'+world]:{Planet:planet},
     ['production/struct/'+rig]:{window:day,production:step},
     ['production/player/'+owner]:{window:day,mine:step},
     ['owner/'+owner+'/reactor-diversity']:portfolio,
@@ -184,7 +186,7 @@ console.log('Helion market · queued funding, signer, price, permissions and del
     ['substation/'+station.id]:{Substation:station,gridAttributes:destination},
     ['substation/'+source.id]:{Substation:source,gridAttributes:sourceMeter},
     allocation:{Allocation:[idle,{...idle,id:'6-3',controller:owner},{...idle,id:'6-9',destinationId:source.id}]},
-    ['allocation/'+idle.id]:{Allocation:idle,gridAttributes:{power:'1000000'}},
+    ['allocation/'+idle.id]:{Allocation:idle,gridAttributes:feedMeter},
     agreement:{Agreement:[existing]},['agreement/'+existing.id]:{Agreement:existing},
     ['provider/'+service.id]:{Provider:service,gridAttributes:{load:'1000000'}},
   };
@@ -214,6 +216,9 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   assert.equal(capped.n.needed,null);
   assert.equal(capped.routes?.choices.length,0,'Cap prevents any improvement');
   destination.connectionCapacityMaximum='0';
+  step.hasOre=false;
+  assert.equal((await read()).routes?.choices.length,0,'Power alone cannot restore an empty rig');
+  step.hasOre=true;
   const checked=await read();
   const opt=checked.routes!.choices[0];
   assert.equal(checked.routes!.choices.length,1);
@@ -233,6 +238,7 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   for (const [object,key,value] of [
     [colony,'planetId','2-88'],[colony,'guildId','0-9'],[colony,'substationId',home.id],[call,'closed',true],
     [day,'day','23'],[step,'online',true],[step,'playerId','1-8'],[rigGrid,'structsLoad','301000'],
+    [planet,'land',[]],[planet,'locationListStart','9-6'],[step,'submissionBlocker','no_ore'],
     [portfolio,'infusionInventoryComplete',false],[portfolio,'usablePrimaryCapacity','199000'],
     [powerKey,'permissions','16'],[station,'deletion_pending',true],[destination,'connectionCount','5'],
     [idle,'destinationId',home.id],[idle,'controller','1-9'],[existing,'endBlock','112'],
@@ -252,11 +258,146 @@ console.log('Helion market · queued funding, signer, price, permissions and del
   assert.equal(arrived.routes?.choices.length,0);
   assert.equal(arrived.n.margin,25000n);
   assert.match(arrived.n.rig!.text,/No credit yet/);
+
+  // Nova checks the exact same delivery without access to Vela's wallet,
+  // a lobby-name lookup, a private message or a sweep of all allocations.
+  const {receivedPower}=await import('../src/ui/economy/crewReceipt');
+  const incoming={...scope,call:{...call,openedAt:now-5000},playerId:owner,home:station.id,address:'caller'};
+  const pilot={...player,guildId:guild,name:'Vela'};
+  readings['player/'+playerId]={Player:pilot};
+  const message={'@type':'/structs.structs.MsgSubstationAllocationConnect',creator:address,allocationId:idle.id,destinationId:station.id};
+  const tx={body:{messages:[message]}};
+  const receipt={code:0,height:'111',txhash:'A'.repeat(64),timestamp:new Date(now).toISOString(),tx};
+  const history={tx_responses:[receipt]};
+  const mock=globalThis.fetch,requests:string[]=[];
+  let duringRead:(()=>void)|undefined,onRecheck:(()=>void)|undefined,unavailable=false;
+  const readsOf=(path:string)=>requests.filter(x=>x==='/structs/'+path).length;
+  globalThis.fetch=async(input,opts)=>{
+    const url=new URL(String(input));
+    requests.push(url.pathname);
+    if (url.pathname==='/cosmos/tx/v1beta1/txs') {
+      assert.equal(opts?.method || 'GET','GET');
+      assert.equal(url.searchParams.get('query'),"message.action='/structs.structs.MsgSubstationAllocationConnect'");
+      assert.equal(url.searchParams.get('order_by'),'ORDER_BY_DESC');
+      assert.equal(url.searchParams.get('limit'),'16');
+      if (unavailable) return new Response('',{status:503});
+      return Response.json(history);
+    }
+    if (url.pathname.endsWith('/address/'+address)) duringRead?.();
+    if (onRecheck && url.pathname.endsWith('/substation/'+station.id) && readsOf('substation/'+station.id)===2) onRecheck();
+    return mock(input,opts);
+  };
+  const receive=()=>receivedPower(incoming,()=>open);
+  await assert.rejects(supplyCheck(incoming));
+  await assert.rejects(chooseFeed(incoming,checked,opt,()=>true));
+  await assert.rejects(receivedPower(scope,()=>true));
+  assert.equal(requests.length,0);
+  const sent=await receive();
+  assert.equal(sent.partial,false);
+  assert.equal(readsOf('allocation/'+idle.id),2,'Check the allocation once more after checking the station');
+  assert.deepEqual(sent.deliveries,[{name:'Vela',power:1000000n,id:idle.id,controller:playerId}]);
+  assert.equal(sent.routes,null);
+  assert.equal(sent.n.margin,arrived.n.margin);
+  assert.equal(sent.n.margin+stationFlow(sent.n.target,-sent.deliveries[0].power)!.change,-200000n);
+  assert.match(sent.n.rig!.text,/No credit yet/);
+  destination.connectionCount='5';destination.connectionCapacity='540000';
+  const shared=await receive();
+  assert.deepEqual(shared.deliveries,sent.deliveries);
+  assert.equal(shared.n.margin,-110000n,'Another pilot diluted the share while the feed stayed connected');
+  destination.connectionCount='4';destination.connectionCapacity='675000';
+  pilot.name=pilot.id;
+  assert.equal((await receive()).deliveries[0].name,'A guildmate');
+  pilot.name='Vela';
+  for (const [object,key,value] of [
+    [receipt,'code',5],[receipt,'txhash','bad'],[receipt,'height','0'],[receipt,'timestamp',new Date(now-10000).toISOString()],
+    [tx.body,'messages',[message,message]],[message,'@type','other'],[message,'destinationId',home.id],
+    [message,'creator','wrong'],[message,'allocationId','6-22'],[powerKey,'playerId',owner],
+    [pilot,'guildId','0-44'],[idle,'controller',owner],[idle,'destinationId',source.id],
+    [idle,'sourceObjectId',station.id],[incoming.call,'openedAt',undefined],
+  ] as [object,string,unknown][]) {
+    const previous=Reflect.get(object,key);
+    Reflect.set(object,key,value);
+    assert.deepEqual((await receive()).deliveries,[],key+' cannot identify a supplier');
+    Reflect.set(object,key,previous);
+  }
+  unavailable=true;
+  const anonymous=await receive();
+  assert.deepEqual(anonymous.deliveries,[]);
+  assert.equal(anonymous.n.margin,25000n,'The station can be read independently of history');
+  unavailable=false;
+  history.tx_responses=Array(17).fill({...receipt,code:1});
+  history.tx_responses[16]=receipt;
+  const truncated=await receive();
+  assert.deepEqual(truncated.deliveries,[],'Never read beyond the first page');
+  assert.ok(truncated.partial);
+  const diverted=(n:string)=>{
+    const id='6-'+n;
+    readings['allocation/'+id]={Allocation:{...idle,id,destinationId:source.id},gridAttributes:feedMeter};
+    return {...receipt,txhash:n.repeat(64),tx:{body:{messages:[{...message,allocationId:id}]}}};
+  };
+  history.tx_responses=[diverted('7'),diverted('8'),receipt];
+  const start=requests.length;
+  const partial=await receive();
+  assert.ok(partial.partial,'Two stale connections can obscure an older active one');
+  assert.deepEqual(partial.deliveries,[]);
+  assert.deepEqual(requests.slice(start).filter(x=>x.includes('/allocation/')).sort(),
+    ['/structs/allocation/6-7','/structs/allocation/6-8'],'Check only two candidates, never recheck uncredited feeds');
+  history.tx_responses=[receipt,receipt];
+  assert.deepEqual((await receive()).deliveries,sent.deliveries,'Repeating a route cannot duplicate its effect');
+  duringRead=()=>{open=false;};
+  await assert.rejects(receive(),/changed/);
+  open=true;
+  duringRead=()=>{destination.connectionCount='5';destination.connectionCapacity='540000';};
+  await assert.rejects(receive(),/changed/);
+  destination.connectionCount='4';destination.connectionCapacity='675000';
+  assert.ok(!requests.some(path=>/\/(agreement|allocation|player)$/.test(path)));
+  await assert.rejects(read(),/changed/,'A helper cannot combine a live feed with an older station reading');
+  destination.connectionCount='4';destination.connectionCapacity='675000';
+  duringRead=undefined;
+
+  // A second source replaces Vela's power while the station is being
+  // checked. Every aggregate stays identical for both pilots.
+  for (const check of [receive,()=>supplyCheck(scope,()=>open)]) {
+    for (const [object,key,value] of [
+      [idle,'destinationId',source.id],[idle,'sourceObjectId',home.id],[idle,'type','dynamic'],
+      [idle,'controller',owner],[feedMeter,'power','900000'],
+    ] as [object,string,string][]) {
+      requests.length=0;
+      const previous=Reflect.get(object,key);
+      onRecheck=()=>{Reflect.set(object,key,value);};
+      await assert.rejects(check(),/Feed changed/,key+' changed without a different station share');
+      assert.equal(readsOf('allocation/'+idle.id),2);
+      Reflect.set(object,key,previous);
+    }
+    requests.length=0;
+    onRecheck=()=>{open=false;};
+    await assert.rejects(check(),/Call changed/);
+    assert.equal(readsOf('allocation/'+idle.id),1,'Skip further feed checks after leaving the call');
+    open=true;
+  }
+  globalThis.fetch=mock;
+
   step.online=true;rigGrid.structsLoad='800000';
   const online=await read();
   assert.equal(online.n.margin,25000n,'Do not book the running rig a second time');
-  assert.match(online.n.rig!.text,/Working · awaiting credit/);
+  assert.match(online.n.rig!.text,/Switched on · checking shift/);
+  step.job={day:day.day,step:2,startHeight:'109'};
+  step.activationBlocker='active';
+  assert.doesNotMatch((await read()).n.rig!.text,/Working/,'Wrong job for this step');
+  step.job.step=1;
+  const {readCrewStep}=await import('../src/game/helionCrewReport');
+  const standalone=await readCrewStep(call,owner,guild,()=>now);
+  assert.match(standalone!.text,/Shift started · power unverified/,'A rig check alone cannot confirm the grid');
+  const working=await read();
+  assert.match(working.n.rig!.text,/Working · awaiting credit/);
+  destination.connectionCount='5';destination.connectionCapacity='540000';
+  const short=await read();
+  assert.match(short.n.rig!.text,/Power short · shift on hold/);
+  assert.doesNotMatch((await readCrewStep(call,owner,guild,()=>now))!.text,/Working/);
+  assert.equal(short.routes?.connected[0]?.id,idle.id,'The original feed is still here');
+  destination.connectionCount='4';destination.connectionCapacity='675000';
+  step.activationBlocker='solved_today';step.job=null;
   step.solvedToday=true;step.online=false;step.progress=1;rigGrid.structsLoad='300000';
   assert.match((await read()).n.rig!.text,/1\/3 · Step credited/);
-  console.log('Helion power call · remote demand, scoped feed, stale signer, connection, rig and credit passed');
+  console.log('Helion power call · remote demand, stale signer, verified handoff, diluted share, rig and credit passed');
 }

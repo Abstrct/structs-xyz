@@ -16,7 +16,7 @@ import { pow } from '../pow/pow';
 import { wallet } from '../wallet/wallet';
 import { empire } from '../game/empire';
 import { replicants, LOADOUTS, sameAccount, type HelperResult, type Role } from '../game/replicants';
-import { helperName, helperText, job, loadout, operator, review, reviewBirth, reviewRole, reviewRules, reviewPause } from '../ui/replicantReview';
+import { helperName, helperText, job, loadout, operator, review, reviewBirth, reviewRole, reviewRules, reviewPause, roleNames } from '../ui/replicantReview';
 import { powerChoice, preview } from '../game/replicantPlan';
 import { currentReading } from '../game/bridge';
 import { formatDecimal, parseAlpha } from '../game/economy';
@@ -29,7 +29,6 @@ import { jobRow, taskRow } from '../ui/opsDock';
 import { kids, fmtRate } from '../ui/orderFormat';
 import { openVault } from '../ui/vault';
 import { formatAlpha, formatInt } from '../core/util';
-import { typeOf } from '../data/catalogue';
 import { store } from '../chain/store';
 import { LCD_URL } from '../chain/lcd';
 import { grass } from '../grass/grass';
@@ -546,55 +545,55 @@ export class OpsScreen extends PanelScreen {
       }
       void change({ sweepAbove: Number(amount) / 1e6 });
     });
-    const rally = h('input', { class: 'input mini-select', placeholder: '2-… (empty: home)', value: d.rally, spellcheck: false, 'aria-label': 'Raider meeting point' }) as HTMLInputElement;
+    const rally = h('input', { class: 'input mini-select', placeholder: 'Planet ID or blank for home', value: d.rally, spellcheck: false, 'aria-label': 'Raider meeting point' }) as HTMLInputElement;
     rally.addEventListener('change', () => change({ rally: rally.value.trim() }));
     const field = (ico: string, label: string, hint: string, ...input: (HTMLElement | null)[]) => h('div', { class: 'set-row dc-order', title: hint },
       h('span', { class: 'dc-set-ico', html: icon(ico, 20) }),
       h('div', { class: 'col', style: 'gap:2px' }, h('span', { class: 't-label-lg' }, label), h('span', { class: 't-tiny c-hint dc-hint' }, hint)), h('div', { class: 'grow' }), ...input);
     this.body.replaceChildren(
       h('div', { class: 'ops-orders col' },
-        toggle('robot', 'Robot orders', 'Every other block, each robot helper picks its next move by the program below.', d.enabled, () => change({ enabled: !d.enabled })),
+        toggle('robot', 'Robot orders', 'Each active helper follows the first rule that fits.', d.enabled, () => change({ enabled: !d.enabled })),
         toggle('base', 'Autopilot', 'Commander autopilot: your commander switches machines on (each day’s mining and refining step too) and claims a new planet when the old one is used up. Off: you make every move.', d.commanderAutopilot, () => change({ commanderAutopilot: !d.commanderAutopilot })),
-        toggle('team', 'Delegate newborns', 'New replicants grant your commander full permissions on themselves, so any Structs tool you use can act for them.', d.delegate, () => change({ delegate: !d.delegate })),
+        toggle('team', 'Control new helpers', 'New replicants grant your commander full permissions on themselves, so any Structs tool you use can act for them.', d.delegate, () => change({ delegate: !d.delegate })),
         toggle('hash', 'Auto-submit', 'Auto-submit proofs: submit each proof as soon as the chain will take it.', pow.settings.autoSubmit, () => pow.save({ autoSubmit: !pow.settings.autoSubmit }), pow.settings.autoSubmit ? 'x-only' : ''),
-        field('alpha', 'Keep', 'Send alpha home above this: helpers with the “productive” job send any alpha above this amount to your commander.', sweep, h('span', { class: 'dc-set-ico c-player', html: icon('alpha', 16) })),
-        field('flag', 'Meeting point', 'Raiders sail to this planet and wait there. Leave it empty and they stay home.', rally)),
-      robotProgram(d),
+        field('alpha', 'Producer reserve', 'Send alpha home above this: helpers with the “productive” job send any alpha above this amount to your commander.', sweep, h('span', { class: 'dc-set-ico c-player', html: icon('alpha', 16) })),
+        field('flag', 'Raider destination', 'Raiders sail to this planet and wait there. Leave it empty and they stay home.', rally)),
+      robotProgram(d, !!this.body.querySelector('.robot-program details[open]')),
       h('div', { class: 'ops-explain t-tiny c-hint dc-hint' }, 'Orders only ever queue one move per player at a time and only while your vault is open. Everything they queue shows in the queue, labelled replicant or autopilot, and can be cancelled there only before signing.'));
   }
 }
 
 /** The robots' standing orders as the program they really run (src/game/replicantPlan.ts nextDecision()):
  * top to bottom, the first rule that fits is the move. It redraws as the settings above change. */
-function robotProgram(d: typeof replicants.doctrine): HTMLElement {
+function robotProgram(d: typeof replicants.doctrine, open:boolean): HTMLElement {
   const k = (t: string) => h('span', { class: 'rc-k' }, t);
   const v = (t: string) => h('span', { class: 'rc-v' }, t);
   const c = (t: string) => h('span', { class: 'rc-c' }, t);
-  const names = (role: Role) => LOADOUTS[role].map(([id]) => typeOf(id)?.type || 'struct ' + id).join(', ');
   const line = (indent: number, ...parts: (HTMLElement | string)[]) => h('div', { class: 'rc-line', style: `padding-left:${indent * 2}ch` }, ...parts);
-  const keep = String(d.sweepAbove);
+  const keep = String(d.sweepAbove), roles = Object.keys(LOADOUTS) as Role[];
   return h('div', { class: 'robot-program' },
-    h('div', { class: 'dc-sec', title: 'Your robots’ program: change a setting above and watch it change' }, h('span', { class: 'c-player', html: icon('code', 16) }), h('span', { class: 't-label c-player' }, 'Program')),
-    h('div', { class: 'robot-code' },
-      // The program's comments are explanations: under the ? button (the OFF note always shows).
-      d.enabled ? h('div', { class: 'dc-hint' }, c('// Every other block, each robot helper runs this. The first rule that fits is its move.')) : c('// Robot orders are OFF: helpers wait until you switch them on.'),
-      line(0, k('function'), ' nextMove(helper) {'),
-      line(1, k('if'), ' (planet is used up)  ', k('return'), ' explore()'),
-      line(1, k('if'), ' (a machine is off ', k('and'), ' power allows)  ', k('return'), ' switchOn(machine)'),
-      h('div', { class: 'dc-hint' }, line(1, c('// an extractor or refinery only counts as off while today’s step is still to do'))),
-      // One build at a time: while something is under construction the build rules are skipped
-      // (replicants.ts build() returns null) and the rules below them get their turn.
-      h('div', { class: 'dc-hint' }, line(1, c('// free to build: nothing is under construction, and power, the fleet and the Command Ship allow it'))),
-      line(1, k('if'), ' (free to build) {'),
-      line(2, k('if'), ' (job == ', v('"productive"'), ' ', k('and'), ' a machine is missing)  ', k('return'), ' build(next of: ', v(names('productive')), ')'),
-      line(2, k('if'), ' (job == ', v('"bait"'), ' ', k('and'), ' a machine is missing)  ', k('return'), ' build(', v(names('bait')), ')'),
-      line(2, k('if'), ' (job == ', v('"raider"'), ' ', k('and'), ' a ship is missing)  ', k('return'), ' build(next of: ', v(names('raider')), ')'),
-      line(1, '}'),
-      line(1, k('if'), ' (job == ', v('"raider"'), ')  ', k('return'), ' sail(', v(d.rally ? `"${d.rally}"` : '"home"'), ')'),
-      line(1, k('if'), ' (job == ', v('"productive"'), ' ', k('and'), ' alpha > ', v(keep), ' + ', v('0.1'), ')  ', k('return'), ' sendHome(alpha − ', v(keep), ')'),
-      line(1, k('return'), ' wait()'),
-      line(0, '}'),
-      h('div', { class: 'dc-hint' }, c(d.commanderAutopilot ? '// Your commander (autopilot ON): explore when the planet is used up, otherwise switch machines on.' : '// Your commander (autopilot OFF): you make every move yourself.'))));
+    h('b', { class: 't-label c-player' }, d.enabled ? 'Build plans' : 'Build plans · orders off'),
+    ...roles.map(role=>h('div',null,
+      h('b', {class:'c-player'},roleNames[role]),' · ',loadout(role),' · ',helperText(job(role,d,'your commander')))),
+    h('details', { open },
+      h('summary',{class:'btn','data-k':'helper-program',style:'min-height:44px'},'Read the program'),
+      h('div', { class: 'robot-code' },
+        c('// First matching rule wins.'),
+        line(0, k('function'), ' nextMove(helper) {'),
+        line(1, k('if'), ' (no planet or spent with empty hold)  ', k('return'), ' explore()'),
+        line(1, k('if'), ' (a machine is off ', k('and'), ' power allows)  ', k('return'), ' switchOn(machine)'),
+        line(1, c('// Skip completed shifts.')),
+        // One build at a time: while something is under construction the build rules are skipped
+        // (replicants.ts build() returns null) and the rules below them get their turn.
+        line(1, c('// One build at a time.')),
+        line(1, k('if'), ' (free to build) {'),
+        ...roles.map(role=>line(2,k('if'),' (job == ',v('"'+role+'"'),' ',k('and'),' missing)  ',k('return'),' buildNext(',v(loadout(role)),')')),
+        line(1, '}'),
+        line(1, k('if'), ' (job == ', v('"raider"'), ')  ', k('return'), ' sail(', v(d.rally ? `"${helperText(d.rally)}"` : '"home"'), ')'),
+        line(1, k('if'), ' (job == ', v('"productive"'), ' ', k('and'), ' alpha > ', v(keep), ' + ', v('0.1'), ')  ', k('return'), ' sendHome(alpha − ', v(keep), ')'),
+        line(1, k('return'), ' wait()'),
+        line(0, '}'),
+        c(d.commanderAutopilot ? '// Commander autopilot follows only the first two rules.' : '// Commander autopilot off.'))));
 }
 
 /** A stat tile, Dreamcast style: a picture, a big number, one word. What it counts is on hover. */

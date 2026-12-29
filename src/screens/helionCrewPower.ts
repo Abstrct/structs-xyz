@@ -3,9 +3,13 @@
 import { confirmBox, h } from '../core/dom';
 import { leader } from '../core/leader';
 import { blocksToDuration } from '../core/util';
-import { live } from '../chain/live';
+import { live, type LiveTx } from '../chain/live';
+import { gridRecord } from '../chain/lcd';
+import { typeOf } from '../data/catalogue';
+import { stationFlow } from '../game/economy';
+import { touchedIds } from '../game/empire';
 import { displayName, pilotName } from '../game/helionNames';
-import { chooseFeed, supplyCheck, type Rescue, type SupplyCheck } from '../ui/economy/crewPower';
+import { chooseFeed, lacksOre, supplyCheck, type Rescue, type SupplyCheck } from '../ui/economy/crewPower';
 import { marginText, nextPilot, tradePower as watts } from '../ui/economy/crewShare';
 import { txq } from '../wallet/queue';
 
@@ -18,20 +22,51 @@ function balance(text:string,margin:bigint,draw:bigint) {
     h('div',{'aria-hidden':'true'},h('i',{style:{width:fill+'%'}})));
 }
 
-export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void,reading:(text:string,deadline:number)=>void) {
-  let report:SupplyCheck|undefined, message='',busy=false;
+export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void) {
+  type Incoming=Awaited<ReturnType<typeof import('../ui/economy/crewReceipt').receivedPower>>;
+  const mine=r.playerId===r.owner;
+  const watch=new Set<string>();
+  let report:SupplyCheck|Incoming|undefined,message='',busy=false,revision=0,auto=0,stationId=r.home;
   const ready=(s:SupplyCheck)=>active() && Date.now()-s.at<45000 && (!s.n.rig || live.now()<s.n.rig.deadline);
+  const feeds=(s:SupplyCheck|Incoming)=>'deliveries' in s?s.deliveries:s.routes?.connected || [];
   async function refresh() {
     if (busy || !active()) return;
+    const start=revision;
     busy=true;report=undefined;message='Checking the station…';paint();
     try {
-      const next=await supplyCheck(r);
-      if (ready(next)) {
-        report=next;message='';
-        if (next.n.rig) reading(next.n.rig.text,next.n.rig.deadline);
+      const next=mine?await (await import('../ui/economy/crewReceipt')).receivedPower(r,active):await supplyCheck(r,active);
+      if (start===revision && ready(next)) {
+        report=next;message='';stationId=next.n.target.id;
+        watch.clear();
+        for (const f of feeds(next)) {
+          watch.add(f.id);watch.add(f.controller);
+        }
+        for (const {f} of next.routes?.choices || []) watch.add(f.id);
       } else message='Reading expired. Check the station again.';
     } catch { message='Couldn’t verify the colony and its station. Check the call again.'; }
     finally {busy=false;paint();}
+  }
+
+  // A new station connection can dilute a share without moving the feed.
+  // Refresh an open recipient view on that change, never the caller list
+  // or a helper's set of possible orders. A fresh quote takes a new tap.
+  function changed(tx?:LiveTx) {
+    if (!report && !busy) return;
+    if (tx && !tx.events.some(e=>{
+      if (e.type==='EventGrid') {
+        const g=gridRecord(e.data);
+        return g && (g.objectId===stationId || g.field==='power' && watch.has(g.objectId) ||
+          g.objectId===r.owner && ['capacity','load','structsLoad','ore'].includes(g.field));
+      }
+      return /Allocation|Substation|Production|Raid|Player|Planet|Struct/.test(e.type) &&
+        touchedIds(e.type,e.data).some(id=>id===stationId || id===r.call.rig || id===r.call.world || id===r.owner || watch.has(id));
+    })) return;
+    revision++;
+    if (!report) return;
+    report=undefined;
+    message='The colony changed. Check the supply again.';
+    if (mine && tx && Date.now()-auto>5000 && active()) {auto=Date.now();void refresh();}
+    else paint();
   }
 
   function render() {
@@ -49,15 +84,43 @@ export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void,reading:(te
     const share=watts(n.target.share),same=r.home===n.target.id;
     const station=displayName(n.target.name,same?'Shared station':'Station serving '+n.name);
     box.append(h('strong',null,station),
-      note(n.target.connections+' connected · '+share+' each'+(same?' · You share this station':'')),
-      note(n.name+' · '+watts(n.local)+' local + '+share+' from the station · '+watts(n.load)+' in use'),
-      balance((n.extra?'With the rig drawing '+watts(n.extra):'Current balance')+' · '+marginText(n.margin),n.margin,n.load+n.extra));
-    if (n.rig?.step.activationBlocker==='no_ore') box.append(note('The rig also needs ore.'));
+      note(n.target.connections+' connected · '+share+' each'+(!mine && same?' · You share this station':'')));
+    const step=n.rig?.step;
+    const rig=step && typeOf(13+step.kind)?.defaultCosmeticName;
+    const impact=(power:bigint)=>{
+      const without=stationFlow(n.target,-power);
+      if (without && without.change<0n && !step?.solvedToday)
+        box.append(note('Without this feed · '+marginText(n.margin+without.change)));
+    };
+    if ('deliveries' in s) {
+      if (!s.deliveries.length) box.append(note('No recent crew feed verified.'));
+      for (const f of s.deliveries) {
+        box.append(note(f.name+' connected a feed · '+watts(f.power)+' now'));
+        impact(f.power);
+      }
+      if (s.partial) box.append(note('Only the latest connections were checked.'));
+    } else box.append(note(n.name+' · '+watts(n.local)+' local + '+share+' from the station · '+watts(n.load)+' in use'));
+    box.append(balance((n.extra?'With the rig drawing '+watts(n.extra):'Current balance')+' · '+marginText(n.margin),n.margin,n.load+n.extra));
+    if (step && !step.solvedToday && lacksOre(step)) box.append(note('The rig also needs ore.'));
+    else if (rig && n.extra && n.margin>=0n && step && !step.underRaid && step.activationBlocker==='' && !step.job)
+      box.append(note('Power ready · '+(mine?'Return to '+rig+' to start it.':n.name+' still needs to start '+rig+'.')));
+    if (step?.underRaid && !step.solvedToday) box.append(note('The raid still blocks this step.'));
+    // Round a suggested contribution up to a whole watt. Keep actual
+    // deliveries, reviews and margins exact.
     if (n.margin<0n) box.append(note(n.needed===null?'The station limit prevents a full recovery.':
-      'The whole station needs '+watts(n.needed)+' more to cover that gap.'));
+      'Another '+watts((n.needed+999n)/1000n*1000n)+' at '+station+' would cover the gap.'));
+    if (mine || routes?.connected.length) {
+      const next=nextPilot(n.target,n.margin);
+      if (next && next.margin!==n.margin && !step?.solvedToday)
+        box.append(note('If another pilot connects · '+watts(next.share)+' each · '+marginText(next.margin)));
+    }
+    if (mine) {box.append(again);return box;}
     if (!routes) box.append(note('Couldn’t check your feeds.'));
     else {
-      for (const f of routes.connected) box.append(note('Your '+watts(f.power)+' feed is connected here.'));
+      for (const f of routes.connected) {
+        box.append(note('Your '+watts(f.power)+' feed is connected here.'));
+        impact(f.power);
+      }
       if (!routes.canRoute) box.append(note('You need permission to connect a feed.'));
       else if (!leader.isLeader) box.append(note('Open the call where you unlocked your commander to connect power.'));
       else if (!routes.choices.length && n.margin<0n) box.append(note('You have no idle feed that can help this shift.'));
@@ -81,10 +144,12 @@ export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void,reading:(te
               (n.extra?' '+n.name+' still needs to start the rig.':'')+
               (n.rig?.step.underRaid?' The raid still blocks this step.':''),title,'player',details)) return;
           if (busy || report!==s) return;
+          const quote=revision;
+          const current=()=>quote===revision && leader.isLeader && active();
           busy=true;report=undefined;message='Checking the call and the station…';paint();
           try {
-            const {msgs,review}=await chooseFeed(r,s,choice,()=>leader.isLeader && active());
-            if (!active() || !leader.isLeader) throw Error('Call changed');
+            const {msgs,review}=await chooseFeed(r,s,choice,current);
+            if (!current()) throw Error('Call changed');
             const job=txq.enqueue(msgs,{account:r.account,playerId:r.playerId,source:'you',review,label:'Connect '+amount+' to '+station});
             message='Connection pending…';paint();
             await txq.waitFor(job.id);
@@ -103,5 +168,5 @@ export function crewPower(r:Rescue,active:()=>boolean,paint:()=>void,reading:(te
     box.append(again);
     return box;
   }
-  return {refresh,render};
+  return {refresh,render,changed,rig:()=>report && ready(report)?report.n.rig?.text:undefined};
 }

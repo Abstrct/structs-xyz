@@ -4,6 +4,10 @@ import { AMBIT_FLAG, AMBITS, type Ambit, COMMAND_SHIP_ID, STRUCT_TYPES, TYPES_BY
 import { rngFor } from '../core/util';
 import type { ChainSetup, Msg } from './chain';
 import type { Difficulty } from './ai';
+import { dailyBrief, dailyKey, type DailyTwist } from './daily';
+export { dailyKey, DAILY_TWISTS, type DailyTwist } from './daily';
+import { unitId } from './battleLink';
+export { encodeBattle, unitId } from './battleLink';
 
 export type Side = 'player' | 'computer';
 export interface Unit { id: string; side: Side; type: number; ambit: Ambit; slot: number; protects: string | null; /** Starting hull points (default: full). */ health?: number }
@@ -22,7 +26,6 @@ export const PRESETS: { id: Preset; name: string; enemy: string; note: string }[
 export const MAX_CHARGE = 30;
 
 export const fits = (typeId: number, ambit: Ambit) => (TYPES_BY_ID[typeId].possibleAmbit & AMBIT_FLAG[ambit]) !== 0;
-export const unitId = (side: Side, typeId: number, ambit: Ambit, slot: number) => side + '-' + (typeId === COMMAND_SHIP_ID ? 'cmd' : ambit + '-' + slot);
 const fleetTypesFor = (ambit: Ambit) => FLEET_TYPES.map((t) => t.id).filter((id) => id !== COMMAND_SHIP_ID && fits(id, ambit));
 
 /* Random: each fleet its own size (6–16 structs, Command Ship included),
@@ -122,12 +125,6 @@ export const DIFFICULTY_FOR: Record<Preset, Difficulty> = { easy: 'easy', diffic
 
 /* ── Battle codes: a layout in a URL (#/sim/<code>) ─────────────────────── */
 export interface BattleCode { units: Unit[]; difficulty?: Difficulty; blockMs?: number; title?: string }
-
-export function encodeBattle(c: BattleCode): string {
-  // Hull damage rides along as an optional sixth field (older codes simply have five).
-  const o = { u: c.units.map((u) => (u.health != null ? [u.id, u.type, u.ambit, u.slot, u.protects, u.health] : [u.id, u.type, u.ambit, u.slot, u.protects])), d: c.difficulty, b: c.blockMs, t: c.title };
-  return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
 
 function validOpening(u: Unit) {
   return Number.isInteger(u.slot) && typeof u.id === 'string' && (u.health == null ||
@@ -322,29 +319,10 @@ export function decodeReplay(code: string): ReplayCode | null {
 /* ── Daily engagement: one scenario per UTC day, the same for every commander ─
  * Fleets, twist, difficulty and the chain's dice all derive from the date, so
  * the same orders always produce the same battle. */
-export interface DailyTwist { id: 'standard' | 'outnumbered' | 'battered' | 'no-guards' | 'orbit' | 'fortress'; name: string; note: string }
 export interface Daily { key: string; name: string; twist: DailyTwist; difficulty: Difficulty; units: Unit[]; seed: string }
 
-const DAILY_ADJ = ['Silent', 'Iron', 'Hollow', 'Crimson', 'Last', 'Broken', 'Pale', 'Burning', 'Quiet', 'Frozen', 'Sunken', 'Black', 'Long', 'Narrow', 'Bitter', 'Distant'];
-const DAILY_NOUN = ['Anvil', 'Meridian', 'Lantern', 'Tide', 'Spire', 'Harvest', 'Vigil', 'Ledger', 'Furnace', 'Orbit', 'Margin', 'Covenant', 'Shoal', 'Ember', 'Frontier', 'Reckoning'];
-export const DAILY_TWISTS: DailyTwist[] = [
-  { id: 'standard', name: 'Even terms', note: 'Matched fleets. Read the board and plan your strikes.' },
-  { id: 'outnumbered', name: 'Outnumbered', note: 'The enemy brought four more ships than you.' },
-  { id: 'battered', name: 'Battered', note: 'Your ships arrive already damaged from the last fight.' },
-  { id: 'no-guards', name: 'No escorts', note: 'Nobody is guarding anything, on either side.' },
-  { id: 'orbit', name: 'High orbit', note: 'Both Command Ships hold space.' },
-  { id: 'fortress', name: 'Fortress', note: 'Every enemy ship that can guard is guarding its Command Ship.' },
-];
-
-/** Today's key in UTC (YYYY-MM-DD), so every commander shares the same daily. */
-export const dailyKey = (d = new Date()) => d.toISOString().slice(0, 10);
-
 export function dailyScenario(key = dailyKey()): Daily {
-  const seed = 'daily:' + key;
-  const random = rngFor(seed);
-  const pick = <T,>(list: T[]) => list[Math.floor(random() * list.length)];
-  const name = `Operation ${pick(DAILY_ADJ)} ${pick(DAILY_NOUN)}`;
-  const twist = pick(DAILY_TWISTS);
+  const { seed, name, twist, random } = dailyBrief(key);
   const day = new Date(key + 'T12:00:00Z').getUTCDay();
   // Weekends are harder.
   const difficulty: Difficulty = day === 0 || day === 6 || day === 5 ? 'hard' : 'difficult';

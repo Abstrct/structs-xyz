@@ -11,9 +11,10 @@ import { displayName, machineName, pilotName, reportText, worldName } from '../g
 import { validId } from '../game/depotId';
 import { gridHealth } from '../game/economy';
 import type { PlayerState } from '../game/empire';
-import { answer, ask, calls, choices, coverage, volunteers,
+import { answer, ask, calledRig, calls, choices, coverage, volunteers,
   needs, type Call, type Need } from '../game/helionCrew';
 import { stepMatches } from '../game/voyage';
+import { crewStatus } from '../game/helionLife';
 import { voyageNetwork } from '../game/voyageNetwork';
 import { keepFocus } from '../ui/keepFocus';
 import { channel, postToLobby } from '../ui/watch/chat';
@@ -23,7 +24,7 @@ import { playerOfUser, type Outgoing } from '../chat/format';
 
 type Host={go:(path:string)=>void; close:()=>void; rig?:string; eventId?:string;
   cover:import('./helionCrewScout').View['cover'];
-  chart:(eventId?:string)=>void; visit:(pilot:string,token:string)=>void};
+  chart:(eventId?:string)=>void; visit:(pilot:string,token:string,focus?:(p:PlayerState)=>string|undefined)=>void};
 type Lobby=NonNullable<ReturnType<typeof channel>>;
 type Admissions=ReturnType<typeof import('./helionAdmissions').admissions>;
 type Supply=ReturnType<typeof import('./helionCrewPower').crewPower>;
@@ -66,8 +67,8 @@ function progress(p:PlayerState,id:string,day?:string) {
   if (!step || !stepMatches(p,id,rig.typeId,step) || p.retainedSteps?.has(id) ||
       !(Number(p.day?.deadline)*1000>live.now())) return 'Waiting for today’s step report.';
   if (step.solvedToday && !step.progress) return (step.kind===1?'Mining':'Refining')+' shift complete today.';
-  const status=step.solvedToday?'Step credited today':step.underRaid?'Raid holds the step':
-    step.online?'Working · awaiting credit':'No credit yet';
+  if (rig.online!==step.online) return 'Checking shift…';
+  const status=crewStatus(step,p.online);
   return machineName(id,p)+' · '+step.progress+'/'+step.required+' · '+status;
 }
 
@@ -77,7 +78,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   let wanted=host.eventId, filter:Need|undefined;
   let focus:Focus|undefined, lost=false, feedback='', comparing=false;
   let reading:{focus:Focus;owner:string;pending:boolean;at?:number;text?:string;deadline?:number}|undefined;
-  let supply:Supply|undefined;
+  let supply:Supply|undefined, inspectedStation:string|undefined;
   let scout:{trip:Focus;owner:string;render?:Scout;failed?:boolean}|undefined;
   const sending=h('div',{role:'status',class:'hc-sending'});
   aside.append(sending,root);
@@ -119,7 +120,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   const fresh=(d:Lobby,c:Call)=>{
     const next=channel(crew);
     return !!current() && !document.hidden && next && audience(next)===audience(d) &&
-      calls(next.room.timeline,guildId,Date.now()).some(x=>identity(x)===identity(c));
+      calls(next.room.timeline,guildId,Date.now()).find(x=>identity(x)===identity(c));
   };
   const send=async(dest:Lobby,message:Outgoing,valid:(a:PlayerState,lobby:Lobby)=>boolean,call?:Call,verify?:()=>Promise<boolean>)=>{
     if (busy) return;
@@ -302,21 +303,25 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   async function inspect(d:Lobby,c:Call,owner:string) {
     const trip=focus,start=interaction;
     if (!trip || !matches(d,trip) || supply) return;
-    const token={render:()=>note('Finding the station…'),refresh:async()=>{}};
+    reading=undefined;
+    const token={rig:()=>undefined,render:()=>note('Finding the station…'),refresh:async()=>{},changed:()=>{}};
+    const station=ready()?.substationId;
+    inspectedStation=station;
     supply=token;paint();
     let open:Supply|undefined;
     const active=()=>{
       const a=ready(),room=channel(crew);
-      return !!a && supply===(open || token) && focus===trip && !!room && room.room===d.room && matches(room,trip) && caller(room,c,owner) &&
-        ownerOf(c,guildId)?.id===owner && calls(room.room.timeline,guildId,Date.now()).some(x=>
-          identity(x)===trip.identity && !x.closed && x.until>Date.now());
+      return !!a && a.substationId===station && supply===(open || token) && focus===trip && !!room && room.room===d.room && matches(room,trip) && caller(room,c,owner) &&
+        (owner===playerId?home(a) && c.world===planetId && c.sender===room.me:ownerOf(c,guildId)?.id===owner) &&
+        calls(room.room.timeline,guildId,Date.now()).some(x=>
+          identity(x)===trip.identity && x.openedAt===c.openedAt && !x.closed && x.until>Date.now());
     };
     try {
       const {crewPower}=await import('./helionCrewPower');
       const a=ready();
       if (!a || !active()) return;
       open=supply=crewPower({call:c,owner,playerId,address,account,guild:guildId,home:a.substationId || ''},
-        active,paint,(text,deadline)=>{reading={focus:trip,owner,pending:false,text,deadline,at:Date.now()};});
+        active,paint);
       await open.refresh();
       if (start===interaction && active()) root.querySelector('.hc-power')?.scrollIntoView({block:'nearest'});
     } catch {feedback='Couldn’t reach the station. Try again.';}
@@ -330,7 +335,8 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       (count?count+(count===1?' volunteer':' volunteers'):'No volunteer yet')+' · '+remaining(c,now);
     const ally=ownerOf(c,guildId),mine=c.sender===d.me,own=c.world===planetId && home(a);
     const same=ally && playerOfUser(c.sender)===ally.id && sender(d,c.sender)===pilotName(ally.id,'');
-    const power=c.need==='Power needed' && active && !mine && !own && ally && caller(d,c,ally.id);
+    const recipient=mine && own?playerId:!mine && !own?ally?.id:undefined;
+    const power=c.need==='Power needed' && active && recipient && caller(d,c,recipient);
     const unit=c.rig && machineName(c.rig,a,'');
     const box=card(c.need+' · '+worldName(c.world,a)+(unit?' · '+unit:''),
       h('div',{class:'hc-status'},status),note((mine?'Your call':'From '+sender(d,c.sender))+
@@ -355,13 +361,14 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       if (c.rig) {
         const report=h('div',{class:'hc-rig',role:'status'},tag('Rig reading'));
         const read=reading?.focus===focus && reading?.owner===ally?.id?reading:undefined;
-        if (own) report.append(note(progress(a,c.rig,c.day)));
+        if (power && supply) report.append(note(supply.rig() || 'Awaiting supply check'));
+        else if (own) report.append(note(progress(a,c.rig,c.day)));
         else if (ally) {
           const text=read?.pending?'Checking the rig…':!read?'No reading yet.':
             !read.at || !read.text?'No matching report for this shift.':
             now-read.at>60000 || !read.deadline || read.deadline<=live.now()?'Reading expired. Check again.':read.text;
           report.append(note(text));
-          if (!read?.pending && !(power && supply)) report.append(button('rig-check',read?'Check again':'Check rig',()=>void checkRig(d,c,ally.id)));
+          if (!read?.pending) report.append(button('rig-check',read?'Check again':'Check rig',()=>void checkRig(d,c,ally.id)));
         } else report.append(note('Cannot verify this rig.'));
         box.append(report);
       }
@@ -372,19 +379,28 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
       tools.append(button('read-'+c.id,'Open request',()=>select(d,c)));
     } else {
       if (ally && !own && ally.id!==playerId) tools.append(button(c.id+'-watch','Watch '+pilotName(ally.id,'ally'),()=>{
-        if (!focus || !matches(d,focus) || !fresh(d,c) || ownerOf(c,guildId)?.id!==ally.id) {
+        const request=fresh(d,c);
+        if (!focus || !matches(d,focus) || !request || ownerOf(request,guildId)?.id!==ally.id) {
           toast('This world or your lobby changed. Check the call again.','warn');return;
         }
         bookmark={token:'crew-return:'+(++trip),focus,tab,filter,openOnly};
-        host.visit(ally.id,bookmark.token);
+        const {world,rig,day,until}=request;
+        const aim=!request.closed && until>Date.now() && rig && caller(d,request,ally.id);
+        host.visit(ally.id,bookmark.token,aim?p=>calledRig(p,{world,rig,day,until},live.now()):undefined);
       }));
-      if (own && c.rig && a.structs.get(c.rig)?.locationId===planetId)
-        tools.append(link('Back to rig','/live/'+playerId+'/'+c.rig));
-      if (power && ready()) tools.append(button('supply',supply?'Hide supply':'Check supply',()=>{
+      if (mine && own && caller(d,c,playerId) && calledRig(a,c,live.now(),'caller')) {
+        const path='/live/'+playerId+'/'+c.rig;
+        tools.append(button(path,'Back to rig',()=>{
+          const next=current();
+          if (next && currentReading(next) && fresh(d,c) && caller(d,c,playerId) && calledRig(next,c,live.now(),'caller')) host.go(path);
+          else toast('That shift changed. Check the colony again.','warn');
+        }));
+      }
+      if (power && recipient && ready()) tools.append(button('supply',supply?'Hide supply':mine?'Check incoming power':'Check supply',()=>{
         if (supply) {supply=undefined;paint();}
-        else void inspect(d,c,ally.id);
+        else void inspect(d,c,recipient);
       },!!supply));
-      if (c.need==='Power needed') tools.append(button('compare','My power',()=>{comparing=!comparing;paint();},comparing));
+      if (c.need==='Power needed' && !(mine && power)) tools.append(button('compare','My power',()=>{comparing=!comparing;paint();},comparing));
       if (pinned) tools.append(button('chart','On chart',()=>host.chart(c.id)));
       if (tools.childElementCount) box.append(tools);
       if (power && supply) box.append(supply.render());
@@ -442,6 +458,7 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   function paint() {
     if (closed || busy || document.hidden) return;
     const a=current(), body=h('div');
+    if (supply && (!a || a.substationId!==inspectedStation)) supply=reading=undefined;
     if (!a || !validId(guildId,'0-')) {
       root.replaceChildren(note(!a?'Switch back to this commander to read the watch.':'Join a guild to request power, scout other worlds and coordinate escorts.'),
         link(a?'Browse guilds':'Guild Hall',a?'/guild/all':'/guild'));
@@ -522,7 +539,8 @@ export function showCrew(aside:HTMLElement,p:PlayerState,host:Host):()=>void {
   const queue=()=>{if (!closed && !timer) timer=window.setTimeout(()=>{timer=0;paint();},180);};
   const off=[wallet.onChange(queue),empire.onChange(queue),store.onCore(queue),live.onState(queue),
     comms.onChange(queue),comms.onState(queue),txq.onChange(queue),
-    live.onTx(tx=>admissions?.changed(tx)),live.onReconnect(()=>admissions?.changed()),
+    live.onTx(tx=>{admissions?.changed(tx);supply?.changed(tx);}),
+    live.onReconnect(()=>{admissions?.changed();supply?.changed();}),
     txq.onSettled(j=>{void admissions?.settled(j);})];
   const tick=setInterval(queue,15000);
   document.addEventListener('visibilitychange',queue);

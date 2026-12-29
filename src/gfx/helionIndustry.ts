@@ -3,6 +3,7 @@ import { typeOf } from '../data/catalogue';
 import type { RigMode } from '../game/helionLife';
 import type { Bearing } from './hull/kit';
 import { hullGeometry } from './hull/recipes';
+import { uploadInstances,uploadRange } from './stream';
 
 const { sin, cos, PI }=Math;
 const cycle=(v:number)=>v-Math.floor(v);
@@ -13,7 +14,10 @@ const steel=0x748ca1, dark=0x15263b, ore=0xff9a31, plasma=0x58eaff;
 export function bearings(body:THREE.Mesh,id:number) {
   const joints:Bearing[]=hullGeometry(id)!.userData.joints;
   const rest=body.geometry, moving=rest.clone();
-  const pos=moving.getAttribute('position'), norm=moving.getAttribute('normal');
+  const pos=moving.getAttribute('position') as THREE.BufferAttribute;
+  const norm=moving.getAttribute('normal') as THREE.BufferAttribute;
+  pos.setUsage(THREE.DynamicDrawUsage);
+  norm.setUsage(THREE.DynamicDrawUsage);
   const p=rest.getAttribute('position'), n=rest.getAttribute('normal');
   const muzzle=id===19 ? new THREE.Vector3() : undefined;
   let last=0, prev=0, pitch=0, yaw=0;
@@ -51,7 +55,13 @@ export function bearings(body:THREE.Mesh,id:number) {
         norm.setXYZ(i,c*v+s*nz,b*nx+a*ny,-s*v+c*nz);
       }
     }
-    pos.needsUpdate=norm.needsUpdate=true;
+    // Joints are ordered, nonoverlapping runs of whole faces. One span
+    // covers the adjacent bearings without uploading the base every frame.
+    if (joints.length) {
+      const from=joints[0].from,to=joints[joints.length-1].to;
+      uploadRange(pos,from,to);
+      uploadRange(norm,from,to);
+    }
   }
   return {pose,muzzle,dispose(){body.geometry=rest;moving.dispose();}};
 }
@@ -115,7 +125,7 @@ export function damageTrail(parent:THREE.Group) {
       }
     }
     smoke.visible=!!smoke.count;
-    if (smoke.count) smoke.instanceMatrix.needsUpdate=smoke.instanceColor!.needsUpdate=true;
+    uploadInstances(smoke);
   }
   return {smoke,update,dispose(){
     smoke.removeFromParent(); smoke.dispose(); smoke.geometry.dispose(); smoke.material.dispose();
@@ -277,10 +287,7 @@ export class HelionIndustry {
     }
     for (const batch of [this.parts,this.vapor]) {
       batch.visible=!!batch.count;
-      if (batch.visible) {
-        batch.instanceMatrix.needsUpdate=true;
-        batch.instanceColor!.needsUpdate=true;
-      }
+      uploadInstances(batch);
     }
   }
 

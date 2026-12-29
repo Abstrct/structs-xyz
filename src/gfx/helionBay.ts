@@ -96,17 +96,23 @@ const pierFragment = /* glsl */ `
       float supply = lamp > 2.5 ? max(power,warning) : power;
       col = color * (.012 + supply*mix(brightness*2.15,1.15+2.55*sweep*sweep,warning));
     }
-    // The live circuit closes around the turntable from shore to its
-    // seaward edge. An isolated machine leaves two open amber arcs.
+    // Amber arcs when isolated. When a rig can start, the shore side
+    // turns blue and closes, leaving a break on the seaward edge.
+    // Only a live machine closes the full circuit and sends a pulse.
     if (socket.z != 0.) {
       float edge = abs(length(socket.xy)-1.405);
-      float hot = float(socket.z > 0.);
-      float part = mix(smoothstep(.38,.52,abs(socket.x)),1.,hot);
+      float hot = step(.75,socket.z);
+      float ready = float(socket.z==.5);
+      // Keep both ends clear of the nameplate even on the phone layout.
+      float front = ready*step(0.,socket.y);
+      float span = abs(socket.x)-.66*front;
+      float part = max(smoothstep(.38,.52,span),max(hot,ready-front));
       float wave = .5+.5*cos(socket.y*4.2-clock*4.);
       float flow = mix(.7,.62+1.5*wave*wave,hot);
       if (lamp>.5) col *= mix(.055,1.,hot);
       float light = exp(-edge*17.) + .23*exp(-edge*5.);
       vec3 glow = mix(vec3(1.,.32,.045),vec3(.08,.97,.88),hot);
+      glow = mix(glow,vec3(.17,.72,1.65),ready)+front*(1.-smoothstep(.53,.70,span))*2.;
       col += glow*light*part*flow*face*(1.-warning*.8);
     }
     // Striated cliffs catch the last light above a pale tide line.

@@ -8,15 +8,19 @@
  * A keyed control is never landed on by position, so a press can't hit another move's Cancel. */
 
 const CONTROLS = 'button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+// Chrome can return rectangles for the contents of a closed disclosure.
+// The summary itself (including its children) is still reachable.
+export const blockedControl = (el: HTMLElement) => el.closest(':disabled,[hidden],[inert],details:not([open]) > :not(summary)');
 export const topModal = () => [...document.querySelectorAll<HTMLElement>('.modal-back')].at(-1);
 
 /** A page or dialog can reveal controls beyond the current viewport. */
 export function stops(scope: HTMLElement) {
   const scroll = scope.matches('[data-pad-scroll],.modal-back');
   return [...scope.querySelectorAll<HTMLElement>(CONTROLS)].filter(el => {
+    if (blockedControl(el)) return false;
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2 || r.right < 0 || r.left > innerWidth || (!scroll && (r.bottom < 0 || r.top > innerHeight))) return false;
-    return !el.matches(':disabled') && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert]');
+    return getComputedStyle(el).visibility !== 'hidden';
   });
 }
 
@@ -30,7 +34,7 @@ export function stepFocus(panel: HTMLElement, back: boolean, focus = (el: HTMLEl
 }
 
 /** Focusable now: not disabled, not hidden, laid out. */
-const usable = (el: HTMLElement) => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0;
+const usable = (el: HTMLElement) => !blockedControl(el) && el.getClientRects().length > 0;
 const unkeyed = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(CONTROLS)].filter((el) => !el.dataset.k && usable(el));
 const keyed = (key: string) => `[data-k="${CSS.escape(key)}"]`;
 

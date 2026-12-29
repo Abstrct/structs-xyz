@@ -13,7 +13,7 @@
 
 import { audio } from './audio';
 import { goTo } from './nav';
-import { stepFocus, stops, topModal } from '../ui/keepFocus';
+import { blockedControl, stepFocus, stops, topModal } from '../ui/keepFocus';
 
 type Btn = { key: string; shift?: boolean };
 const MAP: Record<number, Btn> = {
@@ -41,7 +41,7 @@ export function capturePad(fn: Capture): () => void {
 // Sending A to that stale node would click straight through the cover.
 function cursor() {
   const el = document.activeElement;
-  return el instanceof HTMLElement && el !== document.body && !el.closest(':disabled,[hidden],[inert]') &&
+  return el instanceof HTMLElement && el !== document.body && !blockedControl(el) &&
     el.getClientRects().length && getComputedStyle(el).visibility === 'visible' ? el : null;
 }
 

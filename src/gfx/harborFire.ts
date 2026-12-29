@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadInstances } from './stream';
 
 type Volley={
   origin:THREE.Vector3; end:THREE.Vector3; aim:THREE.Vector3;
@@ -299,7 +300,7 @@ export class HarborFire {
     }
     for (const mesh of [batch,metal]) {
       mesh.visible=mesh.count>0;
-      if (mesh.visible) mesh.instanceMatrix.needsUpdate=mesh.instanceColor!.needsUpdate=true;
+      uploadInstances(mesh);
     }
   }
 

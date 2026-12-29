@@ -54,7 +54,11 @@ async function phone(site,relay,i,profiles) {
       [pilot.id,pilot.id,0,true,[]]);
     assert.deepEqual(await read("Object.keys(localStorage).filter(k=>k.startsWith('structs.comms.session.'))"),
       ['structs.comms.session.'+pilot.primaryAddress]);
-    if (preview==='stock') {
+    if (preview==='visit') {
+      assert.ok(await read("!!$('.voyage[data-mode=watch] .hf-hud') && !!$('[data-k=\"Return to call\"]')"));
+      assert.equal(await read("!!$('.confirm-back,.hl-drawer,.hf-hud [data-k^=commit-]')"),false);
+      await text('.hf-hud');
+    } else if (preview==='stock') {
       assert.ok(await read("location.pathname.endsWith('/live') && !!$('.trade-station .fd-cards')"));
       assert.equal(await read("!!$('.confirm-back,.fd-detail,[data-k^=commit-]')"),false);
       assert.ok(await read("$('.hl-drawer').scrollWidth<=$('.hl-drawer').clientWidth+1"));
@@ -329,10 +333,63 @@ async function roundTrip(site,relay,profiles) {
     assert.equal(await b.read("!!$('[data-k=supply-route-6-8]')"),false);
     assert.equal(relay.log.length,2,'Routing cannot post to the lobby');
     await b.check('rerouted');
-    console.log('Power needed · shared station, next pilot, cancellation, changed station and refused stale feed passed');
+    // A volunteer in the lobby is not a delivery. The first connection
+    // reading is requested by the owner, never by simply opening a call.
+    const receipts=()=>relay.requests.filter(path=>path==='/cosmos/tx/v1beta1/txs').length;
+    assert.equal(receipts(),0);
+    await a.tap('crew-supply');
+    await a.wait("$('.hc-power')?.innerText.includes('No recent crew feed verified')");
+    assert.doesNotMatch(await a.text('.hc-power'),/Vela/);
+    assert.equal(receipts(),1);
+    const gridUpdate=(p,attributeId,value)=>p.read(`(()=>{
+      const tx={height:1001,time:Date.now(),hash:'D'.repeat(64),
+        events:[{type:'EventGrid',data:{attributeId:'${attributeId}',value:'${value}'}}]};
+      for (const receive of x.live.txL) receive(tx);
+    })()`);
+    await gridUpdate(a,'6-4-7','1000000');
+    assert.ok((await a.text('.hc-power')).includes('No recent crew feed verified'));
+    relay.connectCrewFeed();
+    await gridUpdate(a,'6-4-5','1050000');
+    await a.wait("$('.hc-power')?.innerText.includes('Vela connected')");
+    assert.equal(receipts(),2);
+    const receipt=await a.text('.hc-power');
+    assert.match(receipt,/2 connected · 1\.05 kW each.*Vela connected a feed · 1 kW now.*Without this feed · 200 W short.*250 W spare.*The raid still blocks.*700 W each · 100 W short/is);
+    assert.doesNotMatch(receipt,/Power ready|Review|credit/i);
+    assert.equal(await a.read("!!$('[data-k^=supply-route-]')"),false);
+    await a.check('received');
+    await b.tap('supply-refresh');
+    await b.wait("$('.hc-power')?.innerText.includes('feed is connected here')");
+    assert.match(await b.text('.hc-power'),/250 W spare.*The raid still blocks.*feed is connected here.*Without this feed · 200 W short/is);
+    await b.check('delivered');
+    relay.joinStation();
+    await gridUpdate(b,'7-4-5','3');
+    await b.wait("$('.hc-power')?.innerText.includes('The colony changed')");
+    assert.doesNotMatch(await b.text('.hc-power'),/250 W spare/);
+    for (const p of [a,b]) {
+      await p.tap('supply-refresh');
+      await p.wait("$('.hc-power')?.innerText.includes('3 connected')");
+      assert.match(await p.text('.hc-power'),/3 connected · 700 W each.*100 W short.*The raid still blocks.*Another 334 W at Sundown would cover the gap/is);
+      assert.equal(await p.read("!!$('[data-k^=supply-route-]')"),false);
+      await p.check('shared');
+    }
+    assert.match(await a.text('.hc-power'),/Vela connected a feed · 1 kW now/);
+    assert.match(await b.text('.hc-power'),/Your 1 kW feed is connected here/);
+    // Another source replaces the feed. A historical receipt and the same
+    // live share are insufficient once Vela's supply goes somewhere else.
+    relay.divert();
+    await a.tap('supply-refresh');
+    await a.wait("$('.hc-power')?.innerText.includes('No recent crew feed verified')");
+    assert.doesNotMatch(await a.text('.hc-power'),/Vela/);
+    assert.equal(relay.log.length,2);
+    await a.tap('crew-supply');
+    console.log('Power needed · stale review, delivery, shared shortfall, remaining raid and withdrawn aid passed');
   }
   await b.tap('crew-'+request.event_id+'-watch');
   await b.wait("location.pathname.endsWith('/live/1-340') && !!$('.voyage[data-mode=watch]') && x.empire.players.get('1-340')?.structs.has('5-15')");
+  await b.wait("x.screens().live.field?.inspectedId==='5-15' && !!$('.hf-info')");
+  assert.match(await b.text('.hf-info'),/Greybox.*5\/6 done.*Orbit blocked/is);
+  assert.equal(await b.read("!!$('[data-k=order-step], .hl-pin[data-state=open], [data-k=field-raid]')"),false);
+  await b.check('called-rig','visit');
   assert.equal(await b.read("x.empire.players.get('1-340').account"),-1);
   assert.equal(await b.read('x.wallet.active.playerId'),pilots[1].id);
   await b.tap('Return to call');
@@ -341,7 +398,8 @@ async function roundTrip(site,relay,profiles) {
   assert.doesNotMatch(await b.text(),/Step credited/);
   relay.advance('working');
   await b.tap('crew-rig-check');
-  await b.wait("$('.hc-rig')?.innerText.includes('Working')");
+  await b.wait("$('.hc-rig')?.innerText.includes('Shift started · power unverified')");
+  assert.doesNotMatch(await b.text('.hc-rig'),/Working|Step credited/);
   // The selected rig alone may inherit its owner's solved flag from another
   // rig. Give the observer inconsistent answers, then matching ones.
   relay.advance('credited');

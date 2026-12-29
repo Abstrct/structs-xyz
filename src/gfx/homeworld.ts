@@ -1,7 +1,7 @@
 /** Foreground for the command screen. Ship sockets, foundations and process
  * effects use the same local coordinates as the hull recipes. */
 import * as THREE from 'three';
-import { getHullModel, hullFxMaterial, type HullUniforms } from './hull/model';
+import { hullPaint, hullFxMaterial, type HullUniforms } from './hull/finish';
 import { hullGeometry } from './hull/recipes';
 
 export interface HomeModel {
@@ -167,7 +167,7 @@ export class HomeModels {
     const mat = this.material(state, () => {
       // All player hulls share an atlas. Use the raw recipe geometry below
       // to keep fittings aligned and skip per-type portrait rasterisation.
-      const m = hullFxMaterial(getHullModel(1, data.contact || 'player'));
+      const m = hullFxMaterial(hullPaint(data.contact || 'player'));
       const u = m.userData.hull as HullUniforms;
       u.uTime = this.clock;
       m.onBeforeRender = () => {};

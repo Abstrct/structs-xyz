@@ -4,7 +4,7 @@ import { h } from '../core/dom';
 import { icon, MARK } from './icons';
 import { audio } from '../core/audio';
 import { toggleManual } from './reference';
-import { dailyKey, dailyScenario } from '../sim/fleets';
+import { dailyKey, dailyBrief } from '../sim/daily';
 import { dailyBest } from '../screens/battle/record';
 import { live } from '../chain/live';
 import { store } from '../chain/store';
@@ -88,7 +88,7 @@ export function titleFrame(opts: {
     if (day !== utc) {
       day = utc;
       dailyLabel.textContent = dailyBest(day)?.won ? 'Daily cleared' : 'Daily challenge';
-      const name = dailyScenario(day).name;
+      const name = dailyBrief(day).name;
       dailyName.replaceChildren();
       if (name.startsWith('Operation ')) dailyName.append(h('span', { class: 'operation-prefix' }, 'Operation '));
       dailyName.append(name.replace(/^Operation /, ''));

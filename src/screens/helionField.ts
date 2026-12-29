@@ -52,7 +52,7 @@ export const guardStatus=(p:PlayerState)=>!currentReading(p) || p.online==null?'
 const where=(pad:Pad)=>AMBIT_NAME[pad.ambit]+(pad.command?' · Flagship':pad.yard==='fleet'?' · Fleet':' · Planet');
 export const unit=(s:OwnedStruct,side:FieldPiece['side']='own',state?:FieldPiece['state']):FieldPiece & TacticalView['units'][number]=>({
   side,state,id:s.id,ambit:s.ambit,label:nameOf(s),typeId:s.typeId,health:s.health,built:s.built,online:s.online,hidden:s.hidden,
-  value:!s.built?'Building':!s.online?'Off':s.hidden?'Hidden':s.health+'/'+s.type!.maxHealth,
+  value:!s.built?'Building':!s.online?'Off':s.hidden?'Stealth':s.health+'/'+s.type!.maxHealth,
 });
 export const blank=(pad:Pad):FieldPiece=>({id:pad.id,ambit:pad.ambit,label:pad.loss || (pad.command?'Flagship':pad.yard==='fleet'?'Berth':'Pad'),
   value:pad.loss?'Lost':pad.blocked?(pad.blocked.includes('pending')?'Pending':'—'):'Build',state:pad.blocked?'blocked':'open'});
@@ -415,7 +415,7 @@ export class HelionField {
         ' · '+end.toTimeString().slice(0,length)+' local / '+end.toISOString().slice(11,11+length)+' UTC';
     }
     const line=(shift && critical(s)?s.health+' HP · ':'')+
-      (shift || (!s.built?'Under construction':!s.online?'Offline':s.hidden?'Hidden':s.health+'/'+t.maxHealth+' HP'))+
+      (shift || (!s.built?'Under construction':!s.online?'Offline':s.hidden?'Stealth':s.health+'/'+t.maxHealth+' HP'))+
       (guard?' · '+guard:cover?' · Guarding '+hullName(p,cover):count?' · '+count+' interceptor'+(count===1?'':'s'):
         s.defenders.some(id=>!p.structs.has(id))?' · Checking guards':s.defenders.length?' · No interceptors':' · Unguarded')+
       (s.built && !s.online && (!shift || run)?' · '+formatDraw(t.passiveDraw)+' to run':'')+next;
@@ -558,7 +558,7 @@ export class HelionField {
       .sort((a,b)=>Number(!!a.why)-Number(!!b.why) || Number(b.foe.typeId===1)-Number(a.foe.typeId===1));
     const pager=this.pages(choices.length);
     const visible=choices.slice(this.page*perPage,(this.page+1)*perPage);
-    const known=choices.map(x=>x.foe).filter(x=>!x.hidden || x.ambit===s.ambit);
+    const known=choices.map(x=>x.foe);
     // A multi-target weapon can require more than one page. For a
     // single shot the target must always be in the pilot's sight.
     this.targets=this.targets.filter(id=>(limit>1?choices:visible).some(x=>x.foe.id===id && !x.why));
@@ -571,7 +571,7 @@ export class HelionField {
       });
       const item=unit(foe,why==='Friendly pilot'?'ally':'target',why?'blocked':locked?'locked':'ready');
       item.label=callsign(foe,known);
-      if (why) item.value=why==='Friendly pilot'?'Ally':'Out';
+      if (why) item.value=why==='Friendly pilot'?'Ally':foe.hidden?'Stealth':'Out';
       view.pieces.push(item);
     }
     const stats=(arm:WeaponSystem)=>weaponField(s.type!,arm,'Shots')+' × '+weaponField(s.type!,arm,'Damage');

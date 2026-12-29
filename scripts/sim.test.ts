@@ -1,3 +1,4 @@
+import { dailyBrief } from '../src/sim/daily';
 /* Headless checks on the combat port: rules hold, and AI battles finish. */
 import { Chain } from '../src/sim/chain';
 import { Ai } from '../src/sim/ai';
@@ -239,6 +240,8 @@ for (const p of ['easy', 'hard', 'random'] as Preset[]) {
   for (let i = 0; i < 120; i++) {
     const key = new Date(start + i * 86400000).toISOString().slice(0, 10);
     const d = dailyScenario(key);
+    const brief=dailyBrief(key);
+    check(brief.name===d.name && brief.twist.id===d.twist.id && brief.seed===d.seed, 'daily brief matches deployment');
     twists.add(d.twist.id);
     check(validate(d.units) === null, `daily ${key} is a valid layout: ${validate(d.units)}`);
     check(JSON.stringify(dailyScenario(key)) === JSON.stringify(d), `daily ${key} is deterministic`);

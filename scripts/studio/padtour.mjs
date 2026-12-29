@@ -7,12 +7,13 @@
  * Writes studio/reports/padtour.json. */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PAD_STUB, openBrowser, padPress, serveSite, sleep } from './cdp.mjs';
+import { PAD_STUB, padPress, serveSite, sleep } from './cdp.mjs';
+import { screenBrowser } from './screenBrowser.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const report = { at: new Date().toISOString(), tiles: [], problems: [] };
 const site = await serveSite();
-const b = await openBrowser({ w: 1440, h: 900 }, { siteBase: site.base, init: PAD_STUB });
+const b = await screenBrowser({ w: 1440, h: 900 }, site.base, PAD_STUB);
 /** One press, seen by exactly one pad poll at any frame rate (cdp.mjs PAD_STUB), then a beat for the screen. */
 const press = async (name) => { await padPress(b, name); await sleep(140); };
 const focused = () => b.evaluate(`(() => { const e = document.activeElement; return e && e !== document.body ? (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 40) : ''; })()`);
@@ -21,11 +22,26 @@ async function gotoHub(hi) {
   for (let guard = 0; guard < 40; guard++) {
     const where = await b.evaluate(`(() => {
       const hs = [...document.querySelectorAll('.topbar .hub')], e = document.activeElement;
+      // The live world replaces the top bar. Its Menu is a real drawer.
+      // Reach Galaxy via Destinations before navigating to the next hub.
+      if (document.body.classList.contains('voyage-mode')) {
+        const drawer = document.querySelector('.hl-drawer[data-place="menu"]');
+        if (!drawer) return { bridge: 'BACK' };
+        const map = drawer.querySelector('[data-k="Galaxy"]');
+        if (!map) return { bridge: 'wait' };
+        const group = map.closest('details');
+        return { bridge: e === map || group && !group.open && e === group.querySelector('summary') ? 'A' : 'DOWN' };
+      }
       const at = hs.indexOf(e);
       if (at >= 0) return { at };
       if (e && e.closest && e.closest('.topbar')) return { at: -1, bar: e.getBoundingClientRect().left < hs[0].getBoundingClientRect().left ? 'left' : 'right' };
       return { at: -1 };
     })()`);
+    if (where.bridge) {
+      if (where.bridge === 'wait') await sleep(140);
+      else await press(where.bridge);
+      continue;
+    }
     if (where.at === hi) return true;
     if (where.at >= 0) await press(where.at < hi ? 'RIGHT' : 'LEFT');
     else if (where.bar) await press(where.bar === 'left' ? 'RIGHT' : 'LEFT');

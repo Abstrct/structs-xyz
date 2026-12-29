@@ -54,6 +54,19 @@ assert.equal(savePilotNote(pilot,other,'  '),true);
 assert.equal(pilotNote(pilot,other),'');
 assert.equal(remembered(pilot).length,2);
 
+// A quota failure leaves the previous disk value readable. Keep the
+// new receipt in this tab, and save both when writes are restored.
+const write=storage.setItem;
+storage.setItem=()=>{throw Error('Quota exceeded');};
+const third={...second,id:'theft:'+hash+':3',at:second.at+1};
+rememberContacts(pilot,[third]);
+assert.equal(remembered(pilot)[0].id,third.id);
+assert.equal(remembered(other).length,0);
+storage.setItem=write;
+rememberContacts(pilot,[third]);
+assert.equal(remembered(pilot).length,3);
+assert.equal(encountersWith(pilot,other).filter(c=>c.id===third.id).length,1);
+
 // The two starts are alternatives on the current grid. An account, queue
 // or daily change must remove the comparison without sending either order.
 const {rigChoice,shiftWatts}=await import('../src/game/rigChoice');

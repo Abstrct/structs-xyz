@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { hash32 } from '../src/core/util';
 import { creditRack, HelionBay } from '../src/gfx/helionBay';
 import { shoreline, worldLook } from '../src/gfx/helionShore';
+import { lamps, type Hull } from '../src/gfx/helionKit';
+import { VoyageField } from '../src/gfx/voyageField';
+import { uploadInstances } from '../src/gfx/stream';
 
 // No DOM, cube bake or WebGL context. Use two palettes so we also exercise
 // distinct harbors on planets with the same set of orbital colours.
@@ -101,4 +104,54 @@ for(let i=1;i<=100;i++) {
   ok(geometry.getAttribute('normal').array.every(Number.isFinite));
   geometry.dispose();
 }
-console.log('Planet identity, repeatable coastlines, clear berths, budget and shore replacement passed.');
+// Leaving a raid mid-flight can return unlit, unpickable pads to the pool.
+const board = new VoyageField(), camera = new THREE.PerspectiveCamera();
+const unit = {root:new THREE.Group(),position:new THREE.Vector3(),height:1};
+const piece = {id:'5-2',typeId:2,label:'Archer',value:'2 HP'};
+const pad = board.add(piece,unit);
+pad.lamp.visible=pad.icon.visible=false;
+board.clear();
+const next = board.add({id:'pad',label:'Land',value:'Build',state:'open'});
+equal(next,pad);
+next.update(camera,'',1,.1,true);
+ok(next.lamp.visible && next.icon.visible && next.icon.material.visible,'The reused pad can be seen and picked');
+board.clear();
+const quiet = board.add(piece,unit);
+quiet.update(camera,'',1,.1,true);
+ok(quiet.icon.visible && !quiet.icon.material.visible,'Skip the invisible overlay only');
+quiet.update(camera,piece.id,1,.1,true);
+ok(quiet.icon.material.visible,'Hover restores the overlay');
+for (const extra of [{exposed:false},{state:'risk'} as const,{state:'ready',forecast:'in range'} as const]) {
+  board.clear();
+  const sight=board.add({...piece,...extra,side:'target'},unit);
+  sight.update(camera,'',1,.1,true);
+  ok(sight.icon.material.visible,'Keep a risk, reach or interceptor cue at zero intensity');
+}
+board.dispose();
+
+for (const side of [-1,0,1]) {
+  const rig={root:new THREE.Group(),body:new THREE.Mesh()} as Hull;
+  const show=lamps(rig,0x60ffff,side);
+  const parent=side?rig.body:rig.root;
+  equal(parent.children.length,1,'Six sockets in one draw');
+  const bank=parent.children[0] as THREE.InstancedMesh;
+  const sockets=bank.instanceMatrix.array.slice();
+  equal(bank.count,6);
+  for (const n of [6,4,0,1]) {
+    show(n);
+    const colors=bank.instanceColor!;
+    for (let i=0;i<6;i++) equal(colors.getY(i)>1,i<n);
+    const revision=colors.version;
+    show(n);
+    equal(colors.version,revision,'No upload on an unchanged read');
+    deepEqual(bank.instanceMatrix.array,sockets);
+  }
+  // A culled batch may be rewritten twice before its first GPU draw.
+  for (const count of [5,2]) {
+    bank.count=count;
+    uploadInstances(bank);
+    deepEqual(bank.instanceMatrix.updateRanges,[{start:0,count:count*16}]);
+    deepEqual(bank.instanceColor!.updateRanges,[{start:0,count:count*3}]);
+  }
+}
+console.log('Planet identity, shore replacement, landing lights, meters and active upload ranges passed.');

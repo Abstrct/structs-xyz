@@ -35,7 +35,7 @@ export function showSupply(aside:HTMLElement,initial:PlayerState,host:SupplyHost
     }
     // The connection can recover before the next reading arrives. Keep the
     // last report separate from projections about what can be switched off.
-    if (!currentReading(p) || p.readAt<lostAt) {
+    if (p.gridPending || !currentReading(p) || p.readAt<lostAt) {
       if (last==='paused') return;
       last='paused';lostAt=Date.now();
       const retry=action('power-retry','refresh','Check power again','Request a new report from the colony.',async()=>{

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { addEcho, ingest, newRoom, settleEcho } from '../src/chat/model';
 import { messageContent, type Outgoing } from '../src/chat/format';
-import { answer, ask, calls, choices, coverage, volunteers, membershipDesk, membershipReview, pendingRequest, standing } from '../src/game/helionCrew';
+import { answer, ask, calledRig, calls, choices, coverage, volunteers, membershipDesk, membershipReview, pendingRequest, standing } from '../src/game/helionCrew';
 import { readCrewStep } from '../src/game/helionCrewReport';
 import { readOrbit } from '../src/game/helionCrewScout';
 import { admission } from '../src/game/helionAdmission';
@@ -15,6 +15,23 @@ import type { RawGuild } from '../src/chain/lcd';
 
 const now=Date.UTC(2026,11,28,12);
 const gid='0-2',world='2-5',rig='5-6',alice='@1-10:chat.invalid',bob='@1-11:chat.invalid';
+{
+  const machine={id:rig,locationType:'planet',locationId:world,typeId:15,built:true,destroyed:false};
+  const visitor={account:-1,playerId:'1-10',planetId:world,planet:{Planet:{id:world,owner:'1-10',status:'active'}},
+    day:{day:'17',deadline:String(now/1000+100)},structs:new Map([[rig,machine]])};
+  const spot={rig,world,day:'17',until:now+60_000};
+  const check=(p:typeof visitor)=>calledRig(p as unknown as import('../src/game/empire').PlayerState,spot,now);
+  assert.equal(check(visitor),rig);
+  assert.equal(calledRig({...visitor,account:0} as unknown as import('../src/game/empire').PlayerState,spot,now,'caller'),rig);
+  assert.equal(calledRig(visitor as unknown as import('../src/game/empire').PlayerState,spot,now,'caller'),undefined);
+  for (const change of [{account:0},{playerId:'1-11'},{planetId:'2-9'},{day:{...visitor.day,day:'18'}},
+    {day:{...visitor.day,deadline:String(now/1000)}},{structs:new Map()}])
+    assert.equal(check({...visitor,...change}),undefined);
+  for(const change of [{destroyed:true},{built:false},{locationType:'fleet'},{locationId:'2-9'},{typeId:19},{id:'5-7'}])
+    assert.equal(check({...visitor,structs:new Map([[rig,{...machine,...change}]])}),undefined);
+  spot.until=now;
+  assert.equal(check(visitor),undefined);
+}
 const room=Object.assign(newRoom('!guild:chat.invalid','join'),{alias:'#lobby:chat.invalid'});
 const record=(id:string,sender:string,message:Outgoing,ts=now)=>{
   ingest(room,{type:'m.room.message',sender,event_id:'$'+id,origin_server_ts:ts,
@@ -40,6 +57,7 @@ for (const name of ['1-340','Pilot 1-1','Slot 2','slot\n7','@1-10:chat.invalid',
 record('call',alice,text);
 const call=read()[0];
 assert.equal(call.sender,alice); assert.equal(call.rig,rig); assert.equal(call.day,'11');
+assert.equal(call.openedAt,now,'Delivery history starts at the lobby event, not one hour before a shortened shift ends');
 assert.deepEqual(choices(call,alice,now),['Call closed']);
 assert.deepEqual(choices(call,bob,draft.until),[]);
 assert.deepEqual(calls(room.timeline,'0-1',now),[]);

@@ -158,12 +158,15 @@ export function encounters(p: PlayerState, tx: LiveTx) {
       const thief = actor(t?.thiefPlayerId), victim = actor(t?.victimPlayerId);
       if (!thief || !victim || thief === victim || (thief !== p.playerId && victim !== p.playerId)) continue;
       const loss = victim === p.playerId;
+      if (typeof t.amount!=='string' && !Number.isSafeInteger(t.amount)) continue;
       const amount = String(t.amount);
-      if (!/^(0|[1-9]\d{0,19})$/.test(amount)) continue;
-      const empty=amount==='0', who=person(thief).name;
-      rows.push({...person(loss ? thief : victim), id:'theft:'+hash+':'+rows.length, height,at,source,
+      if (!/^(0|[1-9]\d{0,19})$/.test(amount) || BigInt(amount)>18446744073709551615n) continue;
+      const contact=person(loss?thief:victim);
+      const self=displayName(clean(p.name),'') || person(p.playerId).name;
+      const empty=amount==='0', who=loss?contact.name:self;
+      rows.push({...contact, id:'theft:'+hash+':'+rows.length, height,at,source,
         title:empty?'Raid ended':loss?'Ore stolen':'Ore seized', urgent:loss && !empty,
-        line:empty?who+' left without ore.':who+' took '+amount+' ore from '+person(victim).name+'.',
+        line:empty?who+' left without ore.':who+' took '+amount+' ore from '+(loss?self:contact.name)+'.',
         path:!loss && !empty?'/command/refine':'/command/'+p.playerId, label:!loss && !empty?'Refine ore':'Review fleet'});
     }
   }
@@ -244,7 +247,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
     }
     // A quiet guild can still share an orbit. Neither fleet location
     // nor roster membership proves an attack, distress call or presence.
-    for (const f of store.fleets.values()) {
+    for (const f of store.fleets.list('away')?.values() || []) {
       if (crew.length >= 6) break;
       if (!atPlanet(f) || f.locationId === here || f.locationId === away || !ownerMatches(f) || f.owner === p.playerId) continue;
       const host = store.homeOf.get(f.locationId);
@@ -259,7 +262,7 @@ export function voyageNetwork(p: PlayerState, pulse: PulseEvent[] = [], calls: S
     }
     if (!crew.length) {
       // Even between reports there may be a guild layout worth visiting.
-      for (const pilot of store.players.values()) {
+      for (const pilot of store.players.list(gid)?.values() || []) {
         if (pilot.guildId !== gid || pilot.id === p.playerId || !world(pilot.planetId)) continue;
         const f = store.fleets.get(pilot.fleetId);
         if (!f || f.owner !== pilot.id || !ownerMatches(f) || f.status !== 'onStation' ||
@@ -287,17 +290,20 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
   let timer: ReturnType<typeof setTimeout> | undefined;
   const publish = () => {
     if (closed) return;
+    clearTimeout(timer); timer=undefined;
     const now = Date.now();
     const next = voyageNetwork(p,pulse,calls,now);
     if (myWatch(p)) next.crew=[...requests(now),...next.crew];
     if (receipts.length) {
       receipts = receipts.filter(r=>sourceWindow(r.at,now) === 'chart');
       const timely = myWatch(p) && live.state === 'live' && now >= live.lastBlockAt && now-live.lastBlockAt < 30_000;
-      const direct = receipts.slice(0,3).map(r=>{
+      const direct = receipts.slice(0,3).map((r,i)=>{
         // A transfer closes this pair's earlier exchange. Another pilot
         // can still be shooting, and a later shot starts a new encounter.
-        const past=r.id.startsWith('shot:') && receipts.some(t=>t.playerId===r.playerId &&
-          t.id.startsWith('theft:') && t.height!>r.height!);
+        // Within a transaction the logs have an order. Separate transactions
+        // at the same height may have reached us out of order.
+        const past=r.id.startsWith('shot:') && receipts.some((t,j)=>t.playerId===r.playerId &&
+          t.id.startsWith('theft:') && (t.height!>r.height! || j<i && t.id.split(':')[1]===r.id.split(':')[1]));
         const recent=timely && now>=r.at && now-r.at<60_000;
         return {...r,title:past?'Earlier exchange':r.title,urgent:!past && r.urgent && recent,
           settled:r.id.startsWith('theft:') && recent && now-r.at<30_000};
@@ -354,7 +360,7 @@ export function watchVoyageNetwork(initial: PlayerState, onChange: (v: VoyageNet
       const fresh = encounters(p,tx);
       if (!fresh.length || receipts.some(r=>r.id===fresh[0].id)) return;
       if (fresh.some(r=>r.id.startsWith('shot:'))) onAttack?.(p,tx);
-      receipts = [...fresh,...receipts].sort((a,b)=>b.height!-a.height! || b.at-a.at).slice(0,12);
+      receipts = [...fresh.reverse(),...receipts].sort((a,b)=>b.height!-a.height! || b.at-a.at).slice(0,12);
       schedule();
     }),
     live.onState(schedule), wallet.onChange(bind),

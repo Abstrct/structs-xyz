@@ -35,6 +35,7 @@ export function rigCaption(p:PlayerState,s:OwnedStruct,now:number,ready:boolean)
   if (v.activationBlocker==='no_ore' || v.submissionBlocker==='no_ore') return v.kind===1?'Vein empty':'Needs ore';
   if (harborAlert(p,now)) return v.progress+count+(visiting?' done · Orbit blocked':' done · Clear orbit');
   if (s.online!==v.online) return 'Checking shift';
+  if (p.gridPending && !p.online) return 'Checking station power';
   const mode=rigMode(s,v,p.online,false);
   if (visiting && mode==='idle') return v.progress+count+' done · Idle';
   if (ready || mode==='running') {
@@ -45,7 +46,23 @@ export function rigCaption(p:PlayerState,s:OwnedStruct,now:number,ready:boolean)
 }
 
 export function rigMode(s:OwnedStruct,step:ProductionView|undefined,powered:boolean,blocked:boolean):RigMode {
-  if (!powered || !s.built || s.destroyed || !step?.attempt || s.online!==step.online) return 'off';
+  if (!powered || !s.built || s.destroyed || !step || s.online!==step.online) return 'off';
+  return shiftMode(step,blocked);
+}
+
+// A powered machine can still be waiting for work. Use the same evidence
+// when a pilot at home and a guildmate inspect its shift.
+export function crewStatus(step:ProductionView,powered?:boolean) {
+  if (step.solvedToday) return 'Step credited today';
+  if (step.underRaid || step.submissionBlocker==='under_raid') return 'Raid holds the step';
+  if (!step.online) return 'No credit yet';
+  if (powered===false) return 'Power short · shift on hold';
+  if (shiftMode(step,false)!=='running') return 'Switched on · checking shift';
+  return powered?'Working · awaiting credit':'Shift started · power unverified';
+}
+
+function shiftMode(step:ProductionView,blocked:boolean):RigMode {
+  if (!step.attempt) return 'off';
   if (step.solvedToday) return !step.online && !step.job && (!step.activationBlocker ||
     step.activationBlocker==='solved_today') ? 'credited' : 'off';
   if (!step.hasOre || step.nextStep!==step.progress+1) return 'off';

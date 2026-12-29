@@ -147,6 +147,9 @@ export class Pad {
     this.hull=hull;
     this.floor=floor;
     this.lit=0;
+    // A raid hides the deck during flight. The next formation can borrow
+    // these pads before that flight ever lands.
+    this.lamp.visible=this.icon.visible=true;
     const {state,side}=piece;
     const enemy=side==='target';
     const color=state==='blocked'?0x73859d : state==='preview'||state==='selected'||state==='risk'?0xffbd6a : enemy||state==='critical'?ember:ice;
@@ -178,6 +181,9 @@ export class Pad {
     // A hostile lock gets a red reticle from the tactical overlay.
     icon.material.uniforms.intensity.value=piece.side==='target' ? 0 : hull || blocked ? this.lit*.95 : .84+.24*pulse+this.lit;
     icon.material.uniforms.focus.value=this.lit;
+    // Preserve the pick surface even when this layer is fully transparent.
+    const u=icon.material.uniforms;
+    icon.material.visible=!!(u.intensity.value>.0001 || u.reach.value || u.cover.value);
     if (!hull) {
       icon.scale.setScalar(lamp.scale.x*(.45+.047*pulse+.06*this.lit));
       icon.position.y=lamp.position.y+lamp.scale.x*(.44+.04*pulse);
@@ -259,11 +265,14 @@ export class VoyageField {
     const hasLead=!!this.view.lead && count>1;
     const targets=this.view.kind==='guard'||this.view.kind==='attack';
     const n=count-Number(hasLead);
-    const tall=ratio<1.08;
+    // A guard's name, hull and range need more than a third of a
+    // small screen. Keep the ward above the escorts on compact phones.
+    const tall=ratio<1.08 || this.view.kind==='guard' && w<560;
     const wide=w>=count*122 && ratio>count*.54;
     const cols=wide && !hasLead ? count : min(n,2);
     const rows=Math.ceil(n/cols);
     const strip=hasLead && tall && count>=3;
+    const band=strip && this.view.kind==='guard' && area<248 ? .3 : .36;
     const length=hasLead ? strip?2:count===2?2.4:3.2 : max(cols,1.8);
     const width=this.width=length*4.05;
     const height=width/ratio, distance=height/open/.728;
@@ -278,13 +287,13 @@ export class VoyageField {
       if (n===3 && !wide && j===2) x=.5;
       if (lead) {
         x=strip ? .5 : targets ? .188 : .5;
-        y=strip ? .18 : .5;
+        y=strip ? band/2 : .5;
         cw=strip ? .63 : count===2 ? .48 : .355;
-        ch=strip ? .36 : 1;
+        ch=strip ? band : 1;
         if (count===2) x=.245;
       } else if (strip) {
-        y=.36+.64*y;
-        ch*=.64;
+        y=band+(1-band)*y;
+        ch*=1-band;
       } else if (hasLead) {
         if (count===2) {
           x=.755;cw=.48;

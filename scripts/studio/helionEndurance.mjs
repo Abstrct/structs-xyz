@@ -2,7 +2,7 @@
  * A sustained Helion session in a disposable browser. Compare like-for-like
  * checkpoints in one tab. The phone viewport runs on this desktop's GPU.
  *
- * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone] [--quick] [--control]
+ * STUDIO_DIST=dist node scripts/studio/helionEndurance.mjs [--phone] [--quick] [--control] [--profile]
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -11,12 +11,17 @@ import { offline,setup,types } from './landfall.mjs';
 import { installLife } from './lifeFixture.mjs';
 import { installTactics } from './bridgeFixture.mjs';
 import { installRaid } from './raidFixture.mjs';
+import { attachProfile,summarizeProfile } from './sceneProfile.mjs';
 
 const phone=process.argv.includes('--phone'),quick=process.argv.includes('--quick');
 const control=process.argv.includes('--control');
+const profiling=process.argv.includes('--profile');
 const width=phone?390:1360,height=phone?844:820, seconds=quick?35:600;
 const view=phone?'phone':'desktop';
-const out='studio/reports/endurance';
+const cpuThrottle=Number(process.env.STUDIO_CPU_THROTTLE ?? 1);
+if (!Number.isFinite(cpuThrottle) || cpuThrottle<1) throw Error('CPU throttle must be a number of 1 or more.');
+if (!['metal','swiftshader'].includes(GL)) throw Error('Use metal or swiftshader for the GL backend.');
+const out=process.env.STUDIO_ENDURANCE_DIR || 'studio/reports/endurance';
 mkdirSync(out,{recursive:true});
 if (process.env.STUDIO_URL) throw Error('Use an isolated build, without STUDIO_URL.');
 const site=await serveSite();
@@ -143,6 +148,16 @@ try {
   await wait("v?.active && !!$('[data-k=play-raid]')");
   await sleep(1200);
   await b.evaluate('('+measure+')()');
+  const metrics=async()=>{
+    const {result}=await b.send('Performance.getMetrics');
+    return Object.fromEntries(result.metrics.map(({name,value})=>[name,value]));
+  };
+  let start;
+  if (profiling) {
+    await b.send('Performance.enable');
+    await b.evaluate('('+attachProfile+')()');
+    start=await metrics();
+  }
   const began=Date.now(), checkpoints=[];
   const state=async (phase,update='f.touch()')=>{
     await read(`m.phase='${phase}',${update}`);
@@ -183,19 +198,33 @@ try {
     assert.deepEqual(external,[]);
     const row=await read(`({lap:${lap},seconds:${Math.round((Date.now()-began)/1000)},textures:x.engine.stats.textures,
       geometries:x.engine.stats.geometries,nodes:document.getElementsByTagName('*').length,
+      detached:v.world.rack?.size || 0,harborCombat:!!v.world.battle,
       heapMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576):null})`);
+    assert.ok(row.detached<=8);
     checkpoints.push(row);
     if (lap===1 || lap%5===0) console.log(view,JSON.stringify(row));
-  } while(Date.now()-began<seconds*1000);
+  } while(profiling && quick ? checkpoints.length<5 : Date.now()-began<seconds*1000);
+  // The harness sorts thousands of samples. Stop counting page work
+  // before calculating the report so that sorting stays outside the run.
+  const end=profiling?await metrics():null;
   const data=await b.evaluate('('+summary+')()');
+  if (profiling) {
+    const times=['TaskDuration','ScriptDuration','LayoutDuration','RecalcStyleDuration'];
+    const totals=Object.fromEntries(times.map(k=>[k+'Ms',Math.round(1000*(end[k]-start[k]))]));
+    for (const k of ['LayoutCount','RecalcStyleCount']) totals[k]=end[k]-start[k];
+    assert.ok(Object.values(totals).every(n=>Number.isFinite(n) && n>=0));
+    const phases=await b.evaluate('('+summarizeProfile+')()');
+    assert.ok(Object.keys(phases).length===6 && Object.values(phases).every(x=>x.drawCalls.mean>0));
+    data.profile={totals,phases};
+  }
   if (control) {
     await b.send('Page.navigate',{url:'about:blank'});
     controls.after=await baseline();
   }
-  const report={at:new Date().toISOString(),viewport:[width,height],dpr:1,gl:GL,quick,
+  const report={at:new Date().toISOString(),viewport:[width,height],dpr:1,gl:GL,quick,cpuThrottle,
     note:'Scripted Chrome on the host. Phone is viewport emulation. Frames are browser callbacks. Click timing starts at DOM dispatch. No hardware or player certification.',
     controls,checkpoints,...data};
-  writeFileSync(out+'/'+view+(quick?'-quick':'')+'.json',JSON.stringify(report,null,2)+'\n');
+  writeFileSync(out+'/'+view+(quick?'-quick':'')+(profiling?'-profile':'')+'.json',JSON.stringify(report,null,2)+'\n');
   assert.equal(data.contextLosses,0);
   assert.equal(Object.values(data.renderSizes).reduce((a,b)=>a+b),data.frames.samples);
   assert.equal(Object.values(data.scenes).reduce((sum,s)=>sum+s.clickToSecondFrame.samples,0),data.clickToSecondFrame.samples);

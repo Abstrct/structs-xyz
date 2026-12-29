@@ -25,7 +25,7 @@ import { icon } from '../ui/icons';
 import { replaceRoute } from '../core/nav';
 import { keepFocus } from '../ui/keepFocus';
 import { togglePalette } from '../ui/reference';
-import { dailyScenario } from '../sim/fleets';
+import { dailyBrief } from '../sim/daily';
 import { matchupQuestion, priceQuestion, codeQuestion, type MatchupQuestion, type PriceQuestion, type CodeQuestion } from '../game/practice';
 import { dailyBest, dailyStreak } from './battle/record';
 import { AMBITS, AMBIT_NAME, TYPES_BY_ID } from '../data/catalogue';
@@ -248,7 +248,7 @@ export class AcademyScreen extends PanelScreen {
 
   /** Today's Daily Challenge: one battle a day, the same for everyone, and your streak. */
   private dailyCard(): HTMLElement {
-    const d = dailyScenario();
+    const d = dailyBrief();
     const best = dailyBest(d.key), streak = dailyStreak(d.key);
     const why = [`Today’s challenge: ${d.name}`, `${d.twist.name}: the same battle for everyone today.`, streak > 1 ? `${streak}-day streak. Keep it going!` : best?.won ? 'Won. Come back tomorrow for a new one.' : ''].filter(Boolean).join('\n');
     return h('button', { class: 'ac-daily', title: why, onclick: () => { audio.play('select'); this.navigate('/sim/daily'); } },

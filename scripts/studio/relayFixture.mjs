@@ -83,6 +83,7 @@ export async function startRelay(origin,{power=false}={}) {
         infusionInventoryComplete:true,usablePrimaryCapacity:'1000000'},
       '/structs/address/fixture-vela':{address:vela.primaryAddress,playerId:vela.id,permissions:'2048'},
       '/structs/allocation':{Allocation:[f]},'/structs/allocation/6-8':{Allocation:f,gridAttributes:{power:'1000000'}},
+      '/cosmos/tx/v1beta1/txs':{tx_responses:[]},
     });
   }
   return {...chat,day:window.day,
@@ -97,7 +98,22 @@ export async function startRelay(origin,{power=false}={}) {
         fills:hulls.map(typeId=>({typeId,bidQuantity:'0',askQuantity:'1'}))
       }]};
     },
-    joinStation:()=>Object.assign(lcd['/structs/substation/4-5'].gridAttributes,{connectionCount:'3',connectionCapacity:'400000'}),
+    // Advance the public readings independently of both paused wallets.
+    // The first extra pilot has left. Vela's idle supply was connected.
+    connectCrewFeed:()=>{
+      const f=lcd['/structs/allocation/6-8'].Allocation;
+      f.destinationId='4-5';
+      Object.assign(lcd['/structs/substation/4-5'].gridAttributes,
+        {capacity:'3000000',connectionCount:'2',connectionCapacity:'1050000'});
+      const message={'@type':'/structs.structs.MsgSubstationAllocationConnect',creator:pilots[1].primaryAddress,
+        allocationId:f.id,destinationId:f.destinationId};
+      lcd['/cosmos/tx/v1beta1/txs'].tx_responses.push({code:0,height:'1001',txhash:'D'.repeat(64),
+        timestamp:new Date().toISOString(),tx:{body:{messages:[message]}}});
+    },
+    joinStation:()=>{
+      const grid=lcd['/structs/substation/4-5'].gridAttributes;
+      Object.assign(grid,{connectionCount:'3',connectionCapacity:grid.capacity==='3000000'?'700000':'400000'});
+    },
     divert:()=>{lcd['/structs/allocation/6-8'].Allocation.destinationId='4-7';},
     // Intentionally leave the machine and its production report unchanged.
     // Only a fresh read of Nova's planet can detect the missing refinery.
@@ -213,6 +229,10 @@ export function localOnly(base,power=false) {
     if(url.origin===base && url.pathname.startsWith('/_matrix/client/v3/')) return send(input,init);
     if(method!=='GET') {window.blockedWrites.push(method);throw Error('Unexpected write');}
     if(url.origin===location.origin) return send(input,init);
+    if(power && url.pathname==='/cosmos/tx/v1beta1/txs' &&
+      url.searchParams.get('query')==="message.action='/structs.structs.MsgSubstationAllocationConnect'" &&
+      url.searchParams.get('order_by')==='ORDER_BY_DESC' && url.searchParams.get('limit')==='16')
+      return send(base+url.pathname,init);
     if(power && ['/structs/address/fixture-vela','/structs/owner/1-340/reactor-diversity',
       '/structs/allocation','/structs/allocation/6-8','/cosmos/base/tendermint/v1beta1/blocks/latest'].includes(url.pathname))
       return send(base+url.pathname,init);

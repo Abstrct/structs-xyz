@@ -22,7 +22,7 @@ import { bakeEpoch, bakeScale, createNebulaSky, createStarfield, tickSpace } fro
 import { Effects } from '../gfx/fx';
 import type { Planet } from '../gfx/planet';
 import { GALAXY_RADIUS, PlanetCloud, discoveryRadius, planetPosition } from './galaxyLayout';
-import { dailyScenario } from '../sim/fleets';
+import { dailyBrief } from '../sim/daily';
 import { RANKS, record as service, xpFor } from '../game/record';
 import { dailyBest, dailyStreak, loadRecord } from './battle/record';
 import { latestAttacks, summarize, type CombatRecord } from '../chain/combat';
@@ -825,7 +825,7 @@ export class GalaxyScreen implements Screen {
   /** The front door, Dreamcast style: the logo over the live galaxy and PRESS START. Any button
    * opens four doors, each a picture and one word; Escape (or B) just watches the galaxy. */
   private showTitle(started = false) {
-    const daily = dailyScenario();
+    const daily = dailyBrief();
     // Keep keyboard and screen-reader navigation out of the covered map.
     const hud = [...this.root.children] as HTMLElement[];
     hud.forEach(el => { el.inert = true; });
@@ -1118,10 +1118,10 @@ export class GalaxyScreen implements Screen {
 
   /** Repaint the hero world for `id` (the renderer and palettes load on first use). */
   private paintHero(id: string) {
-    void Promise.all([import('./battle/env'), import('../gfx/planet')]).then(([env, gp]) => {
+    void import('../gfx/planet').then(gp => {
       if (this.selected !== id) return;
       const seed = hash32(id);
-      const world = { palette: env.WORLD_PALETTES[seed % env.WORLD_PALETTES.length], seed: (seed % 1000) / 37, spent: store.planets.get(id)?.active === false };
+      const world = { palette: gp.WORLD_PALETTES[seed % gp.WORLD_PALETTES.length], seed: (seed % 1000) / 37, spent: store.planets.get(id)?.active === false };
       if (!this.hero) {
         this.hero = new gp.Planet({ radius: 1, ...world, tilt: [-0.5, 0.3], detail: 768 });
         this.hero.group.visible = false;

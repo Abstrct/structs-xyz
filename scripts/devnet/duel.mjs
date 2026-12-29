@@ -19,6 +19,22 @@ async function sample(pilot,browser,label) {
   if (shots) writeFileSync(shots+'/'+label+'.jpg',await browser.shot('jpeg',91));
 }
 
+// The raid identifies two pilots. Each can check the other's home in the
+// same scene. Nova lost the flagship and Sundown's hold is empty.
+async function scoutCargo(pilot,browser,key,world,ore,label) {
+  const before=await pilot.read('a.txq.jobs.map(j=>j.id)');
+  await pilot.press(key);
+  await pilot.until("!!$('[data-k=scout-contact]')",6000);
+  assert.match(await pilot.read("$('.vy-contact').textContent"),/Vela took 1 ore from Nova/);
+  await pilot.press('scout-contact');
+  await pilot.until(`$('[data-k=contact-report]')?.textContent.includes('${world}')`,10000);
+  assert.ok(await pilot.read(`$('[data-k=contact-report]').textContent.includes('${ore} ore stored')`));
+  assert.equal(await pilot.read("!!$('[data-k=plan-response],.confirm-back')"),false);
+  assert.deepEqual(await pilot.read('a.txq.jobs.map(j=>j.id)'),before);
+  await sample(pilot,browser,label);
+  await pilot.press(key.startsWith('record-')?'Back':'Close');
+}
+
 async function name(p,name) {
   await p.until("!!$('.voyage[data-mode=command] [data-k=play-build]') && !a.txq.active.length");
   await p.press('Bridge menu');
@@ -272,6 +288,8 @@ await privateWorld(async world=>{
         assert.equal(await home.read("$('.hl-drawer').innerText.split('Vela took 1 ore').length"),2);
         await home.until("!!$('[data-k=return-stand]')",8000);
         await sample(home,browser,'sundown-history');
+        const theft=recovered.receipts.find(s=>s.id.startsWith('theft:'));
+        await scoutCargo(home,browser,'record-'+theft.id,'Morning Star',1,'sundown-cold-scout');
         await home.press('return-stand');
         await home.until("a.screens().live.world.battle?.replaying && !!$('[data-k=skip-harbor]')",9000);
         const battle="a.screens().live.world.battle";
@@ -312,8 +330,12 @@ await privateWorld(async world=>{
         await away.until("$('.hl-dock')?.innerText.includes('1 ore') && !!$('[data-k=\"/command/refine\"]')",17000);
         assert.doesNotMatch(await away.read("$('.hl-dock').innerText"),/incoming fire/i);
         assert.doesNotMatch(await home.read("$('.hl-dock').innerText"),/Fire from Spearpoint/);
+        await home.until("$('[data-k=hold-loss]')?.textContent.includes('Vela took 1 ore')",15000);
         await sample(home,browser,'sundown-empty');
         await sample(away,other,'morning-return');
+        await scoutCargo(away,other,'pilot-history','Sundown',0,'morning-scout');
+        await scoutCargo(home,browser,'hold-loss','Morning Star',1,'sundown-scout');
+        assert.ok(await home.read("!!$('[data-k=field-rebuild]') && !p.fleet.commandStruct"));
         await away.press('/command/refine');
         await away.until("$('.hf-info')?.textContent.includes('Place Greybox')");
         assert.ok(await away.read('p.ore===1 && !a.txq.active.length'));

@@ -14,7 +14,7 @@ import { ordersFor, powerReason } from '../../game/landfall';
 import { firstShipment, shipmentStage, trackShipment, type Shipment } from '../../game/depot';
 import { returnToYard, yardTrip } from '../../game/watch/return';
 import { testStars, trialFor } from '../../sim/trials';
-import { encodeBattle } from '../../sim/fleets';
+import { encodeBattle } from '../../sim/battleLink';
 import { AMBITS, AMBIT_NAME, roleOf, typeOf, type Ambit } from '../../data/catalogue';
 import { structPortrait } from '../../gfx/hull/portrait';
 import { icon } from '../icons';
@@ -25,7 +25,7 @@ import { checkBid, openBid, otherBids, yardPlan, type YardPlan } from './yardPla
 import { hullName } from '../../game/callsign';
 import { arrivedHull } from './depotArrival';
 
-let cache: Depot[] | undefined, readAt = 0, revision = 0, error = '';
+let cache: Depot[] | undefined, readAt = 0, revision = 0;
 let loading: Promise<void> | undefined;
 export function needsRefresh() { return !loading && Date.now() - readAt >= 20_000; }
 export function invalidate() { readAt = 0; revision++; }
@@ -41,7 +41,6 @@ function button(text: string, key: string, run: () => void, cls = 'ghost') {
   return h('button', { class: 'btn ' + cls, 'data-k': 'depot:' + key, onclick: run }, text);
 }
 const say = (text: string) => h('p', { class: 'fd-note' }, text);
-const readable = (e: unknown) => e instanceof Error ? e.message : 'Could not read the order.';
 const busy = new Set<string>();
 // A tab-local watch belongs to one commander. Entering a 3D blueprint
 // records the current bid only. Construction and sale remain separate.
@@ -99,9 +98,9 @@ export function mountDepot(ctx: EcoCtx) {
   if (needsRefresh()) {
     const stamp = revision;
     loading = loadDepots().then(rows => {
-      if (stamp === revision) { cache = rows; error = ''; }
-    }, e => {
-      if (stamp === revision) { cache = undefined; error = readable(e); }
+      if (stamp === revision) cache = rows;
+    }, () => {
+      if (stamp === revision) cache = undefined;
     }).finally(() => {
       if (stamp === revision) readAt = Date.now();
       loading = undefined;
@@ -115,13 +114,14 @@ export function mountDepot(ctx: EcoCtx) {
     if (!cache || (ctx.bridge && !readAt)) return show(blank('ship', 'Checking the shipyards…'));
   }
   if (!cache?.length) {
+    const guidance = say(cache ? 'No depot listings yet. Build an escort at home.' :
+      'No answer from the depots. You can still build ships at home.');
     if (ctx.bridge) {
-      show(say(error?'No answer from the depots. You can still build ships at home.':'No depot listings yet. Build an escort at home.'),
-        button('Build at shipyard','base',()=>ctx.bridge!.build(0),'solid'));
+      show(guidance,button('Build at shipyard','base',()=>ctx.bridge!.build(0),'solid'));
       return;
     }
-    show(blank('ship', error ? 'Depots unavailable' : 'No fleet depots', error || null,
-      ['Retry', () => { invalidate(); ctx.repaint(); }]), say(error || 'This network has no depot listings yet.'),
+    show(blank('ship', cache ? 'No fleet depots' : 'Depots unavailable', null,
+      ['Retry', () => { invalidate(); ctx.repaint(); }]), guidance,
       button('Build at shipyard', 'base', () => ctx.navigate('/command/depot')));
     return;
   }

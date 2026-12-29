@@ -29,17 +29,46 @@ const KNOWN_GUILDS: Record<string, { name: string; tag: string }> = {
 };
 export const GUILD_COLORS = [0x43cdb6, 0xebaa49, 0x94a4e4, 0xee7d69, 0x86dfc6, 0xf3c878, 0xbbcaef, 0xf4a990];
 
+/** Maintain membership with the canonical rows. Updating a call sign or
+ * fleet position keeps the row in place. Changing group removes it from
+ * the old group even when a reconnect clears and rebuilds the roster. */
+class Roster<Row> extends Map<string,Row> {
+  private groups=new Map<string,Map<string,Row>>();
+  constructor(private group:(row:Row)=>string|undefined) { super(); }
+  list(key:string):ReadonlyMap<string,Row>|undefined { return this.groups.get(key); }
+  private leave(id:string,key?:string) {
+    if (key===undefined) return;
+    const group=this.groups.get(key);
+    if (group?.delete(id) && !group.size) this.groups.delete(key);
+  }
+  override set(id:string,row:Row) {
+    const before=this.get(id), from=before?this.group(before):undefined, to=this.group(row);
+    if (from!==to) this.leave(id,from);
+    if (to!==undefined) {
+      let group=this.groups.get(to);
+      if (!group) this.groups.set(to,group=new Map());
+      group.set(id,row);
+    }
+    return super.set(id,row);
+  }
+  override delete(id:string) {
+    const row=this.get(id);
+    if (row) this.leave(id,this.group(row));
+    return super.delete(id);
+  }
+  override clear() { this.groups.clear();super.clear(); }
+}
+
 class Store {
-  players = new Map<string, RawPlayer>();
+  players = new Roster<RawPlayer>(p=>p.guildId);
   byAddress = new Map<string, string>();
-  fleets = new Map<string, RawFleet>();
+  fleets = new Roster<RawFleet>(f=>f.status==='away'?'away':undefined);
   guilds = new Map<string, RawGuild>();
   planets = new Map<string, PlanetLite>();
   private active = new Set<PlanetLite>();
   private busiest: PlanetLite[] = [];
   private planetChanges: Set<string> | null = null;
   private guildColors = new Map<string, number>();
-  private memberCounts: Map<string, number> | null = null;
   /** Planet id → player id living there (from player.planetId). */
   homeOf = new Map<string, string>();
   maxPlanetIndex = 0;
@@ -113,11 +142,7 @@ class Store {
     return p?.name ? p.name : id || 'unknown';
   }
   members(guildId: string) {
-    if (!this.memberCounts) {
-      this.memberCounts = new Map();
-      for (const p of this.players.values()) this.memberCounts.set(p.guildId, (this.memberCounts.get(p.guildId) ?? 0) + 1);
-    }
-    return this.memberCounts.get(guildId) ?? 0;
+    return this.players.list(guildId)?.size ?? 0;
   }
 
   loadCore(): Promise<void> {
@@ -161,7 +186,6 @@ class Store {
       merge(guilds, this.guilds);
     }
     this.players.clear(); this.byAddress.clear(); this.homeOf.clear();
-    this.memberCounts = null;
     for (const p of players) this.putPlayer(p);
     this.fleets.clear();
     for (const f of fleets) this.fleets.set(f.id, f);
@@ -175,7 +199,6 @@ class Store {
 
   private putPlayer(p: RawPlayer) {
     const old = this.players.get(p.id);
-    if (p.guildId !== old?.guildId) this.memberCounts = null;
     if (old) {
       if (old.planetId && this.homeOf.get(old.planetId) === p.id) this.homeOf.delete(old.planetId);
       for (const address of [old.primaryAddress, old.creator]) {

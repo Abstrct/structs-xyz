@@ -7,7 +7,7 @@ import { validId } from '../../game/depotId';
 import { feedNeeded, stationFlow } from '../../game/economy';
 import { displayName } from '../../game/helionNames';
 import type { Call } from '../../game/helionCrew';
-import { readCrewStep } from '../../game/helionCrewReport';
+import { crewLine, readCrewStep } from '../../game/helionCrewReport';
 import { stationRow, type AllocRow, type RawAgreement, type RawProviderFull } from './data';
 import { recheckRoutes, reviewCall, routeHeld } from './deliveryReview';
 
@@ -31,9 +31,9 @@ async function station(id:string) {
   return row;
 }
 
-async function demand(r:Rescue) {
+export async function demand(r:Rescue) {
   const {owner,guild,call:c}=r;
-  if (c.need!=='Power needed' || c.closed || c.until<=Date.now() || owner===r.playerId || !c.sender.startsWith('@'+owner+':') ||
+  if (c.need!=='Power needed' || c.closed || c.until<=Date.now() || !c.sender.startsWith('@'+owner+':') ||
       !validId(owner,'1-') || !validId(guild,'0-') || !validId(c.world,'2-')) throw Error('Invalid request');
   const ownerRead=lcd.player(owner);
   const [{Player:p,gridAttributes:g},{Planet:w},rig]=await Promise.all([
@@ -41,25 +41,31 @@ async function demand(r:Rescue) {
   ]);
   if (p.id!==owner || p.planetId!==c.world || p.guildId!==guild || w.id!==c.world || w.owner!==owner ||
       !['active','0'].includes(w.status) || !!c.rig!==!!rig) throw Error('Home changed');
+  const s=rig?.step;
+  // A production report can outlive the machine. The same planet read
+  // must still contain this particular rig and agree about the blockade.
+  if (s && (!s.attempt || typeof s.hasOre!=='boolean' ||
+      ![w.land,w.water].some(pads=>Array.isArray(pads) && pads.includes(c.rig!)) ||
+      s.underRaid!==!!(w.locationListStart || Number(w.locationListCount)>0))) throw Error('Rig changed');
   const [target,d]=await Promise.all([station(p.substationId),number(g?.capacity) ? lcd.diversity(owner) : null]);
   if (!target.connections || d && (d.infusionInventoryComplete!==true || d.stored?.ownerId!==owner ||
       d.storedCapacity!==g?.capacity)) throw Error('Supply unavailable');
   const local=number(d ? d.usablePrimaryCapacity : g?.capacity);
   const load=number(g?.load)+number(g?.structsLoad);
-  const s=rig?.step;
   const extra=s && !s.online && !s.solvedToday ? BigInt(typeOf(s.kind+13)!.passiveDraw) : 0n;
   const margin=local+target.share-load-extra;
+  if (rig) rig.text=crewLine(rig.step,margin>=0n);
   const needed=feedNeeded(target,-margin);
   const facts=JSON.stringify([p.id,p.name,p.planetId,w.name,p.guildId,p.substationId,g?.capacity,g?.load,g?.structsLoad,
     String(local),target.name,target.owner,[target.raw,target.load,target.share,target.connections,target.max].map(String),
     rig?.deadline,s?.attempt,s?.kind,s?.progress,s?.required,s?.solvedToday,s?.online,
-    s?.activationBlocker,s?.underRaid,s?.hasOre]);
+    s?.activationBlocker,s?.submissionBlocker,s?.underRaid,s?.hasOre,s?.job?.startHeight,s?.job?.step,s?.nextStep,w.locationListStart,w.locationListCount]);
   return {target,local,load,extra,margin,needed,rig,facts,name:displayName(p.name,'Your guildmate')};
 }
 
-async function feed(r:Rescue,id:string) {
+export async function readFeed(controller:string,id:string) {
   const {Allocation:f,gridAttributes}=await lcd.entity<{Allocation:RawAllocation & {creator:string};gridAttributes:Grid}>('allocation',id);
-  if (f.id!==id || f.controller!==r.playerId || ![1,3,4,5].some(n=>validId(f.sourceObjectId,n+'-'))) throw Error('Feed changed');
+  if (f.id!==id || f.controller!==controller || ![1,3,4,5].some(n=>validId(f.sourceObjectId,n+'-'))) throw Error('Feed changed');
   return {...f,power:number(gridAttributes.power)};
 }
 
@@ -88,23 +94,42 @@ async function helper(r:Rescue) {
 }
 
 export type NeedReport=Awaited<ReturnType<typeof demand>>;
+// A delivery and its effect must describe the same station, shift, load
+// and number of pilots, even when the feed lookup takes several blocks.
+export async function verifyDelivery(r:Rescue,n:NeedReport,feeds:AllocRow[],active?:()=>boolean) {
+  if (!feeds.length) return;
+  if (feeds.reduce((v,f)=>v+f.power,0n)>n.target.raw || n.facts!==(await demand(r)).facts) throw Error('Power changed');
+  // A replacement feed of equal power leaves every station reading intact.
+  // Recheck just the feeds being credited, after the station read.
+  for (let i=0;i<feeds.length;i+=5) {
+    if (active && !active()) throw Error('Call changed');
+    await Promise.all(feeds.slice(i,i+5).map(async f=>{
+      const now=await readFeed(f.controller,f.id);
+      if (now.destinationId!==n.target.id || now.sourceObjectId!==f.sourceObjectId ||
+          now.type!==f.type || now.power!==f.power) throw Error('Feed changed');
+    }));
+  }
+}
+
+export const lacksOre=(s:NonNullable<NeedReport['rig']>['step'])=>
+  !s.hasOre || s.activationBlocker==='no_ore' || s.submissionBlocker==='no_ore';
 export function improvement(n:NeedReport,f:AllocRow) {
   if (!f.power || f.destinationId!=='' || f.sourceObjectId===n.target.id ||
      !['static','dynamic','providerAgreement'].includes(f.type) || n.margin>=0n ||
-     n.rig?.step.solvedToday || n.rig?.step.activationBlocker==='no_ore') return;
+     n.rig && (n.rig.step.solvedToday || lacksOre(n.rig.step))) return;
   const flow=stationFlow(n.target,f.power);
   if (flow && flow.change>0n) return {share:flow.share,margin:n.margin+flow.change};
 }
 
 async function options(r:Rescue,n:NeedReport) {
   const [pilot,list]=await Promise.all([helper(r),lcd.list<RawAllocation>('allocation','Allocation')]);
-  const ids=list.filter(a=>a.controller===r.playerId && validId(a.id,'6-') &&
-    (!a.destinationId || a.destinationId===n.target.id)).map(f=>f.id);
+  const ids=[...new Set(list.filter(a=>a.controller===r.playerId && validId(a.id,'6-') &&
+    (!a.destinationId || a.destinationId===n.target.id)).map(f=>f.id))];
   const feeds:AllocRow[]=[];
   for (let i=0;i<ids.length;i+=5)
-    feeds.push(...await Promise.all(ids.slice(i,i+5).map(id=>feed(r,id))));
+    feeds.push(...await Promise.all(ids.slice(i,i+5).map(id=>readFeed(r.playerId,id))));
   await recheckRoutes(r,feeds);
-  const connected=feeds.filter(f=>f.destinationId===n.target.id && f.power>0n);
+  const connected=feeds.filter(f=>f.destinationId===n.target.id && f.sourceObjectId!==n.target.id && f.power>0n);
   const idle=feeds.filter(f=>pilot.canRoute && improvement(n,f) && !routeHeld(r,f));
   const rentals=idle.some(f=>f.type==='providerAgreement')?await lcd.list<RawAgreement>('agreement','Agreement'):[];
   const choices=[];
@@ -117,10 +142,12 @@ async function options(r:Rescue,n:NeedReport) {
   return {connected,choices,canRoute:pilot.canRoute,height:pilot.height};
 }
 
-export async function supplyCheck(r:Rescue) {
+export async function supplyCheck(r:Rescue,active?:()=>boolean) {
+  if (r.owner===r.playerId) throw Error('Check incoming power instead');
   const at=Date.now();
   const n=await demand(r);
   const routes=await options(r,n).catch(()=>null);
+  if (routes) await verifyDelivery(r,n,routes.connected,active);
   return {n,routes,at};
 }
 export type SupplyCheck=Awaited<ReturnType<typeof supplyCheck>>;
@@ -130,12 +157,12 @@ export async function chooseFeed(r:Rescue,check:SupplyCheck,choice:Choice,active
   const {n,routes,at}=check;
   const fresh=()=>active() && !r.call.closed && at<=Date.now() && Date.now()<Math.min(r.call.until,at+45000) &&
     (!n.rig || live.now()<n.rig.deadline);
-  if (!routes?.choices.includes(choice) || !fresh()) throw Error('Call changed');
+  if (r.playerId===r.owner || !routes?.choices.includes(choice) || !fresh()) throw Error('Call changed');
   const {f,lease,agreement}=choice;
   return reviewCall(r,r.home,f,n.target,async()=>{
     if (!fresh()) return false;
     const [next,pilot,now,terms]=await Promise.all([
-      demand(r),helper(r),feed(r,f.id),agreement && lcd.entity<{Agreement:RawAgreement}>('agreement',agreement)
+      demand(r),helper(r),readFeed(r.playerId,f.id),agreement && lcd.entity<{Agreement:RawAgreement}>('agreement',agreement)
     ]);
     if (!pilot.canRoute || pilot.height<routes.height || n.facts!==next.facts || now.type!==f.type ||
         now.sourceObjectId!==f.sourceObjectId || now.power!==f.power || !improvement(next,now)) return false;

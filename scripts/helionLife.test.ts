@@ -1,6 +1,6 @@
 /** Production, orbital contact and cover have independent evidence. */
 import assert from 'node:assert/strict';
-import { Mesh } from 'three';
+import { BufferAttribute, DynamicDrawUsage, Mesh } from 'three';
 import type { OwnedStruct, PlayerState } from '../src/game/empire';
 import type { ProductionView } from '../src/chain/lcd';
 import { harborAlert, onPatrol, rigMode, rigReading, rigCaption, rigMarker } from '../src/game/helionLife';
@@ -119,13 +119,25 @@ assert.equal(homeDistress(raid,now),undefined,'misplaced friendly fleet');
 home.locationListStart='';
 work.solvedToday=false;work.underRaid=true;
 assert.match(homeDistress(raid,now)!.arrival,/Shift held/,'no invented fleet count before the roster arrives');
-for (const id of [16,17,19,20,22]) {
+for (const id of [14,16,17,19,20,22]) {
   const original=hullGeometry(id,false)!;
   const body=new Mesh(original), drive=bearings(body,id);
   drive.pose(1.9,1);
   const moved=body.geometry.getAttribute('position').array;
   assert.ok(moved.every(Number.isFinite));
   assert.notDeepEqual(moved,original.getAttribute('position').array);
+  drive.pose(3.2,.3);
+  for (const field of ['position','normal']) {
+    const attr=body.geometry.getAttribute(field);
+    assert.ok(attr instanceof BufferAttribute);
+    assert.equal(attr.usage,DynamicDrawUsage);
+    assert.equal(attr.updateRanges.length,1);
+    const [{start,count}]=attr.updateRanges;
+    assert.ok(count>0 && count<attr.array.length && start+count<=attr.array.length);
+    const rest=original.getAttribute(field).array;
+    for (let i=0;i<attr.array.length;i++) if(i<start || i>=start+count)
+      assert.equal(attr.array[i],rest[i],field+' changed outside the uploaded joint span');
+  }
   drive.dispose();
   assert.equal(body.geometry,original);
 }

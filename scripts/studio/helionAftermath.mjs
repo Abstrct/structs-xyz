@@ -27,6 +27,7 @@ async function run(site,w,h,mobile) {
   const patch=changes=>read('(()=>{'+changes+';f.touch();})()');
   const tap=async key=>{
     const point=await wait(`(()=>{const node=$('[data-k="${key}"]'); if (!node || node.disabled) return;
+      if (node.closest('.hl-drawer')) node.scrollIntoView({block:'nearest'});
       const r=node.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
       return r.width && r.height && node.contains(document.elementFromPoint(x,y)) && {x,y}})()`);
     if (mobile) {
@@ -63,6 +64,76 @@ async function run(site,w,h,mobile) {
     await capture('pier');
     await tap('pin-5-15');
     await wait("$('.hf-info p')?.textContent.includes('2 HP')");
+    // A receipt alone identifies the pilots. Neither a cached home nor the
+    // amount stolen should supply any of the new scout report.
+    await patch(`
+      const {live,store,empire}=window.__structs;
+      empire.read=async()=>{};
+      f.vela=store.players.get('1-510');
+      f.lyra=store.players.get('1-509');
+      p.ore=1;
+      const read=window.fetch;
+      f.scouts=0;
+      window.fetch=(url,init)=>{
+        if (String(url).endsWith('/planet/2-89')) {
+          f.scouts++;
+          if (f.delayScout) {
+            f.delayScout=false;
+            f.pendingScout=init.signal;
+            return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
+          }
+        }
+        return read(url,init);
+      };
+      const tx={height:p.readHeight,hash:'AC'.repeat(32),time:Date.now(),events:[
+        {type:'EventOreTheft',data:{thiefPlayerId:f.vela.id,victimPlayerId:p.playerId,amount:'1'}}]};
+      for (const fn of live.txL) {fn(tx);fn(tx);}
+    `);
+    await wait("$('[data-k=hold-loss]')?.textContent.includes('Vela took 1 ore from Nova')");
+    await tap('hold-loss');
+    await wait("!!$('[data-k=scout-contact]')");
+    assert.equal(await read('f.scouts'),0,'Reading an encounter must not start a scout');
+    await tap('scout-contact');
+    await wait("!!$('[data-k=plan-response]')");
+    assert.equal(await read('f.scouts'),1);
+    assert.match(await read("$('[data-k=contact-report]').textContent"),/Rill.*8 ore stored.*Shield 40.*Flagship armed/);
+    await capture('scout');
+    if (w===1360) {
+      await patch('f.vela.guildId=p.guildId');
+      await tap('scout-contact');
+      await wait("$('[data-k=contact-report]').textContent.includes('your crew')");
+      assert.equal(await read("!!$('[data-k=plan-response]')"),false);
+      await patch("f.vela.guildId='0-6';f.target.Planet.owner=f.lyra.id");
+      await tap('scout-contact');
+      await wait("$('[data-k=contact-report]').textContent.includes('unconfirmed')");
+      assert.equal(await read("!!$('[data-k=plan-response]')"),false);
+      await patch("f.target.Planet.owner=f.vela.id;f.delayScout=true");
+      await tap('scout-contact');
+      await wait("!!f.pendingScout && $('[data-k=scout-contact]').disabled");
+    }
+    await tap('Close');
+    await wait("$('.hf-info p')?.textContent.includes('2 HP')");
+    if (w===1360) {
+      assert.ok(await read('f.pendingScout.aborted'),'Closing an encounter cancels the outstanding request');
+      await tap('Log');
+      await tap('theft:'+'AC'.repeat(32)+':0');
+      await tap('scout-contact');
+      await wait("!!$('[data-k=plan-response]')");
+      // Even a valid destination cannot stand in for the pilot we followed.
+      await patch("f.target.Planet.owner=f.lyra.id;f.lyra.planetId='2-89'");
+      await tap('plan-response');
+      await wait("$('.ho-summary')?.textContent.includes('pilot moved')");
+      assert.equal(await read("!!$('[data-k=review-launch]')"),false);
+      await patch("f.target.Planet.owner=f.vela.id;f.lyra.planetId='2-82'");
+      await tap('rescan');
+      await wait("!!$('[data-k=review-launch]:enabled')");
+      assert.match(await read("$('.ho-summary').textContent"),/Rill.*Vela.*8 ore stored/);
+      await capture('route');
+      await tap('tab-home');
+      await wait(rig+"?.textContent.includes('2 HP')");
+      await tap('pin-5-15');
+    }
+    assert.equal(await read("!!$('.confirm-back') || !!f.orders.length"),false);
     await tap('order-cover');
     await wait("$('.hf-info h2')?.textContent==='Guard wounded'");
     await wait("!!$('[data-k=cover-yard]')");
@@ -87,7 +158,7 @@ async function run(site,w,h,mobile) {
     assert.equal(msg.value.defenderStructId,'5-9');
     assert.equal(msg.value.protectedStructId,'5-15');
     assert.deepEqual(b.problems,[]);
-    console.log(w+' × '+h+' · damaged refinery, posted guard, fresh escort choice after a hit');
+    console.log(w+' × '+h+' · scouted a raider without leaving the damaged refinery, chose a fresh escort after a hit');
   } finally {await b.close();}
 }
 const site=await serveSite();

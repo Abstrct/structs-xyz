@@ -16,8 +16,9 @@ import { scout, ScoutError, type Scout } from '../game/targets';
 import { getTx } from '../wallet/tx';
 
 export type Station='build'|'defend'|'raid'|'battle';
-export interface Selection { unit?:string; type?:number; planet?:string; replay?:string; event?:number; manage?:boolean }
+export interface Selection { unit?:string; type?:number; planet?:string; contact?:string; replay?:string; event?:number; manage?:boolean }
 export interface OrderHost {
+  fresh:()=>boolean;
   /** The actual commander reading, before hiding confirmed casualties. */
   reading:()=>PlayerState;
   volley:()=>void;
@@ -100,6 +101,7 @@ export class HelionTargeting {
   mode:Station='build';
   protected tool:'guard'|'manage'|'move'='guard';
   protected planet='';
+  private contact?:string;
   protected target?:Scout;
   protected failure='';
   protected loading=false;
@@ -135,6 +137,7 @@ export class HelionTargeting {
     this.session++;
     this.shots=[]; this.report='';
     this.planet='';
+    this.contact=undefined;
   }
   open(p:PlayerState,mode:Station,opt:Selection={}) {
     this.close();
@@ -143,6 +146,7 @@ export class HelionTargeting {
     if (mode==='raid' || mode==='battle') {
       const away=flight(p);
       this.planet=opt.planet || away || (mode==='battle'?p.planetId:'');
+      this.contact=opt.contact;
       if (mode==='battle') this.unsubscribe=live.onTx(tx=>this.received(tx));
       if (this.planet) void this.scan();
       if (opt.replay) void this.replay(opt.replay,opt.event);
@@ -178,6 +182,12 @@ export class HelionTargeting {
         this.arena=next;
       } else {
         const target=await scout(planet,ctl.signal);
+        // A route from Encounters follows a specific pilot. Never let a
+        // fresh scan of the same coordinates arm a different destination.
+        if (this.contact) {
+          if (target.playerId!==this.contact) throw new ScoutError('The pilot moved. Scout their current home again.');
+          if (target.ore<=0 || !target.firstBlock) throw new ScoutError('No ore is within reach here.');
+        }
         if (!ctl.signal.aborted) this.target=target;
       }
     } catch (error) {
@@ -209,7 +219,7 @@ export class HelionTargeting {
    * on screen long enough to show the witnessed shots before reading new HP. */
   tick() {
     if (this.mode==='defend' && this.tool!=='move') return;
-    if (!currentReading(this.host.reading())) {
+    if (!this.host.fresh()) {
       if (this.loading || this.arena || this.target) {this.interrupt();this.host.update();}
       return;
     }

@@ -96,6 +96,8 @@ const feed=[event(1,{playerId}),event(2,{planetId}),event(3,{toPlanetId:away,rep
 const jobs=[order({signer:'another-key'}),order({account:1}),order({playerId:'1-7'}),order({unknown:true})];
 const entries=book.entries(p,feed,jobs);
 assert.deepEqual(entries.map(e=>e.at),[50,5,4,3,2,1]);
+assert.deepEqual(book.entries(p,[event(8,{kind:'theft',planetId}),event(9,{kind:'theft',playerId})],[]),[],
+  'A public theft headline cannot supply an encounter location or duplicate the pilots’ record');
 assert.match(entries[0].source,/Outcome unknown/);
 assert.equal(entries[0].text,'Power up '+rig.type!.defaultCosmeticName,'no protocol IDs or hashes in the ship log');
 assert.equal(entries[0].path,'/ops/queue');

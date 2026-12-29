@@ -69,15 +69,7 @@ export function ambitIconMesh(a: Ambit, color: string, height: number, opacity =
   return new THREE.Mesh(new THREE.PlaneGeometry(height, height), mat);
 }
 
-/** Worlds a battle can be fought over: sea, lowland, highland. */
-export const WORLD_PALETTES: [number, number, number][] = [
-  [0x0d2140, 0x332b21, 0x6b5c47],   // temperate
-  [0x062a3a, 0x1d4a3a, 0x5d7e5a],   // jungle
-  [0x13203a, 0x6a5a48, 0xb3a38c],   // desert
-  [0x1a2c48, 0x7894a8, 0xd8e4ec],   // ice
-  [0x1a0d12, 0x4a1e18, 0x8a3a20],   // volcanic
-  [0x101a30, 0x3e3456, 0x7a6a9a],   // amethyst
-];
+export { WORLD_PALETTES } from '../../gfx/planet';
 
 export interface SetOptions {
   halfWidth?: number;

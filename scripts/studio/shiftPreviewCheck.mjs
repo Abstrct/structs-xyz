@@ -211,7 +211,9 @@ for (const [w,h,mobile] of [[1360,820,false],[390,844,true]]) {
         await pick('commit-build');
         await wait("f.orders.length==="+(posts-2)+" || !!v.field?.notice");
         assert.equal(await read('v.field?.notice || ""'),'','building the practice escort');
-        await wait("!!$('[data-k=pin-5-420]') && f.p.structs.get('5-420')?.built");
+        // The fixture can finish a build a frame before the new pin has
+        // replaced its construction preview. Wait for the pilot's view.
+        await wait("$('[data-k=pin-5-420]')?.textContent.includes('Off') && f.p.structs.get('5-420')?.built");
         await pick('pin-5-420');
         await pick('commit-on');
         await wait("f.orders.length==="+(posts-1)+" || !!v.field?.notice");

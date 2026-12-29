@@ -172,6 +172,16 @@ assert.equal(await matchesReview(attack),false,'a changed ship requires fresh ap
 home(false);
 const launch=await checked({kind:'launch',target:await scout('2-89')},'MsgFleetMove',
   {fleetId:p.fleetId,destinationLocationId:'2-89'});
+// Hold the pilot's last reading while a visitor arrives in the fixture's
+// planet endpoint. The queued order still has to check that endpoint.
+const endpoint=p.planet!;
+const quietHome=structuredClone(endpoint);
+home(true);
+p.planet=quietHome;
+assert.equal(await matchesReview(launch),false,'a new visitor blocks sailing even before the next home event');
+p.planet=endpoint;
+home(false);
+assert.equal(await matchesReview(launch),true,'a matching home reading permits the reviewed route');
 const redirect=structuredClone(launch);
 review(redirect).order={kind:'launch',target:await scout('2-82')};
 redirect.msgs[0].value.destinationLocationId='2-82';

@@ -312,8 +312,8 @@ body:not(.expert) .dcb-vital.empty { display: none; }
 .screen .planet-error .panel-body { align-items: center; text-align: center; gap: 10px; padding: 22px 26px; }
 .screen .planet-error .dcp-dish.big { --c: var(--accent-destructive); }
 .screen .planet-error .dcp-dish.big::before, .screen .planet-error .dcp-dish.big::after { animation: none; opacity: 0; }
-.screen .planet-error .row { gap: 10px; justify-content: center; }
-.screen .planet-error .btn { display: inline-flex; align-items: center; gap: 6px; }
+.screen .planet-error .row { gap: 10px; justify-content: center; flex-wrap: wrap; }
+.screen .planet-error .btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 
 /* A verb's left padding leaves room for its face badge; with no pad in hand the badge is hidden, so
  * the word gets the same room on both sides (it sat flush on the pill's left edge). */

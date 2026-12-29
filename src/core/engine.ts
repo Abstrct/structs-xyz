@@ -262,14 +262,16 @@ export class Engine {
       if (v instanceof THREE.Texture) (v.renderTarget ?? v).dispose();
     };
     const materials = new Set<THREE.Material>();
-    for (const scene of this.scenes) scene.traverse(obj => {
-      obj.userData.releaseContext?.();
+    const release=(obj:THREE.Object3D)=>{
+      // A scene can own cached objects outside the current render tree.
+      obj.userData.releaseContext?.(release);
       const { geometry, material } = obj as THREE.Mesh;
       geometry?.dispose();
       if (obj instanceof THREE.InstancedMesh) obj.dispose();
       if (Array.isArray(material)) material.forEach(m => materials.add(m));
       else if (material) materials.add(material);
-    });
+    };
+    for (const scene of this.scenes) scene.traverse(release);
     for (const mat of materials) {
       Object.values(mat).forEach(releaseTexture);
       if (mat instanceof THREE.ShaderMaterial) Object.values(mat.uniforms).forEach(u => releaseTexture(u.value));
@@ -351,7 +353,9 @@ export class Engine {
 
   private captureCb: ((b: Blob | null) => void) | null = null;
   /** Grab the next rendered frame as a PNG (read right after render, so the buffer is intact). */
-  capture(): Promise<Blob | null> { return new Promise((r) => { this.captureCb = r; }); }
+  capture(): Promise<Blob | null> {
+    return this.screen ? new Promise((r) => { this.captureCb = r; }) : Promise.resolve(null);
+  }
 
   setBloom(on: boolean) {
     if (this.bloomEnabled === on) return;
@@ -375,6 +379,16 @@ export class Engine {
     if (screen.bloom) Object.assign(this.bloomTarget, screen.bloom);
     this.streakTarget = screen.streaks ?? 0.22;
     this.resize();
+  }
+
+  /** Stop updates and rendering even if exit throws or the next module never loads. */
+  exitScreen() {
+    const screen = this.screen;
+    this.screen = null;
+    this.shake = this.flash = this.materializeT = 0;
+    this.captureCb?.(null);
+    this.captureCb = null;
+    screen?.exit();
   }
 
   /** Camera shake in world units, decaying; a connected pad rumbles with it. */

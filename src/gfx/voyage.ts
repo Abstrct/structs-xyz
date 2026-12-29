@@ -19,11 +19,10 @@ import type { HelionWatch, HelionIndustry, HelionPatrol } from './helionWatch';
 import type { Anchorage } from './helionPatrol';
 import type { HarborBattle } from './harborBattle';
 import { firstVisitor } from '../game/voyageNetwork';
-import { WORLD_PALETTES } from '../screens/battle/env';
 import { creditRack, HelionBay } from './helionBay';
 import { shoreline, worldLook } from './helionShore';
 import { ember, glow, ice, lamps, lights, makeHull, ring, type Hull } from './helionKit';
-import { Planet } from './planet';
+import { Planet, WORLD_PALETTES } from './planet';
 import { VoyageField, farWharf, type FieldPiece, type FieldView } from './voyageField';
 export type { FieldPiece, FieldView } from './voyageField';
 import type { FramedUnit, TacticalOverlay, TacticalView } from './voyageTactics';
@@ -117,6 +116,7 @@ export class VoyageWorld {
   private signals = group();
   private globeRig = group();
   private worlds:Planet[] = [];
+  private destination='';
   private lanes = group();
   private sky = new Map<string,THREE.Texture>();
   private motes: THREE.Points;
@@ -130,6 +130,9 @@ export class VoyageWorld {
   private pool = new Map<string,Craft>();
   private sockets = new Map<string,number>();
   private standby = new Map<string,Craft>();
+  // Detached fittings for the last few hulls, scoped to this voyage.
+  // Never include these in picking, battle actors or transition history.
+  private rack = new Map<string,Craft>();
   private set = '';
   private picture = '';
   private t = 0;
@@ -198,13 +201,43 @@ export class VoyageWorld {
     inner.rotation.x = .38;
     this.radar.add(this.makeGlow(gold,1.9),beacon,outer,inner);
     this.backdrop('observatory');
+    this.scene.userData.releaseContext=(release:(node:THREE.Object3D)=>void)=>{
+      // Only active hulls and planets are children of the scene. Retain
+      // the CPU models, but release uploads from the lost context too.
+      for (const hull of this.rack.values()) hull.root.traverse(release);
+      for (const globe of this.worlds) {
+        if (!globe.group.parent) globe.group.traverse(release);
+        globe.release();
+      }
+      for (const sky of this.sky.values()) sky.dispose();
+    };
+    // Start compiling the orbital view once there is an actual deployment.
+    // The offscreen render target here matches the eventual flight.
+    this.scene.onBeforeRender=renderer=>{
+      if (!this.destination || this.worlds.length) return;
+      const sky=this.sky.get('observatory');
+      if (sky?.image) renderer.initTexture(sky);
+      this.globe(null,this.destination,0).prepare(renderer,this.camera,this.scene);
+    };
   }
 
   private horizon?:string;
   private backdrop(name:string) {
     let texture = this.sky.get(name);
     if (!texture) {
-      texture = new THREE.TextureLoader().load(asset('/img/'+name+'.webp'));
+      texture = new THREE.TextureLoader().load(asset('/img/'+name+'.webp'),t=>{
+        // Decode and flip off the firing path. ImageBitmap ignores WebGL's
+        // flipY setting. Keep the loaded image if the pilot got there first.
+        if (name==='observatory' && typeof createImageBitmap==='function')
+          void createImageBitmap(t.image,{imageOrientation:'flipY',premultiplyAlpha:'none'}).then(image=>{
+            if (this.scene.background===t || this.worlds.length) image.close();
+            else {
+              (t as THREE.Texture).image=image;
+              t.flipY=false;
+              t.needsUpdate=true;
+            }
+          }).catch(()=>{ /* The original texture remains valid. */ });
+      });
       texture.colorSpace = THREE.SRGBColorSpace;
       this.sky.set(name,texture);
     }
@@ -256,10 +289,17 @@ export class VoyageWorld {
    * happen on observed transitions, never on camera changes or unchanged reads. */
   private put(id:string, typeId:number, width:number, x:number, y:number, z:number, heading:number,
               air:boolean, fresh:boolean, unit?:HullStatus, step?:ProductionView, paint:Craft['paint']=unit ? false : 'neutral') {
-    const old = this.standby.get(id);
-    const m = old?.typeId===typeId && old.paint===paint ? old : this.fit(typeId,paint);
-    if (m!==old) finishHull(m.body.material,id);
-    if (m===old) this.standby.delete(id);
+    const previous=this.standby.get(id);
+    const old=previous?.typeId===typeId && previous.paint===paint ? previous : undefined;
+    const stored=old || this.rack.get(id);
+    const m=stored?.typeId===typeId && stored.paint===paint ? stored : this.fit(typeId,paint);
+    if (old) this.standby.delete(id);
+    else {
+      if (m===stored) this.rack.delete(id);
+      else finishHull(m.body.material,id);
+      m.flash=0;
+    }
+    m.flag=undefined;
     this.pool.set(id,m);
     this.models.add(m.root);
     m.position.set(x,y,z);
@@ -406,22 +446,20 @@ export class VoyageWorld {
 
   /** Match the seed and palette seen in the planet dossier. A chart has
    * five small discs, so use fewer silhouette triangles per atmosphere. */
-  private world(p:PlayerState|null, id:string, index:number, radius:number, x:number, y:number, z:number) {
+  private globe(p:PlayerState|null,id:string,index:number) {
     const {seed,palette}=worldLook(id,WORLD_PALETTES);
     const world = {seed,palette,spent:spent(p,id)};
     let globe = this.worlds[index];
     if (!globe) {
-      globe = new Planet({ ...world, radius:1, detail:index===0?192:128,
+      globe = new Planet({ ...world, radius:1, segments:48, detail:index===0?192:128,
         sun:new V(-.75,.48,.39), tilt:[-.38, .34] });
-      globe.group.traverse(obj=>{
-        if (obj instanceof THREE.Mesh && obj.geometry instanceof THREE.SphereGeometry) {
-          const geometry = obj.geometry;
-          obj.geometry = new THREE.SphereGeometry(geometry.parameters.radius,48,24);
-          geometry.dispose();
-        }
-      });
       this.worlds.push(globe);
     } else globe.setWorld(world);
+    return globe;
+  }
+
+  private world(p:PlayerState|null, id:string, index:number, radius:number, x:number, y:number, z:number) {
+    const globe=this.globe(p,id,index);
     this.globeRig.add(globe.group);
     globe.group.position.set(x,y,z);
     globe.group.scale.setScalar(radius);
@@ -504,20 +542,37 @@ export class VoyageWorld {
     this.hulls.length=0;
   }
 
-  private discard(unused:Map<string,Craft>) {
-    for (const m of unused.values()) {
-      m.industry?.dispose();
-      m.joints?.dispose();
-      m.root.traverse(node=>{
-        if (node instanceof THREE.Mesh || node instanceof THREE.Sprite) {
-          // The hull recipe and sprite geometry are shared with other scenes.
-          if (node instanceof THREE.InstancedMesh) node.dispose();
-          if (node instanceof THREE.Mesh && node!==m.body) node.geometry.dispose();
-          node.material.dispose();
-        }
-      });
+  private retire() {
+    for (const [id,m] of this.standby) {
+      const prior=this.rack.get(id);
+      if (prior) this.disposeHull(prior);
+      this.rack.delete(id);
+      this.rack.set(id,m);
     }
-    unused.clear();
+    this.standby.clear();
+    while (this.rack.size>8) {
+      const [id,m]=this.rack.entries().next().value!;
+      this.rack.delete(id);
+      this.disposeHull(m);
+    }
+  }
+
+  private discard(group:Map<string,Craft>) {
+    for (const m of group.values()) this.disposeHull(m);
+    group.clear();
+  }
+
+  private disposeHull(m:Craft) {
+    m.industry?.dispose();
+    m.joints?.dispose();
+    m.root.traverse(node=>{
+      if (node instanceof THREE.Mesh || node instanceof THREE.Sprite) {
+        // The hull recipe and sprite geometry are shared with other scenes.
+        if (node instanceof THREE.InstancedMesh) node.dispose();
+        if (node instanceof THREE.Mesh && node!==m.body) node.geometry.dispose();
+        node.material.dispose();
+      }
+    });
   }
 
   /** Pin positions and picking are synchronous. Load scan, shield and
@@ -629,7 +684,7 @@ export class VoyageWorld {
     }
     if (raid) this.overlay?.hide();
     else void this.effects(view,framed).catch(error=>console.warn('[voyage] effects unavailable',error));
-    this.discard(this.standby);
+    this.retire();
   }
 
   private place(piece:FieldPiece,station:ReturnType<VoyageField['add']>) {
@@ -688,7 +743,7 @@ export class VoyageWorld {
     if (!fresh && this.marks.has(hover)) this.board.hover=hover;
     this.board.arrange(this.width,this.height,this.open,this.bay);
     this.aimAt();
-    this.discard(this.standby);
+    this.retire();
   }
 
   hover(id:string) {
@@ -774,7 +829,7 @@ export class VoyageWorld {
         }
       }
     } else if (chart) this.chart(p,worlds);
-    this.discard(this.standby);
+    this.retire();
     this.backdrop(this.bay.root.visible ? 'homeworld' :
       lens==='fleet' && fleet?.status==='onStation' ? 'last-light' : 'observatory');
     const selected = this.marks.get(focus);
@@ -792,6 +847,8 @@ export class VoyageWorld {
     const same=!!p && !!home && home.owner===p.playerId && home.id===p.planetId;
     const scope=same?p.playerId+'/'+p.planetId:'';
     this.stale=!current;
+    if (!this.worlds.length) this.destination=current && same && p.fleet?.status==='away' &&
+      voyagePosition(p)?.away?p.fleet.locationId:'';
     this.bay.feeds.set(0,0,0,0);
     this.inOrbit=!!same && p.fleet?.locationId===p.planetId &&
       (this.board.view?.kind==='fleet' || this.set===scope+'/fleet');
@@ -858,6 +915,9 @@ export class VoyageWorld {
         m.mode=rigMode(s,step,this.powered,this.alert);
         // A public reading can show work, never a prompt to start it.
         if (m.mode==='idle' && (this.alert || !readyStep(p,m.typeId===14?'mine':'refine',id))) m.mode='off';
+        // A fresh share may make this rig startable. Light the lead-in,
+        // leaving the circuit open until the machine is actually online.
+        if (m.mode==='idle' && pad!==undefined) this.bay.feeds.setComponent(pad,.5);
         if (m.mode==='off') m.body.material.emissiveIntensity=0;
         m.meter?.(step?.progress ?? 0,step?.required,m.mode);
       }
@@ -877,9 +937,11 @@ export class VoyageWorld {
     this.damage?.dispose(); this.damage=undefined;
     this.weather?.dispose(); this.weather=undefined;
     this.home='';
+    this.destination='';
     this.holding=this.inOrbit=this.alert=false;
     this.watchTime=this.alarm=0;
     this.discard(this.pool);
+    this.discard(this.rack);
     this.overlay?.dispose();
     this.overlay = undefined;
     for (const world of this.worlds) world.release();
@@ -1006,7 +1068,9 @@ export class VoyageWorld {
   }
 
   private projectPins() {
-    const half = this.board.view ? this.width<600?44:57 : this.width<=360?44:this.width<600?52:72;
+    // Guard pins carry two lines of status (41vw up to 156px).
+    const half = this.board.view?.kind==='guard' ? Math.min(this.width*.205,78)+1 :
+      this.board.view ? this.width<600?44:57 : this.width<=360?44:this.width<600?52:72;
     const top = (1-this.open)*this.height*.5-this.lift;
     const bottom = top+this.open*this.height;
     const seen:Point[] = [];
@@ -1019,7 +1083,7 @@ export class VoyageWorld {
       point.x = (p.x+1)*.5*this.width;
       point.y = (1-p.y)*.5*this.height;
       const py = point.y;
-      if (mark.pin.state==='critical' && this.pool.get(mark.pin.id)?.air) {
+      if (!this.board.view && mark.pin.state==='critical' && this.pool.get(mark.pin.id)?.air) {
         // Clear the flight deck. In a shallow window use the free space
         // beside the formation instead of covering the wounded escort.
         if (py>top+80) point.y-=76;
@@ -1046,7 +1110,7 @@ export class VoyageWorld {
   }
   project(id:string) { return this.marks.get(id)?.point ?? absent; }
   pick(x:number,y:number) {
-    if (this.board.raid?.travelling) return;
+    if (this.board.raid?.travelling || this.board.raid?.beat) return;
     this.pointer.set(x/this.width*2-1,1-y/this.height*2);
     this.ray.setFromCamera(this.pointer,this.camera);
     let distance=Infinity, result:string|undefined;

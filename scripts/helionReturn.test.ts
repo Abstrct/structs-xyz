@@ -30,9 +30,9 @@ function view(height:number) {
 }
 
 let reads=0,updates=0,allowed=true;
-const event=(height:number,amount:string)=>({height:String(height),code:0,timestamp:new Date(now-1000).toISOString(),
+const event=(height:number,amount:string,thiefPlayerId=rival,victimPlayerId=pilot)=>({height:String(height),code:0,timestamp:new Date(now-1000).toISOString(),
   txhash:height.toString(16).padStart(64,'A'),events:[{type:'structs.structs.EventOreTheft',
-    attributes:[{key:'eventOreTheftDetail',value:JSON.stringify({victimPlayerId:pilot,thiefPlayerId:rival,amount})}]}]});
+    attributes:[{key:'eventOreTheftDetail',value:JSON.stringify({victimPlayerId,thiefPlayerId,amount})}]}]});
 const grant=()=>allowed;
 const change=()=>updates++;
 const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
@@ -166,4 +166,169 @@ const shorter=new ReturnWatch();
 shorter.observe(truncated,grant,change);
 assert.equal(shorter.report,undefined);
 assert.equal(reads,searches+1,'a changed row length is not evidence of a missing ship');
-console.log('Return watch · formation changes, damage, cover, cargo, station share, missing reports and late private reads passed.');
+
+// The only change is an unguarded cannon disappearing. A quiet scrap
+// and an attack produce the same vacancy until a receipt identifies fire.
+function colony(height:number,occupied=true) {
+  const p=view(height);
+  Object.assign(p.planet!.Planet,{space:[''],air:[],land:[occupied?'5-19':'',''],water:[''],
+    spaceSlots:'1',airSlots:'0',landSlots:'2',waterSlots:'1'});
+  if (occupied) p.structs.set('5-19',{...ship(19,3),locationId:world,locationType:'planet',ambit:'land',slot:0});
+  return p;
+}
+for (const attack of [false,true]) {
+  saved.clear();
+  const startReads:number=reads;
+  new ReturnWatch().observe(colony(170),grant,change);
+  const prior=state(),back=new ReturnWatch();
+  const unknown=colony(180),incomplete=colony(181),short=colony(182,false),mismatch=colony(183);
+  unknown.structs.delete('5-19');
+  Object.assign(incomplete.planet!.Planet,{water:undefined});
+  short.planet!.Planet.land.pop();
+  mismatch.planet!.Planet.land[0]='';
+  for (const p of [unknown,incomplete,short,mismatch,view(184)]) back.observe(p,grant,change);
+  assert.equal(state(),prior,'incomplete pads cannot consume the last verified surface');
+  assert.equal(reads,startReads);
+  const hit={...event(186,'0'),events:[{type:'structs.structs.EventAttack',attributes:[{
+    key:'eventAttackDetail',value:JSON.stringify({attackerPlayerId:rival,eventAttackShotDetail:[
+      {targetPlayerId:pilot,targetStructId:'5-19',targetStructTypeId:'19',targetDestroyed:true}]})}]}]};
+  globalThis.fetch=async()=>{reads++;return Response.json({tx_responses:attack?[hit]:[]});};
+  back.observe(colony(190,false),grant,change);
+  await settle();
+  assert.deepEqual(back.report?.lines,['Lookout · No longer on this world']);
+  assert.equal(back.report?.inspect,undefined);
+  assert.equal(back.report?.rebuild,undefined);
+  assert.deepEqual(back.report?.receipts.map(r=>[r.line,r.urgent]),attack?[['Vela destroyed Lookout.',false]]:[]);
+  assert.equal(reads,startReads+1);
+}
+saved.clear();
+new ReturnWatch().observe(colony(170),grant,change);
+const changedLayout=colony(190,false),rearranged=new ReturnWatch(),priorReads=reads;
+Object.assign(changedLayout.planet!.Planet,{land:[''],landSlots:'1'});
+rearranged.observe(changedLayout,grant,change);
+assert.equal(rearranged.report,undefined,'do not infer a loss from a resized planet');
+assert.equal(reads,priorReads);
+
+// A gain in storage may be a local production credit, even on the block
+// a fleet gets home. Attribute only the confirmed part of a mixed gain.
+for (const [deployed,returned,seized] of [[false,false,false],[true,false,false],[true,true,false],[true,true,true]]) {
+  saved.clear();
+  const before=view(200),after=view(210);
+  const baselineReads:number=reads;
+  if (deployed) Object.assign(before.fleet!,{status:'away',locationId:'2-66'});
+  if (deployed && !returned) Object.assign(after.fleet!,{status:'away',locationId:'2-66'});
+  after.ore+=3;
+  globalThis.fetch=async url=>{
+    reads++;
+    assert.match(decodeURIComponent(String(url)),/tx.height>200 AND tx.height<=210.*limit=64/);
+    return Response.json({tx_responses:[event(207,'5',rival,'1-77'),...(seized?[event(206,'2',pilot,rival)]:[])]});
+  };
+  new ReturnWatch().observe(before,grant,change);
+  const watch=new ReturnWatch();
+  watch.observe(after,grant,change);
+  await settle();
+  assert.equal(reads-baselineReads,returned?1:0);
+  assert.deepEqual(watch.report?.lines,['Stored ore · 3 → 6']);
+  assert.deepEqual(watch.report?.receipts.map(s=>[s.playerId,s.line,s.urgent]),seized?[[rival,'Nova took 2 ore from Vela.',false]]:[]);
+  assert.equal(remembered(pilot).length,seized?1:0);
+}
+// A cached reading can be patched before the next complete read. Even an
+// unchanged refresh that skipped its disk write is a new watch in memory.
+for (const mode of ['patch','unchanged','reload']) {
+  const quietRefresh=mode!=='patch';
+  saved.clear();
+  const search:string[]=[];
+  globalThis.fetch=async url=>{
+    search.push(decodeURIComponent(String(url)));
+    return Response.json({tx_responses:[event(112,'3')]});
+  };
+  let watch=new ReturnWatch();
+  watch.observe(view(100),grant,change);
+  const initial=state();
+  const checkpoint=quietRefresh?105:100;
+  const cached=view(checkpoint);
+  watch.observe(cached,grant,change);
+  assert.equal(state(),initial,'unchanged short refresh skips the disk write');
+  watch.away();
+  if (mode==='reload') watch=new ReturnWatch();
+  if (quietRefresh) watch.observe(cached,grant,change);
+  cached.ore=0;
+  cached.structs.get('5-2')!.health=1;
+  watch.observe(cached,grant,change);
+  assert.equal(search.length,0,'a patched cache cannot confirm a return');
+  assert.ok(!Boolean(watch.report));
+  watch.observe({...cached,readHeight:120,readAt:view(120).readAt,gridPending:quietRefresh,connectionCapacity:0n},grant,change);
+  await settle();
+  assert.equal(search.length,1);
+  assert.ok(search[0].includes('tx.height>'+checkpoint+' AND tx.height<=120'));
+  const report=watch.report;
+  assert.ok(report);
+  assert.match(report.lines[0],/3 → 1 HP/);
+  assert.equal(report.lines[1],'Stored ore · 3 → 0');
+  assert.deepEqual(report.lines.slice(2),quietRefresh?[]:['Grid share · 900 W → 0 W'],
+    'only a verified zero share belongs in the report');
+  assert.equal(report.receipts[0].line,'Vela took 3 ore from Nova.');
+}
+
+// A page hide or disconnect while the search is pending gets one retry.
+// A late first response must not replace the second, or consume its marker.
+for (const scenario of ['resume','reload','offset','interrupted twice']) {
+  saved.clear();
+  const outbound=view(300),arrival=view(320);
+  Object.assign(outbound.fleet!,{status:'away',locationId:'2-66'});
+  arrival.ore=5;
+  const pending:{signal:AbortSignal;finish:(amount:string)=>void}[]=[];
+  globalThis.fetch=async (url,opts)=>new Promise<Response>(resolve=>{
+    const to=scenario==='offset' && pending.length?330:320;
+    assert.ok(decodeURIComponent(String(url)).includes('tx.height>300 AND tx.height<='+to));
+    pending.push({signal:opts!.signal!,finish:amount=>resolve(Response.json({tx_responses:[event(312,amount,pilot,rival)]}))});
+  });
+  const start=new ReturnWatch();
+  start.observe(outbound,grant,change);
+  start.away();
+  start.observe(arrival,grant,change);
+  start.observe(arrival,grant,change);
+  assert.equal(pending.length,1);
+  start.away();
+  assert.ok(pending[0].signal.aborted);
+  const back=scenario==='resume'?start:new ReturnWatch();
+  back.observe(view(310),grant,change);
+  assert.equal(pending.length,1,'Wait for the original return height');
+  const resumed=scenario==='offset'?view(330):arrival;
+  back.observe(resumed,grant,change);
+  assert.equal(pending.length,2);
+  pending[0].finish('99');
+  await settle();
+  assert.deepEqual(back.report?.receipts || [],[]);
+  if (scenario==='offset') assert.equal(back.report,undefined,'No net change until a receipt is verified');
+  if (scenario==='interrupted twice') back.away();
+  pending[1].finish('2');
+  await settle();
+  assert.deepEqual(remembered(pilot).map(c=>c.line),scenario==='interrupted twice'?[]:['Nova took 2 ore from Vela.']);
+  if (scenario==='offset') assert.deepEqual(back.report?.lines,['Stored ore · 3']);
+  new ReturnWatch().observe({...view(340),ore:resumed.ore},grant,change);
+  assert.equal(pending.length,2,'A second interruption must not cause an endless reload loop');
+}
+
+// Change scope before the new colony has even loaded. No previous watch
+// can be presented or completed for that account, world or fleet.
+for (const changeOf of [{address:'other'},{account:1},{planetId:'2-77'},{fleetId:'9-77'}]) {
+  saved.clear();
+  const watch=new ReturnWatch();
+  let signal:AbortSignal|undefined;
+  globalThis.fetch=async (_url,opts)=>{
+    signal=opts!.signal!;
+    return Response.json({tx_responses:[event(312,'1')]});
+  };
+  watch.observe(view(300),grant,change);
+  watch.away();
+  watch.observe({...view(320),ore:2},grant,change);
+  assert.ok(watch.unread);
+  watch.observe({...view(330),structs:new Map(),...changeOf},grant,change);
+  assert.ok(signal?.aborted);
+  assert.equal(watch.report,undefined);
+  assert.equal(watch.unread,false);
+  await settle();
+  assert.deepEqual(remembered(pilot),[]);
+}
+console.log('Return watch · formation, installations, damage, cargo, share, interrupted history and partial scope changes passed.');

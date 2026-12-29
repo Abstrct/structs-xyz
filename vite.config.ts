@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 
 // The game needs no CORS from its own server (Vite's default would answer every localhost origin),
@@ -17,6 +19,36 @@ function siteEnvPlugin(): Plugin {
   return {
     name: 'structs-site-env',
     transformIndexHtml: (html) => html.replaceAll('%SITE_URL%', SITE_URL).replaceAll('%LCD_ORIGIN%', LCD_ORIGIN),
+  };
+}
+
+/** The catalogue arrives with the first frame. Ship the common field
+ * names once, preserving optional labels, omitted fields and key order.
+ * Leave the source JSON untouched for tools, development and prerender. */
+function catalogue(): Plugin {
+  const data = fileURLToPath(new URL('./src/data/structTypes.json', import.meta.url));
+  const virtual = '\0structs:catalogue';
+  return {
+    name: 'structs-catalogue', apply: 'build', enforce: 'pre',
+    resolveId(source, importer) {
+      if (source === './structTypes.json' && importer?.endsWith('/src/data/catalogue.ts')) return virtual;
+    },
+    load(id) {
+      if (id !== virtual) return;
+      this.addWatchFile(data);
+      const { types, ...meta } = JSON.parse(readFileSync(data, 'utf8')) as { types: Record<string,unknown>[] };
+      const keys = types.map(row => Object.keys(row));
+      const common: string[] = [];
+      for (const key of keys[0] ?? []) {
+        if (!keys.every(row => row[common.length] === key)) break;
+        common.push(key);
+      }
+      const rows = types.map(row => common.map(k => row[k]));
+      const rest = types.map(row => Object.fromEntries(Object.entries(row).slice(common.length)));
+      return `const keys=${JSON.stringify(common)}, labels=${JSON.stringify(rest)};
+        export default {...${JSON.stringify(meta)}, types:${JSON.stringify(rows)}.map((row,i)=>
+          ({...Object.fromEntries(keys.map((key,j)=>[key,row[j]])),...labels[i]}))}`;
+    },
   };
 }
 
@@ -60,27 +92,64 @@ function gameShaders(): Plugin {
   };
 }
 
-// The entry and its static imports are already loaded when a screen
-// requests an optional feature. Avoid repeating those URLs on every
-// route. Leave Vite's initial preload tags and all CSS in place.
+// The caller and its static imports are loaded by the time it can open
+// another view. Don't emit the same URLs in every lazy import table.
+// Vite handles CSS separately, and the initial HTML keeps all its preloads.
 const initial = new Set<string>();
+const loaded = new Map<string,Set<string>>();
+const scriptsOnly = new Set<string>();
+function staticImports(): Plugin {
+  return {
+    name: 'structs-static-imports',
+    apply: 'build',
+    generateBundle: {
+      order: 'pre',
+      handler(_, bundle) {
+        loaded.clear();
+        scriptsOnly.clear();
+        initial.clear();
+        for (const [name, chunk] of Object.entries(bundle)) {
+          if (chunk.type !== 'chunk') continue;
+          let css = false;
+          const seen = new Set<string>();
+          function visit(id: string) {
+            if (seen.has(id)) return;
+            seen.add(id);
+            const dep = bundle[id];
+            if (dep?.type === 'chunk') {
+              if (dep.viteMetadata?.importedCss.size) css = true;
+              dep.imports.forEach(visit);
+            }
+          }
+          visit(name);
+          if (!css) scriptsOnly.add(name);
+          if (chunk.dynamicImports.length) loaded.set(name, seen);
+        }
+      },
+    },
+  };
+}
 
 export default defineConfig({
   // Absolute: screens live at real paths (/codex/5), so asset URLs must not be relative to them.
   // Under a base path the app adds it itself (src/core/base.ts).
   base: BASE,
-  plugins: [siteEnvPlugin(), gameShaders()],
+  plugins: [siteEnvPlugin(), catalogue(), gameShaders(), staticImports()],
   define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
   build: {
     modulePreload: {
-      resolveDependencies(file, deps, { hostType }) {
+      resolveDependencies(file, deps, { hostType, hostId }) {
         if (hostType === 'html') {
           initial.clear();
           initial.add(file);
           deps.forEach(dep => initial.add(dep));
           return deps;
         }
-        return deps.filter(dep => !initial.has(dep));
+        const have = loaded.get(hostId);
+        // Without styles, Vite invokes import() immediately. Preload its
+        // dependencies in parallel and let the import fetch the module.
+        // With styles, keep the module preload while Vite waits for CSS.
+        return deps.filter(dep => !initial.has(dep) && !have?.has(dep) && !(dep === file && scriptsOnly.has(file)));
       },
     },
     target: 'es2022',
@@ -97,13 +166,17 @@ export default defineConfig({
         // helpers shared by the bridge and more than ten other chunks.
         // Three stays separate and screens load on demand.
         codeSplitting: { groups: [
-          { name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/, priority: 2 },
-          // Keep the homeworld checks with the shared colony and slot data.
-          { name: 'colony', test: /\/src\/game\/(homeworld|landfall)\.ts$/, includeDependenciesRecursively: false },
-          // Field controls share the bridge's slot rules. The pilot log
-          // also reads the same reports used by Guild Watch.
-          { name: 'bridge', test: /\/src\/game\/(bridge|bridgeYard|voyage|fieldSlots)\.ts$/, includeDependenciesRecursively: false },
-          { name: 'feeds', test: /\/src\/ui\/economy\/(crewShare|deliveryReview)\.ts$/, includeDependenciesRecursively: false },
+          // Only the shared renderer, shaders and post stack belong at
+          // startup. Camera controls and environment tools follow their views.
+          { name: 'three', test: /\/three\/(build\/|examples\/jsm\/(postprocessing|shaders)\/)/, priority: 2, includeDependenciesRecursively: false },
+          // A flight link or yard return does not need the battle simulator.
+          { name: 'sim', test: /\/src\/sim\/(turning|escortTurn|fleets)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'range', test: /\/src\/(sim\/(battleLink|trials)|game\/(practice|watch\/return))\.ts$/, includeDependenciesRecursively: false },
+          // Target selection, movement and attack share one set of field rules.
+          { name: 'aim', test: /\/src\/(game\/(bridgeOrders|bridgeReadiness|bridgeFight|helionMove)|screens\/helionTargeting)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'bridge', test: /\/src\/(game\/(bridge|bridgeYard|voyage|fieldSlots|homeworld|landfall|helionMemory)|wallet\/productionReview)\.ts$/, includeDependenciesRecursively: false },
+          { name: 'lexicon', test: /\/src\/(ui|data)\/glossary\.ts$/, includeDependenciesRecursively: false },
+          { name: 'feeds', test: /\/src\/ui\/economy\/(crewShare|deliveryReview|rentalExit|data)\.ts$/, includeDependenciesRecursively: false },
           { name: 'reports', test: /\/src\/game\/watch\/(scout|brief|store)\.ts$/, includeDependenciesRecursively: false },
           { name: 'client', test: /\/src\/(game\/(empire|economy|record|actions|depotId)|chain\/(commander|vault)|chat\/matrix|guild\/session|ui\/(icons|vault|keepFocus)|core\/(nav|touch)|pow\/pow)\.ts$/, priority: 1 },
         ] },

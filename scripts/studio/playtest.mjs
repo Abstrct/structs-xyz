@@ -14,7 +14,8 @@
  * usage: node scripts/studio/playtest.mjs      (STUDIO_URL to use a running dev server; STUDIO_VIEW=tv|desktop|phone) */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PAD_STUB, openBrowser, padPress, serveSite, sleep } from './cdp.mjs';
+import { PAD_STUB, padPress, serveSite, sleep } from './cdp.mjs';
+import { screenBrowser } from './screenBrowser.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const VIEWS = { tv: { w: 640, h: 480 }, desktop: { w: 1440, h: 900 }, phone: { w: 390, h: 844, mobile: true } };
@@ -25,7 +26,7 @@ const tag = viewName === 'desktop' ? '' : '-' + viewName;
 
 const report = { at: new Date().toISOString(), view: process.env.STUDIO_VIEW || 'desktop', steps: [], inputs: 0, problems: [] };
 const site = await serveSite();
-const b = await openBrowser(view, { siteBase: site.base, init: PAD_STUB });
+const b = await screenBrowser(view, site.base, PAD_STUB);
 const t0 = Date.now();
 const step = (name, ok, extra = {}) => { report.steps.push({ name, ok, s: +((Date.now() - t0) / 1000).toFixed(1), ...extra }); console.log(`${ok ? '✓' : '✗'} ${name}${Object.keys(extra).length ? ' ' + JSON.stringify(extra) : ''}`); if (!ok) throw new Error(name); };
 /** Press a button once (a pulse the page's pad poll sees exactly once: cdp.mjs PAD_STUB). `unless`

@@ -84,6 +84,14 @@ async function run(site,w,h,mobile) {
     await wait("$('.voyage[data-mode=command] .hl-dock')?.textContent.includes('200 W short')");
     await tap('/support');
     await wait("$('.supply-view')?.textContent.includes('200 W short')");
+    // The rest of the colony can be current while the station alone is
+    // unavailable. Never suggest switching off a weapon on that evidence.
+    await read('(f.p.gridPending=true,f.touch())');
+    await wait("!!$('.supply-view[data-stale]') && !$('[data-k=load-5-19]')");
+    assert.equal(await read('x.live.state'),'live');
+    assert.equal(await read("!!$('.supply-track') || !!$('[data-k=power-grid]')"),false);
+    await read('(f.p.gridPending=false,f.touch())');
+    await wait("!!$('[data-k=load-5-19]')");
     await drop();
     await wait("!!$('.supply-view[data-stale]') && !$('[data-k=load-5-19]')");
     assert.match(await read("$('.supply-panel').innerText"),/Last report · Greybox · 5\/6 · 200 W short/);

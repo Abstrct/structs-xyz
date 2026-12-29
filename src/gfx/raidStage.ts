@@ -3,8 +3,9 @@
  * is extrapolated while the player is waiting for a fleet move. */
 import * as THREE from 'three';
 import type { HarborBeat } from '../game/harborBattle';
-import { WORLD_PALETTES } from '../screens/battle/env';
+import { WORLD_PALETTES } from './planet';
 import { HarborFire } from './harborFire';
+import { uploadRange } from './stream';
 import { worldLook } from './helionShore';
 import type { Craft } from './voyage';
 import type { Pad } from './voyageField';
@@ -291,7 +292,10 @@ export class RaidStage {
         arc(piece.id,shooter.pad.piece.id,reply);
     }
     shields.geometry.setDrawRange(0,n);
-    points.needsUpdate=color.needsUpdate=true;
+    if (n) {
+      uploadRange(points as THREE.BufferAttribute,0,n);
+      uploadRange(color as THREE.BufferAttribute,0,n);
+    }
   }
   draw(t:number,still:boolean,camera:THREE.Camera) {
     this.course(camera);

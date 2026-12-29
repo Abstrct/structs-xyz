@@ -25,8 +25,8 @@
  *        STUDIO_JOBS=3               browsers at once */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openBrowser, pool, serveSite, sleep, GL } from './cdp.mjs';
-import {offline as isolatedWorld} from './landfall.mjs';
+import { pool, serveSite, sleep, GL } from './cdp.mjs';
+import { screenBrowser } from './screenBrowser.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const BUDGETS = JSON.parse(readFileSync(join(ROOT, 'studio/budgets.json'), 'utf8'));
@@ -138,9 +138,7 @@ const budgetFor = (route) => ({ ...BUDGETS.default, ...(BUDGETS.screens[route] |
 async function certify(route, view, base) {
   let b;
   try {
-    b = await openBrowser(view, { siteBase: base, init: offline ? '(' + isolatedWorld + ')()' : undefined, flags: offline ? [
-      '--mute-audio', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
-    ] : [] });
+    b = await screenBrowser(view, base);
   } catch (e) {
     return { route, view: view.name, problems: ['harness: ' + (e?.message || e)], warnings: [], pass: false };
   }
@@ -149,7 +147,6 @@ async function certify(route, view, base) {
     // A route may name a state after '#' (budgets.json › states): an action run once the screen has
     // settled, so in-play screens (a battle mid-fight, the galaxy without its title) are measured too.
     const [path, state] = route.split('#');
-    if (offline) await b.send('Network.setBlockedURLs', { urls: ['https://*', 'wss://*', 'ws://*'] });
     await b.send('Page.navigate', { url: base + path });
     await sleep(SETTLE);
     // On a loaded machine boot can outlast the settle: wait until the boot screen, the prerendered

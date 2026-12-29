@@ -4,6 +4,7 @@ import './styles/main.css';
 import './styles/screens.css';
 import { Engine, type Screen } from './core/engine';
 import { h, fade, holdNotices, portrait, toast, ui } from './core/dom';
+import { safeEach } from './core/util';
 import { commander } from './chain/commander';
 import { audio } from './core/audio';
 import { live } from './chain/live';
@@ -82,40 +83,31 @@ const engine: Engine = engineOrNull;
 
 type RouteName = 'live' | 'helion' | 'galaxy' | 'planet' | 'turn' | 'sim' | 'codex' | 'combat' | 'grid' | 'command' | 'ops' | 'forge' | 'comms' | 'intel' | 'economy' | 'guild' | 'academy' | 'lobby' | 'watch' | 'war' | 'sunrise' | 'mastery';
 const screens: Partial<Record<RouteName, Screen>> = {};
-/* Screens load on first visit (separate chunks), then stay alive. */
-const LOADERS: Record<RouteName, () => Promise<Screen>> = {
-  live: () => import('./screens/voyage').then(m => new m.VoyageScreen(engine, navigate)),
-  helion: () => import('./screens/helion').then(m => new m.HelionScreen(engine, navigate, () => !!wallet.active?.playerId)),
-  galaxy: () => import('./screens/galaxy').then((m) => new m.GalaxyScreen(engine, navigate)),
-  planet: () => import('./screens/planet').then((m) => new m.PlanetScreen(engine, navigate)),
-  turn: () => import('./screens/battle/turn').then(m => new m.TurnScreen(engine)),
-  sim: () => import('./screens/battle/battle').then((m) => new m.BattleScreen(engine, navigate)),
-  codex: () => import('./screens/codex').then((m) => new m.CodexScreen(engine, navigate)),
-  combat: () => import('./screens/combat').then((m) => new m.CombatScreen(engine, navigate)),
-  grid: () => import('./screens/grid').then((m) => new m.GridScreen(engine, navigate)),
-  command: () => import('./screens/command').then((m) => new m.CommandScreen(engine, navigate)),
-  ops: () => import('./screens/ops').then((m) => new m.OpsScreen(engine, navigate)),
-  forge: () => import('./screens/forge').then((m) => new m.ForgeScreen(engine, navigate)),
-  comms: () => import('./screens/comms').then((m) => new m.CommsScreen(engine, navigate)),
-  intel: () => import('./screens/intel').then((m) => new m.IntelScreen(engine, navigate)),
-  war: () => import('./screens/war').then(m => new m.WarScreen(engine)),
-  sunrise: () => import('./screens/sunrise').then(m => new m.SunriseScreen(engine)),
-  mastery: () => import('./screens/mastery').then(m => new m.MasteryScreen(engine)),
-  watch: () => import('./screens/watch').then(m => new m.WatchScreen(navigate)),
-  guild: () => import('./screens/guild').then((m) => new m.GuildScreen(engine, navigate)),
-  economy: () => import('./screens/economy').then((m) => new m.EconomyScreen(engine, navigate)),
-  academy: () => import('./screens/academy').then((m) => new m.AcademyScreen(engine, navigate)),
-  lobby: () => import('./screens/lobby/lobby').then((m) => new m.LobbyScreen(engine, navigate)),
+/* Fetch on first visit. Constructors wait until the old screen has exited. */
+const LOADERS: Record<RouteName, () => Promise<() => Screen>> = {
+  live: () => import('./screens/voyage').then(m => () => new m.VoyageScreen(engine, navigate)),
+  helion: () => import('./screens/helion').then(m => () => new m.HelionScreen(engine, navigate, () => !!wallet.active?.playerId)),
+  galaxy: () => import('./screens/galaxy').then((m) => () => new m.GalaxyScreen(engine, navigate)),
+  planet: () => import('./screens/planet').then((m) => () => new m.PlanetScreen(engine, navigate)),
+  turn: () => import('./screens/battle/turn').then(m => () => new m.TurnScreen(engine)),
+  sim: () => import('./screens/battle/battle').then((m) => () => new m.BattleScreen(engine, navigate)),
+  codex: () => import('./screens/codex').then((m) => () => new m.CodexScreen(engine, navigate)),
+  combat: () => import('./screens/combat').then((m) => () => new m.CombatScreen(engine, navigate)),
+  grid: () => import('./screens/grid').then((m) => () => new m.GridScreen(engine, navigate)),
+  command: () => import('./screens/command').then((m) => () => new m.CommandScreen(engine, navigate)),
+  ops: () => import('./screens/ops').then((m) => () => new m.OpsScreen(engine, navigate)),
+  forge: () => import('./screens/forge').then((m) => () => new m.ForgeScreen(engine, navigate)),
+  comms: () => import('./screens/comms').then((m) => () => new m.CommsScreen(engine, navigate)),
+  intel: () => import('./screens/intel').then((m) => () => new m.IntelScreen(engine, navigate)),
+  war: () => import('./screens/war').then(m => () => new m.WarScreen(engine)),
+  sunrise: () => import('./screens/sunrise').then(m => () => new m.SunriseScreen(engine)),
+  mastery: () => import('./screens/mastery').then(m => () => new m.MasteryScreen(engine)),
+  watch: () => import('./screens/watch').then(m => () => new m.WatchScreen(navigate)),
+  guild: () => import('./screens/guild').then((m) => () => new m.GuildScreen(engine, navigate)),
+  economy: () => import('./screens/economy').then((m) => () => new m.EconomyScreen(engine, navigate)),
+  academy: () => import('./screens/academy').then((m) => () => new m.AcademyScreen(engine, navigate)),
+  lobby: () => import('./screens/lobby/lobby').then((m) => () => new m.LobbyScreen(engine, navigate)),
 };
-async function screenFor(name: RouteName): Promise<Screen> {
-  if (!screens[name]) {
-    // A screen's first visit loads its chunk: past a beat, the console's NOW LOADING says so.
-    const note = h('div', { class: 'dc-now-loading', 'aria-hidden': 'true' }, 'NOW LOADING');
-    const t = setTimeout(() => document.body.appendChild(note), 300);
-    try { screens[name] = await LOADERS[name](); } finally { clearTimeout(t); note.remove(); }
-  }
-  return screens[name]!;
-}
 
 /* ── Router ─────────────────────────────────────────────────────────────── */
 let current: { name: RouteName; screen: Screen; key: string } | null = null;
@@ -185,13 +177,21 @@ async function route() {
     const sameScreen = current && current.name === name;
     closeGuide();
     document.querySelector('.more-menu')?.remove();
+    // Fetch during the fade. Observe failures immediately but surface them only
+    // after cleanup, so an early rejection cannot race the outgoing screen.
+    const load = !screens[name] && LOADERS[name]().catch(error => () => { throw error; });
     if (current) {
       if (!sameScreen) await fade(true);
-      current.screen.exit();
+      engine.exitScreen();
       clearScreenUi();
     }
     if (name === 'helion' || current?.name === 'helion') holdNotices(name === 'helion');
-    const screen = await screenFor(name);
+    if (load) {
+      const note = h('div', { class: 'dc-now-loading', 'aria-hidden': 'true' }, 'NOW LOADING');
+      const t = setTimeout(() => document.body.appendChild(note), 300);
+      try { screens[name] = (await load)(); } finally { clearTimeout(t); note.remove(); }
+    }
+    const screen = screens[name]!;
     engine.setScreen(screen);
     entering = screen;
     replaced = null;
@@ -214,12 +214,13 @@ async function route() {
     try { sessionStorage.removeItem('structs.reloaded'); } catch { /* ignore */ }
   } catch (e) {
     console.error(e);
-    // The old screen already exited. A half-entered one is exited too, so its listeners and
-    // UI don't linger; then the next navigation starts clean.
-    if (entering) { try { entering.exit(); } catch { /* best effort */ } entering = null; }
+    // Also detach a half-entered screen before the next navigation.
+    try { engine.exitScreen(); } catch { /* best effort */ }
+    entering = null;
     clearScreenUi();
     holdNotices(false);
     current = null;
+    refitTopbar();
     toast('Could not open that screen: ' + String((e as Error).message || e), 'enemy', 5000);
     await fade(false);
   } finally {
@@ -242,17 +243,22 @@ function setActiveNav(_name: RouteName) { hubNav?.setActive(currentRoute()); ref
 let refitTopbar = () => {};
 
 function buildTopbar() {
+  // Helion hides the shell. Keep subscriptions and alerts running, but paint
+  // each changed chip only once, with its latest state, when it returns.
+  const hidden = () => current?.name === 'live' || current?.name === 'helion';
+  const waiting = new Set<() => void>();
+  const inShell = (paint: () => void) => () => { if (hidden()) waiting.add(paint); else paint(); };
   const mark = h('div', { class: 'brand-mark', html: MARK });
   const brand = h('a', { class: 'brand', href: '/galaxy', title: 'Structs: the galaxy map' }, mark, h('span', { class: 'brand-name' }, 'STRUCTS'));
   // A detour from the harbor keeps its return in the existing header slot.
-  const paintReturn=()=>{
+  const paintReturn=inShell(()=>{
     const a=wallet.active, shift=savedShift();
     const back=shift && a && a.playerId===shift.pilot && a.index===shift.account && a.address===shift.address &&
       !/^\/(live|galaxy|helion)(\/|$)/.test(currentRoute());
     brand.setAttribute('href',withBase(back?'/live':'/galaxy'));
     brand.title=back?'Return to Helion':'Structs: the galaxy map';
     brand.lastElementChild!.textContent=back?'‹ Helion':'STRUCTS';
-  };
+  });
   wallet.onChange(paintReturn);
   window.addEventListener('structs:navigate',paintReturn);
   window.addEventListener('popstate',paintReturn);
@@ -264,14 +270,14 @@ function buildTopbar() {
   // highlight follows, the menu staying as it is. Only then: the top bar fits itself on the first
   // paint, and an early extra pass at it settled some routes one stage tighter.
   let knownHome: string | null = null;
-  empire.onChange(() => { const h = homePlanet(); if (h === knownHome) return; knownHome = h; hubNav?.setActive(currentRoute(), false); });
+  empire.onChange(inShell(() => { const h = homePlanet(); if (h === knownHome) return; knownHome = h; hubNav?.setActive(currentRoute(), false); }));
 
   // The Academy: the way in for anyone new, with how far along they are.
   const acad = h('a', { class: 'tb-academy', href: '/academy', title: 'Academy: short lessons on strategy, economics and technology, with XP', onclick: () => audio.play('select') });
-  const paintAcad = () => {
+  const paintAcad = inShell(() => {
     acad.classList.toggle('active', currentRoute().startsWith('/academy'));
     acad.replaceChildren(h('span', { class: 'tb-ico', html: icon('academy') }), h('span', { class: 'tb-academy-label' }, 'Academy'), h('span', { class: 'tb-academy-n' }, `${academy.doneCount}/${academy.total}`));
-  };
+  });
   academy.onChange(paintAcad); paintAcad();
   window.addEventListener('structs:navigate', paintAcad); window.addEventListener('popstate', paintAcad);
 
@@ -288,32 +294,35 @@ function buildTopbar() {
   const heightEl = h('span', { class: 'num' }, '—');
   const clock = h('div', { class: 'blockclock', title: 'Current block height' }, h('span', { class: 't-label' }, 'Block'), heightEl);
   const conn = h('button', { class: 'tb-conn warn', 'aria-label': 'Connection', onclick: () => navigate('/ops/health') }, h('span', { class: 'dot' })) as HTMLButtonElement;
-  let liveState = 'connecting', grassState = 'connecting', height = 0;
+  let height = 0;
   const paintConn = () => {
+    const liveState = live.state, grassState = grass.state;
     const ok = liveState === 'live';
     conn.className = 'tb-conn ' + (ok ? 'ok' : liveState === 'connecting' ? 'warn' : 'bad');
     conn.title = (ok ? 'Connected to the galaxy' : liveState === 'connecting' ? 'Connecting to the galaxy…' : 'Can’t reach the galaxy right now')
       + (height ? ` · block ${height.toLocaleString('en-US')} (a new one every ~${live.blockTime.toFixed(1)} s)` : '')
       + ` · event stream ${grassState === 'live' ? 'live' : grassState === 'down' ? 'down' : 'connecting'} · click for system health`;
   };
-  live.onState((st) => {
+  live.onState(inShell(() => {
+    const st = live.state;
     link.className = 'link-state ' + (st === 'live' ? 'ok' : st === 'connecting' ? 'warn' : 'bad');
     linkText.textContent = st === 'live' ? 'Live' : st === 'connecting' ? 'Linking' : 'Offline';
-    liveState = st; paintConn();
-  });
-  grass.onState((st) => {
+    paintConn();
+  }));
+  grass.onState(inShell(() => {
+    const st = grass.state;
     grassPill.className = 'link-state grass-pill ' + (st === 'live' ? 'ok' : st === 'down' ? 'bad' : 'warn');
     const fo = grass.failedOver;
     grassPill.title = `GRASS ${st}${grass.guildId ? ' · ' + store.guildName(grass.guildId) : ''} — the guild event stream${fo ? ` (${store.guildName(fo.guildId)}’s server ${fo.url} is not answering)` : ''}`;
-    grassState = st; paintConn();
+    paintConn();
+  }));
+  const paintBlock = inShell(() => {
+    heightEl.textContent = height.toLocaleString('en-US');
+    if (live.height) { clock.classList.remove('tick'); void clock.offsetWidth; clock.classList.add('tick'); }
+    paintConn();
   });
-  live.onBlock((b) => {
-    heightEl.textContent = b.height.toLocaleString('en-US');
-    clock.classList.remove('tick'); void clock.offsetWidth; clock.classList.add('tick');
-    height = b.height; paintConn();
-  });
-  lcd.latestHeight().then((r) => { if (!live.height) { heightEl.textContent = r.height.toLocaleString('en-US'); height = r.height; paintConn(); } }).catch(() => { /* live feed will fill it */ });
-  paintConn();
+  live.onBlock((b) => { height = b.height; paintBlock(); });
+  lcd.latestHeight().then((r) => { if (!live.height) { height = r.height; paintBlock(); } }).catch(() => { /* live feed will fill it */ });
 
   window.addEventListener('keydown', (e) => {
     if ((e.target as HTMLElement)?.tagName === 'INPUT' || !plainKey(e)) return;
@@ -323,7 +332,8 @@ function buildTopbar() {
   // Pinned commander: battery, grid status and ore at risk, one click from their world.
   const me = h('button', { class: 'me-chip', title: 'Your pinned commander' }) as HTMLButtonElement;
   me.addEventListener('click', () => { if (commander.id) navigate('/player/' + commander.id); });
-  commander.onChange((st) => {
+  commander.onChange(inShell(() => {
+    const st = commander.state;
     me.style.display = commander.id ? '' : 'none';
     if (!st) {
       me.title='Your pinned commander';
@@ -334,7 +344,7 @@ function buildTopbar() {
     me.title = `${name} · ${st.charge} charge (builds need 8) · ${st.online ? 'Grid online' : 'Grid offline · Trade › Power'}${st.storedOre ? ` · ${st.storedOre} ore at risk · Refine into Alpha` : ''}`;
     me.replaceChildren(portrait(st.pfp, 'xs player', st.id), h('span', { class: 'me-name' }, name));
     if (!st.online) me.append(h('span', { class: 'chip enemy' }, 'Off'));
-  });
+  }));
 
   const helpBtn = h('button', { class: 'tb-btn tb-help', title: 'What is this screen? (?)', 'aria-label': 'Help for this screen', onclick: () => toggleHelp(), html: icon('help') });
   const moreBtn = h('button', { class: 'tb-btn tb-more', title: 'More: manual, settings, sound, picture', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: () => toggleMore(moreBtn) }, h('span', { html: icon('more') })) as HTMLButtonElement;
@@ -353,7 +363,7 @@ function buildTopbar() {
   });
   // The vault: who you are, and whether you can sign.
   const walletChip = h('button', { class: 'wallet-chip', title: 'Vault (V)', onclick: () => { audio.play('select'); if (wallet.state === 'empty') navigate('/lobby'); else openVault(); } }) as HTMLButtonElement;
-  const paintWallet = () => {
+  const paintWallet = inShell(() => {
     const st = wallet.state;
     const a = wallet.active;
     const sp = a?.playerId ? store.players.get(a.playerId) : undefined;
@@ -366,11 +376,11 @@ function buildTopbar() {
     walletChip.replaceChildren(portrait(sp?.pfpClientRenderAttributes, 'xs', a?.address || ''), h('span', { class: 'nm' }, name));
     walletChip.insertAdjacentHTML('beforeend', lock);
     walletChip.title = st === 'unlocked' ? 'Vault open · Signing as ' + name + ' (V)' : 'Vault locked — click to unlock (V)';
-  };
+  });
   wallet.onChange(paintWallet); store.onCore(paintWallet); paintWallet();
   // Moves: the queue and the hashers at a glance; click for the dock.
   const opsChip = h('button', { class: 'ops-chip', title: 'Moves in progress and proofs at work (Q)', onclick: () => openOps() }) as HTMLButtonElement;
-  const paintOps = () => {
+  const paintOps = inShell(() => {
     const active = txq.active.length;
     const failed = txq.jobs.filter((j) => j.status === 'failed' && Date.now() - j.updatedAt < 120_000).length;
     const hashing = pow.active.filter((t) => t.status === 'hashing').length;
@@ -380,7 +390,7 @@ function buildTopbar() {
       h('i', { class: 'glyph' }), h('span', null, 'Moves'), active ? h('span', { class: 'n' }, String(active)) : null,
       hashing ? h('span', { class: 'n c-secondary' }, fmtRate(pow.rate).replace(' ', '')) : null,
     ));
-  };
+  });
   txq.onChange(paintOps); pow.onChange(paintOps); wallet.onChange(paintOps);
   window.addEventListener('structs:help', () => toggleManual(navigate));
   window.addEventListener('structs:settings', () => openSettings(engine));
@@ -413,10 +423,16 @@ function buildTopbar() {
   let fitQueued = 0;
   const fit = () => {
     fitQueued = 0;
+    if (hidden()) return;
     for (const st of ['', 'tight', 'icons', 'min']) { bar.dataset.fit = st; if (hubNav!.el.scrollWidth <= hubNav!.el.clientWidth + 1) break; }
   };
   const queueFit = () => { if (!fitQueued) fitQueued = requestAnimationFrame(fit); };
-  refitTopbar = queueFit;
+  refitTopbar = () => {
+    if (hidden()) return;
+    safeEach(waiting, (paint) => paint());
+    waiting.clear();
+    queueFit();
+  };
   window.addEventListener('resize', queueFit);
   new ResizeObserver(queueFit).observe(cluster);
   void document.fonts?.ready.then(queueFit);
@@ -567,19 +583,7 @@ async function boot() {
   void guilds().catch(() => { /* names fall back to ids */ });
   const grassOn = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GRASS_URL !== 'off';
   if (grassOn) grass.start();
-  // The guild indexer often hears about our objects before the next periodic read. A value it
-  // carries (ore, power, a struct's health or status) is patched in place; anything else, or a
-  // value that doesn't follow from ours, re-reads the player. Debounced per player: a burst of
-  // indexer events is one re-read, not one each.
-  const grassTimers = new Map<string, number>();
-  if (grassOn) grass.on(undefined, (e) => {
-    if (empire.applyGrass(e)) return;
-    for (const id of [e.playerId, e.planetId, e.objectId]) if (id && empire.isMine(id)) {
-      const p = empire.ownerOf(id) || empire.players.get(id);
-      if (p && !grassTimers.has(p.playerId)) grassTimers.set(p.playerId, window.setTimeout(() => { grassTimers.delete(p.playerId); void empire.refresh(p.playerId); }, 2500));
-      return;
-    }
-  });
+  if (grassOn) grass.on(undefined, (e) => empire.onGrass(e));
   live.start();
   // The guild session: members-only Guild API reads (src/chain/reader.ts), behind the scenes.
   session.start();
@@ -662,20 +666,21 @@ async function boot() {
   try { startPad(); } catch (e) { console.warn('[pad] no controllers here', e); }
   // A tap reads what a hover would (stat chips and icons explain themselves in their titles).
   startPeek();
-  // Phones build only the hulls on screen. Warm both fleets on an idle desktop.
+  // Phones build only visible pieces. An idle desktop can prepare each
+  // shared hull once, without board framing or faction-specific debris.
   const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
   if (!window.requestIdleCallback || matchMedia('(pointer: coarse)').matches ||
     (device.deviceMemory ?? 8) <= 4 || device.connection?.saveData) return;
   const canWarm = () => !document.hidden && current && !current.screen.occluded;
   setTimeout(() => requestIdleCallback(async () => {
     if (!canWarm()) return;
-    const { getHullModel } = await import('./gfx/hull/model').catch(() => ({ getHullModel: null }));
-    if (!getHullModel) return;
-    const todo = STRUCT_TYPES.flatMap(t => [() => getHullModel(t.id, 'player'), () => getHullModel(t.id, 'enemy')]);
+    const { hullGeometry } = await import('./gfx/hull/recipes').catch(() => ({ hullGeometry: null }));
+    if (!hullGeometry) return;
+    let next = 0;
     const build = (d: IdleDeadline) => {
       if (!canWarm()) return;
-      while (todo.length && d.timeRemaining() > 6) todo.shift()!();
-      if (todo.length) requestIdleCallback(build);
+      if (d.timeRemaining() > 6) hullGeometry(STRUCT_TYPES[next++].id, false);
+      if (next < STRUCT_TYPES.length) requestIdleCallback(build);
     };
     requestIdleCallback(build);
   }), 1500);

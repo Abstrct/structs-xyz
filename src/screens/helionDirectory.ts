@@ -5,7 +5,7 @@ import { formatPower } from '../core/util';
 import { replicants } from '../game/replicants';
 import { h } from '../core/dom';
 import { controls, priorities, type Priority } from '../game/bridge';
-import { encountersWith, notebook, pilotNote, remembered, replayPath, savePilotNote } from '../game/helionMemory';
+import { encountersWith, notebook, pilotNote, remembered, replayPath, savePilotNote, scoutContact } from '../game/helionMemory';
 import { resumeShift } from '../game/helionShift';
 import { togglePalette } from '../ui/reference';
 import { icon } from '../ui/icons';
@@ -20,7 +20,44 @@ const tag=(s:string)=>h('span',{class:'hl-tag'},s);
 const row=(i:string,label:string,hint:string,run:()=>void,key=label)=>h('button',{class:'hl-row','data-k':key,onclick:run},
   glyph(i),h('span',null,label,hint && h('small',null,hint)),glyph('play',13));
 
-export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<VoyageScreen['directory']>) {
+type Host=ReturnType<VoyageScreen['directory']>;
+
+// Keep the current ship, machine or empty berth selected while looking
+// around. Only an explicit request for a plan changes the camera.
+function offerScout(aside:HTMLElement,host:Host,id:string) {
+  const ctl=new AbortController();
+  const report=h('div',{role:'status','data-k':'contact-report'});
+  const scan=row('find','Scout current home','Your fleet stays here.',async()=>{
+    if (ctl.signal.aborted) return;
+    const p=host.colony();
+    if (!p) { report.textContent='Waiting for your fleet to report back.';return; }
+    scan.disabled=true;
+    report.textContent='Scanning orbit…';
+    try {
+      const [target,{operationBlock}]=await Promise.all([scoutContact(p,id,ctl.signal),import('../game/bridgeReadiness')]);
+      if (ctl.signal.aborted) return;
+      const now=host.colony();
+      if (!now || !target) { report.textContent='Home unconfirmed. Scout again.';return; }
+      const order={kind:'launch',target} as const;
+      const block=operationBlock(now,order) || (!target.ore?'The hold is empty.':!target.firstBlock?'The shield prevents looting.':'');
+      const world=displayName(target.worldName,'Homeworld');
+      report.replaceChildren(h('div',{class:'vy-contact'},tag('Last scan · '+displayName(target.name,'Current home')),h('h2',null,world),
+        h('p',null,target.ore+' ore stored · Shield '+target.shield+' · Flagship '+target.defence),block && h('p',null,block)));
+      if (!block) report.append(row('ship','Plan raid','Check the route and defenses',()=>{
+        if (ctl.signal.aborted) return;
+        const current=host.colony();
+        if (!current || operationBlock(current,order)) { report.textContent='Conditions changed. Scout again.';return; }
+        host.start('raid',{planet:target.planetId,contact:id});
+      },'plan-response'));
+    } catch {
+      if (!ctl.signal.aborted) report.textContent='Home unconfirmed. Scout again.';
+    } finally { scan.disabled=false; }
+  },'scout-contact');
+  aside.append(scan,report);
+  return ()=>ctl.abort();
+}
+
+export function showDirectory(aside:HTMLElement,panel:string,host:Host) {
   const {p,journal,net,age}=host;
   const route=(i:string,name:string,hint:string,path:string)=>row(i,name,hint,()=>host.go(path));
   if (panel==='menu') {
@@ -106,8 +143,10 @@ export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<Voy
       if (!records.length) aside.append(row('explore','Open '+host.tabs[t][0],'No current reports',()=>host.choose(t)));
     }
   } else if (panel==='history' && p && host.samePilot() && host.target && pilots.test(host.target)) {
-    const id=host.target, subject=pilotName(id,'Visiting pilot');
-    const history=encountersWith(p.playerId,id,host.receipts);
+    const id=host.target;
+    const history=encountersWith(p.playerId,id,[...(host.receipts || []),...(host.returning?.receipts || [])]);
+    const cargo=history.find(c=>c.id.startsWith('theft:'));
+    const subject=pilotName(id,displayName(history[0]?.name,'Visiting pilot'));
     const present=net.nearby.find(s=>s.playerId===id && s.id.startsWith('orbit:'));
     const draft=h('input',{type:'text',class:'input',maxLength:180,'aria-label':'Your note about '+subject,
       value:pilotNote(p.playerId,id),placeholder:'What will you try next time?',autocomplete:'off'});
@@ -120,23 +159,28 @@ export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<Voy
       } else status.textContent='Couldn’t save. Check storage or remove an old note.';
     };
     aside.append(h('div',{class:'vy-contact'},
-      tag(present?.title || 'Pilot'),h('h2',null,subject),present && h('p',null,present.line)),
-      tag('Your note'),draft,h('div',{class:'hl-tools vy-notes'},
+      tag(present?.title || 'Pilot'),h('h2',null,subject),present && h('p',null,present.line),
+      cargo && h('p',null,reportText(cargo.line,p)+' · '+age(cargo.at))));
+    const stop=cargo && offerScout(aside,host,id);
+    aside.append(tag('Your note'),draft,h('div',{class:'hl-tools vy-notes'},
         h('button',{class:'hl-tool','data-k':'note-save',onclick:()=>save(draft.value)},'Save'),
-        h('button',{class:'hl-tool','data-k':'note-clear',onclick:()=>save('')},'Clear'),status),
-      tag('Recorded encounters'));
+        h('button',{class:'hl-tool','data-k':'note-clear',onclick:()=>save('')},'Clear'),status));
+    if (!cargo || history.length>1) aside.append(tag('Recorded encounters'));
     if (!history.length) aside.append(h('p',null,'No earlier exchanges with this pilot on this device.'));
     for (const c of history) {
+      if (c===cargo) continue;
       const path=replayPath(c);
       const title=reportText(c.title,p)+' · '+new Date(c.at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
       const line=reportText(c.line,p);
       aside.append(path ? row('play',title,line+' Replay exchange',()=>{if(host.samePilot()) host.go(path);},c.id):
         h('div',{class:'hl-row'},glyph('ore'),h('span',null,title,h('small',null,line))));
     }
+    return stop;
   } else if (panel==='log' && journal && p) {
     const pastWatch=host.returning;
+    const recorded=pastWatch?.receipts.slice(0,3) || [];
     if (pastWatch && controls(p)) {
-      const {inspect,rebuild,lines,since,receipts}=pastWatch;
+      const {inspect,rebuild,lines,since}=pastWatch;
       aside.append(tag('While away · '+age(since)),
         h('div',{class:'hl-row'},h('span',null,lines[0],lines.length>1 && h('small',null,lines.slice(1,4).join(' · ')))));
       if (rebuild && p.fleet?.commandStruct==='') aside.append(row('build','Rebuild flagship','Choose a berth',
@@ -152,7 +196,7 @@ export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<Voy
       if (inspect && p.structs.has(inspect) && !p.structs.get(inspect)?.destroyed)
         aside.append(row('shield','Inspect '+machineName(inspect,p,'ship'),'Check health and guards',
           ()=>{if (host.samePilot()) host.recover(inspect);},'return-inspect'));
-      for (const s of receipts.slice(0,3))
+      for (const s of recorded)
         aside.append(row('book',reportText(s.line,p),'Recorded · '+age(s.at)+' · Encounters',
           ()=>{if (host.samePilot()) host.open('history',s.playerId);},'record-'+s.id));
     }
@@ -169,8 +213,10 @@ export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<Voy
     if (p.account>=0) aside.append(route('queue','Track orders','Check progress and failures','/ops/queue'));
     const losses:HTMLElement[]=[],contacts:HTMLElement[]=[];
     for (const s of host.receipts || []) {
+      if (s.id.startsWith('theft:') && recorded.some(c=>c.id===s.id)) continue;
       const clip=battle?.recording(s.id);
       const button=clip ? row('play',clip.headline,'Replay · '+(s.urgent?'':s.name+' · ')+s.line,()=>replay(clip),s.id) :
+        s.id.startsWith('theft:') && controls(p) ? row('ore',s.line,age(s.at)+' · Encounters',()=>host.open('history',s.playerId),s.id) :
         route('battle',s.title+' · '+s.name,s.source+' · '+s.line,s.path);
       if (clip?.loss) {
         button.classList.add('vy-loss');
@@ -190,7 +236,7 @@ export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<Voy
         }
         const front=net.nearby.find(c=>c.id==='orbit:'+p.planetId+':'+p.planet?.Planet.locationListStart)?.playerId;
         const items=remembered(p.playerId).filter(c=>!host.receipts?.some(s=>s.id===c.id) &&
-          !pastWatch?.receipts.slice(0,3).some(s=>s.id===c.id))
+          !recorded.some(s=>s.id===c.id))
           .sort((a,b)=>Number(b.playerId===front)-Number(a.playerId===front));
         if (items.length) past.append(tag('Earlier encounters · saved here'));
         for (const c of items.slice(0,8)) {
@@ -198,7 +244,7 @@ export function showDirectory(aside:HTMLElement,panel:string,host:ReturnType<Voy
           const when=new Date(c.at).toLocaleDateString();
           const label=(front===c.playerId?'In orbit now · ':'')+displayName(c.name,pilotName(c.playerId || ''))+' · '+when;
           past.append(path?route('play',label,reportText(c.line,p)+' Replay exchange',path):
-            h('div',{class:'hl-row'},h('span',null,label,h('small',null,reportText(c.line,p)))));
+            row('ore',label,reportText(c.line,p),()=>host.open('history',c.playerId),c.id));
         }
       }
     }

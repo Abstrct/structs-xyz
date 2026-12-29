@@ -102,7 +102,21 @@ async function run(site,w,h,mobile) {
     await wait("document.body.innerText.includes('2 damage')");
     await frame('exchange');
     assert.doesNotMatch(await read("$('.voyage').innerText"),/Layer unknown/i);
-    await patch('f.home(false)');
+    // The exchange triggers a full read. Move the local chain first,
+    // then publish the changed planet, just as the live feed does. A
+    // mutation of the old synthetic snapshot cannot update the pilot.
+    const publish=async (change,kind)=>{
+      await patch(change);
+      await read(`(()=>{
+        const event=${kind==='planet'?"{type:'EventPlanet',data:f.p.planet.Planet}":"{type:'EventFleet',data:f.p.fleet}"};
+        const tx={height:x.live.height,hash:(event.type==='EventPlanet'?'ac':'ad').repeat(32),
+          time:Date.now(),events:[event]};
+        for (const cb of x.live.txL) cb(tx);
+      })()`);
+      await wait("x.empire.commander?.readHeight>=f.p.readHeight");
+    };
+    await publish('f.home(false)','planet');
+    await wait("x.empire.commander.planet.Planet.locationListCount==='0'");
     await tap('play-raid');
     await tap('chart');
     await wait("!!$('.hl-drawer input')");
@@ -113,7 +127,7 @@ async function run(site,w,h,mobile) {
     assert.match(await read("$('.ho-summary').innerText"),/Vela/i);
     assert.match(await read("$('.voyage').innerText"),/Rill/i);
     await verify('launch','FleetMove',{fleetId:'9-123',destinationLocationId:'2-89'});
-    await patch('f.away()');
+    await publish('f.away()','fleet');
     await wait("!!$('.voyage[data-field=raid]')");
     if (await read("!!$('[data-k=fight]')")) await tap('fight');
     await wait("!!$('[data-k=pin-5-89]')");

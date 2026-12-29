@@ -78,6 +78,7 @@
 .fd .fd-actions { display: grid; gap: 12px; overflow-wrap: anywhere; }
 .fd .fd-actions label { display: grid; gap: 6px; }
 .fd .fd-actions .btn { min-height: 44px; }
+.economy .btn[data-k="depot:base"] { min-height: 44px; }
 .fd .fd-actions code { user-select: text; border: 1px solid var(--line); padding: 8px; color: #e9f8ff; font-size: 14px; }
 .fd .fd-offer { font-size: 17px; color: var(--flame); }
 .fd .fd-problem { color: #ffcb88; font-size: 15px; }

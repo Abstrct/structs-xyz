@@ -89,6 +89,9 @@ export class BridgeLog {
     const planets = [p.planetId,p.fleet?.locationId].filter(Boolean);
     const rows:Entry[]=[...this.notes];
     for (const item of feed) {
+      // Public theft headlines guess a planet from today's roster. The
+      // log already shows the two pilots' own encounter with no such link.
+      if (item.kind==='theft') continue;
       if (item.playerId!==p.playerId && !planets.includes(item.planetId) && !planets.includes(item.toPlanetId)) continue;
       const id=item.planetId || item.toPlanetId;
       rows.push({at:item.at,height:item.height,text:item.text,source:item.replay?'Recent history':'Live report',

@@ -2,7 +2,8 @@
  * stays close enough to threaten the player's Command Ship. */
 import { AMBIT_NAME, AMBITS, ambitsOf, canTargetAmbit, COMMAND_SHIP_ID, typeOf, type Ambit } from '../data/catalogue';
 import { canHit } from '../game/practice';
-import { unitId, type BattleCode, type Side, type Unit } from './fleets';
+import type { BattleCode, Side, Unit } from './fleets';
+import { unitId } from './battleLink';
 
 const picket = { space: 3, air: 5, land: 9, water: 11 };
 function unit(side: Side, type: number, ambit: Ambit, slot = 0): Unit {

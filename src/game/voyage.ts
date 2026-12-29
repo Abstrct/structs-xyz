@@ -140,7 +140,10 @@ export function voyage(p:PlayerState, jobs:TxJob[], nowMs:number, changes:string
       moving?'Waiting for the fleet to report its position.':'Follow your crew’s progress in Orders.',
       [['In progress',String(pending.length)],cargo],[queue,map]);
   }
-  if (!p.online) {
+  if (p.gridPending) {
+    add('power','home',p.online?53:99,'Grid','Checking station power',
+      'Wait for a fresh reading before changing the load. '+hold,[['Draw',watts(load)],defence],[trade,deck()]);
+  } else if (!p.online) {
     const short = load>supply ? 'Supply is short by '+watts(load-supply)+'. ' : 'Check the station share. ';
     add('power','home',99,'Grid','The grid is overloaded',
       short+'Restore power or cut demand before issuing combat orders. '+hold,
@@ -320,7 +323,7 @@ interface Snapshot {
   location: string;
   visitors: number;
   front: string;
-  power: boolean;
+  power?: boolean;
   ore: number;
   alpha: string;
   buried?: number;
@@ -351,7 +354,7 @@ function prior(key:string) {
     const saved:Saved = JSON.parse(localStorage.getItem(key) || 'null');
     const d = saved?.data;
     if (d && positive(saved.height) && positive(saved.at) && worldId.test(d.planet) && worldId.test(d.location) &&
-      /^9-[1-9]\d*$/.test(d.fleet) && count(d.visitors) && count(d.ore) && typeof d.power==='boolean' &&
+      /^9-[1-9]\d*$/.test(d.fleet) && count(d.visitors) && count(d.ore) && (d.power===undefined || typeof d.power==='boolean') &&
       typeof d.alpha==='string' && /^\d{1,78}$/.test(d.alpha) && Array.isArray(d.building)) return saved;
   } catch { /* first visit or storage unavailable */ }
 }
@@ -369,7 +372,7 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
   if (previous && (previous.height>p.readHeight || previous.at>p.readAt)) return [];
   const old = previous?.data;
   const data:Snapshot = {planet:planet.id,name:planet.name?.trim().slice(0,38),fleet:fleet.id,location:fleet.locationId,visitors,front:planet.locationListStart || '',
-    power:p.online,ore:p.ore,alpha:String(p.alpha),buried,command:ship?.id,hull:ship?.health,cover:point.cover,building:[]};
+    power:p.gridPending?old?.power:p.online,ore:p.ore,alpha:String(p.alpha),buried,command:ship?.id,hull:ship?.health,cover:point.cover,building:[]};
   for (const s of p.structs.values()) {
     if (s.destroyed || (s.locationId!==planet.id && s.locationId!==fleet.id)) continue;
     if (s.materialized && !s.built) data.building.push(s.id);
@@ -407,7 +410,7 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
   if (data.command && data.command===old.command) delta('Flagship HP',old.hull,data.hull);
   if (same && old.fleet===data.fleet && old.location===data.location && data.cover!==old.cover &&
       old.cover && ![old.cover,data.cover].includes('Unknown')) lines.push('Home cover · '+data.cover);
-  if (old.power!==data.power) lines.push(data.power?'Grid back online':'Grid offline');
+  if (old.power!=null && old.power!==data.power) lines.push(data.power?'Grid back online':'Grid offline');
   delta('Stored ore',old.ore,data.ore);
   const alpha = p.alpha-BigInt(old.alpha);
   if (alpha) lines.push('Alpha '+(alpha>0n?'+':'')+grams(alpha));
@@ -423,7 +426,7 @@ export function observeVoyage(p:PlayerState, changed?:(turn:VoyageChange)=>void)
   if (lines.length) changed?.({
     cleared:same && old.visitors>0 && data.visitors===0 && reading(planet.locationListCount)===0,
     returned:same && old.fleet===data.fleet && old.location!==data.location && data.location===data.planet,
-    gainedOre:data.ore>old.ore, gainedAlpha:alpha>0n, restored:!old.power && data.power,
+    gainedOre:data.ore>old.ore, gainedAlpha:alpha>0n, restored:old.power===false && !!data.power,
   });
   return lines;
 }

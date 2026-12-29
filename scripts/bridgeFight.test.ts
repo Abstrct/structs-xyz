@@ -120,7 +120,9 @@ const moved = structuredClone(field);
 moved.structs.get('5-20')!.Struct.operatingAmbit='air';
 assert.match(why(moved),/range/);
 moved.structs.get('5-20')!.structAttributes!.isHidden=true;
-assert.match(why(moved,{...fire,id:'5-11'}),/stealth/);
+assert.match(why(moved,{...fire,id:'5-11'}),/stealthed · Attack from Air/);
+moved.structs.get('5-20')!.Struct.operatingAmbit='space';
+assert.equal(attackBlock(moved,'5-11','5-20','primaryWeapon'),null,'same-layer stealth still allows a lock');
 
 const key = fireKey(p,field,fire);
 live.height++;

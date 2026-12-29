@@ -4,6 +4,25 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import config from '../vite.config';
 
+// Bundle compaction must leave every mechanic, omitted label and key in
+// the same position as the direct JSON import used by server-side tools.
+const catalogue=config.plugins?.find((p): p is Plugin => !!p && 'name' in p && p.name==='structs-catalogue');
+assert.ok(catalogue && typeof catalogue.resolveId==='function' && typeof catalogue.load==='function');
+const source='./structTypes.json';
+const locate=catalogue.resolveId as (source:string,importer:string)=>string|undefined;
+assert.equal(locate(source,'/other/file.ts'),undefined);
+const catalogueId=locate(source,'/app/src/data/catalogue.ts');
+assert.ok(catalogueId);
+let watched='';
+const load=catalogue.load as (this:{addWatchFile:(file:string)=>void},id:string)=>string;
+const built=load.call({addWatchFile:file=>{watched=file;}},catalogueId);
+assert.equal(watched,fileURLToPath(new URL('../src/data/structTypes.json',import.meta.url)));
+const raw=readFileSync(watched,'utf8');
+const data=await import('data:text/javascript;base64,'+Buffer.from(built).toString('base64'));
+assert.equal(JSON.stringify(data.default),JSON.stringify(JSON.parse(raw)));
+assert.ok(built.length<raw.length/2);
+console.log('Production catalogue and direct JSON match, including every optional field.');
+
 const plugin = config.plugins?.find((p): p is Plugin => !!p && 'name' in p && p.name === 'structs-game-shaders');
 assert.equal(plugin?.apply, 'build');
 assert.equal(typeof plugin?.transform, 'function');
@@ -59,3 +78,34 @@ const strip = (source: string, verify: boolean) => source.replace(literal, (decl
 assert.equal(strip(original, false), strip(result, true));
 assert.equal(lines.size, entries.size);
 console.log('Game shaders and', lines.size, 'renderer chunks preserve directives, loops, operators and non-shader code.');
+
+// Only skip the direct preload if the browser can start import() now.
+// CSS anywhere in the module's static tree makes Vite wait first.
+const imports=config.plugins?.find((p):p is Plugin=>!!p && 'name' in p && p.name==='structs-static-imports');
+const generate=imports?.generateBundle;
+assert.ok(generate && typeof generate==='object' && generate.order==='pre');
+const preload=config.build?.modulePreload;
+assert.ok(preload && typeof preload==='object' && preload.resolveDependencies);
+const resolve=preload.resolveDependencies;
+const chunk=(deps:string[]=[],css:string[]=[])=>({
+  type:'chunk',imports:deps,dynamicImports:[],viteMetadata:{importedCss:new Set(css)},
+});
+const bundle={
+  'host.js':{...chunk(['common.js']),dynamicImports:['raid.js','crew.js']},
+  'common.js':chunk(['shared.js']),
+  'shared.js':chunk(['common.js']),
+  'raid.js':chunk(['common.js','effects.js']),
+  'crew.js':chunk(['common.js','panel.js']),
+  'effects.js':chunk(),
+  'panel.js':chunk([],['panel.css']),
+};
+const build=generate.handler as unknown as (_:unknown,b:unknown)=>void;
+build({},bundle);
+const html={hostId:'index.html',hostType:'html' as const};
+const js={hostId:'host.js',hostType:'js' as const};
+assert.deepEqual(resolve('boot.js',['always.js'],html),['always.js']);
+assert.deepEqual(resolve('raid.js',['raid.js','common.js','shared.js','always.js','effects.js'],js),['effects.js']);
+assert.deepEqual(resolve('crew.js',['crew.js','shared.js','panel.js'],js),['crew.js','panel.js']);
+build({}, {});
+assert.deepEqual(resolve('raid.js',['raid.js','common.js','always.js'],js),['raid.js','common.js','always.js']);
+console.log('Preload checks passed for common modules, cycles, nested styles and repeat builds.');

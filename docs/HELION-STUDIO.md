@@ -52,6 +52,24 @@ After building the game, start `npm run preview:helion-frontier`. Open [the loca
 
 With the preview still running, `npm run test:helion-frontier` takes both routes in isolated guest profiles. [The private three-commander scenario](../scripts/devnet/duel.mjs) exercises a real recall on the local chain. It has its own pilots, worlds and outcome. See [Two fronts](vision/FRONTIER.md) for the six questions to ask after play.
 
+## Follow a change across two screens
+
+Use two guest profiles for the crew exercise. The [relay](../scripts/studio/helionRelay.mjs) supplies both pilots and a local guild. After building, run `STUDIO_DIST=dist STUDIO_SILENT=1 npm run test:helion-relay -- --power --escort`. The [private worlds](../scripts/devnet/README.md#independent-private-worlds) exercise actual game orders on disposable chains.
+
+| Decision | What the other pilot can verify | What can change |
+| --- | --- | --- |
+| **Answer a power request** | Open **Watch** from the request. A current call takes the volunteer to the named rig on the caller’s world. **Return to call** keeps the conversation. | If the shift changed or the rig vanished, the visitor can still look around. No empty pad is selected. The visitor cannot start the machine. |
+| **Route a feed** | The caller can check incoming power, the current share and the estimated balance without that feed. An open blue arc on the caller’s dock marks a rig ready to start. A running circuit closes. | A third pilot can dilute the share. A raid can still hold a step. The crew checks the shift separately for credit. A fresh reading replaces the previous estimate. |
+| **Pause a helper** | Watch the producer and the raider separately. Check the hull already under construction and the next order after power returns. | Work already accepted can finish. Power returning cannot resume a paused helper. |
+| **Pick a target** | A cloaked ship keeps its callsign when you switch shooters. Inspect it to see which layer can lock it. | A fresh scan can clear a lock. A press held across a volley must never select the ship behind the animation. |
+| **Return after a fight** | Open the ship log. Compare the hold, hulls, guards and power share. Use a recorded encounter to scout the other pilot’s current home. | A missing installation can be a scrap. A fuller hold can be mining. Only a confirmed encounter identifies an opponent. A new scout checks the current owner before offering an order. |
+
+The incoming power check reads one page of at most 16 recent connections and verifies up to two candidate feeds against current ownership and station data. A blank result leaves the supplier unknown. The [return watch](../src/game/helionReturn.ts) can look back through at most 64 transactions and show up to eight encounters. A partial surface reading waits for the next complete layout. Replays never issue orders.
+
+When testing a return, hold back the full colony reading while a faster event changes the hold or damages an escort. Reopening the game must preserve the pilot’s previous watch until the next complete reading. Test both a hidden tab and a reload. Drop just the station response too. The cargo comparison should still work, and the power panel should wait for a new reading before recommending a shutdown.
+
+With a controller, open **Menu** on the live bridge, move down to **Destinations**, expand it and choose **Galaxy**. The first press must skip links inside closed sections. The [controller tour](../scripts/studio/padtour.mjs) takes this route to return to the hub row. From **Lab → Robot Helpers → Rules**, check the three build plans, then open **Read the program** for the Academy exercise. Changing a setting should keep the program open.
+
 ## First move
 
 Run `npm run studio:helion-moments` to build the game and run all six automated perspectives. A passing run makes a single offline file at `studio/reports/first-move/index.html`. Its [twelve frames](../scripts/studio/moments.mjs) come from that build. No server, wallet, audio or account is needed to open it. For visual debugging, set `STUDIO_MOMENTS_DIR` to an existing local folder before the run to retain the source captures in a fresh subfolder.
@@ -185,6 +203,29 @@ To investigate a hitch, run `STUDIO_DIST=dist STUDIO_SILENT=1 npm run test:helio
 - Compare browser animation callbacks during play with the two 15-second blank-page samples under `controls`. Stalls with the game unloaded warrant another run on an idle machine. Smooth controls on their own cannot isolate a GPU or script problem.
 - Check visibility changes. For each of the eight largest gaps over 50 ms, compare the scenes on either side, the most recent render size and the time overlapping a browser long task. A gap can span a scene transition.
 - Click timing runs from delivery of the click to the second animation callback. It excludes time spent waiting for the event to reach the page. Verify input to display latency separately on the device.
+
+### Compare two builds
+
+Use the same current harness, host, browser, GPU backend and viewport on both builds. Set `STUDIO_DIST` to each production directory in turn. Use a fresh output folder for each build. This example writes the candidate measurements.
+
+```sh
+export STUDIO_DIST=dist STUDIO_SILENT=1 STUDIO_ENDURANCE_DIR=studio/reports/after
+npm run test:helion-endurance -- --control
+npm run test:helion-endurance -- --phone --control
+npm run test:helion-endurance -- --quick --profile
+npm run test:helion-endurance -- --phone --quick --profile
+npm run studio:helion-compare -- studio/reports/before studio/reports/after
+```
+
+The [comparison](../scripts/studio/helionCompare.mjs) accepts either pair separately. Add `--json` to emit only measured fields. Keep the two long runs free of instrumentation. The [optional profiler](../scripts/studio/sceneProfile.mjs) counts five complete laps, including the opening visits. Compare hull fittings, buffers, programs and bytes uploaded per rendered frame. The live world can keep up to eight detached hulls. Leaving the voyage clears them. Use the long run to check that the retained set stays bounded.
+
+To put the page under CPU pressure, repeat both profiles with `STUDIO_CPU_THROTTLE=4` and `--control`, using separate output directories. This leaves the host GPU in place. Always read the phase tables alongside the overall numbers. With 20 or fewer clicks in a phase, the reported p95 is its slowest sample. Compare elapsed time and the number of pauses per thousand callbacks before comparing counts.
+
+Inspect the first trip to orbit separately. The renderer can prepare a confirmed destination before the pilot opens the field. A smaller overall click time may still hide a slow first visit. The [harbor exercise](../scripts/studio/helionLife.mjs) also forces a WebGL context loss with models offscreen. Check that the fleet, labels and release of cached resources survive recovery. Run it separately from the timed comparisons.
+
+The profiler’s `choice` phase includes the home alarm, a look at home and the first selection of enemy surface defenses. On a phone viewport under 4× CPU slowdown, watch for a long frame when Shieldwall and Observer first appear together. Compare that transition with the second lap, when their models can already be in the rack. If a later change prepares them earlier, check the time spent opening orbit too. A smoother return should not cost the pilot a slower first lock.
+
+The [roster check](../scripts/helionCrowd.test.ts) uses 16,000 synthetic pilots and counts full scans. The [refresh checks](../scripts/empireRefresh.test.ts) cover overlapping requests and late replies. Neither simulates thousands of connected browsers. To run the screen and controller tests without a public endpoint, use `STUDIO_OFFLINE=1 STUDIO_SILENT=1 STUDIO_JOBS=1 npm run studio -- --only=build,cert,playtest,padtour`.
 
 ### Release checklist
 

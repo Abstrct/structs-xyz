@@ -1,6 +1,6 @@
 /* Shared hull fittings for the scripted and live ports. */
 import * as THREE from 'three';
-import { getHullModel, hullFxMaterial, type HullUniforms } from './hull/model';
+import { hullPaint, hullFxMaterial, type HullUniforms } from './hull/finish';
 import { hullGeometry } from './hull/recipes';
 
 const V = THREE.Vector3;
@@ -34,9 +34,9 @@ export function lights() {
 export function makeHull(id: number, width: number, hostile: boolean | 'neutral' = false) {
   const root = new THREE.Group();
   const geometry = hullGeometry(id, false)!;
-  geometry.computeBoundingBox();
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
   const box = geometry.boundingBox!, size = box.getSize(new V());
-  const material = hullFxMaterial(getHullModel(1, hostile === 'neutral' ? 'neutral' : hostile ? 'enemy' : 'player'));
+  const material = hullFxMaterial(hullPaint(hostile === 'neutral' ? 'neutral' : hostile ? 'enemy' : 'player'));
   const fx = material.userData.hull as HullUniforms;
   fx.uBounce.value.setRGB(.08,.16,.25);
   fx.uShade.value = .96;
@@ -53,25 +53,31 @@ export type Hull = ReturnType<typeof makeHull>;
 
 /** Six physical lamps, either on the outer nacelle or on the refinery pad. */
 export function lamps(hull:Hull, color:number, side:number) {
-  const dark = new THREE.MeshBasicMaterial({color:0x15243b});
-  const lit = new THREE.MeshBasicMaterial({color:new THREE.Color(color).multiplyScalar(3.3)});
-  // A full or empty meter leaves one of the materials off the scene graph.
-  hull.body.material.addEventListener('dispose',()=>{ dark.dispose(); lit.dispose(); });
+  const dark = new THREE.Color(0x15243b);
+  const lit = new THREE.Color(color).multiplyScalar(3.3);
   const box = side ? new THREE.BoxGeometry(.052,.054,.022) : new THREE.BoxGeometry(.19,.065,.12);
-  const lights = Array.from({length:6},(_,i)=>{
-    const light = new THREE.Mesh(box,dark);
+  const lights = new THREE.InstancedMesh(box,new THREE.MeshBasicMaterial(),6);
+  const light = new THREE.Object3D();
+  for (let i=0;i<6;i++) {
     if (side) {
       const dx = (i-2.5)*.069;
       light.position.set(-.52+dx,.025,side*(.931-dx*.084));
       light.rotation.y = side*.084;
-      hull.body.add(light);
     } else {
       const a = .48+(i-2.5)*.21;
       light.position.set(1.47*Math.sin(a),.105,1.47*Math.cos(a));
       light.rotation.y = a;
-      hull.root.add(light);
     }
-    return light;
-  });
-  return (n:number)=>lights.forEach((light,i)=>{ light.material = i<n ? lit : dark; });
+    light.updateMatrix();
+    lights.setMatrixAt(i,light.matrix);
+    lights.setColorAt(i,dark);
+  }
+  (side ? hull.body : hull.root).add(lights);
+  let last = 0;
+  return (n:number)=>{
+    if (last===n) return;
+    last=n;
+    for (let i=0;i<6;i++) lights.setColorAt(i,i<n ? lit : dark);
+    lights.instanceColor!.needsUpdate=true;
+  };
 }

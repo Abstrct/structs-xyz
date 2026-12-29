@@ -5,6 +5,7 @@ import type { GuildWatch, Outgoing } from '../chat/format';
 import type { Msg } from '../wallet/encode';
 import { lcd, LCD_URL, type RawGuild } from '../chain/lcd';
 import { validId } from './depotId';
+import type { PlayerState } from './empire';
 import { AMBIT_FLAG, AMBIT_NAME, STRUCT_TYPES, typeOf } from '../data/catalogue';
 
 export const needs=['Scout orbit','Power needed','Escort design'] as const;
@@ -16,9 +17,19 @@ export type EscortIdea={typeId:number;layer:'land'|'water'};
 export type OrbitScan={count:number;at:number};
 export interface Call {
   id:string; sender:string; body:string; need:Need; world:string; rig?:string;
-  until:number; day?:string; subject?:string; closed:boolean; thanked:boolean; replies:Reply[];
+  until:number; openedAt?:number; day?:string; subject?:string; closed:boolean; thanked:boolean; replies:Reply[];
   scan?:OrbitScan & {sender:string};
   idea?:EscortIdea & {sender:string};
+}
+
+/** A call may direct a visitor's camera once. Never turn a vanished
+ * machine into an empty build site or follow a previous shift elsewhere. */
+export function calledRig(p:PlayerState,c:Pick<Call,'rig'|'world'|'day'|'until'>,now:number,role:'guest'|'caller'='guest') {
+  const s=c.rig && p.structs.get(c.rig), home=p.planet?.Planet;
+  if (s && (role==='guest'?p.account<0:p.account>=0) && c.day && p.day?.day===c.day && Number(p.day.deadline)*1000>now && c.until>now &&
+      p.planetId===c.world && home?.id===c.world && home.owner===p.playerId && ['active','0'].includes(home.status) &&
+      s.id===c.rig && s.built && s.locationType==='planet' && s.locationId===c.world && !s.destroyed &&
+      (s.typeId===14 || s.typeId===15)) return s.id;
 }
 
 const prefix='Guild Watch · ';
@@ -114,7 +125,7 @@ export function calls(timeline:ChatEvent[],guild:string,now:number) {
   for(const m of events.reverse()){
     if (!m.replyTo) {
       const call=m.html===undefined && request(m,guild);
-      if (call) byId.set(m.id,call);
+      if (call) { call.openedAt=m.ts;byId.set(m.id,call); }
       continue;
     }
     const call=byId.get(m.replyTo);

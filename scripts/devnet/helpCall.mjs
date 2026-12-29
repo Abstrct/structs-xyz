@@ -176,7 +176,7 @@ async function powerHelp(world,a,b,relay,rig) {
   // A different outgoing feed changes this review while consent is open.
   await seed('alice','structs','allocation-create',destination,String(10000n*count),'--allocation-type','dynamic');
   await b.click('.confirm-back .solid');
-  await b.until("$('.hc-power')?.innerText.includes('Connection unconfirmed')",10000);
+  await b.until("/Connection unconfirmed|The colony changed/.test($('.hc-power')?.innerText)",10000);
   assert.equal((await station()).connectionCapacity,'490000');
   assert.equal(await balance(),paid);
   await b.press('supply-refresh');
@@ -204,8 +204,23 @@ async function powerHelp(world,a,b,relay,rig) {
   assert.equal(relay.log.length,2);
   await capture(b,'powered');
   console.log('Vela · cancelled once and refused a changed station. A fresh review connected 1 kW. '+Number(next)/1000+' W each, no new spending or credit.');
+  assert.match(delivered,/Power ready · Nova still needs to start Lasersword.*Without this feed · .* short/is);
+  const callerJobs=await a.read('a.txq.jobs.length');
+  await a.press('crew-supply');
+  await a.until("$('.hc-power')?.innerText.includes('Vela connected')",16000);
+  const incoming=await text(a,'.hc-power');
+  assert.match(incoming,/Vela connected a feed · 1 kW now.*Without this feed · .* short.*Power ready · Return to Lasersword/is);
+  assert.ok(incoming.includes(Number(next)/1000+' W each'),incoming);
+  assert.match(await text(a,'.hc-rig'),/No credit yet/);
+  assert.equal(await a.read("!!$('[data-k^=supply-route-]')"),false);
+  assert.equal(await a.read('a.txq.jobs.length'),callerJobs);
+  assert.equal(relay.log.length,2);
+  await capture(a,'received');
   await a.press('crew-/live/'+a.pilot+'/'+rig);
   await a.until("!!$('[data-k=order-step]:enabled') && !$('.hl-drawer')");
+  const circuit='(()=>{const w=a.screens().live.world;return w.bay.feeds.getComponent(w.sockets.get('+JSON.stringify(rig)+'))})()';
+  await a.until(circuit+'===.5');
+  await capture(a,'power-ready');
   await a.press('order-step');
   await a.committed('MsgStructActivate');
   await a.committed('MsgStructOreMinerComplete');
@@ -216,6 +231,10 @@ async function powerHelp(world,a,b,relay,rig) {
   assert.ok((await text(b)).includes('feed is connected here'));
   await capture(b,'powered-credit');
   await a.press('Bridge menu');await a.press('crew');await a.press('crew-read-'+call.event_id);
+  await a.press('crew-supply');
+  await a.until("$('.hc-power')?.innerText.includes('Vela connected')",16000);
+  assert.match(await text(a,'.hc-rig'),/Step credited today/);
+  assert.doesNotMatch(await text(a,'.hc-power'),/Power ready|Without this feed/);
   await a.press(reply+'Thanks, crew · Call closed');
   await accept(a,/Nova.*Close your call.*Thanks, crew/is);
   await b.until("$('.hc-card')?.innerText.includes('Closed with thanks')");
@@ -318,14 +337,15 @@ async function exercise(world,a,b,relay) {
   await b.until("location.pathname==='/live/"+a.pilot+"' && !!$('.voyage[data-mode=watch]') && a.empire.players.get('"+a.pilot+"')?.structs.has('"+rig+"')");
   assert.equal(await b.read("a.empire.players.get('"+a.pilot+"').account"),-1);
   assert.equal(await b.read('a.wallet.active.address'),b.player.primaryAddress);
-  await b.press('tab-home');
+  // The original request places the observer at the correct machine.
+  // No layer selection, manual targeting or additional orders are needed.
   const inspection=async()=>{
     assert.equal(await b.read("!!$('.hl-pin[data-state=open], .hf-hud [data-k^=order-], .hf-hud [data-k^=commit-], .hf-plans, [data-k=rig-support], [data-k=field-raid]')"),
       false,'A guest inspects the colony without build pads or owner controls');
     assert.equal(await b.read("document.querySelectorAll('.hf-layers button').length"),4);
     assert.ok(await b.read("$('[data-k=\"Return to call\"]')?.offsetWidth"));
   };
-  await b.press('pin-'+rig);
+  await b.until("a.screens().live.field?.inspectedId==='"+rig+"'");
   await b.until("/Lasersword.*0\\/3.*Idle/is.test($('.hf-info')?.innerText)",12000);
   await inspection();
   await capture(b,'watch');

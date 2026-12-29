@@ -208,6 +208,10 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
   assert.deepEqual(changes.slice(0,5),['A fleet entered orbit','Flagship HP 2 → 1','Stored ore 6 → 4','Alpha +0.000001 g','Refining steps 5 → 0']);
   assert.match(changes[5],/ complete$/);
   assert.deepEqual(observeVoyage(p),[],'a repeated report does not replay a change');
+  const waiting={...p,gridPending:true,online:false};
+  assert.equal(find(waiting,'power').title,'Checking station power');
+  assert.deepEqual(observeVoyage(waiting),[],'a station timeout cannot announce a grid failure');
+  assert.deepEqual(observeVoyage(p),[],'recovery cannot invent a power restoration');
   p.planet!.Planet.locationListStart='9-78';
   assert.deepEqual(observeVoyage(p),['New fleet at the front']);
   p.structs.get('5-1')!.online=false;

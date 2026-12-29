@@ -1,9 +1,10 @@
 /** One selected rig, read on demand. Lobby authors can point at another
  * pilot's world. Only matching public readings can say what happened there. */
-import { lcd, type PlayerFull } from '../chain/lcd';
+import { lcd, type PlayerFull, type ProductionView } from '../chain/lcd';
 import { typeOf } from '../data/catalogue';
 import { validId } from './depotId';
 import type { Call } from './helionCrew';
+import { crewStatus } from './helionLife';
 
 export async function readCrewStep(call:Call,owner:string,guild:string,now:()=>number,player?:Promise<PlayerFull>) {
   const {world,rig,day}=call;
@@ -29,9 +30,11 @@ export async function readCrewStep(call:Call,owner:string,guild:string,now:()=>n
         slot.progress!==s.progress || slot.solvedToday!==true || slot.online || slot.job ||
         (slot.activationBlocker && slot.activationBlocker!=='solved_today')) return;
   }
+  return {deadline,text:crewLine(s),step:s};
+}
+
+export function crewLine(s:ProductionView,powered?:boolean) {
   const name=typeOf(s.kind+13)?.defaultCosmeticName || 'Rig';
-  const status=s.solvedToday?'Step credited today':s.underRaid?'Raid holds the step':
-    s.online?'Working · awaiting credit':'No credit yet';
   const tally=s.solvedToday && !s.progress?'':s.progress+'/'+s.required+' · ';
-  return {deadline,text:name+' · '+tally+status,step:s};
+  return name+' · '+tally+crewStatus(s,powered);
 }

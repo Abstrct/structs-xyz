@@ -41,6 +41,9 @@ function observe() {
       if (stage.time>=stage.impact) {
         row.landed=true;
         row.sites=stage.coast?.visible?stage.coast.geometry.instanceCount:0;
+        // Keep the last cannon on screen until the native press reaches it.
+        // The next live ticks must end the exchange themselves.
+        if (b.kind==='cannon' && trial.holdCannon) stage.time=Math.min(stage.time,stage.duration-.1);
       }
       stage.root.traverseVisible(mesh=>{
         if (!mesh.isInstancedMesh || !mesh.count) return;
@@ -80,16 +83,16 @@ async function run(site,w,h,mobile) {
       const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
       return r.width && r.height && el.contains(document.elementFromPoint(x,y)) && {x,y};
     })()`));
+  const pointer=(point,down)=>mobile?
+    b.send('Input.dispatchTouchEvent',{type:down?'touchStart':'touchEnd',touchPoints:down?[point]:[]}):
+    b.send('Input.dispatchMouseEvent',{type:down?'mousePressed':'mouseReleased',...point,button:'left',clickCount:1});
   const press=async point=>{
-    if (mobile) {
-      await b.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
-      await b.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-    } else for (const type of ['mousePressed','mouseReleased'])
-      await b.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+    await pointer(point,true);
+    await pointer(point,false);
     await sleep(140);
   };
   // Pick through the same native gesture surface used by the player.
-  const pick=async id=>press(await wait(`(()=>{
+  const pointOn=(id,impact=false)=>wait(`(()=>{
     const w=scene.world, id='${id}', zone=$('.hl-world');
     const center=w.pool.get(id)?.root.position.clone() || stage?.globe.position.clone();
     if (!center) return;
@@ -97,9 +100,15 @@ async function run(site,w,h,mobile) {
     const px=(1+center.x)*innerWidth/2, py=(1-center.y)*innerHeight/2;
     for (const dx of [0,-16,16,-58,58,-110,110]) for (const dy of [0,12,-12,40,-40,85,-85]) {
       const x=px+dx,y=py+dy;
-      if (document.elementFromPoint(x,y)===zone && w.pick(x,y)===id) return {x,y};
+      if (document.elementFromPoint(x,y)!==zone) continue;
+      if (${impact}) {
+        // Still over the hull even though command picking is suspended.
+        w.ray.setFromCamera({x:x/innerWidth*2-1,y:1-y/innerHeight*2},w.camera);
+        if (w.ray.intersectObject(w.pool.get(id).body,false).length) return {x,y};
+      } else if (w.pick(x,y)===id) return {x,y};
     }
-  })()`));
+  })()`);
+  const pick=async id=>press(await pointOn(id));
   const tap=key=>click('[data-k="'+key+'"]');
   const capture=async name=>{
     if (shots) writeFileSync(shots+'/raid-'+name+'-'+w+'.jpg',await b.shot('jpeg',93));
@@ -180,6 +189,7 @@ async function run(site,w,h,mobile) {
   const hp=()=>read("['5-1','5-4','5-88','5-89','5-2','5-94'].map(id=>(p.structs.get(id)||f.foes.get(id)).health)");
   const exchange=async (name,expected)=>{
     const before=await hp(),start=await read('trial.rows.length');
+    if (name==='planet') await read('trial.holdCannon=true');
     await read(`trial.fire('${name}'),trial.resumeScan?.()`);
     await wait('!scene.pending');
     if (name==='counter') await read("trial.fire('repeat')");
@@ -187,7 +197,23 @@ async function run(site,w,h,mobile) {
     if (name==='incoming') assert.doesNotMatch(await read("$('.notice-urgent')?.textContent || ''"),/Under fire/i,
       'a witnessed shot cannot leave a second warning over the next choice');
     await capture(name);
+    let held;
+    if (name==='planet') {
+      await wait("stage.beat?.kind==='cannon' && stage.time>=stage.duration-.1");
+      held=await pointOn('5-2',true);
+      assert.equal(await read(`!!scene.world.pick(${held.x},${held.y})`),false,'a volley suspends hull picking');
+      await pointer(held,true);
+      await wait("scene.world.holding && field.source==='5-2'");
+      await read('trial.holdCannon=false');
+    }
     await wait("stage && !stage.beat && !!$('.hr-strip') && !/Counterfire|Intercept|Incoming fire/i.test(hud)");
+    if (held) {
+      assert.ok(await read("scene.world.holding && field.entries.has('5-2')"),'the new controls appeared under the press');
+      await pointer(held,false);
+      await wait('!scene.world.holding');
+      assert.deepEqual(await read('[field.source,field.targets,field.inspected]'),['5-2',[],''],
+        'releasing a press begun during fire must preserve the selected ship and leave aim clear');
+    }
     await wait("field.awaiting.size>0 && !!$('.hl-event')");
     assert.deepEqual((await forecast()).ready,[],'no range marks while the impact awaits a new scan');
     const rows=await read('trial.rows.slice('+start+')');
@@ -253,6 +279,22 @@ async function run(site,w,h,mobile) {
     const guard=await forecast();
     assert.ok(guard.replies>0 && guard.replies<flag.replies,'only the escort can answer this shot');
     assert.equal(await read("field.targets.length || !!$('[data-k=commit-fire]')"),false,'focus never locks or fires');
+    // The ship stays in sight while stealthed. A cross-layer weapon
+    // cannot lock it. Bringing it back to Space restores that choice.
+    await read("Object.assign(f.foes.get('5-89'),{hidden:true,ambit:'air'})");
+    await tap('raid-scan');
+    await wait("!field.request && $('[data-k=pin-5-89]')?.dataset.ambit==='air'");
+    assert.match(await read("$('[data-k=pin-5-89]').innerText"),/stealth/i);
+    assert.deepEqual((await forecast()).ready,['5-88']);
+    await tap('pin-5-89');
+    assert.match(await read('hud'),/Attack from Air/i);
+    assert.equal(await read("field.targets.length || !!$('[data-k=commit-fire]')"),false);
+    await frame('stealth');
+    await read("f.foes.get('5-89').ambit='space'");
+    await tap('raid-scan');
+    await wait("!field.request && $('[data-k=pin-5-89]')?.dataset.state==='ready'");
+    assert.deepEqual((await forecast()).ready,['5-88','5-89']);
+    await read("f.foes.get('5-89').hidden=false");
     // A guard whose position no longer agrees with its fleet makes this
     // read unusable. Old hulls can stay, old firing solutions cannot.
     await read("f.foes.get('5-88').slot++");

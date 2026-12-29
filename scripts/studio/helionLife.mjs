@@ -171,8 +171,10 @@ async function run(site,w,h,mobile) {
     })()`);
     await wait("world.pool.get('5-14')?.mode==='idle' && world.pool.get('5-15')?.mode==='credited'");
     assert.deepEqual(await read('racks()'),[['idle',10],['credited',12]]);
+    assert.deepEqual(await read(power),[.5,-1],'Supply reaches a startable rig without closing the circuit');
     await frame('ready-credit');
     assert.deepEqual(await read('(world.observe({...p,account:-1},true),racks())'),[['off',5],['credited',12]]);
+    assert.deepEqual(await read(power),[-1,-1],'Watching another colony offers no activation');
     assert.deepEqual(await read("(world.observe({...p,retainedSteps:new Set(['5-14','5-15'])},true),racks())"),[['off',0],['off',0]]);
     await read(`(()=>{
       p.steps=f.running;
@@ -203,6 +205,64 @@ async function run(site,w,h,mobile) {
     await press(hull);
     await wait("$('.voyage').dataset.field==='unit' && world.board.view?.lead?.id==='5-1'");
     assert.equal(await read('f.orders.length'),0);
+    // Put the flagship, its globe and the orbital backdrop offstage.
+    // A restored renderer must not inherit any of their old handles.
+    await frame('before-reset');
+    await tap('tab-home');
+    await tap('layer-land');
+    await wait("world.bay.root.visible && world.rack.has('5-1') && rigs('running')");
+    const released=await read(`new Promise((resolve,reject)=>{
+      const {renderer,canvas}=x.engine;
+      const ext=renderer.getContext().getExtension('WEBGL_lose_context');
+      if (!ext) return reject(Error('No context recovery support'));
+      const hull=world.rack.get('5-1'),sky=world.sky.get('observatory');
+      const globe=world.worlds[0];
+      if (hull.root.parent || !globe || globe.group.parent) return reject(Error('Expected a docked model and planet'));
+      const freed={hull:false,sky:false};
+      hull.body.material.addEventListener('dispose',()=>freed.hull=true);
+      sky.addEventListener('dispose',()=>freed.sky=true);
+      const timer=setTimeout(()=>reject(Error('Renderer did not recover')),15000);
+      canvas.addEventListener('webglcontextlost',()=>setTimeout(()=>ext.restoreContext(),120),{once:true});
+      canvas.addEventListener('webglcontextrestored',()=>{
+        clearTimeout(timer);
+        resolve({...freed,planet:!globe.rtA && !globe.rtB});
+      },{once:true});
+      ext.loseContext();
+    })`);
+    assert.deepEqual(released,{hull:true,sky:true,planet:true});
+    await wait("x.engine.renderer.info.render.frame>3 && !x.engine.lost && rigs('running')");
+    await tap('tab-fleet');
+    await wait("world.pool.has('5-1') && !!world.worlds[0].group.parent");
+    await frame('after-reset');
+    assert.equal(await read('x.engine.renderer.getContext().getError()'),0);
+    assert.equal(await read('world.pool.get("5-1").health===p.structs.get("5-1").health'),true);
+    // Exercise the same placement and reset code on an off-stage field.
+    // No control or account is attached to this second scene.
+    assert.deepEqual(await read(`(()=>{
+      const view=new world.constructor();
+      view.resize(900,700);
+      const put=(id,extra={})=>{
+        view.field({kind:'fleet',planet:'',pieces:[{id,typeId:1,health:6,ambit:'space',
+          label:'Spearpoint',online:true,side:'own',...extra}]});
+        return view.pool.get(id);
+      };
+      const first=put('5-1',{health:1,online:false,hidden:true});
+      let dropped=0,wrongSide=0;
+      first.body.material.addEventListener('dispose',()=>dropped++);
+      first.flash=1;first.arrive=1;first.flag='5-3';
+      put('5-2');
+      const detached=!first.root.parent && !view.picks.has(first.root) && !view.marks.has('5-1');
+      const returned=put('5-1');
+      const restored=first===returned && !returned.flash && !returned.arrive && returned.health===6 &&
+        !returned.flag && !returned.fx.uCloak.value && returned.jets.every(j=>j.visible);
+      const visitor=put('5-1',{side:'target'});
+      visitor.body.material.addEventListener('dispose',()=>wrongSide++);
+      const distinct=visitor!==returned && visitor.paint;
+      for (let i=3;i<21;i++) put('5-'+i);
+      const bounded=view.rack.size<=8 && dropped===1 && wrongSide===1;
+      view.release();
+      return [detached,restored,distinct,bounded,!view.pool.size && !view.rack.size && dropped===1 && wrongSide===1];
+    })()`),[true,true,true,true,true]);
     assert.deepEqual(b.problems,[]);
     console.log(w+' × '+h+' · production, '+(mobile?'reduced motion':'patrol')+', blockade, recovery, blackout, Planet field and hull picking passed');
   } catch(err) {
